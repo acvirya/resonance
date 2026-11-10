@@ -5,12 +5,13 @@
   import TrackCover from '$lib/components/TrackCover.svelte';
   import { library } from '$lib/stores/library.svelte';
   import { player } from '$lib/stores/player.svelte';
+  import { queue } from '$lib/stores/queue.svelte';
 
   let { tracks = [] }: { tracks?: Track[] } = $props();
 
   // Samakan identitas track dengan PlayerStore: ID, source, dan filePath.
   function isCurrentTrack(track: Track): boolean {
-    const current = player.currentTrack;
+    const current = queue.currentTrack;
     return (
       current !== null &&
       current.id === track.id &&
@@ -30,12 +31,13 @@
 
   // Mengklik track yang sedang aktif = pause/resume, bukan memuat ulang dari awal.
   function handlePlay(track: Track): void {
-    if (player.isLoading || !isPlayable(track)) return;
-
+    if (player.isLoading || queue.isNavigating || !isPlayable(track)) return;
     if (isCurrentTrack(track)) {
-      void player.togglePlay();
+      void queue.togglePlay();
     } else {
-      void player.playTrack(track);
+      // Sinkronkan queue dengan urutan tracks yang sedang ditampilkan di tabel ini,
+      // dan langsung mulai putar dari lagu yang diklik!
+      queue.setQueue(tracks, track);
     }
   }
 
@@ -63,7 +65,7 @@
     </span>
   </div>
 
-  {#if player.isLoading}
+  {#if player.isLoading || queue.isNavigating}
     <div role="status" class="flex items-center gap-2 px-4 py-2 text-xs text-zinc-400">
       <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
       Menyiapkan audio...
@@ -73,13 +75,14 @@
   <div
     role="list"
     aria-label="Track list"
-    aria-busy={player.isLoading}
+    aria-busy={player.isLoading || queue.isNavigating}
     class="mt-1 divide-y divide-zinc-900/40"
   >
     {#each tracks as track, index (track.id)}
       {@const current = isCurrentTrack(track)}
-      {@const playing = current && player.isPlaying}
+      {@const playing = current && player.isPlaying && player.isLoaded(track)}
       {@const playable = isPlayable(track)}
+      {@const favorite = library.isFavorite(track.id)}
       {@const name = track.title?.trim() || 'Untitled track'}
       {@const playLabel = current ? (playing ? `Pause ${name}` : `Resume ${name}`) : `Play ${name}`}
 
@@ -91,7 +94,7 @@
         <button
           type="button"
           onclick={() => handlePlay(track)}
-          disabled={player.isLoading || !playable}
+          disabled={player.isLoading || queue.isNavigating || !playable}
           aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
           title={playable ? playLabel : 'Track tidak memiliki file audio lokal yang valid'}
           class="absolute inset-0 z-0 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed"
@@ -102,7 +105,7 @@
           class="pointer-events-none relative z-10 flex w-8 items-center justify-center font-mono text-xs text-zinc-500"
           aria-hidden="true"
         >
-          {#if playable && !player.isLoading}
+          {#if playable && !player.isLoading && !queue.isNavigating}
             <div class="hidden group-focus-within:flex group-hover:flex">
               {#if playing}
                 <Pause class="h-3.5 w-3.5 fill-current text-emerald-400" />
@@ -113,7 +116,7 @@
           {/if}
 
           <div
-            class={playable && !player.isLoading
+            class={playable && !player.isLoading && !queue.isNavigating
               ? 'group-focus-within:hidden group-hover:hidden'
               : ''}
           >
@@ -130,17 +133,15 @@
           <button
             type="button"
             onclick={() => library.toggleFavorite(track.id)}
-            aria-label={library.isFavorite(track.id)
-              ? `Remove ${name} from favorites`
-              : `Add ${name} to favorites`}
-            aria-pressed={library.isFavorite(track.id)}
-            title={library.isFavorite(track.id) ? 'Remove from favorites' : 'Add to favorites'}
-            class={`pointer-events-auto flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 active:scale-90 ${library.isFavorite(track.id) ? 'text-emerald-400' : 'text-zinc-600 hover:text-zinc-200'}`}
+            aria-label={favorite ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
+            aria-pressed={favorite}
+            title={favorite ? 'Remove from favorites' : 'Add to favorites'}
+            class={`pointer-events-auto flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 active:scale-90 ${favorite ? 'text-emerald-400' : 'text-zinc-600 hover:text-zinc-200'}`}
           >
             <Heart
               class="h-4.25 w-4.25"
               strokeWidth={1.8}
-              fill={library.isFavorite(track.id) ? 'currentColor' : 'none'}
+              fill={favorite ? 'currentColor' : 'none'}
               aria-hidden="true"
             />
           </button>

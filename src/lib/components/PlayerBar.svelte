@@ -13,18 +13,20 @@
   } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
+  import { queue } from '$lib/stores/queue.svelte';
+  import type { Track } from '$lib/types/music';
   import { library } from '$lib/stores/library.svelte';
 
   let isFavorite = $derived(
-    player.currentTrack !== null && library.isFavorite(player.currentTrack.id),
+    queue.currentTrack !== null && library.isFavorite(queue.currentTrack.id),
   );
 
   let isScrubbing = $state(false);
   let scrubTime = $state(0);
-  let scrubTrackId: string | null = null;
+  let scrubTrack: Track | null = null;
   let displayTime = $derived(isScrubbing ? scrubTime : player.currentTime);
   let duration = $derived.by(() => {
-    const seconds = player.currentTrack?.duration;
+    const seconds = queue.currentTrack?.duration;
     return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   });
   let seekMax = $derived(Math.max(1, duration));
@@ -32,18 +34,13 @@
   let previousVolume = $state(80);
   let currentCoverUrl = $state<string | null>(null);
 
-  // Selaras dengan fallback pada player.togglePlay().
-  let canPlay = $derived(
-    (player.currentTrack?.source === 'local' && !!player.currentTrack.filePath?.trim()) ||
-      player.queue.some((track) => track.source === 'local' && !!track.filePath?.trim()),
-  );
+  let canPlay = $derived(queue.canPlay);
 
   $effect(() => {
-    const track = player.currentTrack;
+    const track = queue.currentTrack;
     let active = true;
     currentCoverUrl = null;
-    isScrubbing = false;
-    scrubTrackId = null;
+    cancelScrub();
 
     if (track?.filePath && track.hasEmbeddedCover) {
       invoke<string | null>('get_track_cover', { filePath: track.filePath })
@@ -61,7 +58,7 @@
   });
 
   function toggleFavorite(): void {
-    const id = player.currentTrack?.id;
+    const id = queue.currentTrack?.id;
     if (id) library.toggleFavorite(id);
   }
 
@@ -80,22 +77,30 @@
     player.setVolume(value);
   }
 
+  function sameTrack(a: Track | null, b: Track | null): boolean {
+    return !!a && !!b && a.id === b.id && a.source === b.source && a.filePath === b.filePath;
+  }
+
   function handleScrubInput(event: Event): void {
-    if (!isScrubbing) scrubTrackId = player.currentTrack?.id ?? null;
+    if (!isScrubbing) scrubTrack = queue.currentTrack;
     isScrubbing = true;
     scrubTime = Number((event.currentTarget as HTMLInputElement).value);
   }
 
   function cancelScrub(): void {
     isScrubbing = false;
-    scrubTrackId = null;
+    scrubTrack = null;
   }
 
   function commitScrub(event: Event): void {
+    if (!isScrubbing) return;
     const seconds = Number((event.currentTarget as HTMLInputElement).value);
-    const validTrack = scrubTrackId !== null && scrubTrackId === player.currentTrack?.id;
+    const expectedTrack = scrubTrack;
+    const canCommit = sameTrack(queue.currentTrack, expectedTrack);
     cancelScrub();
-    if (validTrack && Number.isFinite(seconds)) void player.seek(seconds);
+    if (canCommit && Number.isFinite(seconds)) {
+      void queue.seek(seconds, expectedTrack);
+    }
   }
 
   function formatTime(seconds: number): string {
@@ -123,18 +128,18 @@
 
     <div class="min-w-0">
       <h3 class="truncate text-[13px] font-semibold text-zinc-100">
-        {player.currentTrack?.title ?? 'No Track Selected'}
+        {queue.currentTrack?.title ?? 'No Track Selected'}
       </h3>
       <p class="mt-0.5 truncate text-[11px] text-zinc-500">
-        {player.currentTrack
-          ? `${player.currentTrack.artist ?? 'Unknown Artist'} • ${player.currentTrack.album ?? 'Single'}`
+        {queue.currentTrack
+          ? `${queue.currentTrack.artist ?? 'Unknown Artist'} • ${queue.currentTrack.album ?? 'Single'}`
           : 'Select a track to play'}
       </p>
     </div>
 
     <button
       onclick={toggleFavorite}
-      disabled={!player.currentTrack}
+      disabled={!queue.currentTrack}
       aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
       aria-pressed={isFavorite}
       title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
@@ -152,8 +157,8 @@
   >
     <div class="flex items-center gap-5">
       <button
-        onclick={() => void player.playPrevious()}
-        disabled={player.isLoading || !player.currentTrack}
+        onclick={() => void queue.playPrevious()}
+        disabled={player.isLoading || queue.isNavigating || !queue.currentTrack}
         title="Previous"
         aria-label="Previous"
         class="text-zinc-400 transition-colors hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
@@ -162,8 +167,8 @@
       </button>
 
       <button
-        onclick={() => void player.togglePlay()}
-        disabled={player.isLoading || !canPlay}
+        onclick={() => void queue.togglePlay()}
+        disabled={player.isLoading || queue.isNavigating || !canPlay}
         title={player.isPlaying ? 'Pause' : 'Play'}
         aria-label={player.isPlaying ? 'Pause' : 'Play'}
         class="text-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
@@ -176,8 +181,8 @@
       </button>
 
       <button
-        onclick={() => void player.playNext()}
-        disabled={player.isLoading || !canPlay}
+        onclick={() => void queue.playNext()}
+        disabled={player.isLoading || queue.isNavigating || !canPlay}
         title="Next"
         aria-label="Next"
         class="text-zinc-400 transition-colors hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
@@ -195,13 +200,13 @@
         type="range"
         min="0"
         max={seekMax}
-        disabled={player.isLoading || !player.currentTrack || duration <= 0}
+        disabled={player.isLoading || queue.isNavigating || !queue.currentTrack || duration <= 0}
         step="1"
         value={Math.max(0, Math.min(displayTime, seekMax))}
         oninput={handleScrubInput}
         onchange={commitScrub}
         onpointercancel={cancelScrub}
-        onblur={cancelScrub}
+        onblur={commitScrub}
         aria-label="Track progress"
         class="player-slider w-full min-w-0 flex-1 disabled:cursor-not-allowed disabled:opacity-50"
         style={`--progress: ${seekProgress}%; --fill-color: #34d399;`}
@@ -222,34 +227,34 @@
   <!-- RIGHT: Playback Options & Volume -->
   <div class="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-3 lg:col-start-3">
     <button
-      onclick={() => player.toggleShuffle()}
-      title={player.isShuffled ? 'Shuffle on' : 'Shuffle off'}
-      aria-label={player.isShuffled ? 'Shuffle on' : 'Shuffle off'}
-      aria-pressed={player.isShuffled}
+      onclick={() => queue.toggleShuffle()}
+      title={queue.isShuffled ? 'Shuffle on' : 'Shuffle off'}
+      aria-label={queue.isShuffled ? 'Shuffle on' : 'Shuffle off'}
+      aria-pressed={queue.isShuffled}
       class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-        player.isShuffled ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
+        queue.isShuffled ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
       }`}
     >
       <Shuffle class="h-4.25 w-4.25" strokeWidth={1.8} />
     </button>
 
     <button
-      onclick={() => player.cycleRepeat()}
-      title={player.repeatMode === 'off'
+      onclick={() => queue.cycleRepeat()}
+      title={queue.repeatMode === 'off'
         ? 'Repeat off'
-        : player.repeatMode === 'queue'
+        : queue.repeatMode === 'queue'
           ? 'Repeat queue'
           : 'Repeat one'}
-      aria-label={player.repeatMode === 'off'
+      aria-label={queue.repeatMode === 'off'
         ? 'Repeat off'
-        : player.repeatMode === 'queue'
+        : queue.repeatMode === 'queue'
           ? 'Repeat queue'
           : 'Repeat one'}
       class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-        player.repeatMode !== 'off' ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
+        queue.repeatMode !== 'off' ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
       }`}
     >
-      {#if player.repeatMode === 'one'}
+      {#if queue.repeatMode === 'one'}
         <Repeat1 class="h-4.25 w-4.25" strokeWidth={1.8} />
       {:else}
         <Repeat class="h-4.25 w-4.25" strokeWidth={1.8} />

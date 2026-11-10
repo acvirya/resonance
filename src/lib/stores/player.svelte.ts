@@ -1,8 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 
-export type RepeatMode = 'off' | 'queue' | 'one';
-
 type AudioStatus = {
   position: number;
   is_playing: boolean;
@@ -10,14 +8,8 @@ type AudioStatus = {
   file_path: string | null;
 };
 
-type LoadOptions = {
-  recordHistory?: boolean;
-  preserveShuffle?: boolean;
-};
-
-const POLL_INTERVAL = 500;
-const VOLUME_DEBOUNCE = 75;
-const HISTORY_LIMIT = 100;
+const POLL_INTERVAL_MS = 500;
+const VOLUME_DEBOUNCE_MS = 75;
 
 function isPlayable(track: Track | null | undefined): track is Track & { filePath: string } {
   return (
@@ -28,23 +20,16 @@ function isPlayable(track: Track | null | undefined): track is Track & { filePat
   );
 }
 
-function sameTrack(a: Track, b: Track): boolean {
-  return a.id === b.id && a.source === b.source && a.filePath === b.filePath;
-}
-
-function describeError(error: unknown): string {
+function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Only handles the physical audio engine; no queue/navigation logic. */
 export class PlayerStore {
-  currentTrack = $state.raw<Track | null>(null);
-  queue = $state.raw<Track[]>([]);
   isPlaying = $state(false);
   isLoading = $state(false);
   currentTime = $state(0);
   volume = $state(80);
-  isShuffled = $state(false);
-  repeatMode = $state<RepeatMode>('off');
   error = $state<string | null>(null);
 
   private loadedPath: string | null = null;
@@ -55,13 +40,11 @@ export class PlayerStore {
   private polling = false;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private volumeTimer: ReturnType<typeof setTimeout> | null = null;
-  private history: Track[] = [];
-  private shufflePool: Track[] = [];
-  private shuffleCycleStarted = false;
+  private onTrackEnd: ((filePath: string) => void) | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
-      this.pollTimer = setInterval(() => void this.pollStatus(), POLL_INTERVAL);
+      this.pollTimer = setInterval(() => void this.pollStatus(), POLL_INTERVAL_MS);
     }
   }
 
@@ -70,62 +53,47 @@ export class PlayerStore {
     if (this.volumeTimer !== null) clearTimeout(this.volumeTimer);
     this.pollTimer = null;
     this.volumeTimer = null;
+    this.onTrackEnd = null;
   }
 
-  // Sumber data tetap berasal dari halaman/library tracks.
-  setQueue(tracks: Track[]): void {
-    this.queue = [...tracks];
-    this.history = [];
-    this.resetShuffle();
-    this.revision++;
+  setOnTrackEnd(callback: ((filePath: string) => void) | null): void {
+    this.onTrackEnd = callback;
   }
 
-  toggleShuffle(): void {
-    this.isShuffled = !this.isShuffled;
-    this.resetShuffle();
+  get isFinished(): boolean {
+    return this.ended;
   }
 
-  cycleRepeat(): void {
-    this.repeatMode =
-      this.repeatMode === 'off' ? 'queue' : this.repeatMode === 'queue' ? 'one' : 'off';
-  }
-
-  private resetShuffle(): void {
-    this.shufflePool = [];
-    this.shuffleCycleStarted = false;
-  }
-
-  private playableQueue(): Track[] {
-    return this.queue.filter(isPlayable);
+  isLoaded(track: Track | null | undefined): boolean {
+    return isPlayable(track) && this.loadedPath === track.filePath;
   }
 
   private reportError(context: string, error: unknown): void {
-    const message = `${context}: ${describeError(error)}`;
-    this.error = message;
-    console.error(message);
+    this.error = `${context}: ${errorMessage(error)}`;
+    console.error(this.error);
   }
 
-  // Serialisasi seluruh perintah kontrol; polling ditahan selama ada perintah.
-  private enqueue(action: () => Promise<void>): Promise<void> {
-    this.pendingCommands++;
-    this.revision++;
-
-    const task = this.commandTail.then(action);
-    const settled = task
-      .catch((error: unknown) => this.reportError('Operasi audio gagal', error))
-      .finally(() => {
-        this.pendingCommands--;
-      });
-
-    this.commandTail = settled;
-    return settled;
+  // All hardware commands are serialized, and stale polling results are discarded.
+  private enqueue<T>(action: () => Promise<T>): Promise<T> {
+    this.pendingCommands += 1;
+    this.revision += 1;
+    const result = this.commandTail.then(action);
+    this.commandTail = result.then(
+      () => {
+        this.pendingCommands -= 1;
+      },
+      () => {
+        this.pendingCommands -= 1;
+      },
+    );
+    return result;
   }
 
   private async pollStatus(): Promise<void> {
-    if (this.polling || this.pendingCommands > 0 || !this.currentTrack || !this.loadedPath) return;
+    if (this.polling || this.pendingCommands > 0 || !this.loadedPath) return;
 
-    const track = this.currentTrack;
     const revision = this.revision;
+    const path = this.loadedPath;
     this.polling = true;
 
     try {
@@ -133,110 +101,86 @@ export class PlayerStore {
       if (
         this.pendingCommands > 0 ||
         this.revision !== revision ||
-        this.currentTrack !== track ||
-        this.loadedPath !== status.file_path
-      ) {
+        path !== this.loadedPath ||
+        status.file_path !== path
+      )
         return;
+
+      if (Number.isFinite(status.position)) {
+        const position = Math.max(0, status.position);
+        this.currentTime = status.is_finished ? Math.max(this.currentTime, position) : position;
       }
 
       if (status.is_finished) {
+        const notify = this.isPlaying && !this.ended;
         this.ended = true;
-        this.currentTime = Math.max(
-          this.currentTime,
-          Number.isFinite(status.position) ? Math.max(0, status.position) : 0,
-        );
-        const shouldAdvance = this.isPlaying;
         this.isPlaying = false;
-        if (shouldAdvance) void this.playNext(true);
+        if (notify) this.onTrackEnd?.(path);
         return;
       }
 
       this.ended = false;
-      if (Number.isFinite(status.position)) {
-        this.currentTime = Math.max(0, status.position);
-      }
       this.isPlaying = status.is_playing;
     } catch (error) {
-      // Error polling tidak menghapus track atau menghentikan audio.
       this.reportError('Gagal membaca status audio', error);
     } finally {
       this.polling = false;
     }
   }
 
-  private async loadTrack(track: Track, options: LoadOptions = {}): Promise<void> {
+  /** Returns true ONLY when Rust successfully switched to this file. */
+  loadTrack(track: Track): Promise<boolean> {
     if (!isPlayable(track)) {
-      this.error = 'Track harus berasal dari file lokal dengan filePath yang valid.';
-      return;
+      this.error = 'Track harus berupa file audio lokal dengan filePath valid.';
+      return Promise.resolve(false);
     }
 
-    const { recordHistory = true, preserveShuffle = false } = options;
-    const previousTrack = this.currentTrack;
     this.isLoading = true;
-    this.error = null;
-
-    try {
-      await invoke<void>('play_audio', {
-        filePath: track.filePath,
-        volume: this.volume / 100,
-      });
-
-      // Commit state hanya setelah Rust berhasil memuat track.
-      this.currentTrack = track;
-      this.loadedPath = track.filePath;
-      this.currentTime = 0;
-      this.isPlaying = true;
-      this.ended = false;
-
-      if (recordHistory && previousTrack && !sameTrack(previousTrack, track)) {
-        this.history.push(previousTrack);
-        if (this.history.length > HISTORY_LIMIT) this.history.shift();
-      }
-      if (!preserveShuffle) this.resetShuffle();
-    } catch (error) {
-      this.reportError('Gagal memutar audio', error);
-    } finally {
-      this.isLoading = false;
-    }
-  }
-
-  playTrack(track: Track): Promise<void> {
-    return this.enqueue(() => this.loadTrack(track));
-  }
-
-  togglePlay(): Promise<void> {
     return this.enqueue(async () => {
-      // Jika currentTrack hanya metadata invalid, fallback ke queue yang bisa diputar.
-      const track = isPlayable(this.currentTrack) ? this.currentTrack : this.playableQueue()[0];
-      if (!track) return;
-
-      if (!isPlayable(track)) {
-        this.error = 'Track tidak memiliki file audio lokal yang valid.';
-        return;
+      try {
+        await invoke<void>('play_audio', {
+          filePath: track.filePath,
+          volume: this.volume / 100,
+        });
+        this.loadedPath = track.filePath;
+        this.ended = false;
+        this.currentTime = 0;
+        this.isPlaying = true;
+        this.error = null;
+        return true;
+      } catch (error) {
+        // Rust prepares the new decoder before stopping the old one;
+        // on failure retain the previous audio state and loadedPath.
+        this.reportError('Gagal memutar audio', error);
+        return false;
+      } finally {
+        this.isLoading = false;
       }
+    });
+  }
 
-      if (this.loadedPath !== track.filePath || this.ended) {
-        await this.loadTrack(track, { recordHistory: false, preserveShuffle: true });
-        return;
-      }
+  /** Returns actual engine playing state. A finished track needs loadTrack(). */
+  togglePlay(): Promise<boolean> {
+    return this.enqueue(async () => {
+      if (!this.loadedPath) return false;
+      if (this.ended) return false;
 
       try {
-        const wasPlaying = this.isPlaying;
         const playing = await invoke<boolean>('toggle_playback');
-
-        if (!playing && !wasPlaying) {
-          const status = await invoke<AudioStatus>('get_audio_status');
-          if (status.is_finished) {
-            this.ended = true;
-            await this.loadTrack(track, { recordHistory: false, preserveShuffle: true });
-            return;
-          }
-        }
-
         this.isPlaying = playing;
         this.error = null;
+
+        // The file may have ended between two status polls.
+        if (!playing) {
+          const status = await invoke<AudioStatus>('get_audio_status');
+          if (status.file_path === this.loadedPath && status.is_finished) {
+            this.ended = true;
+          }
+        }
+        return playing;
       } catch (error) {
         this.reportError('Gagal mengubah playback', error);
+        return this.isPlaying;
       }
     });
   }
@@ -256,118 +200,34 @@ export class PlayerStore {
           this.reportError('Gagal mengatur volume', error);
         }
       });
-    }, VOLUME_DEBOUNCE);
+    }, VOLUME_DEBOUNCE_MS);
   }
 
-  private async seekInternal(seconds: number): Promise<void> {
-    const track = this.currentTrack;
-    if (!isPlayable(track) || !Number.isFinite(seconds)) return;
-
-    const duration =
-      Number.isFinite(track.duration) && track.duration > 0 ? track.duration : Infinity;
-    const target = Math.min(duration, Math.max(0, seconds));
-    const previousTime = this.currentTime;
-
-    if (this.loadedPath !== track.filePath || this.ended) {
-      await this.loadTrack(track, { recordHistory: false, preserveShuffle: true });
-      if (this.loadedPath !== track.filePath || this.ended) return;
-    }
-
-    this.currentTime = target;
-    try {
-      const position = await invoke<number>('seek_audio', { seconds: target });
-      this.currentTime = Number.isFinite(position) ? Math.max(0, position) : target;
-      this.error = null;
-    } catch (error) {
-      this.currentTime = previousTime;
-      this.reportError('Gagal seek audio', error);
-    }
-  }
-
-  seek(seconds: number): Promise<void> {
-    return this.enqueue(() => this.seekInternal(seconds));
-  }
-
-  private refillShufflePool(current: Track): void {
-    const remaining = this.playableQueue().filter((track) => !sameTrack(track, current));
-    for (let i = remaining.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [remaining[i], remaining[j]] = [remaining[j], remaining[i]];
-    }
-    this.shufflePool = remaining;
-    this.shuffleCycleStarted = true;
-  }
-
-  private chooseNext(current: Track, automatic: boolean): Track | null {
-    const tracks = this.playableQueue();
-    if (tracks.length === 0) return null;
-
-    if (this.isShuffled) {
-      if (!this.shuffleCycleStarted) this.refillShufflePool(current);
-      if (this.shufflePool.length === 0) {
-        if (automatic && this.repeatMode === 'off') return null;
-        this.refillShufflePool(current);
-      }
-      return this.shufflePool.shift() ?? (automatic && this.repeatMode === 'off' ? null : current);
-    }
-
-    const index = tracks.findIndex((track) => sameTrack(track, current));
-    if (index === -1) return tracks[0];
-    if (index < tracks.length - 1) return tracks[index + 1];
-    return automatic && this.repeatMode === 'off' ? null : tracks[0];
-  }
-
-  playNext(automatic = false): Promise<void> {
+  /** Guard the path so a queued seek cannot accidentally seek a different song. */
+  seek(seconds: number, expectedPath: string | null = this.loadedPath): Promise<boolean> {
     return this.enqueue(async () => {
-      const current = this.currentTrack;
-      if (!current) {
-        const first = this.playableQueue()[0];
-        if (first) await this.loadTrack(first);
-        return;
-      }
+      if (
+        !this.loadedPath ||
+        this.loadedPath !== expectedPath ||
+        this.ended ||
+        !Number.isFinite(seconds)
+      )
+        return false;
 
-      if (automatic && this.repeatMode === 'one') {
-        await this.loadTrack(current, { recordHistory: false, preserveShuffle: true });
-        return;
-      }
+      const target = Math.max(0, seconds);
+      const previousTime = this.currentTime;
+      this.currentTime = target;
 
-      const next = this.chooseNext(current, automatic);
-      if (next) {
-        await this.loadTrack(next, { preserveShuffle: true });
-      } else {
-        this.isPlaying = false;
-      }
-    });
-  }
-
-  playPrevious(): Promise<void> {
-    return this.enqueue(async () => {
-      const current = this.currentTrack;
-      if (!current) return;
-
-      if (this.currentTime > 3 && !this.ended) {
-        await this.seekInternal(0);
-        return;
-      }
-
-      let previous: Track | undefined;
-      if (this.isShuffled) {
-        previous = this.history.pop();
-        if (previous && !this.shufflePool.some((track) => sameTrack(track, current))) {
-          this.shufflePool.unshift(current);
-        }
-      } else {
-        const tracks = this.playableQueue();
-        const index = tracks.findIndex((track) => sameTrack(track, current));
-        if (index > 0) previous = tracks[index - 1];
-      }
-
-      if (previous) {
-        await this.loadTrack(previous, { recordHistory: false, preserveShuffle: true });
-      } else if (this.ended) {
-        await this.loadTrack(current, { recordHistory: false, preserveShuffle: true });
-      } else {
-        await this.seekInternal(0);
+      try {
+        // Contract: seek_audio returns the actual new position as f64.
+        const position = await invoke<number>('seek_audio', { seconds: target });
+        this.currentTime = Number.isFinite(position) ? Math.max(0, position) : target;
+        this.error = null;
+        return true;
+      } catch (error) {
+        this.currentTime = previousTime;
+        this.reportError('Gagal seek audio', error);
+        return false;
       }
     });
   }
@@ -375,7 +235,6 @@ export class PlayerStore {
 
 export const player = new PlayerStore();
 
-// Hindari beberapa interval ketika modul di-hot-reload saat development.
 if (import.meta.hot) {
   import.meta.hot.dispose(() => player.dispose());
 }

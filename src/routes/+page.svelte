@@ -5,7 +5,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import TrackTable from '$lib/components/TrackTable.svelte';
-  import { player } from '$lib/stores/player.svelte';
+  import { queue } from '$lib/stores/queue.svelte';
   import { library } from '$lib/stores/library.svelte';
   import type { Track } from '$lib/types/music';
 
@@ -72,13 +72,13 @@
         folderPath: selected,
       });
 
+      if (!mounted) return;
+
       // Hanya commit setelah scan SUKSES.
       // Scan ulang satu folder tidak menghapus koleksi folder lainnya.
       library.upsertFolderTracks(selected, tracks);
 
-      // Queue sementara = seluruh library; jangan menggunakan hasil scan
-      // folder terakhir saja. Jangan mutasi player.currentTrack secara manual.
-      player.setQueue(library.tracks);
+      queue.setQueue(library.filteredTracks);
     } catch (error) {
       console.error('Gagal memindai folder:', error);
       if (mounted) {
