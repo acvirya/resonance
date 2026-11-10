@@ -1,0 +1,304 @@
+<script lang="ts">
+  import {
+    Play,
+    Pause,
+    SkipBack,
+    SkipForward,
+    Shuffle,
+    Repeat,
+    Repeat1,
+    Heart,
+    Volume2,
+    VolumeX,
+  } from 'lucide-svelte';
+
+  type RepeatMode = 'off' | 'queue' | 'one';
+
+  // Mockup state
+  let isPlaying = $state(false);
+  let isFavorite = $state(false);
+  let isShuffled = $state(false);
+  let repeatMode = $state<RepeatMode>('off');
+
+  let currentTime = $state(45);
+  let duration = $state(215);
+
+  let volume = $state(80);
+  let previousVolume = $state(80);
+
+  function togglePlay() {
+    isPlaying = !isPlaying;
+  }
+
+  function toggleRepeat() {
+    if (repeatMode === 'off') {
+      repeatMode = 'queue';
+    } else if (repeatMode === 'queue') {
+      repeatMode = 'one';
+    } else {
+      repeatMode = 'off';
+    }
+  }
+
+  function toggleMute() {
+    if (volume === 0) {
+      volume = previousVolume || 80;
+    } else {
+      previousVolume = volume;
+      volume = 0;
+    }
+  }
+
+  function handleVolumeInput() {
+    if (volume > 0) previousVolume = volume;
+  }
+
+  function formatTime(seconds: number): string {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  }
+</script>
+
+<footer
+  class="grid min-h-20 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 border-t border-zinc-800 bg-zinc-950/95 px-4 py-3 backdrop-blur-xl select-none lg:h-20 lg:grid-cols-[minmax(0,1fr)_minmax(320px,1.4fr)_minmax(0,1fr)] lg:px-6 lg:py-0"
+>
+  <!-- LEFT: Track Information -->
+  <div class="flex min-w-0 items-center gap-3">
+    <!-- Album Cover -->
+    <div
+      class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-emerald-700 via-teal-800 to-zinc-900 text-lg text-emerald-100"
+    >
+      ♪
+    </div>
+
+    <!-- Track Details -->
+    <div class="min-w-0">
+      <h3 class="truncate text-[13px] font-semibold text-zinc-100">Midnight City</h3>
+      <p class="mt-0.5 truncate text-[11px] text-zinc-500">M83 • Hurry Up, We're Dreaming</p>
+    </div>
+
+    <!-- Favorite -->
+    <button
+      onclick={() => (isFavorite = !isFavorite)}
+      aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+      aria-pressed={isFavorite}
+      title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+      class={`ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 ${
+        isFavorite ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
+      }`}
+    >
+      <Heart
+        class="h-[17px] w-[17px]"
+        fill={isFavorite ? 'currentColor' : 'none'}
+        strokeWidth={1.8}
+      />
+    </button>
+  </div>
+
+  <!-- CENTER: Playback & Progress -->
+  <div
+    class="col-span-2 row-start-2 flex w-full max-w-xl min-w-0 flex-col items-center gap-2 justify-self-center lg:col-span-1 lg:col-start-2 lg:row-start-1"
+  >
+    <!-- Player Controls -->
+    <div class="flex items-center gap-5">
+      <button
+        onclick={() => (currentTime = 0)}
+        title="Previous"
+        aria-label="Previous"
+        class="text-zinc-400 transition-colors hover:text-white"
+      >
+        <SkipBack class="h-[18px] w-[18px] fill-current" />
+      </button>
+
+      <button
+        onclick={togglePlay}
+        title={isPlaying ? 'Pause' : 'Play'}
+        aria-label={isPlaying ? 'Pause' : 'Play'}
+        class="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 transition-all duration-150 hover:scale-105 hover:bg-white active:scale-95"
+      >
+        {#if isPlaying}
+          <Pause class="h-[17px] w-[17px] fill-current" />
+        {:else}
+          <Play class="ml-0.5 h-[17px] w-[17px] fill-current" />
+        {/if}
+      </button>
+
+      <button
+        onclick={() => (currentTime = 0)}
+        title="Next"
+        aria-label="Next"
+        class="text-zinc-400 transition-colors hover:text-white"
+      >
+        <SkipForward class="h-[18px] w-[18px] fill-current" />
+      </button>
+    </div>
+
+    <!-- Seekbar -->
+    <div class="flex w-full items-center gap-3">
+      <span class="w-8 text-right font-mono text-[10px] text-zinc-500 tabular-nums">
+        {formatTime(currentTime)}
+      </span>
+
+      <input
+        type="range"
+        min="0"
+        max={duration}
+        step="1"
+        bind:value={currentTime}
+        aria-label="Track progress"
+        class="player-slider w-full min-w-0 flex-1"
+        style={`--progress: ${(currentTime / duration) * 100}%; --fill-color: #34d399;`}
+      />
+
+      <span class="w-8 font-mono text-[10px] text-zinc-500 tabular-nums">
+        {formatTime(duration)}
+      </span>
+    </div>
+  </div>
+
+  <!-- RIGHT: Playback Options & Volume -->
+  <div class="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-3 lg:col-start-3">
+    <!-- Shuffle -->
+    <button
+      onclick={() => (isShuffled = !isShuffled)}
+      title={isShuffled ? 'Shuffle on' : 'Shuffle off'}
+      aria-label={isShuffled ? 'Shuffle on' : 'Shuffle off'}
+      aria-pressed={isShuffled}
+      class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+        isShuffled ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
+      }`}
+    >
+      <Shuffle class="h-[17px] w-[17px]" strokeWidth={1.8} />
+    </button>
+
+    <!-- Repeat: Off → Queue → One -->
+    <button
+      onclick={toggleRepeat}
+      title={repeatMode === 'off'
+        ? 'Repeat off'
+        : repeatMode === 'queue'
+          ? 'Repeat queue'
+          : 'Repeat one'}
+      aria-label={repeatMode === 'off'
+        ? 'Repeat off'
+        : repeatMode === 'queue'
+          ? 'Repeat queue'
+          : 'Repeat one'}
+      class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+        repeatMode !== 'off' ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
+      }`}
+    >
+      {#if repeatMode === 'one'}
+        <Repeat1 class="h-[17px] w-[17px]" strokeWidth={1.8} />
+      {:else}
+        <Repeat class="h-[17px] w-[17px]" strokeWidth={1.8} />
+      {/if}
+    </button>
+
+    <!-- Volume -->
+    <div class="flex items-center gap-2">
+      <button
+        onclick={toggleMute}
+        title={volume === 0 ? 'Unmute' : 'Mute'}
+        aria-label={volume === 0 ? 'Unmute' : 'Mute'}
+        class="flex h-8 w-8 shrink-0 items-center justify-center text-zinc-500 transition-colors hover:text-zinc-200"
+      >
+        {#if volume === 0}
+          <VolumeX class="h-[17px] w-[17px]" strokeWidth={1.8} />
+        {:else}
+          <Volume2 class="h-[17px] w-[17px]" strokeWidth={1.8} />
+        {/if}
+      </button>
+
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        bind:value={volume}
+        oninput={handleVolumeInput}
+        aria-label="Volume"
+        class="player-slider hidden w-20 sm:block lg:w-24"
+        style={`--progress: ${volume}%; --fill-color: #a1a1aa;`}
+      />
+    </div>
+  </div>
+</footer>
+
+<style>
+  /* Minimal native range slider */
+  .player-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 4px;
+    border: none;
+    border-radius: 9999px;
+    outline: none;
+    cursor: pointer;
+
+    background: linear-gradient(
+      to right,
+      var(--fill-color, #34d399) 0%,
+      var(--fill-color, #34d399) var(--progress),
+      #3f3f46 var(--progress),
+      #3f3f46 100%
+    );
+  }
+
+  /* Chrome / Safari */
+  .player-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border: none;
+    background: transparent;
+  }
+
+  .player-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 9px;
+    height: 9px;
+    margin-top: -2.5px;
+    border: none;
+    border-radius: 50%;
+    background: #fafafa;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  /* Firefox */
+  .player-slider::-moz-range-track {
+    height: 4px;
+    border: none;
+    background: transparent;
+  }
+
+  .player-slider::-moz-range-thumb {
+    width: 9px;
+    height: 9px;
+    border: none;
+    border-radius: 50%;
+    background: #fafafa;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  /* Show thumb only when interacting */
+  .player-slider:hover::-webkit-slider-thumb,
+  .player-slider:active::-webkit-slider-thumb,
+  .player-slider:focus-visible::-webkit-slider-thumb {
+    opacity: 1;
+  }
+
+  .player-slider:hover::-moz-range-thumb,
+  .player-slider:active::-moz-range-thumb,
+  .player-slider:focus-visible::-moz-range-thumb {
+    opacity: 1;
+  }
+
+  /* Accessible keyboard focus */
+  .player-slider:focus-visible {
+    outline: 2px solid #34d399;
+    outline-offset: 5px;
+  }
+</style>

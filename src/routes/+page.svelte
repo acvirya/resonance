@@ -1,37 +1,21 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
-
-  let name = $state('');
-  let greetMsg = $state('');
-
-  async function greet(event: Event) {
-    event.preventDefault();
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    greetMsg = await invoke('greet', { name });
-  }
+  import { FolderOpen, Music } from 'lucide-svelte';
 </script>
 
-<main class="flex min-h-screen flex-col items-center justify-center bg-slate-900 p-6 text-white">
-  <h1 class="mb-6 text-3xl font-extrabold tracking-tight text-emerald-400">
-    Welcome to Tauri + Svelte
-  </h1>
-
-  <div class="row">
-    <a href="https://vite.dev" target="_blank">
-      <img src="/vite.svg" class="logo vite" alt="Vite Logo" />
-    </a>
-    <a href="https://tauri.app" target="_blank">
-      <img src="/tauri.svg" class="logo tauri" alt="Tauri Logo" />
-    </a>
-    <a href="https://svelte.dev" target="_blank">
-      <img src="/svelte.svg" class="logo svelte-kit" alt="SvelteKit Logo" />
-    </a>
+<div class="max-w-5xl space-y-8">
+  <!-- Empty State Placeholder (Sebelum kita sambungkan ke Rust) -->
+  <div
+    class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/20 py-20 text-center"
+  >
+    <div
+      class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-800/80 text-zinc-400"
+    >
+      <Music class="h-7 w-7" />
+    </div>
+    <h3 class="text-base font-semibold text-white">Belum ada lagu yang dimuat</h3>
+    <p class="mt-1 max-w-sm text-xs text-zinc-400">
+      Di langkah berikutnya, kita akan menghubungkan tombol scan ini ke backend Rust untuk membaca
+      file audio asli dari komputer Anda!
+    </p>
   </div>
-  <p>Click on the Tauri, Vite, and SvelteKit logos to learn more.</p>
-
-  <form class="row" onsubmit={greet}>
-    <input id="greet-input" placeholder="Enter a name..." bind:value={name} />
-    <button type="submit">Greet</button>
-  </form>
-  <p>{greetMsg}</p>
-</main>
+</div>
