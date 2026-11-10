@@ -1,37 +1,56 @@
 <script lang="ts">
-  import { FolderOpen, Loader2 } from 'lucide-svelte';
+  import { FolderOpen, Loader2, Music2 } from 'lucide-svelte';
   import { open } from '@tauri-apps/plugin-dialog';
   import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import { player } from '$lib/stores/player.svelte';
   import type { Track } from '$lib/types/music';
 
+  interface ScanProgress {
+    count: number;
+    current_file: string;
+  }
+
   let isScanning = $state(false);
+  let progressCount = $state(0);
+  let currentScannedTitle = $state('');
   let scannedTracks = $state<Track[]>([]);
 
   async function handleScanFolder() {
     try {
-      // 1. Munculkan dialog pemilih folder Windows asli
       const selected = await open({
         directory: true,
         multiple: false,
         title: 'Pilih Folder Musik Anda',
       });
 
-      if (!selected) return; // Pengguna membatalkan dialog
+      if (!selected) return;
 
       isScanning = true;
+      progressCount = 0;
+      currentScannedTitle = 'Menyiapkan pemindaian...';
 
-      // 2. Kirim path folder ke Rust untuk dipindai
-      const tracks = await invoke<Track[]>('scan_music_folder', {
-        folderPath: selected,
+      // Dengarkan event real-time dari Rust di latar belakang
+      const unlisten = await listen<ScanProgress>('scan_progress', (event) => {
+        progressCount = event.payload.count;
+        currentScannedTitle = event.payload.current_file;
       });
 
-      // 3. Masukkan hasil lagu asli ke state dan antrean player
-      scannedTracks = tracks;
-      player.queue = tracks;
-      if (tracks.length > 0 && !player.currentTrack) {
-        player.currentTrack = tracks[0];
+      try {
+        // Panggil Rust secara asinkron
+        const tracks = await invoke<Track[]>('scan_music_folder', {
+          folderPath: selected,
+        });
+
+        scannedTracks = tracks;
+        player.queue = tracks;
+        if (tracks.length > 0 && !player.currentTrack) {
+          player.currentTrack = tracks[0];
+        }
+      } finally {
+        // Pastikan listener dimatikan setelah selesai agar tidak boros memori
+        unlisten();
       }
     } catch (error) {
       console.error('Gagal memindai folder:', error);
@@ -47,11 +66,17 @@
     <div>
       <h2 class="text-2xl font-bold tracking-tight text-white">All Tracks</h2>
       <p class="mt-1 text-xs text-zinc-400">
-        {scannedTracks.length} tracks found in collection
+        {#if isScanning}
+          <span class="animate-pulse font-medium text-emerald-400">
+            Memindai: {progressCount} lagu ditemukan ({currentScannedTitle})
+          </span>
+        {:else}
+          {scannedTracks.length} tracks found in collection
+        {/if}
       </p>
     </div>
 
-    <!-- Tombol Pemicu Dialog Native -->
+    <!-- Tombol Scan dengan Real-Time Progress -->
     <button
       onclick={handleScanFolder}
       disabled={isScanning}
@@ -59,7 +84,7 @@
     >
       {#if isScanning}
         <Loader2 class="h-4 w-4 animate-spin" />
-        <span>Scanning...</span>
+        <span>Memindai ({progressCount})...</span>
       {:else}
         <FolderOpen class="h-4 w-4" />
         <span>Scan Folder</span>
@@ -67,20 +92,18 @@
     </button>
   </header>
 
-  <!-- Jika belum ada lagu yang discan, beri pesan petunjuk -->
-  {#if scannedTracks.length === 0}
+  <!-- Content State -->
+  {#if scannedTracks.length === 0 && !isScanning}
     <div
       class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/20 py-20 text-center"
     >
       <FolderOpen class="mb-4 h-12 w-12 text-zinc-600" />
       <h3 class="text-base font-semibold text-white">Belum ada folder yang dipindai</h3>
       <p class="mt-1 max-w-sm text-xs text-zinc-400">
-        Klik tombol <strong>Scan Folder</strong> di atas dan pilih folder berisi file musik Anda (MP3,
-        FLAC, WAV, dll.).
+        Klik tombol <strong>Scan Folder</strong> di atas dan pilih folder musik Anda.
       </p>
     </div>
   {:else}
-    <!-- Tampilkan Tabel Lagu Asli -->
     <TrackTable tracks={scannedTracks} />
   {/if}
 </div>

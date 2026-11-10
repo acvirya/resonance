@@ -6,6 +6,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use walkdir::WalkDir;
+use serde::Serialize;
+use tauri::Emitter;
 
 /// Fungsi bantuan untuk menghasilkan ID unik yang stabil berdasarkan path file
 fn generate_track_id(path: &str) -> String {
@@ -87,25 +89,56 @@ fn chrono_timestamp() -> i64 {
         .unwrap_or(0)
 }
 
-/// Perintah Tauri yang dipanggil dari frontend untuk memindai sebuah direktori
+/// Payload event yang dikirim ke frontend secara real-time saat memindai
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub count: usize,
+    pub current_file: String,
+}
+/// Perintah asinkron yang berjalan di background thread tanpa membekukan UI
 #[tauri::command]
-pub fn scan_music_folder(folder_path: String) -> Vec<Track> {
-    let mut tracks = Vec::new();
-    let root = Path::new(&folder_path);
-
-    if !root.exists() || !root.is_dir() {
-        return tracks;
-    }
-
-    // Telusuri folder secara rekursif
-    for entry in WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
-        let path = entry.path();
-        if path.is_file() {
-            if let Some(track) = parse_audio_file(path) {
-                tracks.push(track);
+pub async fn scan_music_folder(
+    app: tauri::AppHandle,
+    folder_path: String,
+) -> Result<Vec<Track>, String> {
+    // Jalankan pekerjaan berat membaca disk di thread pool terpisah
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut tracks = Vec::new();
+        let root = Path::new(&folder_path);
+        if !root.exists() || !root.is_dir() {
+            return Ok(tracks);
+        }
+        let mut scanned_count = 0;
+        for entry in WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.is_file() {
+                if let Some(track) = parse_audio_file(path) {
+                    scanned_count += 1;
+                    // Kirim update ke frontend setiap 10 lagu agar UI tahu progresnya
+                    if scanned_count % 10 == 0 || scanned_count == 1 {
+                        let _ = app.emit(
+                            "scan_progress",
+                            ScanProgress {
+                                count: scanned_count,
+                                current_file: track.title.clone(),
+                            },
+                        );
+                    }
+                    tracks.push(track);
+                }
             }
         }
-    }
-
-    tracks
+        // Kirim update terakhir saat selesai
+        let _ = app.emit(
+            "scan_progress",
+            ScanProgress {
+                count: scanned_count,
+                current_file: "Selesai!".to_string(),
+            },
+        );
+        Ok(tracks)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
