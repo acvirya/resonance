@@ -14,7 +14,9 @@
   let element = $state<HTMLDivElement | null>(null);
 
   // Kunci cache berbasis album atau path folder agar lagu dalam 1 album berbagi cover yang sama
-  const cacheKey = track.album ? `${track.artist}-${track.album}` : (track.filePath ?? track.id);
+  const cacheKey = $derived(
+    track.album ? `${track.artist}-${track.album}` : (track.filePath ?? track.id),
+  );
 
   onMount(() => {
     // 1. Jika sudah ada di cache memori, langsung pasang tanpa memanggil Rust!

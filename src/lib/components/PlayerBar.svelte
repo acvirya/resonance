@@ -11,75 +11,84 @@
     Volume2,
     VolumeX,
   } from 'lucide-svelte';
-
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
 
-  type RepeatMode = 'off' | 'queue' | 'one';
-
-  // Mockup state
-  let isPlaying = $state(false);
-  let isFavorite = $state(false);
-  let isShuffled = $state(false);
-  let repeatMode = $state<RepeatMode>('off');
-
-  let currentTime = $state(45);
-  let duration = $state(215);
+  let favoriteIds = $state<string[]>([]); // Sementara: hanya selama PlayerBar hidup.
+  let isFavorite = $derived(
+    player.currentTrack !== null && favoriteIds.includes(player.currentTrack.id),
+  );
 
   let isScrubbing = $state(false);
   let scrubTime = $state(0);
-
-  // Gunakan waktu scrub saat mouse ditahan, atau waktu asli lagu saat normal
   let displayTime = $derived(isScrubbing ? scrubTime : player.currentTime);
-
-  let volume = $state(80);
+  let duration = $derived(Math.max(0, player.currentTrack?.duration ?? 0));
+  let seekMax = $derived(Math.max(1, duration));
+  let seekProgress = $derived(Math.min(100, Math.max(0, (displayTime / seekMax) * 100)));
   let previousVolume = $state(80);
-
   let currentCoverUrl = $state<string | null>(null);
-  // Svelte 5 $effect: Otomatis dijalankan saat currentTrack berubah
+
+  let canPlay = $derived(
+    (player.currentTrack?.source === 'local' && !!player.currentTrack.filePath) ||
+      player.queue.some((track) => track.source === 'local' && !!track.filePath),
+  );
+
   $effect(() => {
     const track = player.currentTrack;
+    let active = true;
+    currentCoverUrl = null;
+
     if (track?.filePath && track.hasEmbeddedCover) {
       invoke<string | null>('get_track_cover', { filePath: track.filePath })
         .then((url) => {
-          currentCoverUrl = url;
+          if (active) currentCoverUrl = url;
         })
-        .catch(() => {
-          currentCoverUrl = null;
+        .catch((error) => {
+          if (active) console.error('Gagal mengambil cover:', error);
         });
-    } else {
-      currentCoverUrl = null;
     }
+
+    return () => {
+      active = false;
+    };
   });
 
-  function togglePlay() {
-    isPlaying = !isPlaying;
+  function toggleFavorite(): void {
+    const id = player.currentTrack?.id;
+    if (!id) return;
+    favoriteIds = favoriteIds.includes(id)
+      ? favoriteIds.filter((item) => item !== id)
+      : [...favoriteIds, id];
   }
 
-  function toggleRepeat() {
-    if (repeatMode === 'off') {
-      repeatMode = 'queue';
-    } else if (repeatMode === 'queue') {
-      repeatMode = 'one';
+  function toggleMute(): void {
+    if (player.volume === 0) {
+      player.setVolume(previousVolume > 0 ? previousVolume : 80);
     } else {
-      repeatMode = 'off';
+      previousVolume = player.volume;
+      player.setVolume(0);
     }
   }
 
-  function toggleMute() {
-    if (volume === 0) {
-      volume = previousVolume || 80;
-    } else {
-      previousVolume = volume;
-      volume = 0;
-    }
+  function handleVolumeInput(event: Event): void {
+    const value = Number((event.currentTarget as HTMLInputElement).value);
+    if (value > 0) previousVolume = value;
+    player.setVolume(value);
   }
 
-  function handleVolumeInput() {
-    if (volume > 0) previousVolume = volume;
+  function handleScrubInput(event: Event): void {
+    isScrubbing = true;
+    scrubTime = Number((event.currentTarget as HTMLInputElement).value);
+  }
+
+  function commitScrub(event: Event): void {
+    const seconds = Number((event.currentTarget as HTMLInputElement).value);
+    isScrubbing = false;
+    void player.seek(seconds);
   }
 
   function formatTime(seconds: number): string {
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs.toString().padStart(2, '0')}`;
@@ -91,18 +100,16 @@
 >
   <!-- LEFT: Track Information -->
   <div class="flex min-w-0 items-center gap-3">
-    <!-- Album Cover -->
     <div
       class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md bg-linear-to-br from-emerald-700 via-teal-800 to-zinc-900 text-lg text-emerald-100 shadow-md"
     >
       {#if currentCoverUrl}
-        <img src={currentCoverUrl} alt="Album Art" class="h-full w-full object-cover" />
+        <img src={currentCoverUrl} alt="Album art" class="h-full w-full object-cover" />
       {:else}
         ♪
       {/if}
     </div>
 
-    <!-- Track Details -->
     <div class="min-w-0">
       <h3 class="truncate text-[13px] font-semibold text-zinc-100">
         {player.currentTrack?.title ?? 'No Track Selected'}
@@ -114,13 +121,13 @@
       </p>
     </div>
 
-    <!-- Favorite -->
     <button
-      onclick={() => (isFavorite = !isFavorite)}
+      onclick={toggleFavorite}
+      disabled={!player.currentTrack}
       aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
       aria-pressed={isFavorite}
-      title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-      class={`ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 ${
+      title="Favorites are temporary"
+      class={`ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
         isFavorite ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
       }`}
     >
@@ -132,24 +139,25 @@
   <div
     class="col-span-2 row-start-2 flex w-full max-w-xl min-w-0 flex-col items-center gap-2 justify-self-center lg:col-span-1 lg:col-start-2 lg:row-start-1"
   >
-    <!-- Player Controls -->
     <div class="flex items-center gap-5">
       <button
-        onclick={() => (currentTime = 0)}
+        onclick={() => void player.playPrevious()}
+        disabled={player.isLoading || !player.currentTrack}
         title="Previous"
         aria-label="Previous"
-        class="text-zinc-400 transition-colors hover:text-white"
+        class="text-zinc-400 transition-colors hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
       >
         <SkipBack class="h-4.5 w-4.5 fill-current" />
       </button>
 
       <button
-        onclick={togglePlay}
-        title={isPlaying ? 'Pause' : 'Play'}
-        aria-label={isPlaying ? 'Pause' : 'Play'}
-        class="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 transition-all duration-150 hover:scale-105 hover:bg-white active:scale-95"
+        onclick={() => void player.togglePlay()}
+        disabled={player.isLoading || !canPlay}
+        title={player.isPlaying ? 'Pause' : 'Play'}
+        aria-label={player.isPlaying ? 'Pause' : 'Play'}
+        class="text-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
       >
-        {#if isPlaying}
+        {#if player.isPlaying}
           <Pause class="h-4.25 w-4.25 fill-current" />
         {:else}
           <Play class="ml-0.5 h-4.25 w-4.25 fill-current" />
@@ -157,98 +165,94 @@
       </button>
 
       <button
-        onclick={() => (currentTime = 0)}
+        onclick={() => void player.playNext()}
+        disabled={player.isLoading || !canPlay}
         title="Next"
         aria-label="Next"
-        class="text-zinc-400 transition-colors hover:text-white"
+        class="text-zinc-400 transition-colors hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
       >
         <SkipForward class="h-4.5 w-4.5 fill-current" />
       </button>
     </div>
 
-    <!-- Seekbar -->
     <div class="flex w-full items-center gap-3">
-      <span class="w-8 text-right font-mono text-[10px] text-zinc-500 tabular-nums">
+      <span class="w-9 text-right font-mono text-[10px] text-zinc-500 tabular-nums">
         {formatTime(displayTime)}
       </span>
 
       <input
         type="range"
         min="0"
-        max={player.currentTrack?.duration ?? 100}
+        max={seekMax}
+        disabled={player.isLoading || !player.currentTrack || duration <= 0}
         step="1"
-        value={displayTime}
-        onpointerdown={() => {
-          isScrubbing = true;
-          scrubTime = player.currentTime;
-        }}
-        oninput={(e) => {
-          scrubTime = Number(e.currentTarget.value);
-        }}
-        onchange={(e) => {
-          const targetTime = Number(e.currentTarget.value);
-          player.seek(targetTime);
-          isScrubbing = false;
-        }}
+        value={Math.min(displayTime, seekMax)}
+        oninput={handleScrubInput}
+        onchange={commitScrub}
+        onpointercancel={() => (isScrubbing = false)}
+        onblur={() => (isScrubbing = false)}
         aria-label="Track progress"
-        class="player-slider w-full min-w-0 flex-1"
-        style={`--progress: ${(displayTime / (player.currentTrack?.duration ?? 1)) * 100}%; --fill-color: #34d399;`}
+        class="player-slider w-full min-w-0 flex-1 disabled:cursor-not-allowed disabled:opacity-50"
+        style={`--progress: ${seekProgress}%; --fill-color: #34d399;`}
       />
 
-      <span class="w-8 font-mono text-[10px] text-zinc-500 tabular-nums">
-        {formatTime(player.currentTrack?.duration ?? 0)}
+      <span class="w-9 font-mono text-[10px] text-zinc-500 tabular-nums">
+        {formatTime(duration)}
       </span>
     </div>
+
+    {#if player.error}
+      <p class="max-w-full truncate text-[10px] text-rose-400" role="status" title={player.error}>
+        {player.error}
+      </p>
+    {/if}
   </div>
 
   <!-- RIGHT: Playback Options & Volume -->
   <div class="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-3 lg:col-start-3">
-    <!-- Shuffle -->
     <button
-      onclick={() => (isShuffled = !isShuffled)}
-      title={isShuffled ? 'Shuffle on' : 'Shuffle off'}
-      aria-label={isShuffled ? 'Shuffle on' : 'Shuffle off'}
-      aria-pressed={isShuffled}
+      onclick={() => player.toggleShuffle()}
+      title={player.isShuffled ? 'Shuffle on' : 'Shuffle off'}
+      aria-label={player.isShuffled ? 'Shuffle on' : 'Shuffle off'}
+      aria-pressed={player.isShuffled}
       class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-        isShuffled ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
+        player.isShuffled ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
       }`}
     >
       <Shuffle class="h-4.25 w-4.25" strokeWidth={1.8} />
     </button>
 
-    <!-- Repeat: Off → Queue → One -->
     <button
-      onclick={toggleRepeat}
-      title={repeatMode === 'off'
+      onclick={() => player.cycleRepeat()}
+      title={player.repeatMode === 'off'
         ? 'Repeat off'
-        : repeatMode === 'queue'
+        : player.repeatMode === 'queue'
           ? 'Repeat queue'
           : 'Repeat one'}
-      aria-label={repeatMode === 'off'
+      aria-label={player.repeatMode === 'off'
         ? 'Repeat off'
-        : repeatMode === 'queue'
+        : player.repeatMode === 'queue'
           ? 'Repeat queue'
           : 'Repeat one'}
       class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-        repeatMode !== 'off' ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
+        player.repeatMode !== 'off' ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
       }`}
     >
-      {#if repeatMode === 'one'}
+      {#if player.repeatMode === 'one'}
         <Repeat1 class="h-4.25 w-4.25" strokeWidth={1.8} />
       {:else}
         <Repeat class="h-4.25 w-4.25" strokeWidth={1.8} />
       {/if}
     </button>
 
-    <!-- Volume -->
     <div class="flex items-center gap-2">
       <button
         onclick={toggleMute}
-        title={volume === 0 ? 'Unmute' : 'Mute'}
-        aria-label={volume === 0 ? 'Unmute' : 'Mute'}
+        title={player.volume === 0 ? 'Unmute' : 'Mute'}
+        aria-label={player.volume === 0 ? 'Unmute' : 'Mute'}
         class="flex h-8 w-8 shrink-0 items-center justify-center text-zinc-500 transition-colors hover:text-zinc-200"
       >
-        {#if volume === 0}
+        {#if player.volume === 0}
           <VolumeX class="h-4.25 w-4.25" strokeWidth={1.8} />
         {:else}
           <Volume2 class="h-4.25 w-4.25" strokeWidth={1.8} />
@@ -260,8 +264,8 @@
         min="0"
         max="100"
         step="1"
-        bind:value={player.volume}
-        oninput={() => player.setVolume(player.volume)}
+        value={player.volume}
+        oninput={handleVolumeInput}
         aria-label="Volume"
         class="player-slider hidden w-20 sm:block lg:w-24"
         style={`--progress: ${player.volume}%; --fill-color: #a1a1aa;`}
@@ -271,7 +275,6 @@
 </footer>
 
 <style>
-  /* Minimal native range slider */
   .player-slider {
     -webkit-appearance: none;
     appearance: none;
@@ -280,7 +283,6 @@
     border-radius: 9999px;
     outline: none;
     cursor: pointer;
-
     background: linear-gradient(
       to right,
       var(--fill-color, #34d399) 0%,
@@ -290,7 +292,6 @@
     );
   }
 
-  /* Chrome / Safari */
   .player-slider::-webkit-slider-runnable-track {
     height: 4px;
     border: none;
@@ -310,7 +311,6 @@
     transition: opacity 150ms ease;
   }
 
-  /* Firefox */
   .player-slider::-moz-range-track {
     height: 4px;
     border: none;
@@ -327,7 +327,6 @@
     transition: opacity 150ms ease;
   }
 
-  /* Show thumb only when interacting */
   .player-slider:hover::-webkit-slider-thumb,
   .player-slider:active::-webkit-slider-thumb,
   .player-slider:focus-visible::-webkit-slider-thumb {
@@ -340,7 +339,6 @@
     opacity: 1;
   }
 
-  /* Accessible keyboard focus */
   .player-slider:focus-visible {
     outline: 2px solid #34d399;
     outline-offset: 5px;

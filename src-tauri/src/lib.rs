@@ -20,6 +20,7 @@ pub fn run() {
             audio::set_audio_volume,
             audio::seek_audio,
             audio::get_audio_position,
+            audio::get_audio_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
