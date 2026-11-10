@@ -11,7 +11,7 @@
   <!-- Brand / Logo -->
   <div class="mt-4 mb-8 flex items-center gap-3 px-2">
     <div
-      class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 shadow-lg shadow-emerald-500/20"
+      class="flex h-9 w-9 items-center justify-center rounded-xl bg-linear-to-br from-emerald-400 to-cyan-500 shadow-lg shadow-emerald-500/20"
     >
       <Disc3 class="animate-spin-slow h-5 w-5 text-zinc-950" />
     </div>

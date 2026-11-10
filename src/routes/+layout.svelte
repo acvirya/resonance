@@ -17,7 +17,7 @@
 
     <!-- 2. Main Content Viewport (Hanya area ini yang boleh scroll vertikal) -->
     <main
-      class="flex flex-1 flex-col overflow-y-auto bg-gradient-to-b from-zinc-900/40 to-zinc-950 p-8"
+      class="flex flex-1 flex-col overflow-y-auto bg-linear-to-b from-zinc-900/40 to-zinc-950 p-8"
     >
       {@render children()}
     </main>

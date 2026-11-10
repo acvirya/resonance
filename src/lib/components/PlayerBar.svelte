@@ -12,6 +12,8 @@
     VolumeX,
   } from 'lucide-svelte';
 
+  import { player } from '$lib/stores/player.svelte';
+
   type RepeatMode = 'off' | 'queue' | 'one';
 
   // Mockup state
@@ -67,15 +69,21 @@
   <div class="flex min-w-0 items-center gap-3">
     <!-- Album Cover -->
     <div
-      class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-emerald-700 via-teal-800 to-zinc-900 text-lg text-emerald-100"
+      class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-linear-to-br from-emerald-700 via-teal-800 to-zinc-900 text-lg text-emerald-100"
     >
       ♪
     </div>
 
     <!-- Track Details -->
     <div class="min-w-0">
-      <h3 class="truncate text-[13px] font-semibold text-zinc-100">Midnight City</h3>
-      <p class="mt-0.5 truncate text-[11px] text-zinc-500">M83 • Hurry Up, We're Dreaming</p>
+      <h3 class="truncate text-[13px] font-semibold text-zinc-100">
+        {player.currentTrack?.title ?? 'No Track Selected'}
+      </h3>
+      <p class="mt-0.5 truncate text-[11px] text-zinc-500">
+        {player.currentTrack
+          ? `${player.currentTrack.artist} • ${player.currentTrack.album}`
+          : 'Select a track to play'}
+      </p>
     </div>
 
     <!-- Favorite -->
@@ -88,11 +96,7 @@
         isFavorite ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
       }`}
     >
-      <Heart
-        class="h-[17px] w-[17px]"
-        fill={isFavorite ? 'currentColor' : 'none'}
-        strokeWidth={1.8}
-      />
+      <Heart class="h-4.25 w-4.25" fill={isFavorite ? 'currentColor' : 'none'} strokeWidth={1.8} />
     </button>
   </div>
 
@@ -108,7 +112,7 @@
         aria-label="Previous"
         class="text-zinc-400 transition-colors hover:text-white"
       >
-        <SkipBack class="h-[18px] w-[18px] fill-current" />
+        <SkipBack class="h-4.5 w-4.5 fill-current" />
       </button>
 
       <button
@@ -118,9 +122,9 @@
         class="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 transition-all duration-150 hover:scale-105 hover:bg-white active:scale-95"
       >
         {#if isPlaying}
-          <Pause class="h-[17px] w-[17px] fill-current" />
+          <Pause class="h-4.25 w-4.25 fill-current" />
         {:else}
-          <Play class="ml-0.5 h-[17px] w-[17px] fill-current" />
+          <Play class="ml-0.5 h-4.25 w-4.25 fill-current" />
         {/if}
       </button>
 
@@ -130,7 +134,7 @@
         aria-label="Next"
         class="text-zinc-400 transition-colors hover:text-white"
       >
-        <SkipForward class="h-[18px] w-[18px] fill-current" />
+        <SkipForward class="h-4.5 w-4.5 fill-current" />
       </button>
     </div>
 
@@ -143,16 +147,16 @@
       <input
         type="range"
         min="0"
-        max={duration}
+        max={player.currentTrack?.duration ?? 100}
         step="1"
         bind:value={currentTime}
         aria-label="Track progress"
         class="player-slider w-full min-w-0 flex-1"
-        style={`--progress: ${(currentTime / duration) * 100}%; --fill-color: #34d399;`}
+        style={`--progress: ${(currentTime / (player.currentTrack?.duration ?? 1)) * 100}%; --fill-color: #34d399;`}
       />
 
       <span class="w-8 font-mono text-[10px] text-zinc-500 tabular-nums">
-        {formatTime(duration)}
+        {formatTime(player.currentTrack?.duration ?? 0)}
       </span>
     </div>
   </div>
@@ -169,7 +173,7 @@
         isShuffled ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
       }`}
     >
-      <Shuffle class="h-[17px] w-[17px]" strokeWidth={1.8} />
+      <Shuffle class="h-4.25 w-4.25" strokeWidth={1.8} />
     </button>
 
     <!-- Repeat: Off → Queue → One -->
@@ -190,9 +194,9 @@
       }`}
     >
       {#if repeatMode === 'one'}
-        <Repeat1 class="h-[17px] w-[17px]" strokeWidth={1.8} />
+        <Repeat1 class="h-4.25 w-4.25" strokeWidth={1.8} />
       {:else}
-        <Repeat class="h-[17px] w-[17px]" strokeWidth={1.8} />
+        <Repeat class="h-4.25 w-4.25" strokeWidth={1.8} />
       {/if}
     </button>
 
@@ -205,9 +209,9 @@
         class="flex h-8 w-8 shrink-0 items-center justify-center text-zinc-500 transition-colors hover:text-zinc-200"
       >
         {#if volume === 0}
-          <VolumeX class="h-[17px] w-[17px]" strokeWidth={1.8} />
+          <VolumeX class="h-4.25 w-4.25" strokeWidth={1.8} />
         {:else}
-          <Volume2 class="h-[17px] w-[17px]" strokeWidth={1.8} />
+          <Volume2 class="h-4.25 w-4.25" strokeWidth={1.8} />
         {/if}
       </button>
 

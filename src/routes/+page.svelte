@@ -1,21 +1,40 @@
 <script lang="ts">
-  import { FolderOpen, Music } from 'lucide-svelte';
+  import { FolderOpen, Search } from 'lucide-svelte';
+  import TrackTable from '$lib/components/TrackTable.svelte';
+  import { mockTracks } from '$lib/stores/player.svelte';
+
+  let searchQuery = $state('');
 </script>
 
-<div class="max-w-5xl space-y-8">
-  <!-- Empty State Placeholder (Sebelum kita sambungkan ke Rust) -->
-  <div
-    class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/20 py-20 text-center"
-  >
-    <div
-      class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-800/80 text-zinc-400"
-    >
-      <Music class="h-7 w-7" />
+<div class="max-w-6xl space-y-6">
+  <!-- Header Banner -->
+  <header class="flex items-center justify-between">
+    <div>
+      <h1 class="text-xl font-semibold tracking-tight text-zinc-100">Your Library</h1>
+      <p class="mt-1 text-xs text-zinc-500">
+        {mockTracks.length} tracks in your collection
+      </p>
     </div>
-    <h3 class="text-base font-semibold text-white">Belum ada lagu yang dimuat</h3>
-    <p class="mt-1 max-w-sm text-xs text-zinc-400">
-      Di langkah berikutnya, kita akan menghubungkan tombol scan ini ke backend Rust untuk membaca
-      file audio asli dari komputer Anda!
-    </p>
-  </div>
+
+    <!-- Search -->
+    <div
+      class="group flex h-9 w-full items-center gap-2.5 rounded-lg border border-zinc-800/70 bg-zinc-900/60 px-3 transition-all duration-200 focus-within:border-zinc-600 focus-within:bg-zinc-900 sm:w-64"
+    >
+      <Search
+        class="h-4 w-4 shrink-0 text-zinc-500 transition-colors group-focus-within:text-zinc-300"
+        strokeWidth={1.8}
+      />
+
+      <input
+        type="text"
+        bind:value={searchQuery}
+        placeholder="Search tracks..."
+        aria-label="Search tracks"
+        class="min-w-0 flex-1 bg-transparent text-xs text-zinc-200 outline-none placeholder:text-zinc-600"
+      />
+    </div>
+  </header>
+
+  <!-- Track Table Component -->
+  <TrackTable tracks={mockTracks} />
 </div>
