@@ -13,30 +13,37 @@
   } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
+  import { library } from '$lib/stores/library.svelte';
 
-  let favoriteIds = $state<string[]>([]); // Sementara: hanya selama PlayerBar hidup.
   let isFavorite = $derived(
-    player.currentTrack !== null && favoriteIds.includes(player.currentTrack.id),
+    player.currentTrack !== null && library.isFavorite(player.currentTrack.id),
   );
 
   let isScrubbing = $state(false);
   let scrubTime = $state(0);
+  let scrubTrackId: string | null = null;
   let displayTime = $derived(isScrubbing ? scrubTime : player.currentTime);
-  let duration = $derived(Math.max(0, player.currentTrack?.duration ?? 0));
+  let duration = $derived.by(() => {
+    const seconds = player.currentTrack?.duration;
+    return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  });
   let seekMax = $derived(Math.max(1, duration));
   let seekProgress = $derived(Math.min(100, Math.max(0, (displayTime / seekMax) * 100)));
   let previousVolume = $state(80);
   let currentCoverUrl = $state<string | null>(null);
 
+  // Selaras dengan fallback pada player.togglePlay().
   let canPlay = $derived(
-    (player.currentTrack?.source === 'local' && !!player.currentTrack.filePath) ||
-      player.queue.some((track) => track.source === 'local' && !!track.filePath),
+    (player.currentTrack?.source === 'local' && !!player.currentTrack.filePath?.trim()) ||
+      player.queue.some((track) => track.source === 'local' && !!track.filePath?.trim()),
   );
 
   $effect(() => {
     const track = player.currentTrack;
     let active = true;
     currentCoverUrl = null;
+    isScrubbing = false;
+    scrubTrackId = null;
 
     if (track?.filePath && track.hasEmbeddedCover) {
       invoke<string | null>('get_track_cover', { filePath: track.filePath })
@@ -55,10 +62,7 @@
 
   function toggleFavorite(): void {
     const id = player.currentTrack?.id;
-    if (!id) return;
-    favoriteIds = favoriteIds.includes(id)
-      ? favoriteIds.filter((item) => item !== id)
-      : [...favoriteIds, id];
+    if (id) library.toggleFavorite(id);
   }
 
   function toggleMute(): void {
@@ -77,14 +81,21 @@
   }
 
   function handleScrubInput(event: Event): void {
+    if (!isScrubbing) scrubTrackId = player.currentTrack?.id ?? null;
     isScrubbing = true;
     scrubTime = Number((event.currentTarget as HTMLInputElement).value);
   }
 
+  function cancelScrub(): void {
+    isScrubbing = false;
+    scrubTrackId = null;
+  }
+
   function commitScrub(event: Event): void {
     const seconds = Number((event.currentTarget as HTMLInputElement).value);
-    isScrubbing = false;
-    void player.seek(seconds);
+    const validTrack = scrubTrackId !== null && scrubTrackId === player.currentTrack?.id;
+    cancelScrub();
+    if (validTrack && Number.isFinite(seconds)) void player.seek(seconds);
   }
 
   function formatTime(seconds: number): string {
@@ -126,7 +137,7 @@
       disabled={!player.currentTrack}
       aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
       aria-pressed={isFavorite}
-      title="Favorites are temporary"
+      title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
       class={`ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
         isFavorite ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
       }`}
@@ -186,11 +197,11 @@
         max={seekMax}
         disabled={player.isLoading || !player.currentTrack || duration <= 0}
         step="1"
-        value={Math.min(displayTime, seekMax)}
+        value={Math.max(0, Math.min(displayTime, seekMax))}
         oninput={handleScrubInput}
         onchange={commitScrub}
-        onpointercancel={() => (isScrubbing = false)}
-        onblur={() => (isScrubbing = false)}
+        onpointercancel={cancelScrub}
+        onblur={cancelScrub}
         aria-label="Track progress"
         class="player-slider w-full min-w-0 flex-1 disabled:cursor-not-allowed disabled:opacity-50"
         style={`--progress: ${seekProgress}%; --fill-color: #34d399;`}

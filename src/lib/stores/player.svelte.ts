@@ -206,7 +206,8 @@ export class PlayerStore {
 
   togglePlay(): Promise<void> {
     return this.enqueue(async () => {
-      const track = this.currentTrack ?? this.playableQueue()[0];
+      // Jika currentTrack hanya metadata invalid, fallback ke queue yang bisa diputar.
+      const track = isPlayable(this.currentTrack) ? this.currentTrack : this.playableQueue()[0];
       if (!track) return;
 
       if (!isPlayable(track)) {
