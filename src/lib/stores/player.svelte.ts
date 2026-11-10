@@ -4,6 +4,7 @@ import type { Track } from '$lib/types/music';
 export const mockTracks: Track[] = [
   {
     id: '1',
+    source: 'local',
     title: 'Midnight City',
     artist: 'M83',
     album: "Hurry Up, We're Dreaming",
@@ -11,6 +12,7 @@ export const mockTracks: Track[] = [
   },
   {
     id: '2',
+    source: 'local',
     title: 'Starboy',
     artist: 'The Weeknd, Daft Punk',
     album: 'Starboy',
@@ -18,6 +20,7 @@ export const mockTracks: Track[] = [
   },
   {
     id: '3',
+    source: 'local',
     title: 'Get Lucky',
     artist: 'Daft Punk, Pharrell Williams',
     album: 'Random Access Memories',
@@ -25,6 +28,7 @@ export const mockTracks: Track[] = [
   },
   {
     id: '4',
+    source: 'local',
     title: 'Resonance',
     artist: 'HOME',
     album: 'Odyssey',
@@ -32,6 +36,7 @@ export const mockTracks: Track[] = [
   },
   {
     id: '5',
+    source: 'local',
     title: 'After Dark',
     artist: 'Mr.Kitty',
     album: 'Time',

@@ -1,9 +1,36 @@
+export type AudioSource = 'local' | 'youtube';
+
 export interface Track {
+  // 1. Identitas & Sumber
   id: string;
+  source: AudioSource;
   title: string;
   artist: string;
-  album: string;
-  duration: number; // dalam detik
-  filePath?: string; // jalur file fisik (akan diisi oleh Rust nanti)
-  coverUrl?: string; // URL gambar cover atau gradient placeholder
+  album?: string; // Opsional: YouTube video/single mungkin tidak memiliki album
+  duration: number; // Durasi dalam detik
+
+  // 2. Lokasi Fisik / Identitas Jaringan
+  filePath?: string; // Path absolut di harddisk (untuk file lokal)
+  youtubeId?: string; // ID video YouTube (untuk online stream)
+
+  // 3. Metadata Tambahan
+  albumArtist?: string;
+  year?: number;
+  genre?: string;
+  trackNumber?: number;
+  discNumber?: number;
+
+  // 4. Spesifikasi Audio Teknis
+  format?: string; // 'mp3' | 'flac' | 'wav' | 'opus'
+  bitrate?: number; // kbps (misal: 320)
+  fileSize?: number; // bytes
+
+  // 5. Artwork / Sampul
+  coverUrl?: string; // URL seragam untuk UI (HTTP URL atau Tauri Asset Protocol)
+  hasEmbeddedCover?: boolean; // Menandai apakah file audio memiliki gambar internal
+
+  // 6. Data Pengguna (Personal Library)
+  isFavorite?: boolean;
+  playCount?: number;
+  dateAdded?: number; // Unix timestamp
 }
