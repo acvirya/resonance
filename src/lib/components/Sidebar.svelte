@@ -1,8 +1,14 @@
 <script lang="ts">
   import { Star, Music, Heart, Bookmark, History, Disc3, Settings, Plus } from 'lucide-svelte';
+  import { page } from '$app/state';
 
-  // State untuk melacak tab aktif saat ini
-  let activeTab = $state('library');
+  // Deteksi route aktif secara reaktif
+  let currentPath = $derived(page.url.pathname);
+
+  function isActive(path: string): boolean {
+    if (path === '/') return currentPath === '/';
+    return currentPath.startsWith(path);
+  }
 </script>
 
 <aside
@@ -23,60 +29,65 @@
 
   <!-- Navigation Menu -->
   <nav class="space-y-1">
-    <button
-      onclick={() => (activeTab = 'explore')}
-      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {activeTab ===
-      'explore'
+    <a
+      href="/explore"
+      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {isActive(
+        '/explore',
+      )
         ? 'bg-zinc-800/80 text-white shadow-sm'
         : 'text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200'}"
     >
-      <Star class="h-4 w-4 {activeTab === 'explore' ? 'text-emerald-400' : ''}" />
+      <Star class="h-4 w-4 {isActive('/explore') ? 'text-emerald-400' : ''}" />
       <span>Explore</span>
-    </button>
+    </a>
 
-    <button
-      onclick={() => (activeTab = 'library')}
-      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {activeTab ===
-      'library'
+    <a
+      href="/"
+      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {isActive(
+        '/',
+      )
         ? 'bg-zinc-800/80 text-white shadow-sm'
         : 'text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200'}"
     >
-      <Music class="h-4 w-4 {activeTab === 'library' ? 'text-emerald-400' : ''}" />
+      <Music class="h-4 w-4 {isActive('/') ? 'text-emerald-400' : ''}" />
       <span>Library</span>
-    </button>
+    </a>
 
-    <button
-      onclick={() => (activeTab = 'favorites')}
-      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {activeTab ===
-      'favorites'
+    <a
+      href="/favorites"
+      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {isActive(
+        '/favorites',
+      )
         ? 'bg-zinc-800/80 text-white shadow-sm'
         : 'text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200'}"
     >
-      <Heart class="h-4 w-4 {activeTab === 'favorites' ? 'text-emerald-400' : ''}" />
+      <Heart class="h-4 w-4 {isActive('/favorites') ? 'text-emerald-400' : ''}" />
       <span>Favorites</span>
-    </button>
+    </a>
 
-    <button
-      onclick={() => (activeTab = 'playlists')}
-      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {activeTab ===
-      'playlists'
+    <a
+      href="/playlists"
+      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {isActive(
+        '/playlists',
+      )
         ? 'bg-zinc-800/80 text-white shadow-sm'
         : 'text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200'}"
     >
-      <Bookmark class="h-4 w-4 {activeTab === 'playlists' ? 'text-emerald-400' : ''}" />
+      <Bookmark class="h-4 w-4 {isActive('/playlists') ? 'text-emerald-400' : ''}" />
       <span>Playlists</span>
-    </button>
+    </a>
 
-    <button
-      onclick={() => (activeTab = 'recent')}
-      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {activeTab ===
-      'recent'
+    <a
+      href="/recent"
+      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {isActive(
+        '/recent',
+      )
         ? 'bg-zinc-800/80 text-white shadow-sm'
         : 'text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200'}"
     >
-      <History class="h-4 w-4 {activeTab === 'recent' ? 'text-emerald-400' : ''}" />
+      <History class="h-4 w-4 {isActive('/recent') ? 'text-emerald-400' : ''}" />
       <span>Recent</span>
-    </button>
+    </a>
   </nav>
 
   <!-- Divider -->
@@ -89,7 +100,7 @@
         >Pinned Playlists</span
       >
       <button
-        class="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+        class="rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white"
         title="New Playlist"
       >
         <Plus class="h-3.5 w-3.5" />
@@ -98,14 +109,14 @@
     <ul class="space-y-1 text-sm text-zinc-400">
       <li>
         <button
-          class="w-full rounded-md px-3 py-1.5 text-left transition-colors hover:bg-zinc-900/60 hover:text-zinc-200"
+          class="w-full cursor-pointer rounded-md px-3 py-1.5 text-left transition-colors hover:bg-zinc-900/60 hover:text-zinc-200"
         >
           Chill Vibes
         </button>
       </li>
       <li>
         <button
-          class="w-full rounded-md px-3 py-1.5 text-left transition-colors hover:bg-zinc-900/60 hover:text-zinc-200"
+          class="w-full cursor-pointer rounded-md px-3 py-1.5 text-left transition-colors hover:bg-zinc-900/60 hover:text-zinc-200"
         >
           Coding Focus
         </button>
@@ -115,12 +126,16 @@
 
   <!-- Bottom Settings -->
   <div class="border-t border-zinc-800/60 pt-4">
-    <button
-      onclick={() => (activeTab = 'settings')}
-      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-zinc-400 transition-colors hover:bg-zinc-900/60 hover:text-zinc-200"
+    <a
+      href="/settings"
+      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors {isActive(
+        '/settings',
+      )
+        ? 'bg-zinc-800/80 text-white shadow-sm'
+        : 'text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200'}"
     >
-      <Settings class="h-4 w-4" />
+      <Settings class="h-4 w-4 {isActive('/settings') ? 'text-emerald-400' : ''}" />
       <span>Settings</span>
-    </button>
+    </a>
   </div>
 </aside>
