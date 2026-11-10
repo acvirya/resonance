@@ -1,20 +1,18 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from '@tauri-apps/api/core';
 
-  let name = $state("");
-  let greetMsg = $state("");
+  let name = $state('');
+  let greetMsg = $state('');
 
   async function greet(event: Event) {
     event.preventDefault();
     // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    greetMsg = await invoke("greet", { name });
+    greetMsg = await invoke('greet', { name });
   }
 </script>
 
-<main
-  class="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-6"
->
-  <h1 class="text-3xl font-extrabold tracking-tight text-emerald-400 mb-6">
+<main class="flex min-h-screen flex-col items-center justify-center bg-slate-900 p-6 text-white">
+  <h1 class="mb-6 text-3xl font-extrabold tracking-tight text-emerald-400">
     Welcome to Tauri + Svelte
   </h1>
 
