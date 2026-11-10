@@ -1,6 +1,7 @@
+import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 
-// Data simulasi (mock tracks) untuk menguji UI
+// Data simulasi (mock) awal
 export const mockTracks: Track[] = [
   {
     id: '1',
@@ -10,83 +11,106 @@ export const mockTracks: Track[] = [
     album: "Hurry Up, We're Dreaming",
     duration: 243,
   },
-  {
-    id: '2',
-    source: 'local',
-    title: 'Starboy',
-    artist: 'The Weeknd, Daft Punk',
-    album: 'Starboy',
-    duration: 230,
-  },
-  {
-    id: '3',
-    source: 'local',
-    title: 'Get Lucky',
-    artist: 'Daft Punk, Pharrell Williams',
-    album: 'Random Access Memories',
-    duration: 369,
-  },
-  {
-    id: '4',
-    source: 'local',
-    title: 'Resonance',
-    artist: 'HOME',
-    album: 'Odyssey',
-    duration: 212,
-  },
-  {
-    id: '5',
-    source: 'local',
-    title: 'After Dark',
-    artist: 'Mr.Kitty',
-    album: 'Time',
-    duration: 259,
-  },
 ];
 
-// Kelas penyimpan state pemutar musik terpusat
 class PlayerStore {
-  // State reaktif global
-  currentTrack = $state<Track | null>(mockTracks[0]); // default lagu pertama
+  currentTrack = $state<Track | null>(null);
   isPlaying = $state(false);
   currentTime = $state(0);
   volume = $state(80);
-  queue = $state<Track[]>(mockTracks);
+  queue = $state<Track[]>([]);
 
-  playTrack(track: Track) {
-    this.currentTrack = track;
-    this.currentTime = 0;
-    this.isPlaying = true;
+  constructor() {
+    // Satu timer tunggal di frontend yang memeriksa detik lagu dari Rust
+    if (typeof window !== 'undefined') {
+      setInterval(async () => {
+        if (this.isPlaying) {
+          try {
+            const pos = await invoke<number>('get_audio_position');
+            this.currentTime = Math.floor(pos);
+            // Jika durasi lagu habis, otomatis putar lagu berikutnya di antrean!
+            if (this.currentTrack && pos >= this.currentTrack.duration - 0.5) {
+              this.playNext();
+            }
+          } catch {
+            // Abaikan jika pemutar belum diinisialisasi
+          }
+        }
+      }, 500);
+    }
   }
 
-  togglePlay() {
-    if (!this.currentTrack && this.queue.length > 0) {
-      this.currentTrack = this.queue[0];
+  async playTrack(track: Track) {
+    this.currentTrack = track;
+    this.currentTime = 0;
+
+    if (track.source === 'local' && track.filePath) {
+      try {
+        // Panggil Rust untuk membunyikan file fisik!
+        await invoke('play_audio', { filePath: track.filePath });
+        this.isPlaying = true;
+      } catch (error) {
+        console.error('Gagal memutar audio:', error);
+        this.isPlaying = false;
+      }
+    } else {
+      this.isPlaying = true;
     }
-    this.isPlaying = !this.isPlaying;
+  }
+
+  async togglePlay() {
+    if (!this.currentTrack && this.queue.length > 0) {
+      await this.playTrack(this.queue[0]);
+      return;
+    }
+
+    try {
+      // Panggil Rust untuk Pause / Resume
+      const playing = await invoke<boolean>('toggle_playback');
+      this.isPlaying = playing;
+    } catch {
+      this.isPlaying = !this.isPlaying;
+    }
+  }
+
+  async setVolume(newVolume: number) {
+    this.volume = newVolume;
+    try {
+      // Skala 0 - 100 di UI diubah menjadi 0.0 - 1.0 di Rust
+      await invoke('set_audio_volume', { volume: newVolume / 100 });
+    } catch (error) {
+      console.error('Gagal set volume:', error);
+    }
+  }
+
+  async seek(seconds: number) {
+    this.currentTime = seconds;
+    try {
+      await invoke('seek_audio', { seconds });
+    } catch (error) {
+      console.error('Gagal seek audio:', error);
+    }
   }
 
   playNext() {
-    if (!this.currentTrack) return;
+    if (!this.currentTrack || this.queue.length === 0) return;
     const currentIndex = this.queue.findIndex((t) => t.id === this.currentTrack?.id);
     if (currentIndex !== -1 && currentIndex < this.queue.length - 1) {
       this.playTrack(this.queue[currentIndex + 1]);
     } else {
-      // Putar kembali lagu pertama jika antrean habis
-      this.playTrack(this.queue[0]);
+      this.playTrack(this.queue[0]); // Looping ke awal
     }
   }
 
   playPrevious() {
-    if (!this.currentTrack) return;
+    if (!this.currentTrack || this.queue.length === 0) return;
     const currentIndex = this.queue.findIndex((t) => t.id === this.currentTrack?.id);
     if (currentIndex > 0) {
       this.playTrack(this.queue[currentIndex - 1]);
     } else {
-      this.currentTime = 0;
+      this.seek(0);
     }
   }
 }
 
-// Ekspor satu instance tunggal (Singleton pattern) untuk seluruh aplikasi
 export const player = new PlayerStore();

@@ -2,6 +2,7 @@
   import { Play, Pause, Clock, Heart, Music2 } from 'lucide-svelte';
 
   import type { Track } from '$lib/types/music';
+  import TrackCover from '$lib/components/TrackCover.svelte';
   import { player } from '$lib/stores/player.svelte';
 
   let { tracks = [] }: { tracks: Track[] } = $props();
@@ -88,17 +89,6 @@
 
         <!-- Column 2: Cover + Favorite + Track -->
         <div class="pointer-events-none relative z-10 flex min-w-0 items-center gap-3">
-          <!-- Mockup Album Cover -->
-          <div
-            class={`relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-linear-to-br ${coverStyles[index % coverStyles.length]}`}
-          >
-            <!-- Abstract cover decoration -->
-            <div class="absolute -top-3 -right-3 h-8 w-8 rounded-full bg-white/15 blur-sm"></div>
-            <div class="absolute -bottom-4 -left-4 h-9 w-9 rounded-full bg-black/20 blur-sm"></div>
-
-            <Music2 class="relative h-5 w-5 text-white/80" strokeWidth={1.5} />
-          </div>
-
           <!-- Favorite Heart -->
           <button
             type="button"
@@ -118,6 +108,9 @@
               fill={isFavorite ? 'currentColor' : 'none'}
             />
           </button>
+
+          <!-- Tampilkan Cover dengan Lazy Loading Otomatis -->
+          <TrackCover {track} size="sm" />
 
           <!-- Track Title & Artist -->
           <div class="min-w-0 flex-1">

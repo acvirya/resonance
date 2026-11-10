@@ -12,6 +12,7 @@
     VolumeX,
   } from 'lucide-svelte';
 
+  import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
 
   type RepeatMode = 'off' | 'queue' | 'one';
@@ -25,8 +26,31 @@
   let currentTime = $state(45);
   let duration = $state(215);
 
+  let isScrubbing = $state(false);
+  let scrubTime = $state(0);
+
+  // Gunakan waktu scrub saat mouse ditahan, atau waktu asli lagu saat normal
+  let displayTime = $derived(isScrubbing ? scrubTime : player.currentTime);
+
   let volume = $state(80);
   let previousVolume = $state(80);
+
+  let currentCoverUrl = $state<string | null>(null);
+  // Svelte 5 $effect: Otomatis dijalankan saat currentTrack berubah
+  $effect(() => {
+    const track = player.currentTrack;
+    if (track?.filePath && track.hasEmbeddedCover) {
+      invoke<string | null>('get_track_cover', { filePath: track.filePath })
+        .then((url) => {
+          currentCoverUrl = url;
+        })
+        .catch(() => {
+          currentCoverUrl = null;
+        });
+    } else {
+      currentCoverUrl = null;
+    }
+  });
 
   function togglePlay() {
     isPlaying = !isPlaying;
@@ -69,9 +93,13 @@
   <div class="flex min-w-0 items-center gap-3">
     <!-- Album Cover -->
     <div
-      class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-linear-to-br from-emerald-700 via-teal-800 to-zinc-900 text-lg text-emerald-100"
+      class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md bg-linear-to-br from-emerald-700 via-teal-800 to-zinc-900 text-lg text-emerald-100 shadow-md"
     >
-      ♪
+      {#if currentCoverUrl}
+        <img src={currentCoverUrl} alt="Album Art" class="h-full w-full object-cover" />
+      {:else}
+        ♪
+      {/if}
     </div>
 
     <!-- Track Details -->
@@ -141,7 +169,7 @@
     <!-- Seekbar -->
     <div class="flex w-full items-center gap-3">
       <span class="w-8 text-right font-mono text-[10px] text-zinc-500 tabular-nums">
-        {formatTime(currentTime)}
+        {formatTime(displayTime)}
       </span>
 
       <input
@@ -149,10 +177,22 @@
         min="0"
         max={player.currentTrack?.duration ?? 100}
         step="1"
-        bind:value={currentTime}
+        value={displayTime}
+        onpointerdown={() => {
+          isScrubbing = true;
+          scrubTime = player.currentTime;
+        }}
+        oninput={(e) => {
+          scrubTime = Number(e.currentTarget.value);
+        }}
+        onchange={(e) => {
+          const targetTime = Number(e.currentTarget.value);
+          player.seek(targetTime);
+          isScrubbing = false;
+        }}
         aria-label="Track progress"
         class="player-slider w-full min-w-0 flex-1"
-        style={`--progress: ${(currentTime / (player.currentTrack?.duration ?? 1)) * 100}%; --fill-color: #34d399;`}
+        style={`--progress: ${(displayTime / (player.currentTrack?.duration ?? 1)) * 100}%; --fill-color: #34d399;`}
       />
 
       <span class="w-8 font-mono text-[10px] text-zinc-500 tabular-nums">
@@ -220,11 +260,11 @@
         min="0"
         max="100"
         step="1"
-        bind:value={volume}
-        oninput={handleVolumeInput}
+        bind:value={player.volume}
+        oninput={() => player.setVolume(player.volume)}
         aria-label="Volume"
         class="player-slider hidden w-20 sm:block lg:w-24"
-        style={`--progress: ${volume}%; --fill-color: #a1a1aa;`}
+        style={`--progress: ${player.volume}%; --fill-color: #a1a1aa;`}
       />
     </div>
   </div>

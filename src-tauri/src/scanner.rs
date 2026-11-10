@@ -8,6 +8,8 @@ use std::path::Path;
 use walkdir::WalkDir;
 use serde::Serialize;
 use tauri::Emitter;
+use base64::Engine;
+use std::path::PathBuf;
 
 /// Fungsi bantuan untuk menghasilkan ID unik yang stabil berdasarkan path file
 fn generate_track_id(path: &str) -> String {
@@ -72,7 +74,10 @@ fn parse_audio_file(path: &Path) -> Option<Track> {
             bitrate,
             file_size,
             cover_url: None, // Akan kita bahas di langkah visualisasi cover
-            has_embedded_cover: Some(tag.map(|t| !t.pictures().is_empty()).unwrap_or(false)),
+            has_embedded_cover: Some(
+                tag.map(|t| !t.pictures().is_empty()).unwrap_or(false)
+                    || path.parent().and_then(find_external_cover).is_some(),
+            ),
             is_favorite: Some(false),
             play_count: Some(0),
             date_added: Some(chrono_timestamp()),
@@ -141,4 +146,66 @@ pub async fn scan_music_folder(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Perintah on-demand untuk mengekstrak gambar sampul dari satu file audio
+#[tauri::command]
+pub async fn get_track_cover(file_path: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&file_path);
+        if !path.exists() {
+            return Ok(None);
+        }
+
+        // 1. Prioritas Utama: Cek Embedded Cover di dalam file audio
+        if let Ok(tagged_file) = Probe::open(path).and_then(|p| p.read()) {
+            if let Some(tag) = tagged_file.primary_tag().or_else(|| tagged_file.first_tag()) {
+                if let Some(picture) = tag.pictures().first() {
+                    let mime_type = match picture.mime_type() {
+                        Some(m) => m.as_str(),
+                        None => "image/jpeg",
+                    };
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(picture.data());
+                    return Ok(Some(format!("data:{};base64,{}", mime_type, b64)));
+                }
+            }
+        }
+
+        // 2. Prioritas Kedua: Cek File Cover Eksternal di folder yang sama
+        if let Some(parent) = path.parent() {
+            if let Some(cover_file) = find_external_cover(parent) {
+                if let Ok(bytes) = std::fs::read(&cover_file) {
+                    let ext = cover_file.extension().and_then(|e| e.to_str()).unwrap_or("jpg");
+                    let mime_type = match ext.to_lowercase().as_str() {
+                        "png" => "image/png",
+                        "webp" => "image/webp",
+                        _ => "image/jpeg",
+                    };
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    return Ok(Some(format!("data:{};base64,{}", mime_type, b64)));
+                }
+            }
+        }
+
+        Ok(None)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Mencari file gambar eksternal di folder yang sama (misal cover.jpg, folder.png, front.jpg)
+fn find_external_cover(parent_dir: &Path) -> Option<PathBuf> {
+    let candidate_names = [
+        "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
+        "folder.jpg", "folder.jpeg", "folder.png",
+        "front.jpg", "front.jpeg", "front.png",
+        "album.jpg", "album.png", "artwork.jpg",
+    ];
+    for name in &candidate_names {
+        let candidate_path = parent_dir.join(name);
+        if candidate_path.is_file() {
+            return Some(candidate_path);
+        }
+    }
+    None
 }
