@@ -77,8 +77,6 @@
       // Hanya commit setelah scan SUKSES.
       // Scan ulang satu folder tidak menghapus koleksi folder lainnya.
       library.upsertFolderTracks(selected, tracks);
-
-      queue.setQueue(library.filteredTracks);
     } catch (error) {
       console.error('Gagal memindai folder:', error);
       if (mounted) {

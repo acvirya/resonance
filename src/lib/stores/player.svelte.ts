@@ -185,6 +185,13 @@ export class PlayerStore {
     });
   }
 
+  pause(): Promise<boolean> {
+    if (this.isPlaying) {
+      return this.togglePlay();
+    }
+    return Promise.resolve(false);
+  }
+
   setVolume(newVolume: number): void {
     if (!Number.isFinite(newVolume)) return;
     this.volume = Math.round(Math.max(0, Math.min(100, newVolume)));

@@ -18,19 +18,12 @@ function sameTrack(a: Track | null | undefined, b: Track | null | undefined): bo
   return !!a && !!b && a.id === b.id && a.source === b.source && a.filePath === b.filePath;
 }
 
-type NextChoice = {
-  track: Track;
-  fromUserQueue: boolean;
-  remainingShufflePool?: Track[];
-};
-
-/** Owns navigation, Up Next, repeat, shuffle and history — never Rodio. */
 export class QueueStore {
   currentTrack = $state.raw<Track | null>(null);
   queue = $state.raw<Track[]>([]);
-  userQueue = $state.raw<Track[]>([]);
   isShuffled = $state(false);
   repeatMode = $state<RepeatMode>('off');
+  isDrawerOpen = $state(false);
   isNavigating = $state(false);
 
   private history: Track[] = [];
@@ -43,6 +36,10 @@ export class QueueStore {
     player.setOnTrackEnd((filePath) => {
       void this.playNext(true, filePath);
     });
+  }
+
+  toggleDrawer(): void {
+    this.isDrawerOpen = !this.isDrawerOpen;
   }
 
   private serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -66,36 +63,94 @@ export class QueueStore {
     return this.queue.filter(isPlayable);
   }
 
-  private updateMetadata(track: Track): Track {
-    return this.queue.find((item) => sameTrack(item, track)) ?? track;
-  }
-
-  /** Library refresh: preserve playback, Up Next, history and shuffle progress. */
+  /** Memulai lagu dari All Tracks: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
     this.queue = [...tracks];
-    if (this.currentTrack) this.currentTrack = this.updateMetadata(this.currentTrack);
-    this.userQueue = this.userQueue.map((track) => this.updateMetadata(track));
-    this.history = this.history.map((track) => this.updateMetadata(track));
+    this.history = [];
+    this.shufflePool = [];
+    this.shuffleCycleStarted = false;
 
-    // Keep the unplayed shuffled choices, but remove tracks no longer in library.
-    this.shufflePool = this.shufflePool
-      .map((track) => this.queue.find((item) => sameTrack(item, track)))
-      .filter((track): track is Track => track !== undefined);
-
-    if (startTrack) void this.playTrack(startTrack);
+    if (startTrack) {
+      void this.playTrack(startTrack);
+    }
   }
 
-  addToPlayNext(track: Track): void {
-    if (isPlayable(track)) this.userQueue = [track, ...this.userQueue];
+  /** Dipanggil saat user mengklik lagu di All Tracks: buat antrean baru dengan lagu ini */
+  playTrackSolo(track: Track): Promise<boolean> {
+    this.queue = [track];
+    this.history = [];
+    this.shufflePool = [];
+    this.shuffleCycleStarted = false;
+    return this.playTrack(track);
   }
 
-  addToQueueEnd(track: Track): void {
-    if (isPlayable(track)) this.userQueue = [...this.userQueue, track];
+  /** Menyisipkan lagu tepat setelah lagu yang sedang aktif diputar */
+  queueNext(track: Track): void {
+    if (!isPlayable(track)) return;
+
+    if (this.queue.length === 0 || !this.currentTrack) {
+      this.queue = [track];
+      void this.playTrack(track);
+      return;
+    }
+
+    const currentIndex = this.queue.findIndex((t) => sameTrack(t, this.currentTrack));
+    const insertAt = currentIndex >= 0 ? currentIndex + 1 : this.queue.length;
+
+    const updated = [...this.queue];
+    updated.splice(insertAt, 0, track);
+    this.queue = updated;
   }
 
-  removeFromUpNext(index: number): void {
-    if (!Number.isInteger(index) || index < 0 || index >= this.userQueue.length) return;
-    this.userQueue = this.userQueue.filter((_, i) => i !== index);
+  /** Menambahkan lagu ke paling belakang antrean */
+  queueLast(track: Track): void {
+    if (!isPlayable(track)) return;
+
+    if (this.queue.length === 0 || !this.currentTrack) {
+      this.queue = [track];
+      void this.playTrack(track);
+      return;
+    }
+
+    this.queue = [...this.queue, track];
+  }
+
+  /** Hapus lagu tertentu dari antrean Playing Tracks */
+  removeFromQueue(index: number): void {
+    if (index < 0 || index >= this.queue.length) return;
+    const target = this.queue[index];
+    const isCurrent = sameTrack(target, this.currentTrack);
+
+    this.queue = this.queue.filter((_, i) => i !== index);
+
+    // Jika lagu yang dihapus sedang diputar, otomatis pindah ke lagu berikutnya
+    if (isCurrent) {
+      if (this.queue.length > 0) {
+        void this.playNext(false);
+      } else {
+        this.currentTrack = null;
+        player.pause();
+      }
+    }
+  }
+
+  clearQueue(): void {
+    this.queue = [];
+    this.currentTrack = null;
+    this.history = [];
+    this.shufflePool = [];
+    player.pause();
+  }
+
+  moveTrack(fromIndex: number, toIndex: number): void {
+    // Jika digeser ke posisi yang sama, abaikan
+    if (fromIndex === toIndex || fromIndex + 1 === toIndex) return;
+    const list = [...this.queue];
+    const [moved] = list.splice(fromIndex, 1);
+    if (!moved) return;
+    const insertAt = toIndex > fromIndex ? toIndex - 1 : toIndex;
+    list.splice(insertAt, 0, moved);
+    this.queue = list;
   }
 
   toggleShuffle(): void {
@@ -118,43 +173,37 @@ export class QueueStore {
     return tracks;
   }
 
-  /** Pure selection: don't consume an Up Next item before loadTrack succeeds. */
-  private chooseNext(current: Track | null, automatic: boolean): NextChoice | null {
-    const upNext = this.userQueue[0];
-    if (upNext) return { track: upNext, fromUserQueue: true };
-
+  private chooseNext(current: Track | null, automatic: boolean): Track | null {
     const playable = this.playableQueue();
     if (playable.length === 0) return null;
-    if (!current) return { track: playable[0], fromUserQueue: false };
+    if (!current) return playable[0];
 
+    // Mode Shuffle
     if (this.isShuffled) {
-      let pool = this.shufflePool;
-      if (pool.length === 0) {
+      if (this.shufflePool.length === 0) {
         if (automatic && this.repeatMode === 'off' && this.shuffleCycleStarted) return null;
-        pool = this.shuffledTracks(current);
+        this.shufflePool = this.shuffledTracks(current);
       }
-      if (pool.length === 0) {
-        if (automatic && this.repeatMode === 'off') return null;
-        return { track: current, fromUserQueue: false, remainingShufflePool: [] };
+      if (this.shufflePool.length === 0) {
+        return this.repeatMode === 'off' && automatic ? null : current;
       }
-      return {
-        track: pool[0],
-        fromUserQueue: false,
-        remainingShufflePool: pool.slice(1),
-      };
+      return this.shufflePool.shift() ?? null;
     }
 
+    // Urutan Sekuensial Normal
     const index = playable.findIndex((track) => sameTrack(track, current));
-    if (index < 0) return { track: playable[0], fromUserQueue: false };
+    if (index < 0) return playable[0];
+
     if (index < playable.length - 1) {
-      return { track: playable[index + 1], fromUserQueue: false };
+      return playable[index + 1];
     }
-    return automatic && this.repeatMode === 'off'
-      ? null
-      : { track: playable[0], fromUserQueue: false };
+
+    // MENTOK DI UJUNG ANTREAN:
+    // Jika repeat off -> berhenti (null).
+    // Jika repeat queue -> ulang dari awal (playable[0]).
+    return this.repeatMode === 'queue' || !automatic ? playable[0] : null;
   }
 
-  /** Commit metadata/history only after the audio engine reports success. */
   private async loadAndCommit(track: Track, recordHistory = true): Promise<boolean> {
     if (!isPlayable(track)) return false;
     const previous = this.currentTrack;
@@ -173,7 +222,6 @@ export class QueueStore {
     return this.serialize(async () => {
       const loaded = await this.loadAndCommit(track);
       if (loaded) {
-        // Explicit selection starts a fresh shuffled cycle.
         this.shufflePool = [];
         this.shuffleCycleStarted = false;
       }
@@ -184,27 +232,23 @@ export class QueueStore {
   playNext(automatic = false, expectedFilePath?: string): Promise<boolean> {
     return this.serialize(async () => {
       const current = this.currentTrack;
-      // An automatic end event for an earlier song must never advance a newer song.
-      if (automatic && (!current || current.filePath !== expectedFilePath || !player.isFinished))
+      if (automatic && (!current || current.filePath !== expectedFilePath || !player.isFinished)) {
         return false;
+      }
 
+      // Repeat One: Putar ulang lagu ini dari detik ke-0
       if (automatic && this.repeatMode === 'one' && current) {
         return this.loadAndCommit(current, false);
       }
 
-      const choice = this.chooseNext(current, automatic);
-      if (!choice) return false; // At end of queue, Rodio is already stopped.
-
-      const loaded = await this.loadAndCommit(choice.track);
-      if (!loaded) return false;
-
-      if (choice.fromUserQueue) {
-        this.userQueue = this.userQueue.slice(1);
-      } else if (this.isShuffled && choice.remainingShufflePool) {
-        this.shufflePool = choice.remainingShufflePool;
-        this.shuffleCycleStarted = true;
+      const nextTrack = this.chooseNext(current, automatic);
+      if (!nextTrack) {
+        // Antrean habis dan repeat mode off -> stop
+        player.pause();
+        return false;
       }
-      return true;
+
+      return this.loadAndCommit(nextTrack);
     });
   }
 
@@ -214,38 +258,28 @@ export class QueueStore {
       if (!current) return false;
 
       if (player.currentTime > 3) {
-        if (player.isFinished || !player.isLoaded(current)) {
-          return this.loadAndCommit(current, false);
-        }
         return player.seek(0, current.filePath ?? null);
       }
 
       const historyTrack = this.history.at(-1);
       if (historyTrack) {
         const loaded = await this.loadAndCommit(historyTrack, false);
-        if (loaded) {
-          this.history.pop();
-          if (this.isShuffled && !this.shufflePool.some((track) => sameTrack(track, current))) {
-            this.shufflePool.unshift(current);
-          }
-        }
+        if (loaded) this.history.pop();
         return loaded;
       }
 
-      if (!this.isShuffled) {
-        const tracks = this.playableQueue();
-        const index = tracks.findIndex((track) => sameTrack(track, current));
-        if (index > 0) return this.loadAndCommit(tracks[index - 1], false);
+      const tracks = this.playableQueue();
+      const index = tracks.findIndex((track) => sameTrack(track, current));
+      if (index > 0) {
+        return this.loadAndCommit(tracks[index - 1], false);
+      } else if (this.repeatMode === 'queue' && tracks.length > 0) {
+        return this.loadAndCommit(tracks[tracks.length - 1], false);
       }
 
-      if (player.isFinished || !player.isLoaded(current)) {
-        return this.loadAndCommit(current, false);
-      }
       return player.seek(0, current.filePath ?? null);
     });
   }
 
-  /** Always called by the UI instead of player.togglePlay(). */
   togglePlay(): Promise<boolean> {
     return this.serialize(async () => {
       const current = this.currentTrack;
@@ -253,43 +287,25 @@ export class QueueStore {
         if (!player.isLoaded(current) || player.isFinished) {
           return this.loadAndCommit(current, false);
         }
-        const playing = await player.togglePlay();
-        // End-of-file can happen between polls and toggle invocation.
-        if (!playing && player.isFinished) {
-          return this.loadAndCommit(current, false);
-        }
-        return playing;
+        return player.togglePlay();
       }
 
-      const first = this.chooseNext(null, false);
+      const first = this.playableQueue()[0];
       if (!first) return false;
-      const loaded = await this.loadAndCommit(first.track);
-      if (loaded && first.fromUserQueue) this.userQueue = this.userQueue.slice(1);
-      return loaded;
+      return this.loadAndCommit(first);
     });
   }
 
-  /** Queue navigation lock makes seeks safe across a pending Next / Previous. */
   seek(seconds: number, expectedTrack: Track | null = this.currentTrack): Promise<boolean> {
     return this.serialize(async () => {
       const current = this.currentTrack;
       if (!sameTrack(current, expectedTrack) || !isPlayable(current)) return false;
-      if (!Number.isFinite(seconds)) return false;
-
-      if (player.isFinished || !player.isLoaded(current)) {
-        const loaded = await this.loadAndCommit(current, false);
-        if (!loaded) return false;
-      }
       return player.seek(seconds, current.filePath);
     });
   }
 
   get canPlay(): boolean {
-    return (
-      isPlayable(this.currentTrack) ||
-      this.userQueue.some(isPlayable) ||
-      this.queue.some(isPlayable)
-    );
+    return this.queue.some(isPlayable);
   }
 }
 

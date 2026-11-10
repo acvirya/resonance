@@ -10,6 +10,7 @@
     Heart,
     Volume2,
     VolumeX,
+    ListMusic,
   } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
@@ -286,6 +287,21 @@
         class="player-slider hidden w-20 sm:block lg:w-24"
         style={`--progress: ${player.volume}%; --fill-color: #a1a1aa;`}
       />
+
+      <!-- Tombol Toggle Queue Drawer -->
+      <button
+        onclick={() => queue.toggleDrawer()}
+        title="Queue"
+        aria-label="Toggle Queue"
+        aria-pressed={queue.isDrawerOpen}
+        class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+          queue.isDrawerOpen
+            ? 'bg-emerald-500/10 text-emerald-400'
+            : 'text-zinc-500 hover:text-zinc-200'
+        }`}
+      >
+        <ListMusic class="h-4.25 w-4.25" strokeWidth={1.8} />
+      </button>
     </div>
   </div>
 </footer>

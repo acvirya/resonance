@@ -1,5 +1,16 @@
 <script lang="ts">
-  import { Clock, Heart, Loader2, Music2, Pause, Play } from 'lucide-svelte';
+  import {
+    Clock,
+    Heart,
+    Loader2,
+    Music2,
+    Pause,
+    Play,
+    CornerDownRight,
+    ListPlus,
+  } from 'lucide-svelte';
+
+  import { contextMenu } from '$lib/stores/contextMenu.svelte';
 
   import type { Track } from '$lib/types/music';
   import TrackCover from '$lib/components/TrackCover.svelte';
@@ -35,9 +46,8 @@
     if (isCurrentTrack(track)) {
       void queue.togglePlay();
     } else {
-      // Sinkronkan queue dengan urutan tracks yang sedang ditampilkan di tabel ini,
-      // dan langsung mulai putar dari lagu yang diklik!
-      queue.setQueue(tracks, track);
+      // Reset antrean lama dan langsung mulai putar lagu ini!
+      void queue.playTrackSolo(track);
     }
   }
 
@@ -48,6 +58,22 @@
     const minutes = Math.floor(total / 60);
     const remainingSeconds = total % 60;
     return `${minutes}:${String(remainingSeconds).padStart(2, '0')}`;
+  }
+
+  function handleContextMenu(event: MouseEvent, track: Track): void {
+    if (!isPlayable(track)) return;
+    contextMenu.open(event, [
+      {
+        label: 'Queue Next',
+        icon: CornerDownRight,
+        action: () => queue.queueNext(track),
+      },
+      {
+        label: 'Queue Last',
+        icon: ListPlus,
+        action: () => queue.queueLast(track),
+      },
+    ]);
   }
 </script>
 
@@ -92,8 +118,11 @@
       >
         <!-- Tombol playback mencakup baris, tetapi bukan parent tombol favorite. -->
         <button
+          role="row"
           type="button"
+          tabindex="0"
           onclick={() => handlePlay(track)}
+          oncontextmenu={(e) => handleContextMenu(e, track)}
           disabled={player.isLoading || queue.isNavigating || !playable}
           aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
           title={playable ? playLabel : 'Track tidak memiliki file audio lokal yang valid'}
