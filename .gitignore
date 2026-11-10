@@ -1,14 +1,22 @@
+# SvelteKit & Web
+node_modules/
+/build
+/.svelte-kit
+/package
+dist/
+.dist/
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
 # Rust / Cargo
 /src-tauri/target/
 **/*.rs.bk
 Cargo.lock
-# Node / Web
-node_modules/
-dist/
-.dist/
+
 # Environment & IDE
 .env
 .env.*
+!.env.example
 .DS_Store
 Thumbs.db
 .vscode/*
