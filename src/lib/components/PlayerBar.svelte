@@ -81,7 +81,7 @@
       </h3>
       <p class="mt-0.5 truncate text-[11px] text-zinc-500">
         {player.currentTrack
-          ? `${player.currentTrack.artist} • ${player.currentTrack.album}`
+          ? `${player.currentTrack.artist ?? 'Unknown Artist'} • ${player.currentTrack.album ?? 'Single'}`
           : 'Select a track to play'}
       </p>
     </div>

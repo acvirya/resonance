@@ -5,7 +5,7 @@ export interface Track {
   id: string;
   source: AudioSource;
   title: string;
-  artist: string;
+  artist?: string;
   album?: string; // Opsional: YouTube video/single mungkin tidak memiliki album
   duration: number; // Durasi dalam detik
 

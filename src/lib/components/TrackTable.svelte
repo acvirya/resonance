@@ -130,7 +130,7 @@
             </div>
 
             <div class="mt-0.5 truncate text-xs text-zinc-500">
-              {track.artist}
+              {track.artist ?? 'Unknown Artist'}
             </div>
           </div>
         </div>
