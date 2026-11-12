@@ -7,6 +7,7 @@ vi.mock('./player.svelte', () => ({
     pause: vi.fn(),
     seek: vi.fn().mockResolvedValue(true),
     isFinished: false,
+    error: null as string | null,
     currentTime: 0,
     isLoaded: vi.fn().mockReturnValue(true),
     togglePlay: vi.fn(),
@@ -35,6 +36,7 @@ beforeEach(() => {
   vi.mocked(player.loadTrack).mockResolvedValue(true);
   Reflect.set(player, 'isFinished', false);
   Reflect.set(player, 'currentTime', 0);
+  Reflect.set(player, 'error', null);
 });
 it('skips unavailable sources offline, avoids metadata requests, and stops an empty offline queue', async () => {
   const queue = new QueueStore();
@@ -68,6 +70,34 @@ it('queues whole playlists after the current track or at the end without reversi
   expect(queue.queue.map((t) => t.id)).toEqual(['a', 'x', 'y', 'b', 'c']);
   queue.queueMany(additions, 'last');
   expect(queue.queue.map((t) => t.id)).toEqual(['a', 'x', 'y', 'b', 'c', 'x', 'y']);
+});
+it('starts an offline playlist from an available track and does not loop when none exist', async () => {
+  const queue = new QueueStore();
+  connectivity.online = false;
+  vi.mocked(invoke).mockResolvedValue([tracks[2].youtubeId]);
+  queue.playAll(tracks);
+  await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('c'));
+  expect(player.loadTrack).toHaveBeenLastCalledWith(tracks[2], 0);
+  expect(queue.queue).toEqual(tracks);
+  vi.mocked(invoke).mockResolvedValue([]);
+  vi.mocked(player.loadTrack).mockClear();
+  vi.mocked(player.pause).mockClear();
+  queue.playAll(tracks);
+  await vi.waitFor(() => expect(player.pause).toHaveBeenCalledOnce());
+  expect(player.loadTrack).not.toHaveBeenCalled();
+});
+it('retries an errored source at its last position but restarts a naturally finished track', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(tracks[0]);
+  Reflect.set(player, 'isFinished', true);
+  Reflect.set(player, 'currentTime', 3);
+  Reflect.set(player, 'error', 'Connection stalled');
+  await queue.togglePlay();
+  expect(player.loadTrack).toHaveBeenLastCalledWith(tracks[0], 3);
+  Reflect.set(player, 'error', null);
+  await queue.togglePlay();
+  expect(player.loadTrack).toHaveBeenLastCalledWith(tracks[0], 0);
 });
 it('peeks the actual next shuffle choice without consuming it and follows repeat modes', async () => {
   const queue = new QueueStore();

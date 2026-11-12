@@ -304,6 +304,8 @@ export class PlayerStore {
       this.isBuffering = this.wantsPlayback;
       this.currentTime = next.currentTime;
       if (excluded || recoveryAttempted || !connectivity.online) {
+        this.wantsPlayback = false;
+        next.pause();
         this.isPlaying = false;
         this.isBuffering = false;
         this.error = 'Kedua sumber audio gagal. Tekan Play untuk mencoba ulang.';
@@ -323,6 +325,8 @@ export class PlayerStore {
             );
         } catch (error) {
           if (request === this.loadRevision) {
+            this.wantsPlayback = false;
+            next.pause();
             this.reportError('Kedua sumber audio gagal', error);
             this.isPlaying = false;
             this.ended = true;

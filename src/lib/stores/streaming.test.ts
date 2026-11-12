@@ -86,6 +86,7 @@ it('recovers a silent stalled connection once at the current position and then r
   expect(store.playbackState).toBe('error');
   expect(AudioFixture.instances).toHaveLength(2);
   expect(store.currentTime).toBe(27);
+  expect(AudioFixture.instances[1].paused).toBe(true);
   store.dispose();
 });
 

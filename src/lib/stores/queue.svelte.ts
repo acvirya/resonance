@@ -116,10 +116,19 @@ export class QueueStore {
   playAll(tracks: Track[]): void {
     const playable = tracks.filter(isPlayable);
     if (!playable.length) return;
-    this.setQueue(
-      playable,
-      playable[this.isShuffled ? Math.floor(Math.random() * playable.length) : 0],
-    );
+    this.setQueue(playable);
+    void this.serialize(async () => {
+      await this.refreshOffline();
+      const available = this.playableQueue();
+      if (available.length < playable.length)
+        toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
+      if (!available.length) {
+        await player.pause();
+        return false;
+      }
+      const first = available[this.isShuffled ? Math.floor(Math.random() * available.length) : 0];
+      return this.loadAndCommit(first);
+    });
   }
 
   queueMany(tracks: Track[], position: 'next' | 'last'): void {
@@ -378,15 +387,17 @@ export class QueueStore {
     return this.serialize(async () => {
       const current = this.currentTrack;
       if (!current) return false;
+      await this.refreshOffline();
 
       if (player.currentTime > 3) {
         return player.seek(0, trackIdentity(current));
       }
 
-      const historyTrack = this.history.at(-1);
+      const historyIndex = this.history.findLastIndex((track) => this.available(track));
+      const historyTrack = this.history[historyIndex];
       if (historyTrack) {
         const loaded = await this.loadAndCommit(historyTrack, false);
-        if (loaded) this.history = this.history.slice(0, -1);
+        if (loaded) this.history = this.history.slice(0, historyIndex);
         return loaded;
       }
 
@@ -407,7 +418,11 @@ export class QueueStore {
       const current = this.currentTrack;
       if (isPlayable(current)) {
         if (!player.isLoaded(current) || player.isFinished) {
-          return this.loadAndCommit(current, false, player.isFinished ? 0 : player.currentTime);
+          return this.loadAndCommit(
+            current,
+            false,
+            player.isFinished && !player.error ? 0 : player.currentTime,
+          );
         }
         return player.togglePlay();
       }
