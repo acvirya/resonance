@@ -1,4 +1,5 @@
 pub mod audio_cache;
+pub mod catalogue;
 pub mod desktop;
 pub mod downloads;
 pub mod history;
@@ -46,6 +47,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            catalogue::catalogue_export,
+            catalogue::catalogue_import,
+            catalogue::catalogue_audit,
             history::undo_history,
             history::undo_change,
             library::playlist_catalogue,

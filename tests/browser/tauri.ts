@@ -241,6 +241,17 @@ export async function installTauriFixture(
                 return catalogue();
               case 'undo_history':
                 return [];
+              case 'catalogue_audit':
+                return {
+                  checked: 1,
+                  missing: 1,
+                  corrupt: 0,
+                  manifests: 0,
+                  covers: 0,
+                  recovered: 0,
+                  incomplete: 0,
+                  repaired: args.repair,
+                };
               case 'playlist_memberships':
                 return db.playlists
                   .filter((p: any) => p.tracks.some((t: Song) => t.youtubeId === args.youtubeId))

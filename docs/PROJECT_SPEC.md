@@ -43,7 +43,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 - [x] Deduplikasi per video, termasuk unduhan bersamaan; promosi cache menjadi download di tempat. Aksi Download dinonaktifkan untuk lagu yang sudah tersedia offline.
 - [x] Cache bersama persisten, aktif default, batas 500 track dan 5 GB (1 GB = 1024 pangkat 3 byte). Kedua batas berlaku bersamaan, masing-masing 0 tanpa batas; LRU hanya menghapus aset cache, bukan download eksplisit. Settings menampilkan jumlah dan ukuran audio cache versus download.
 - [x] Delete download menghapus audio/cover/manifest serta membatalkan transfer lama, sambil mempertahankan lagu di Collections, favorit, playlist dan riwayat.
-- [x] Downloads mengelola progress, antrean, cancel/retry dan download seluruh playlist dengan maksimal dua transfer aktif, deduplikasi, penambahan bertahap serta virtualisasi. Antrean berlaku selama sesi aplikasi; riwayat selesai dibatasi 100 job.
+- [x] Downloads mengelola progress, antrean, cancel/retry dan download seluruh playlist dengan maksimal dua transfer aktif, deduplikasi, penambahan bertahap serta virtualisasi. Antrean disimpan atomik di IndexedDB sebelum transfer; setelah restart job aktif menjadi interrupted dan dapat di-Resume dari awal tanpa klaim byte resume. Riwayat selesai dibatasi 100 job.
 - [x] Filter Tersedia offline pada Collections, Favorites, Recents dan detail playlist; query berpaginasi difilter di SQLite. Saat OS/browser melaporkan offline, queue melewati lagu tanpa file audio tersedia (download atau cache lengkap) dengan toast singkat; Play All memilih lagu tersedia dan queue kosong tidak berulang tanpa akhir.
 - [x] Player membedakan loading awal, buffering, playing, paused dan error. Buffering mempertahankan posisi dan menampilkan spinner Play/Pause; watchdog memulihkan satu kali pada posisi terakhir setelah 15 detik tanpa kemajuan. Retry manual mempertahankan posisi setelah error.
 - [x] Dalam 20 detik terakhir, satu lagu berikutnya di-resolve dan dibuffer maksimal 256 KiB. Kandidat mengikuti shuffle/repeat; perubahan antrean/mode, pause, offline atau seek menjauh membatalkannya. Prefix dipakai ulang saat playback, tanpa download penuh spekulatif.
@@ -51,6 +51,12 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 - [x] Remove from collections meminta konfirmasi dampak, menghapus download/cache/cover, status favorit dan seluruh relasi playlist, membatalkan job terkait dan mencegah transfer lama memublikasikan ulang aset. Riwayat dipertahankan.
 - [x] Upgrade skema otomatis memasukkan favorit/isi playlist/download lama ke Collections tanpa memulihkan track yang sudah dihapus setelah upgrade.
 - [x] Migrasi data YouTube lama yang dapat diulang, mempertahankan backup dan file eksternal asli.
+
+- [x] Identitas `queueEntryId` per kemunculan, terpisah dari ID track; navigasi/remove/reorder/shuffle/session aman untuk sumber duplikat.
+- [x] Kegagalan private/dihapus/dibatasi dipisahkan dari koneksi sementara. Resolve koneksi diulang maksimal sekali; Retry/Skip tersedia dan navigasi otomatis mengecualikan entry/sumber gagal agar tidak berulang.
+- [x] Undo bernama di menu Resonance untuk mutasi katalog, queue, rencana download dan preferensi. Riwayat maksimal 50 langkah/24 jam; katalog persisten, state UI selama sesi. Aset eksplisit yang dihapus ditampung sementara agar audio/cover dapat dipulihkan; maintenance membersihkannya setelah kedaluwarsa. Play/Next/seek/volume dan perubahan otomatis tidak dicatat.
+- [x] Ekspor/impor JSON katalog tanpa audio: Collections/favorit/metadata/playlist, validasi penuh sebelum transaksi merge, mempertahankan download lokal dan satu Undo untuk impor.
+- [x] Check/Repair storage mencocokkan database, manifest dan file dengan SHA-256; pemulihan manifest/orphan valid dan pencabutan availability file hilang/rusak tanpa menghapus koleksi. Transfer parsial dilaporkan, dilanjutkan melalui antrean download dari awal.
 
 ### Phase 4: Belum diimplementasikan
 
@@ -70,14 +76,14 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 ## 4. Verifikasi
 
-Validasi lokal Windows untuk perubahan playback, offline, storage dan Downloads:
+Validasi lokal Windows untuk perubahan identitas queue, retry, pemulihan download, Undo dan backup/repair katalog:
 
 | Pemeriksaan        | Hasil dan cakupan                                                                                                                                                                                                                                                 |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Svelte/TypeScript  | 0 error, 0 warning                                                                                                                                                                                                                                                |
-| Vitest             | 121 tes unit/komponen/IPC: antrean shuffle/repeat/offline, buffering/watchdog/retry, pembatalan persiapan, scheduler download serta preferensi storage                                                                                                            |
-| Playwright         | 84 tes integrasi: progress/cancel/retry playlist, batas dua transfer, penghapusan download tanpa menghapus Collections, filter/skip offline, buffering dan persiapan lagu; termasuk regresi katalog 100.000 track, queue/playlist 5.000 track dan lima breakpoint |
-| Rust deterministik | 44 tes: SQLite/filesystem/migrasi/aset, batas byte dan count cache, pin download, penghapusan/race, pembatalan persiapan serta buffer prefix/range tanpa download penuh                                                                                           |
+| Vitest             | 147 tes unit/komponen/IPC: identitas duplikat, Undo LIFO/batas/kegagalan, pemulihan job, mutasi queue selama loading, serta regresi playback, storage dan metadata                                                                                 |
+| Playwright         | 93 tes integrasi: progress/cancel/retry playlist, batas dua transfer, penghapusan download tanpa menghapus Collections, filter/skip offline, buffering dan persiapan lagu; termasuk regresi katalog 100.000 track, queue/playlist 5.000 track dan lima breakpoint |
+| Rust deterministik | 55 tes: round-trip/validasi/merge backup, Undo relasi/audio/cover/cache, hash korup, manifest hilang, serta regresi SQLite/filesystem/proxy/extractor                                                                                           |
 | Build tools        | 4 tes checksum, archive traversal, isolasi workspace dan cleanup                                                                                                                                                                                                  |
 | Build frontend     | Build produksi adapter-static berhasil                                                                                                                                                                                                                            |
 | Format dan lint    | rustfmt dan Clippy dengan warnings sebagai error                                                                                                                                                                                                                  |

@@ -39,6 +39,7 @@ export class DownloadStore {
       this.jobs = saved.map((job) =>
         this.terminal(job) ? job : { ...job, stage: 'interrupted', percent: null },
       );
+      await this.reconcile();
       await this.persist();
     });
   }
@@ -46,12 +47,34 @@ export class DownloadStore {
     return (this.initialization ??= (async () => {
       if (!this.repository) return;
       this.jobs = await this.repository.read();
+      await this.reconcile();
       if (this.jobs.some((job) => job.stage === 'interrupted'))
         toasts.show(
           'Antrean download dipulihkan. Pilih Resume untuk memulai ulang transfer yang terputus.',
           'info',
         );
     })());
+  }
+  async reconcile(): Promise<void> {
+    const completed = this.jobs.filter((job) => job.stage === 'completed');
+    if (!completed.length) return;
+    for (let offset = 0; offset < completed.length; offset += 200) {
+      const jobs = completed.slice(offset, offset + 200);
+      const saved = await library.hydrate(jobs.map((job) => job.track));
+      for (let i = 0; i < jobs.length; i++) {
+        this.update(jobs[i].jobId, {
+          track: saved[i],
+          ...(!saved[i].downloaded
+            ? {
+                stage: 'failed',
+                error: 'Audio offline tidak tersedia. Retry untuk download ulang.',
+              }
+            : {}),
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await this.persist();
   }
   private persist(): Promise<void> {
     if (!this.repository) return Promise.resolve();
@@ -106,12 +129,16 @@ export class DownloadStore {
   }
   async startMany(tracks: Track[], record = true): Promise<void> {
     if (this.repository) await this.initialize();
-    if (tracks.length && record) this.rememberChange('Download playlist');
+    let recorded = false;
     const revision = this.batchRevision;
     for (let offset = 0; offset < tracks.length && revision === this.batchRevision; offset += 100) {
       const batch: DownloadJob[] = [];
       for (const track of tracks.slice(offset, offset + 100)) this.enqueue(track, batch);
-      if (batch.length) this.jobs = [...this.jobs, ...batch];
+      if (batch.length) {
+        if (record && !recorded) this.rememberChange('Download playlist');
+        recorded = true;
+        this.jobs = [...this.jobs, ...batch];
+      }
       if (this.repository) await this.persist();
       this.pump();
       await new Promise((resolve) => setTimeout(resolve, 0));

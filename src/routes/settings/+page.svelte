@@ -8,6 +8,62 @@
   import { Volume2, Info, Trash2, LoaderCircle } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
+  import { open, save } from '@tauri-apps/plugin-dialog';
+  import { undo } from '$lib/stores/undo.svelte';
+  import { refreshCatalogue } from '$lib/services/catalogue';
+  let catalogueBusy = $state(false);
+  let audit = $state<{
+    checked: number;
+    missing: number;
+    corrupt: number;
+    manifests: number;
+    covers: number;
+    recovered: number;
+    incomplete: number;
+    repaired: boolean;
+  } | null>(null);
+  async function backup(action: 'export' | 'import') {
+    if (catalogueBusy) return;
+    catalogueBusy = true;
+    try {
+      const filters = [{ name: 'Resonance catalogue', extensions: ['json'] }];
+      const path =
+        action === 'export'
+          ? await save({ defaultPath: 'resonance-catalogue.json', filters })
+          : await open({ multiple: false, directory: false, filters });
+      if (!path || Array.isArray(path)) return;
+      const summary = await invoke<{ tracks: number; playlists: number }>(`catalogue_${action}`, {
+        path,
+      });
+      if (action === 'import') {
+        await undo.refresh();
+        await refreshCatalogue();
+      }
+      toasts.show(
+        `${action === 'export' ? 'Backup disimpan' : 'Katalog dipulihkan'}: ${summary.tracks} lagu, ${summary.playlists} playlist.`,
+        'info',
+      );
+    } catch (error) {
+      toasts.show(error);
+    } finally {
+      catalogueBusy = false;
+    }
+  }
+  async function checkStorage(repair: boolean) {
+    if (catalogueBusy) return;
+    catalogueBusy = true;
+    try {
+      audit = await invoke('catalogue_audit', { repair });
+      if (repair) {
+        await undo.refresh();
+        await refreshCatalogue();
+      }
+    } catch (error) {
+      toasts.show(error);
+    } finally {
+      catalogueBusy = false;
+    }
+  }
   type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
   let tools = $state<{ ytDlp: Version; ffmpeg: Version; newpipe: Version } | null>(null);
   let checking = $state(false);
@@ -99,6 +155,75 @@
       collections menghapus download, cache, cover, status favorit, dan lagu dari semua playlist.
       Metadata lagu di Collections dapat diedit tanpa mengubah file audio.
     </p>
+  </section>
+  <section class="panel space-y-4" aria-label="Catalogue backup and recovery">
+    <h3 class="text-sm font-semibold">Backup & pemulihan katalog</h3>
+    <p class="text-sm leading-relaxed text-zinc-400">
+      Simpan Collections, favorit, edit metadata, dan playlist beserta urutannya ke JSON tanpa
+      audio. Impor menggabungkan katalog berdasarkan ID YouTube. Metadata dan playlist dengan ID
+      yang sama mengikuti backup; koleksi lain dan download di perangkat tetap tersimpan.
+    </p>
+    <div class="flex flex-wrap gap-2">
+      <button
+        class="button-secondary"
+        disabled={catalogueBusy}
+        onclick={() => void backup('export')}>Export catalogue</button
+      >
+      <button
+        class="button-secondary"
+        disabled={catalogueBusy}
+        onclick={() => void backup('import')}>Import catalogue</button
+      >
+    </div>
+    <p class="text-xs leading-relaxed text-zinc-500">
+      Undo melalui menu Resonance: maksimal 50 perubahan dalam 24 jam. Riwayat katalog bertahan
+      setelah restart; riwayat queue dan pengaturan berlaku selama sesi. Audio yang dihapus
+      ditampung sementara sampai Undo kedaluwarsa. Play, Next, dan perubahan otomatis tidak dicatat.
+    </p>
+  </section>
+  <section class="panel space-y-4" aria-label="Storage consistency">
+    <h3 class="text-sm font-semibold">Periksa penyimpanan</h3>
+    <p class="text-sm leading-relaxed text-zinc-400">
+      Cocokkan database, manifest, ukuran file, dan SHA-256 audio. Repair memulihkan manifest/aset
+      yang valid dan menandai audio hilang atau rusak sebagai belum tersedia offline. Collections,
+      favorit, dan playlist tetap tersimpan; audio dapat di-download ulang melalui Downloads.
+    </p>
+    <div class="flex flex-wrap gap-2">
+      <button
+        class="button-secondary"
+        disabled={catalogueBusy}
+        onclick={() => void checkStorage(false)}>Check storage</button
+      >
+      <button
+        class="button-secondary"
+        disabled={catalogueBusy || !audit || audit.repaired}
+        onclick={() => void checkStorage(true)}>Repair storage</button
+      >
+    </div>
+    {#if catalogueBusy}<p role="status" class="text-xs text-emerald-400">
+        Memproses katalog dan penyimpanan…
+      </p>{/if}
+    {#if audit}
+      <div
+        role="status"
+        class="space-y-2 rounded-xl border border-zinc-800 p-3 text-sm text-zinc-400"
+      >
+        <p class="font-medium text-zinc-200">
+          {audit.repaired ? 'Perbaikan selesai' : 'Pemeriksaan selesai'} · {audit.checked} aset diperiksa
+        </p>
+        <p>
+          {audit.missing} hilang · {audit.corrupt} rusak · {audit.manifests} manifest perlu diperbaiki
+        </p>
+        <p>
+          {audit.covers} cover hilang · {audit.recovered} aset dapat dipulihkan · {audit.incomplete} file/folder
+          belum lengkap
+        </p>
+        <p class="text-xs">
+          Transfer parsial tidak diteruskan berdasarkan byte. Job terputus dapat dimulai ulang di
+          Downloads.
+        </p>
+      </div>
+    {/if}
   </section>
   <section class="panel space-y-4" aria-label="Online audio cache">
     <h3 class="text-sm font-semibold">Cache audio online</h3>

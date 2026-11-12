@@ -16,6 +16,21 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('reconciles restored completed jobs against actual catalogue assets and enables retry for missing audio', async () => {
+  vi.mocked(invoke).mockResolvedValue([{ ...track, inLibrary: true, downloaded: false }]);
+  const store = new DownloadStore({
+    read: async () => [
+      { jobId: 'old', title: track.title, track, stage: 'completed', percent: 100 },
+    ],
+    write: vi.fn(),
+  });
+  await store.initialize();
+  expect(store.jobs[0]).toMatchObject({
+    stage: 'failed',
+    track: { inLibrary: true, downloaded: false },
+  });
+  expect(store.jobs[0].error).toContain('Retry');
+});
 it('undoes clearing history and cancelling a recovered job without silently restarting transfers', async () => {
   undo.entries = [];
   const store = new DownloadStore();

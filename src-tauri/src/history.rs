@@ -264,7 +264,10 @@ impl Library {
                 .map_err(err)?;
             if let Some(json) = asset {
                 if let Ok(asset) = serde_json::from_str::<crate::library::Asset>(&json)
-                    && asset.valid() && asset.youtube_id == source && self.asset_dir(&source).is_dir() {
+                    && asset.valid()
+                    && asset.youtube_id == source
+                    && self.asset_dir(&source).is_dir()
+                {
                     crate::library::write_manifest(&self.asset_dir(&source), &asset)?;
                 }
             } else if self.asset_dir(&source).exists() {

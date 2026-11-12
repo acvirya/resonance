@@ -35,5 +35,7 @@ export async function refreshCatalogue(): Promise<void> {
   if (queue.currentTrack) queue.currentTrack = replace(queue.currentTrack);
   online.results = online.results.map(replace);
   library.revision++;
+  const { downloads } = await import('$lib/stores/downloads.svelte');
+  await downloads.reconcile();
   await preferences.refreshCacheStatus();
 }
