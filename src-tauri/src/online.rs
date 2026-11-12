@@ -695,14 +695,14 @@ async fn resolve_source(
 impl OnlineState {
     fn cancel_preparation(&self, id: &str) -> Result<(), String> {
         let mut items = self.preparations.lock().map_err(|e| e.to_string())?;
-        if !items.contains_key(id) && items.len() >= 8 {
-            if let Some(key) = items.keys().next().cloned()
-                && let Some(old) = items.remove(&key)
-            {
-                let _ = old.cancel.send(true);
-                if let Some(url) = old.url {
-                    self.proxy.release(&url);
-                }
+        if !items.contains_key(id)
+            && items.len() >= 8
+            && let Some(key) = items.keys().next().cloned()
+            && let Some(old) = items.remove(&key)
+        {
+            let _ = old.cancel.send(true);
+            if let Some(url) = old.url {
+                self.proxy.release(&url);
             }
         }
         let item = items.entry(id.into()).or_insert_with(|| Preparation {

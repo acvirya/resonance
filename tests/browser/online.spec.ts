@@ -17,8 +17,8 @@ test('searches Music, plays real browser audio, favorites and downloads into the
   await page.getByRole('button', { name: 'Add Online Fixture to favorites', exact: true }).click();
   await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
-  await expect(page.getByLabel('Downloads')).toContainText('completed');
-  await expect(page.getByLabel('Downloads')).not.toContainText('/private/');
+  await expect(page.getByLabel('Downloads', { exact: true })).toContainText('completed');
+  await expect(page.getByLabel('Downloads', { exact: true })).not.toContainText('/private/');
   const calls = await page.evaluate(
     () =>
       (window as unknown as { __calls: { command: string; args: Record<string, unknown> }[] })
