@@ -135,6 +135,15 @@ export class PlaylistStore {
       toasts.show(error);
     }
   }
+  async download(id: string): Promise<void> {
+    try {
+      const tracks = await this.allTracks(id);
+      const { downloads } = await import('./downloads.svelte');
+      await downloads.startMany(tracks);
+    } catch (error) {
+      toasts.show(error);
+    }
+  }
   create(name: string): string {
     if (!name.trim()) throw new Error('Nama playlist wajib diisi.');
     const id = crypto.randomUUID();

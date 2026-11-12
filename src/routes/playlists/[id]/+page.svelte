@@ -11,6 +11,7 @@
   import EmptyState from '$lib/components/EmptyState.svelte';
   import {
     ArrowLeft,
+    Download,
     Play,
     Pin,
     MoreHorizontal,
@@ -107,6 +108,12 @@
       </div>
     </header>
     <div class="flex flex-wrap gap-2">
+      <button
+        class="button-secondary"
+        disabled={!(playlist.trackCount ?? playlist.tracks.length)}
+        onclick={() => void playlists.download(playlist.id)}
+        ><Download class="h-4 w-4" />Download playlist</button
+      >
       <button
         class="button-primary"
         disabled={!(playlist.trackCount ?? playlist.tracks.length)}

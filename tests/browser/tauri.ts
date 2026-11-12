@@ -16,6 +16,8 @@ export async function installTauriFixture(
     cacheTracks?: number;
     cacheClearFailures?: number;
     cacheClearDelay?: number;
+    downloadDelay?: number;
+    downloadFailures?: number;
   } = {},
 ) {
   const audio = Buffer.alloc(44 + 8000 * 2 * 30);
@@ -71,7 +73,13 @@ export async function installTauriFixture(
       cacheTracks,
       cacheClearFailures,
       cacheClearDelay,
+      downloadDelay,
+      downloadFailures,
     }) => {
+      let downloadErrors = downloadFailures;
+      const transfers = new Map<string, () => void>();
+      let activeDownloads = 0;
+      let maxDownloads = 0;
       let cachedTracks = cacheTracks;
       let clearFailures = cacheClearFailures;
       const remote = {
@@ -438,13 +446,33 @@ export async function installTauriFixture(
                   ffmpeg: { Err: 'FFmpeg missing' },
                   newpipe: { Ok: 'NewPipe fixture' },
                 };
+              case 'cancel_download':
+                transfers.get(args.jobId as string)?.();
+                return;
               case 'download_track':
+                if (downloadErrors-- > 0) throw new Error('Download connection failed');
+                activeDownloads++;
+                maxDownloads = Math.max(maxDownloads, activeDownloads);
+                Object.assign(window, { __maxDownloads: maxDownloads });
                 for (const id of listeners.get('download-progress') ?? [])
                   callbacks.get(id)?.({
                     event: 'download-progress',
                     id,
                     payload: { jobId: args.jobId, stage: 'downloading', percent: 50 },
                   });
+                try {
+                  if (downloadDelay)
+                    await new Promise<void>((resolve, reject) => {
+                      const timer = setTimeout(resolve, downloadDelay);
+                      transfers.set(args.jobId as string, () => {
+                        clearTimeout(timer);
+                        reject(new Error('Unduhan dibatalkan'));
+                      });
+                    });
+                } finally {
+                  activeDownloads--;
+                  transfers.delete(args.jobId as string);
+                }
                 const downloaded = {
                   ...get(args.metadataSnapshot as Song),
                   inLibrary: true,
@@ -460,6 +488,8 @@ export async function installTauriFixture(
       });
     },
     {
+      downloadDelay: options.downloadDelay ?? 0,
+      downloadFailures: options.downloadFailures ?? 0,
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,
       failPrimaryStream: options.failPrimaryStream ?? false,

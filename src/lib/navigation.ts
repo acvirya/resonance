@@ -7,6 +7,7 @@ import {
   Music2,
   Heart,
   ListMusic,
+  Download,
 } from 'lucide-svelte';
 
 export const primaryNavigation = [
@@ -21,6 +22,7 @@ export const libraryNavigation = [
   { href: '/collections', name: 'Collections', icon: Music2 },
   { href: '/favorites', name: 'Favorites', icon: Heart },
   { href: '/playlists', name: 'Playlists', icon: ListMusic },
+  { href: '/downloads', name: 'Downloads', icon: Download },
 ];
 
 export function isNavigationActive(pathname: string, href: string): boolean {

@@ -2,7 +2,14 @@ import { expect, it } from 'vitest';
 import { isNavigationActive } from './navigation';
 
 it('keeps Library selected throughout its categories and nested playlist details', () => {
-  for (const path of ['/library', '/collections', '/favorites/', '/recent', '/playlists/mix']) {
+  for (const path of [
+    '/library',
+    '/collections',
+    '/favorites/',
+    '/recent',
+    '/playlists/mix',
+    '/downloads',
+  ]) {
     expect(isNavigationActive(path, '/library')).toBe(true);
     expect(isNavigationActive(path, '/')).toBe(false);
   }

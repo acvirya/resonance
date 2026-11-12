@@ -68,32 +68,10 @@
     />
   {/if}
   {#if downloads.jobs.length}
-    <section aria-label="Downloads" class="panel space-y-4">
-      <h3 class="text-sm font-semibold">Downloads</h3>
-      {#each downloads.jobs as job (job.jobId)}
-        <div class="min-w-0 space-y-2 rounded-xl bg-zinc-950/70 p-3 text-sm">
-          <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0 flex-1">
-              <p class="truncate font-medium">{job.title}</p>
-              <p class="mt-1 text-xs text-zinc-400">
-                {job.stage}
-                {job.percent === null ? '' : `${job.percent.toFixed(0)}%`}
-              </p>
-            </div>
-            {#if ['queued', 'downloading', 'retrying', 'converting', 'saving'].includes(job.stage)}<button
-                onclick={() => void downloads.cancel(job.jobId)}
-                class="min-h-11 shrink-0 rounded-lg px-2 text-xs text-rose-400"
-                >Cancel download</button
-              >{/if}
-          </div>
-          {#if job.percent !== null}<progress
-              aria-label={`Download progress for ${job.title}`}
-              max="100"
-              value={job.percent}
-              class="h-1.5 w-full overflow-hidden rounded-full accent-emerald-400"
-            ></progress>{/if}
-        </div>
-      {/each}
-    </section>
+    <a href="/downloads" aria-label="Downloads" class="button-secondary self-start"
+      >Downloads ? {downloads.activeCount} active ? {downloads.jobs.filter(
+        (job) => job.stage === 'completed',
+      ).length} completed</a
+    >
   {/if}
 </div>

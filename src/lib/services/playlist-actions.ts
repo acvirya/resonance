@@ -1,6 +1,6 @@
 import { playlists, type Playlist } from '$lib/stores/playlists.svelte';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
-import { Pin, Play, CornerDownRight, ListPlus, Trash2 } from 'lucide-svelte';
+import { Pin, Play, Download, CornerDownRight, ListPlus, Trash2 } from 'lucide-svelte';
 export function playlistMenu(event: MouseEvent, playlist: Playlist): void {
   contextMenu.open(event, [
     {
@@ -9,6 +9,11 @@ export function playlistMenu(event: MouseEvent, playlist: Playlist): void {
       action: () => playlists.pin(playlist.id),
     },
     { label: 'Play all', icon: Play, action: () => void playlists.play(playlist.id) },
+    {
+      label: 'Download playlist',
+      icon: Download,
+      action: () => void playlists.download(playlist.id),
+    },
     {
       label: 'Queue Next',
       icon: CornerDownRight,

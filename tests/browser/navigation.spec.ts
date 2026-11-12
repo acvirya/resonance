@@ -23,10 +23,11 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       ['Collections', '/collections'],
       ['Favorites', '/favorites'],
       ['Playlists', '/playlists'],
+      ['Downloads', '/downloads'],
     ]) {
       await nav.getByRole('link', { name: 'Library', exact: true }).click();
       const categories = page.getByRole('navigation', { name: 'Library categories' });
-      await expect(categories.getByRole('link')).toHaveCount(4);
+      await expect(categories.getByRole('link')).toHaveCount(5);
       await categories.getByRole('link', { name, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
       await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();

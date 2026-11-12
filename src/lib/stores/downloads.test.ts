@@ -79,3 +79,43 @@ it('cancels before listener registration without starting a native job', async (
   expect(stop).toHaveBeenCalledOnce();
   expect(store.jobs[0].stage).toBe('cancelled');
 });
+
+it('bounds transfers, deduplicates sources, and cancels queued jobs without native requests', async () => {
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  const pending = new Map<string, (value: unknown) => void>();
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command !== 'download_track') return Promise.resolve();
+    const id = (args as { youtubeId: string }).youtubeId;
+    return new Promise((resolve) => pending.set(id, resolve));
+  });
+  const store = new DownloadStore();
+  const songs = [0, 1, 2, 3].map((n) => ({
+    ...track,
+    id: `youtube:abcdefghij${n}`,
+    youtubeId: `abcdefghij${n}`,
+  }));
+  await store.startMany([...songs, songs[0]]);
+  expect(pending.size).toBe(2);
+  expect(store.jobs).toHaveLength(4);
+  await store.cancel(store.jobs[2].jobId);
+  pending.get(songs[0].youtubeId)!({ ...songs[0], downloaded: true });
+  await vi.waitFor(() => expect(pending.size).toBe(3));
+  expect(pending.has(songs[2].youtubeId)).toBe(false);
+  pending.get(songs[1].youtubeId)!({ ...songs[1], downloaded: true });
+  pending.get(songs[3].youtubeId)!({ ...songs[3], downloaded: true });
+  await vi.waitFor(() => expect(store.activeCount).toBe(0));
+});
+
+it('retries failed transfers and clears history without removing active jobs', async () => {
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke)
+    .mockRejectedValueOnce('Network failed')
+    .mockResolvedValueOnce({ ...track, downloaded: true });
+  const store = new DownloadStore();
+  await store.start(track);
+  expect(store.jobs[0].stage).toBe('failed');
+  store.retry(store.jobs[0].jobId);
+  await vi.waitFor(() => expect(store.jobs.at(-1)?.stage).toBe('completed'));
+  store.clearHistory();
+  expect(store.jobs).toHaveLength(0);
+});

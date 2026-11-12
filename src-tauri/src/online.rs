@@ -760,6 +760,11 @@ pub async fn download_managed(
         }
         jobs.insert(job_id.clone(), (youtube_id.clone(), cancel));
     }
+    progress(DownloadProgress {
+        job_id: job_id.clone(),
+        stage: "queued".into(),
+        percent: None,
+    });
     let result=async {
         let library=state.library()?.clone();
         let snapshot=metadata_snapshot.clone();
@@ -774,6 +779,7 @@ pub async fn download_managed(
         let _source=tokio::select!{guard=source_lock.lock()=>guard,_=receiver.changed()=>return Err("Unduhan dibatalkan".into())};
         let _slot=tokio::select!{slot=state.slots.acquire()=>slot.map_err(|e|e.to_string())?,_=receiver.changed()=>return Err("Unduhan dibatalkan".into())};
         if *receiver.borrow(){return Err("Unduhan dibatalkan".into());}
+        progress(DownloadProgress{job_id:job_id.clone(),stage:"resolving".into(),percent:None});
         // Complete cache objects are promoted in place, even if caching has since been disabled.
         let id=youtube_id.clone();
         let existing=library.run(move|db|{
@@ -800,10 +806,11 @@ pub async fn download_managed(
             use futures_util::StreamExt;
             use tokio::io::AsyncWriteExt;
             let mut chunks=response.bytes_stream();let mut written=0u64;
-            while let Some(chunk)=chunks.next().await {
+            let mut last_progress=std::time::Instant::now()-Duration::from_secs(1);
+            while let Some(chunk)=tokio::time::timeout(Duration::from_secs(30),chunks.next()).await.map_err(|_|"Koneksi download tidak merespons")? {
                 let chunk=chunk.map_err(|e|e.to_string())?;
                 file.write_all(&chunk).await.map_err(|e|e.to_string())?;written+=chunk.len() as u64;
-                progress(DownloadProgress{job_id:job_id.clone(),stage:"downloading".into(),percent:expected.filter(|n|*n>0).map(|n|(written as f64/n as f64*100.).min(99.))});
+                if last_progress.elapsed()>=Duration::from_millis(200) { progress(DownloadProgress{job_id:job_id.clone(),stage:"downloading".into(),percent:expected.filter(|n|*n>0).map(|n|(written as f64/n as f64*100.).min(99.))});last_progress=std::time::Instant::now(); }
             }
             file.flush().await.map_err(|e|e.to_string())?;file.sync_all().await.map_err(|e|e.to_string())?;drop(file);
             if written==0||expected.is_some_and(|n|n!=written){return Err("Audio tidak lengkap".into());}
@@ -814,6 +821,7 @@ pub async fn download_managed(
             _=receiver.changed()=>return Err("Unduhan dibatalkan".into()),
         };
         if *receiver.borrow(){return Err("Unduhan dibatalkan".into());}
+        progress(DownloadProgress{job_id:job_id.clone(),stage:"saving".into(),percent:Some(99.)});
         let id=youtube_id.clone();
         library.run(move|db|{
             let _temp=temp;
