@@ -11,6 +11,9 @@ export async function installTauriFixture(
     playbackError?: string;
     playbackDelay?: number;
     remoteCount?: number;
+    cacheTracks?: number;
+    cacheClearFailures?: number;
+    cacheClearDelay?: number;
   } = {},
 ) {
   const audio = Buffer.alloc(44 + 8000 * 2 * 30);
@@ -61,7 +64,12 @@ export async function installTauriFixture(
       playbackError,
       playbackDelay,
       remoteCount,
+      cacheTracks,
+      cacheClearFailures,
+      cacheClearDelay,
     }) => {
+      let cachedTracks = cacheTracks;
+      let clearFailures = cacheClearFailures;
       const remote = {
         id: 'youtube:abcdefghijk',
         youtubeId: 'abcdefghijk',
@@ -374,8 +382,23 @@ export async function installTauriFixture(
               case 'seek_audio':
                 return args.seconds;
               case 'configure_audio_cache':
-                return { ...(args.options as object), tracks: 0, bytes: 0 };
+                return {
+                  ...(args.options as object),
+                  tracks: cachedTracks,
+                  bytes: cachedTracks * 1048576,
+                };
               case 'audio_cache_status':
+                return {
+                  enabled: true,
+                  limit: 500,
+                  tracks: cachedTracks,
+                  bytes: cachedTracks * 1048576,
+                };
+              case 'clear_audio_cache':
+                if (cacheClearDelay)
+                  await new Promise((resolve) => setTimeout(resolve, cacheClearDelay));
+                if (clearFailures-- > 0) throw new Error('Storage busy');
+                cachedTracks = 0;
                 return { enabled: true, limit: 500, tracks: 0, bytes: 0 };
               case 'online_status':
                 return {
@@ -412,6 +435,9 @@ export async function installTauriFixture(
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,
       remoteCount: options.remoteCount ?? 1,
+      cacheTracks: options.cacheTracks ?? 0,
+      cacheClearFailures: options.cacheClearFailures ?? 0,
+      cacheClearDelay: options.cacheClearDelay ?? 0,
     },
   );
 }

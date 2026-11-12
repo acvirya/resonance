@@ -70,6 +70,7 @@ pub fn run() {
             online::cancel_download,
             online::configure_audio_cache,
             online::audio_cache_status,
+            online::clear_audio_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

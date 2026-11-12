@@ -26,6 +26,8 @@ impl Default for CacheOptions {
 pub struct AudioCache {
     pub library: Library,
     active: Arc<Mutex<HashSet<String>>>,
+    // Serialize clearing against cache publication and invalidate older transfers.
+    publication: Arc<Mutex<u64>>,
 }
 #[derive(Clone)]
 pub struct CachedAudio {
@@ -46,6 +48,7 @@ pub struct CacheWriter {
     cache: AudioCache,
     id: String,
     generation: i64,
+    cache_generation: u64,
     extension: String,
     content_type: String,
     expected: u64,
@@ -69,6 +72,7 @@ impl AudioCache {
         Ok(Self {
             library: Library::new(root)?,
             active: Arc::default(),
+            publication: Arc::default(),
         })
     }
     pub(crate) fn options(db: &rusqlite::Connection) -> Result<CacheOptions, String> {
@@ -95,6 +99,24 @@ impl AudioCache {
     }
     pub async fn configure(&self, options: CacheOptions) -> Result<CacheStatus, String> {
         self.library.run(move|library|{library.connect()?.execute("INSERT INTO settings(key,value) VALUES('cache',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(&options).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;Self::evict(&library,options)?;Self::status_sync(&library)}).await
+    }
+    pub async fn clear(&self) -> Result<CacheStatus, String> {
+        let publication = self.publication.clone();
+        self.library
+            .run(move |library| {
+                let mut generation = publication.lock().map_err(|e| e.to_string())?;
+                *generation = generation.wrapping_add(1);
+                // Evict unpinned assets without changing the user's cache preferences.
+                Self::evict(
+                    &library,
+                    CacheOptions {
+                        enabled: false,
+                        limit: 0,
+                    },
+                )?;
+                Self::status_sync(&library)
+            })
+            .await
     }
     pub(crate) fn evict(library: &Library, options: CacheOptions) -> Result<(), String> {
         let _guard = library.assets.lock().map_err(|e| e.to_string())?;
@@ -185,6 +207,8 @@ impl AudioCache {
         if bytes == 0 {
             return None;
         }
+        // Playback must not wait on bulk eviction in the blocking pool.
+        let cache_generation = *self.publication.try_lock().ok()?;
         if !self.active.lock().ok()?.insert(id.into()) {
             return None;
         }
@@ -211,6 +235,7 @@ impl AudioCache {
             cache: self.clone(),
             id: id.into(),
             generation,
+            cache_generation,
             extension,
             content_type: content_type.into(),
             expected: bytes,
@@ -246,10 +271,16 @@ impl CacheWriter {
         let ext = self.extension.clone();
         let mime = self.content_type.clone();
         let generation = self.generation;
+        let cache_generation = self.cache_generation;
+        let publication = self.cache.publication.clone();
         let temp = self.temp.take().ok_or("Cache ditutup")?;
         self.cache
             .library
             .run(move |library| {
+                let current = publication.lock().map_err(|e| e.to_string())?;
+                if *current != cache_generation {
+                    return Ok(());
+                }
                 let options = AudioCache::options(&library.connect()?)?;
                 if !options.enabled {
                     return Ok(());
@@ -274,6 +305,25 @@ mod tests {
         let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();
+    }
+    #[tokio::test]
+    async fn clear_invalidates_inflight_writers_but_allows_new_cache_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = AudioCache::new(dir.path()).unwrap();
+        let mut late = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
+        late.write(b"late").await.unwrap();
+        let status = cache.clone().clear().await.unwrap();
+        assert_eq!(status.tracks, 0);
+        assert!(status.enabled);
+        assert_eq!(status.limit, 500);
+        late.finish().await.unwrap();
+        assert!(cache.lookup("abcdefghijk", None).await.is_none());
+        add(&cache, "abcdefghijk").await;
+        assert_eq!(cache.status().await.tracks, 1);
+        assert!(cache.lookup("abcdefghijk", None).await.is_some());
+        cache.clear().await.unwrap();
+        cache.clear().await.unwrap();
+        assert_eq!(cache.status().await.tracks, 0);
     }
     #[tokio::test]
     async fn persists_complete_objects_rejects_partial_and_evicts_lru() {

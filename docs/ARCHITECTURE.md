@@ -44,6 +44,8 @@ Mutex per video menyatukan download bersamaan. Cache dan download memakai objek 
 
 ## Cache dan penghapusan
 
+Settings menyediakan `clear_audio_cache` untuk menghapus seluruh aset tanpa pin, tanpa mengubah preferensi cache, keanggotaan Collections atau download offline. Clear dan publikasi transfer diserialisasi dengan generation guard bersama; transfer yang dimulai sebelum clear tidak dapat mengisi ulang cache. I/O tetap berjalan pada blocking pool. Frontend mengantrekan clear bersama konfigurasi cache, menggabungkan klik berulang, menampilkan progress dan memperbolehkan retry setelah toast error.
+
 Proxy dapat menyimpan transfer playback lengkap yang sama sambil mengirim chunk ke player, tanpa buffering seluruh audio. Hanya transfer lengkap dengan ukuran yang sesuai dipublikasikan. Respons parsial tidak menjadi cache lengkap. Cache aktif default, limit 500 track dan 0 tanpa batas. LRU hanya menghapus aset tanpa pin; menonaktifkan cache menghapus cache biasa tetapi mempertahankan download eksplisit. Status cache menghitung aset tanpa pin.
 
 Remove from library membatalkan job download sumber tersebut, mengosongkan membership dan status favorit, menghapus relasi dari semua playlist, menaikkan generation dan menghapus referensi aset dalam transaksi. Indeks youtube_id pada relasi playlist membatasi pencarian relasi yang harus dihapus. Direktori audio/cover/manifest masuk antrean cleanup. Transfer yang dimulai sebelum remove gagal saat publikasi karena generation berbeda, termasuk jika lagu segera ditambahkan kembali. Persiapan job yang sudah dibatalkan tidak boleh menghidupkan kembali membership.

@@ -665,6 +665,18 @@ pub async fn configure_audio_cache(
         .await
 }
 #[tauri::command]
+pub async fn clear_audio_cache(
+    state: tauri::State<'_, OnlineState>,
+) -> Result<crate::audio_cache::CacheStatus, String> {
+    state
+        .cache
+        .as_ref()
+        .ok_or("Cache audio tidak tersedia")?
+        .clear()
+        .await
+}
+
+#[tauri::command]
 pub async fn audio_cache_status(
     state: tauri::State<'_, OnlineState>,
 ) -> Result<crate::audio_cache::CacheStatus, String> {

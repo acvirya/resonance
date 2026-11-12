@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
+import { navigate } from './navigation';
 test('sorting and managed cache preferences live in Settings, support keyboard and persist', async ({
   page,
 }) => {
@@ -45,4 +46,52 @@ test('sorting and managed cache preferences live in Settings, support keyboard a
   await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
   await expect(page.getByLabel('Download preferences')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Play all results' })).toHaveCount(0);
+});
+
+test('clear cache reports progress and preserves downloaded tracks and playback', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await installTauriFixture(page, { cacheTracks: 3, cacheClearDelay: 500 });
+  await page.goto('/collections');
+  const row = page
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('row', { name: /YouTube Fixture/ }) });
+  await row.getByRole('row').click();
+  await row.getByRole('button', { name: 'Actions for YouTube Fixture' }).click();
+  await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
+  await expect(row.getByRole('img', { name: 'Available offline' })).toBeVisible();
+  await navigate(page, 'Settings');
+  const cache = page.getByRole('region', { name: 'Online audio cache' });
+  await expect(cache.getByRole('status')).toContainText('3 lagu tersimpan');
+  const clear = cache.getByRole('button', { name: 'Clear audio cache' });
+  await clear.click();
+  await expect(clear).toBeDisabled();
+  await expect(clear).toHaveAttribute('aria-busy', 'true');
+  await expect(cache.getByRole('status')).toContainText('0 lagu tersimpan');
+  await expect(clear).toBeEnabled();
+  await expect(page.getByLabel('Enable online audio cache')).toBeChecked();
+  await expect(page.getByLabel('Cached track limit')).toHaveValue('500');
+  await expect(
+    page.locator('footer').getByRole('button', { name: 'Pause', exact: true }),
+  ).toBeVisible();
+  await navigate(page, 'Collections');
+  await expect(row.getByRole('img', { name: 'Available offline' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Collections', exact: true })).toBeVisible();
+});
+
+test('clear cache errors use a toast and allow retry without clearing displayed usage', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { cacheTracks: 2, cacheClearFailures: 1 });
+  await page.goto('/settings');
+  const cache = page.getByRole('region', { name: 'Online audio cache' });
+  await expect(cache.getByRole('status')).toContainText('2 lagu tersimpan');
+  const clear = cache.getByRole('button', { name: 'Clear audio cache' });
+  await clear.click();
+  await expect(page.getByRole('alert')).toContainText('Storage busy');
+  await expect(cache.getByRole('status')).toContainText('2 lagu tersimpan');
+  await expect(clear).toBeEnabled();
+  await clear.click();
+  await expect(cache.getByRole('status')).toContainText('0 lagu tersimpan');
 });

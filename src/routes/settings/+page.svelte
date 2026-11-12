@@ -5,7 +5,7 @@
   import SelectField from '$lib/components/SelectField.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import type { SortField, SortOrder } from '$lib/services/track-query';
-  import { Volume2, Info } from 'lucide-svelte';
+  import { Volume2, Info, Trash2, LoaderCircle } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
   type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
@@ -137,13 +137,25 @@
       Default 500 lagu. Gunakan 0 untuk tanpa batas. Lebih banyak lagu membutuhkan lebih banyak
       ruang penyimpanan.
     </p>
-    {#if preferences.cacheStatus}<p class="text-xs text-zinc-400">
+    {#if preferences.cacheStatus}<p class="text-xs text-zinc-400" role="status">
         {preferences.cacheStatus.tracks} lagu tersimpan &middot; {(
           preferences.cacheStatus.bytes /
           1024 /
           1024
         ).toFixed(1)} MB
       </p>{/if}
+    <button
+      class="button-secondary inline-flex items-center gap-2"
+      aria-label="Clear audio cache"
+      aria-busy={preferences.clearingCache}
+      disabled={preferences.clearingCache}
+      onclick={() => void preferences.clearCache().catch((error) => toasts.show(error))}
+    >
+      {#if preferences.clearingCache}<LoaderCircle class="h-4 w-4 animate-spin" />{:else}<Trash2
+          class="h-4 w-4"
+        />{/if}
+      {preferences.clearingCache ? 'Membersihkan...' : 'Clear cache'}
+    </button>
   </section>
   <section class="panel space-y-4">
     <h3 class="text-sm font-semibold text-white">YouTube tools</h3>

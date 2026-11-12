@@ -57,3 +57,64 @@ it('refreshes storage usage after queued cache configuration completes', async (
   await Promise.all([configure, refresh]);
   expect(store.cacheStatus).toEqual({ tracks: 2, bytes: 2048 });
 });
+
+it('serializes cache clearing with preferences and coalesces repeated clicks', async () => {
+  const store = new PreferencesStore();
+  let finish!: () => void;
+  const commands: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    commands.push(command);
+    if (command === 'configure_audio_cache' && commands.length === 1)
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    return { tracks: command === 'clear_audio_cache' ? 0 : 2, bytes: 0 };
+  });
+  const configure = store.syncCache();
+  const clear = store.clearCache();
+  expect(store.clearCache()).toBe(clear);
+  expect(store.clearingCache).toBe(true);
+  const nextConfigure = store.syncCache();
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  expect(commands).toEqual(['configure_audio_cache']);
+  finish();
+  await Promise.all([configure, clear, nextConfigure]);
+  expect(commands).toEqual(['configure_audio_cache', 'clear_audio_cache', 'configure_audio_cache']);
+  expect(store.clearingCache).toBe(false);
+  expect(store.value.cacheEnabled).toBe(true);
+});
+
+it('retains cache usage on clear failure and allows retry', async () => {
+  const store = new PreferencesStore();
+  store.cacheStatus = { tracks: 3, bytes: 1024 };
+  vi.mocked(invoke).mockRejectedValueOnce(new Error('Storage busy'));
+  await expect(store.clearCache()).rejects.toThrow('Storage busy');
+  expect(store.clearingCache).toBe(false);
+  expect(store.cacheStatus).toEqual({ tracks: 3, bytes: 1024 });
+  vi.mocked(invoke).mockResolvedValueOnce({ tracks: 0, bytes: 0 });
+  await store.clearCache();
+  expect(store.cacheStatus).toEqual({ tracks: 0, bytes: 0 });
+});
+
+it('prevents a pending usage refresh from restoring stale counts after clear', async () => {
+  const store = new PreferencesStore();
+  let finish!: () => void;
+  const commands: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    commands.push(command);
+    if (command === 'audio_cache_status') {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return { tracks: 3, bytes: 1024 };
+    }
+    return { tracks: 0, bytes: 0 };
+  });
+  const refresh = store.refreshCacheStatus();
+  const clear = store.clearCache();
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  expect(commands).toEqual(['audio_cache_status']);
+  finish();
+  await Promise.all([refresh, clear]);
+  expect(store.cacheStatus).toEqual({ tracks: 0, bytes: 0 });
+});

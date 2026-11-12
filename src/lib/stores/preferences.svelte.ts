@@ -18,10 +18,33 @@ const defaults: Preferences = {
 };
 export class PreferencesStore {
   cacheStatus = $state<{ tracks: number; bytes: number } | null>(null);
+  clearingCache = $state(false);
+  private clearPending: Promise<void> | null = null;
   private cacheTail: Promise<unknown> = Promise.resolve();
-  async refreshCacheStatus(): Promise<void> {
-    await this.cacheTail.catch(() => {});
-    this.cacheStatus = await invoke<{ tracks: number; bytes: number }>('audio_cache_status');
+  refreshCacheStatus(): Promise<void> {
+    const result = this.cacheTail
+      .catch(() => {})
+      .then(async () => {
+        this.cacheStatus = await invoke<{ tracks: number; bytes: number }>('audio_cache_status');
+      });
+    this.cacheTail = result;
+    return result;
+  }
+  clearCache(): Promise<void> {
+    if (this.clearPending) return this.clearPending;
+    this.clearingCache = true;
+    const result = this.cacheTail
+      .catch(() => {})
+      .then(async () => {
+        this.cacheStatus = await invoke<{ tracks: number; bytes: number }>('clear_audio_cache');
+      })
+      .finally(() => {
+        this.clearingCache = false;
+        this.clearPending = null;
+      });
+    this.clearPending = result;
+    this.cacheTail = result;
+    return result;
   }
   syncCache(): Promise<unknown> {
     const options = { enabled: this.value.cacheEnabled, limit: this.value.cacheLimit };

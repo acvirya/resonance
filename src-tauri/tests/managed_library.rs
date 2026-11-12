@@ -274,6 +274,71 @@ fn migration_is_idempotent_and_queries_are_bounded_and_indexed() {
     assert!(db.remember(track("../escape", "Bad"), "add").is_err());
 }
 #[tokio::test]
+async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(dir.path()).unwrap();
+    cache
+        .configure(CacheOptions {
+            enabled: true,
+            limit: 42,
+        })
+        .await
+        .unwrap();
+    for id in ["abcdefghijk", "12345678901"] {
+        let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
+        writer.write(b"data").await.unwrap();
+        writer.finish().await.unwrap();
+    }
+    let db = &cache.library;
+    db.remember(track("abcdefghijk", "Downloaded"), "favorite")
+        .unwrap();
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+        .unwrap();
+    db.playlist_mutate(
+        "mix",
+        "toggle",
+        None,
+        None,
+        Some(track("abcdefghijk", "Downloaded")),
+    )
+    .unwrap();
+    let downloaded = cache.lookup("abcdefghijk", None).await.unwrap();
+    db.publish(
+        "abcdefghijk",
+        &downloaded.path,
+        "m4a",
+        "audio/mp4",
+        true,
+        db.generation("abcdefghijk").unwrap().unwrap(),
+        Some(b"cover"),
+    )
+    .unwrap();
+    db.remember(track("12345678901", "Cached"), "add").unwrap();
+    let removed_path = cache.lookup("12345678901", None).await.unwrap().path;
+    assert_eq!(cache.status().await.tracks, 1);
+    let status = cache.clear().await.unwrap();
+    assert_eq!(status.tracks, 0);
+    assert_eq!(status.bytes, 0);
+    assert!(status.enabled);
+    assert_eq!(status.limit, 42);
+    assert!(!removed_path.exists());
+    assert!(cache.lookup("12345678901", None).await.is_none());
+    assert_eq!(std::fs::read(&downloaded.path).unwrap(), b"data");
+    assert_eq!(
+        std::fs::read(db.asset_dir("abcdefghijk").join("cover.jpg")).unwrap(),
+        b"cover"
+    );
+    let saved = db.get("abcdefghijk").unwrap().unwrap();
+    assert!(saved.in_library && saved.downloaded && saved.is_favorite.unwrap());
+    assert!(db.get("12345678901").unwrap().unwrap().in_library);
+    assert_eq!(db.playlists(None).unwrap()[0].tracks.len(), 1);
+    assert_eq!(
+        AudioCache::new(dir.path()).unwrap().status().await.limit,
+        42
+    );
+}
+
+#[tokio::test]
 async fn cache_promotion_survives_eviction_and_disable_and_removal_blocks_late_writers() {
     let dir = tempfile::tempdir().unwrap();
     let cache = AudioCache::new(dir.path()).unwrap();
