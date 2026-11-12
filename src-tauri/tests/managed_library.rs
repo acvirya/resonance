@@ -668,3 +668,103 @@ fn repairs_truncated_assets_without_publishing_a_second_audio_file() {
         2
     );
 }
+
+#[test]
+fn music_enrichment_preserves_raw_title_and_personal_edits_across_stale_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    let original = db
+        .remember(track("abcdefghijk", "Video Title"), "add")
+        .unwrap();
+    assert_eq!(original.raw_title.as_deref(), Some("Video Title"));
+    let mut edit = original.clone();
+    edit.title = "Personal Title".into();
+    edit.artist = Some("Personal Artist".into());
+    edit.raw_title = Some("Forged Raw".into());
+    edit.music_metadata = true;
+    edit.duration = 999.;
+    let edited = db.remember(edit, "metadata").unwrap();
+    assert_eq!(edited.raw_title.as_deref(), Some("Video Title"));
+    assert_eq!(edited.duration, original.duration);
+    assert!(!edited.music_metadata);
+    let mut music = track("abcdefghijk", "Music Title");
+    music.raw_title = Some("Music Title".into());
+    music.music_metadata = true;
+    music.artist = Some("Music Artist".into());
+    db.remember(music, "remember").unwrap();
+    db.remember(original, "favorite").unwrap();
+    drop(db);
+    let db = Library::new(dir.path()).unwrap();
+    let saved = db.get("abcdefghijk").unwrap().unwrap();
+    assert_eq!(saved.title, "Personal Title");
+    assert_eq!(saved.artist.as_deref(), Some("Personal Artist"));
+    assert_eq!(saved.raw_title.as_deref(), Some("Music Title"));
+    assert!(saved.music_metadata);
+    assert!(saved.is_favorite.unwrap());
+}
+
+#[test]
+fn music_metadata_upgrades_unedited_video_and_missing_artist_stays_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    let original = db
+        .remember(track("abcdefghijk", "Raw Video"), "add")
+        .unwrap();
+    let mut music = track("abcdefghijk", "Music Title");
+    music.music_metadata = true;
+    let updated = db.remember(music, "remember").unwrap();
+    assert_eq!(updated.title, "Music Title");
+    assert_eq!(updated.raw_title.as_deref(), Some("Music Title"));
+    assert!(updated.artist.is_none());
+    let stale = db.remember(original, "recent").unwrap();
+    assert_eq!(stale.title, "Music Title");
+    assert_eq!(stale.raw_title, updated.raw_title);
+    assert!(stale.artist.is_none());
+}
+
+#[test]
+fn migrates_legacy_source_titles_and_untrusted_artists_once_with_fts_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    db.remember(track("abcdefghijk", "Original"), "add")
+        .unwrap();
+    db.remember(track("12345678901", "Personal"), "add")
+        .unwrap();
+    let sql = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
+    sql.execute_batch(r#"PRAGMA user_version=2;
+      UPDATE tracks SET json=json_remove(json,'$.rawTitle','$.musicMetadata');
+      UPDATE tracks SET artist='Uploader',json=json_set(json,'$.artist','Uploader') WHERE youtube_id='abcdefghijk';
+      UPDATE tracks SET edited=1,artist='Personal Artist',json=json_set(json,'$.artist','Personal Artist') WHERE youtube_id='12345678901';"#).unwrap();
+    drop(sql);
+    drop(db);
+    let db = Library::new(dir.path()).unwrap();
+    let original = db.get("abcdefghijk").unwrap().unwrap();
+    assert_eq!(original.raw_title.as_deref(), Some("Original"));
+    assert!(original.artist.is_none());
+    assert_eq!(
+        db.query(Query {
+            search: Some("Uploader".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        0
+    );
+    assert_eq!(
+        db.get("12345678901").unwrap().unwrap().artist.as_deref(),
+        Some("Personal Artist")
+    );
+    let mut edit = original;
+    edit.artist = Some("New Artist".into());
+    db.remember(edit, "metadata").unwrap();
+    let restarted = Library::new(dir.path()).unwrap();
+    assert_eq!(
+        restarted
+            .get("abcdefghijk")
+            .unwrap()
+            .unwrap()
+            .artist
+            .as_deref(),
+        Some("New Artist")
+    );
+}

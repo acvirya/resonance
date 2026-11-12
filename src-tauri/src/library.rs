@@ -33,6 +33,16 @@ pub fn canonical(mut track: Track) -> Result<Track> {
     crate::online::video_url(id)?;
     track.id = format!("youtube:{id}");
     track.source = AudioSource::Youtube;
+    track.raw_title = Some(
+        track
+            .raw_title
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| track.title.clone()),
+    );
+    track.artist = track
+        .artist
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     track.file_path = None;
     track.has_embedded_cover = Some(false);
     track.in_library = false;
@@ -41,6 +51,13 @@ pub fn canonical(mut track: Track) -> Result<Track> {
         track.duration = 0.;
     }
     Ok(track)
+}
+
+fn legacy_metadata(mut track: Track) -> Track {
+    if track.raw_title.is_none() && !track.music_metadata {
+        track.artist = None;
+    }
+    track
 }
 
 #[derive(Clone)]
@@ -155,6 +172,17 @@ impl Library {
             )
             .map_err(err)?;
         }
+        if version < 3 {
+            // Previous snapshots mixed uploader/channel with artist. Only explicitly
+            // edited names are trustworthy. Triggers update the FTS index as well.
+            db.execute_batch("BEGIN IMMEDIATE;
+              UPDATE tracks SET json=json_set(json_remove(json,'$.uploader','$.channel'),'$.rawTitle',title,'$.musicMetadata',json('false'),
+                '$.artist',CASE WHEN edited=1 THEN json_extract(json,'$.artist') ELSE NULL END),
+                artist=CASE WHEN edited=1 THEN artist ELSE '' END
+                WHERE json_extract(json,'$.rawTitle') IS NULL;
+              PRAGMA user_version=3;
+              COMMIT;").map_err(err)?;
+        }
         library.retry_cleanup()?;
         // Abandoned incomplete transfers are never library assets.
         for entry in fs::read_dir(root.join("staging")).map_err(err)?.flatten() {
@@ -256,10 +284,10 @@ impl Library {
             .map_err(err)?;
         }
         for (index, track) in playlist.tracks.into_iter().enumerate() {
-            let Ok(track) = canonical(track) else {
+            let Ok(track) = canonical(legacy_metadata(track)) else {
                 continue;
             };
-            let track = Self::upsert(&tx, track)?;
+            let track = Self::upsert(&tx, track, false)?;
             tx.execute(
                 "INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,?3)",
                 params![playlist.id, track.youtube_id, (offset + index) as i64],
@@ -286,10 +314,44 @@ impl Library {
             .await
             .map_err(err)?
     }
-    fn upsert(db: &Connection, track: Track) -> Result<Track> {
-        let track = canonical(track)?;
+    fn upsert(db: &Connection, track: Track, refresh: bool) -> Result<Track> {
+        let mut track = canonical(track)?;
+        let previous: Option<(String, bool)> = db
+            .query_row(
+                "SELECT json,edited FROM tracks WHERE youtube_id=?1",
+                [&track.youtube_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(err)?;
+        if let Some((json, edited)) = previous {
+            let saved: Track = serde_json::from_str(&json).map_err(err)?;
+            let upgrade = track.music_metadata && (refresh || !saved.music_metadata);
+            if edited || !upgrade {
+                track.title = saved.title;
+                track.artist = saved.artist;
+                track.album = saved.album;
+                track.album_artist = saved.album_artist;
+                track.year = saved.year;
+                track.genre = saved.genre;
+                track.track_number = saved.track_number;
+                track.disc_number = saved.disc_number;
+            }
+            // Only a Music lookup may upgrade the source title. Stale UI snapshots
+            // and personal edits must never overwrite it (including after an edit).
+            if !upgrade {
+                track.raw_title = saved.raw_title;
+            }
+            track.music_metadata |= saved.music_metadata;
+            if track.duration <= 0. || (!upgrade && saved.duration > 0.) {
+                track.duration = saved.duration;
+            }
+            if track.cover_url.is_none() || (!upgrade && saved.cover_url.is_some()) {
+                track.cover_url = saved.cover_url;
+            }
+        }
         db.execute("INSERT INTO tracks(youtube_id,json,title,artist,album,duration) VALUES(?1,?2,?3,?4,?5,?6)
-          ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration WHERE tracks.edited=0",
+          ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration",
           params![track.youtube_id,serde_json::to_string(&track).map_err(err)?,track.title,track.artist.as_deref().unwrap_or(""),track.album.as_deref().unwrap_or(""),track.duration]).map_err(err)?;
         Ok(track)
     }
@@ -335,7 +397,34 @@ impl Library {
                 return Err("Tambahkan lagu ke Collections sebelum mengedit metadata".into());
             }
         }
-        let track = Self::upsert(&tx, track)?;
+        let requested = track.clone();
+        let track = if action == "metadata" {
+            let json: String = tx
+                .query_row(
+                    "SELECT json FROM tracks WHERE youtube_id=?1",
+                    [&track.youtube_id],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            serde_json::from_str(&json).map_err(err)?
+        } else {
+            track
+        };
+        let mut track = Self::upsert(&tx, track, action == "remember")?;
+        if action == "metadata" {
+            // Whitelist editable catalogue fields; raw source/technical data stay native.
+            track.title = requested.title;
+            track.artist = requested
+                .artist
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            track.album = requested.album;
+            track.album_artist = requested.album_artist;
+            track.genre = requested.genre;
+            track.year = requested.year;
+            track.track_number = requested.track_number;
+            track.disc_number = requested.disc_number;
+        }
         let id = track.youtube_id.as_deref().unwrap();
         match action {
             "add" => {
@@ -371,10 +460,10 @@ impl Library {
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
         for item in tracks {
-            let Ok(track) = canonical(item.track) else {
+            let Ok(track) = canonical(legacy_metadata(item.track)) else {
                 continue;
             };
-            let track = Self::upsert(&tx, track)?;
+            let track = Self::upsert(&tx, track, false)?;
             tx.execute("UPDATE tracks SET in_library=MAX(in_library,?2),favorite=MAX(favorite,?3),recent=MAX(recent,?4),added=CASE WHEN added=0 THEN ?5 ELSE added END WHERE youtube_id=?1",
               params![track.youtube_id,item.library,item.favorite,item.recent.unwrap_or(0),now()]).map_err(err)?;
         }
@@ -804,7 +893,7 @@ impl Library {
                     .map_err(err)?;
             }
             "toggle" | "add" | "remove" => {
-                let track = Self::upsert(&tx, track.ok_or("Track tidak tersedia")?)?;
+                let track = Self::upsert(&tx, track.ok_or("Track tidak tersedia")?, false)?;
                 let source = track.youtube_id.unwrap();
                 let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2)",params![id,source],|r|r.get(0)).map_err(err)?;
                 if action == "remove" || (action == "toggle" && exists) {
@@ -1082,7 +1171,7 @@ impl Library {
                 )
                 .map_err(err)?;
                 for (index, track) in playlist.tracks.into_iter().enumerate() {
-                    let Ok(track) = Self::upsert(&tx, track) else {
+                    let Ok(track) = Self::upsert(&tx, legacy_metadata(track), false) else {
                         continue;
                     };
                     tx.execute(

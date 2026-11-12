@@ -58,7 +58,7 @@ public final class ResonanceBridge {
             if (!(item instanceof StreamInfoItem stream)) continue;
             String id = org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory.getInstance().getId(stream.getUrl());
             Map<String,Object> entry = new LinkedHashMap<>();
-            entry.put("id", id); entry.put("title", stream.getName()); entry.put("artist", stream.getUploaderName());
+            entry.put("id", id); entry.put("title", stream.getName());
             entry.put("duration", Math.max(0, stream.getDuration()));
             entry.put("thumbnail", stream.getThumbnails().isEmpty() ? null : stream.getThumbnails().get(0).getUrl());
             entries.add(entry); if (entries.size() == 20) break;

@@ -253,9 +253,11 @@ impl Tools {
         if value["id"] != id {
             return Err("Identitas metadata Music tidak cocok".into());
         }
-        parse_search(&serde_json::json!({"entries":[value]}).to_string())?
+        let mut track = parse_search(&serde_json::json!({"entries":[value]}).to_string())?
             .pop()
-            .ok_or("Metadata Music tidak lengkap".into())
+            .ok_or("Metadata Music tidak lengkap")?;
+        track.music_metadata = true;
+        Ok(track)
     }
 
     pub async fn diagnostics(&self) -> ToolStatus {
@@ -474,8 +476,9 @@ pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
         let Some(title) = entry
             .get("track")
             .and_then(Value::as_str)
+            .filter(|v| !v.trim().is_empty())
             .or_else(|| entry["title"].as_str())
-            .filter(|v| !v.is_empty() && *v != "[Deleted video]" && *v != "[Private video]")
+            .filter(|v| !v.trim().is_empty() && *v != "[Deleted video]" && *v != "[Private video]")
         else {
             continue;
         };
@@ -498,10 +501,26 @@ pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
             downloaded: false,
             id: format!("youtube:{id}"),
             source: AudioSource::Youtube,
-            title: title.into(),
+            title: title.trim().into(),
+            raw_title: Some(title.trim().into()),
+            music_metadata: false,
             artist: text("artist")
-                .or_else(|| text("uploader"))
-                .or_else(|| text("channel")),
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_owned())
+                .or_else(|| {
+                    entry["artists"]
+                        .as_array()
+                        .map(|artists| {
+                            artists
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .filter(|s| !s.is_empty())
+                }),
             album: text("album"),
             duration: entry["duration"].as_f64().unwrap_or(0.).max(0.),
             file_path: None,

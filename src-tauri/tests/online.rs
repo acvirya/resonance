@@ -74,6 +74,11 @@ async fn bundled_adapters_fall_back_without_path_and_validate_backup_output() {
         tools.search("explode", true).await.unwrap()[0].title,
         "NewPipe Song"
     );
+    assert!(
+        tools.search("explode", true).await.unwrap()[0]
+            .artist
+            .is_none()
+    );
     let error = tools.search("bothfail", true).await.unwrap_err();
     assert!(error.contains("YtDlp") && error.contains("Newpipe"));
     let (provider, stream) = tools
@@ -153,4 +158,54 @@ async fn executes_real_search_and_stream_subprocesses_and_surfaces_errors() {
     let stream = tools.resolve("abcdefghijk").await.unwrap();
     assert_eq!(stream.headers["User-Agent"], "fixture-agent");
     assert!(tools.resolve("unsafe_____").await.is_err());
+}
+
+#[test]
+fn source_titles_prefer_music_and_never_infer_artist_from_uploader() {
+    let tracks = parse_search(r#"{"entries":[
+      {"id":"abcdefghijk","title":"Video Title (Official)","track":"Music Title","artist":" Artist ","uploader":"Channel"},
+      {"id":"12345678901","title":"Raw Video","uploader":"Uploader","channel":"Channel"},
+      {"id":"abcdefghij2","title":"Fallback Title","track":"  ","artist":"  "},
+      {"id":"abcdefghij3","title":"Multi Artist","artists":["One","  ","Two"]}
+    ]}"#).unwrap();
+    assert_eq!(tracks[0].title, "Music Title");
+    assert_eq!(tracks[0].raw_title.as_deref(), Some("Music Title"));
+    assert_eq!(tracks[0].artist.as_deref(), Some("Artist"));
+    assert_eq!(tracks[1].title, "Raw Video");
+    assert_eq!(tracks[1].raw_title.as_deref(), Some("Raw Video"));
+    assert!(tracks[1].artist.is_none());
+    assert_eq!(tracks[2].title, "Fallback Title");
+    assert!(tracks[2].artist.is_none());
+    assert_eq!(tracks[3].artist.as_deref(), Some("One, Two"));
+    let serialized = serde_json::to_value(&tracks[0]).unwrap();
+    assert!(serialized.get("uploader").is_none());
+    assert!(serialized.get("channel").is_none());
+}
+
+#[tokio::test]
+async fn music_extractor_metadata_persists_separately_from_video_and_personal_titles() {
+    let tools = tools();
+    let music = tools.music_details("abcdefghijk").await.unwrap();
+    assert!(music.music_metadata);
+    assert_eq!(music.title, "Fixture Music Title");
+    assert_eq!(music.raw_title.as_deref(), Some("Fixture Music Title"));
+    assert_eq!(music.artist.as_deref(), Some("Metadata Artist"));
+    let fallback = tools.music_details("12345678901").await.unwrap();
+    assert_eq!(fallback.title, "Video Without Music Metadata");
+    assert_eq!(fallback.raw_title.as_deref(), Some(fallback.title.as_str()));
+    assert!(fallback.artist.is_none());
+    let root = tempfile::tempdir().unwrap();
+    let library = tauri_app_lib::library::Library::new(root.path()).unwrap();
+    let video = parse_search(
+        r#"{"entries":[{"id":"abcdefghijk","title":"Video Title","uploader":"Channel"}]}"#,
+    )
+    .unwrap()
+    .pop()
+    .unwrap();
+    library.remember(video.clone(), "add").unwrap();
+    library.remember(music, "remember").unwrap();
+    let saved = library.remember(video, "favorite").unwrap();
+    assert_eq!(saved.title, "Fixture Music Title");
+    assert_eq!(saved.raw_title.as_deref(), Some("Fixture Music Title"));
+    assert_eq!(saved.artist.as_deref(), Some("Metadata Artist"));
 }

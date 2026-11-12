@@ -6,7 +6,12 @@ export interface Track {
   // 1. Identitas & Sumber
   id: string;
   source: AudioSource;
+  /** Editable music title displayed throughout the UI. */
   title: string;
+  /** Source title, preferring YouTube Music; never exposed in the editor. */
+  rawTitle?: string;
+  /** Exact Music metadata lookup completed; absent on legacy snapshots. */
+  musicMetadata?: boolean;
   artist?: string;
   album?: string; // Opsional: YouTube video/single mungkin tidak memiliki album
   duration: number; // Durasi dalam detik

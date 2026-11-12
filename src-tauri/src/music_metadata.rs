@@ -119,31 +119,31 @@ pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
     let mut artists = Vec::new();
     let mut album = None;
     let mut year = None;
-    if let Some(runs) = item["longBylineText"]["runs"].as_array() {
-        for run in runs {
-            let page = &run["navigationEndpoint"]["browseEndpoint"];
-            let kind = page["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].as_str().unwrap_or("");
-            let name = run["text"].as_str().unwrap_or("").trim();
-            if name.is_empty() {
-                continue;
-            }
-            if kind == "MUSIC_PAGE_TYPE_ARTIST"
-                || page["browseId"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("UC"))
-            {
-                artists.push(name);
-            } else if kind == "MUSIC_PAGE_TYPE_ALBUM"
-                || page["browseId"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("MPRE"))
-            {
-                album = Some(name.to_owned());
-            } else if name.len() == 4 {
-                year = name
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|y| (1000..=9999).contains(y));
+    for byline in ["longBylineText", "shortBylineText"] {
+        if let Some(runs) = item[byline]["runs"].as_array() {
+            for run in runs {
+                let page = &run["navigationEndpoint"]["browseEndpoint"];
+                let kind = page["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].as_str().unwrap_or("");
+                let name = run["text"].as_str().unwrap_or("").trim();
+                if name.is_empty() {
+                    continue;
+                }
+                if kind == "MUSIC_PAGE_TYPE_ARTIST" {
+                    if !artists.contains(&name) {
+                        artists.push(name);
+                    }
+                } else if kind == "MUSIC_PAGE_TYPE_ALBUM"
+                    || page["browseId"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("MPRE"))
+                {
+                    album = Some(name.to_owned());
+                } else if name.len() == 4 {
+                    year = name
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|y| (1000..=9999).contains(y));
+                }
             }
         }
     }
@@ -153,20 +153,32 @@ pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
             part.parse::<f64>().map(|n| sum * 60. + n)
         })
         .unwrap_or(0.);
-    let artist = if artists.is_empty() {
-        text(&item["shortBylineText"])
-    } else {
-        artists.join(", ")
-    };
+    let artist = artists.join(", ");
     let entry = json!({"id":id,"title":text(&item["title"]),"artist":artist,"album":album,"duration":duration,"year":year,"thumbnails":item["thumbnail"]["thumbnails"]});
-    parse_search(&json!({"entries":[entry]}).to_string())?
+    let mut track = parse_search(&json!({"entries":[entry]}).to_string())?
         .pop()
-        .ok_or("Metadata YouTube Music tidak lengkap".into())
+        .ok_or("Metadata YouTube Music tidak lengkap")?;
+    track.music_metadata = true;
+    Ok(track)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn channel_byline_is_not_music_artist_metadata() {
+        let fixture = json!({"playlistPanelVideoRenderer":{
+            "videoId":"abcdefghijk", "title":{"simpleText":"Music Title"},
+            "shortBylineText":{"simpleText":"Uploader Name"},
+            "longBylineText":{"runs":[{"text":"Uploader Name","navigationEndpoint":{
+                "browseEndpoint":{"browseId":"UCchannel"}}}]}
+        }});
+        let track = parse_music_next(&fixture.to_string(), "abcdefghijk").unwrap();
+        assert!(track.artist.is_none());
+        assert_eq!(track.title, "Music Title");
+        assert_eq!(track.raw_title.as_deref(), Some("Music Title"));
+        assert!(track.music_metadata);
+    }
     #[tokio::test]
     async fn reads_exact_music_identity_album_artists_and_caches_http_requests() {
         use axum::{Router, routing::post};

@@ -12,7 +12,7 @@ fn main() {
                 }
                 println!(
                     "{}",
-                    serde_json::json!({"entries":[{"id":"abcdefghijk","title":"NewPipe Song","artist":"Music Artist","duration":1}]})
+                    serde_json::json!({"entries":[{"id":"abcdefghijk","title":"NewPipe Song","uploader":"Uploader Channel","duration":1}]})
                 );
             }
             "resolve" => {
@@ -66,6 +66,17 @@ fn main() {
                 {"id":"abcdefghijk","title":"Duplicate"}, {"id":"bad","title":"Bad"}, null
             ]})
         );
+        return;
+    }
+    if args.iter().any(|v| v == "--dump-single-json") {
+        let id = target.split("v=").nth(1).unwrap_or("abcdefghijk");
+        let value = if id == "abcdefghijk" {
+            serde_json::json!({"id":id,"title":"Raw Official Video", "track":"Fixture Music Title",
+                "artist":"Metadata Artist", "uploader":"Unrelated Uploader", "duration":120})
+        } else {
+            serde_json::json!({"id":id,"title":"Video Without Music Metadata", "uploader":"Unrelated Uploader"})
+        };
+        println!("{value}");
         return;
     }
     if args.iter().any(|v| v == "--skip-download") {

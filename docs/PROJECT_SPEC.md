@@ -26,6 +26,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 ### Phase 2: Metadata dan kontrol desktop
 
 - [x] Metadata YouTube Music berdasarkan ID video yang sama; pengayaan hasil Explore secara progresif.
+- [x] Judul sumber (`rawTitle`) terpisah dari judul musik yang dapat diedit; judul Music diprioritaskan, dengan fallback judul video. Uploader/channel tidak disimpan atau dijadikan artist. Artist kosong ditampilkan sebagai Unknown Artist. Migrasi menjaga edit pribadi dan pencarian terindeks.
 - [x] Editor metadata katalog hanya untuk anggota Collections, dengan validasi native; perubahan hanya di database, tidak menulis tag atau mengubah SHA audio.
 - [x] Cover offline sebagai sidecar di folder aset yang sama.
 - [x] Global media keys, tray, mini player always-on-top dan notifikasi saat tidak fokus.

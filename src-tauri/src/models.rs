@@ -18,6 +18,12 @@ pub struct Track {
     pub id: String,
     pub source: AudioSource,
     pub title: String,
+    /// Source title; Music takes precedence. Never changed by catalogue edits.
+    #[serde(default)]
+    pub raw_title: Option<String>,
+    /// True after an exact YouTube Music metadata lookup.
+    #[serde(default)]
+    pub music_metadata: bool,
     pub artist: Option<String>,
     pub album: Option<String>,
     pub duration: f64,
