@@ -163,6 +163,8 @@ export class QueueStore {
     const updated = [...this.queue];
     updated.splice(insertAt, 0, track);
     this.queue = updated;
+    this.shufflePool = [];
+    this.shuffleCycleStarted = false;
   }
 
   /** Menambahkan lagu ke paling belakang antrean */
@@ -176,6 +178,8 @@ export class QueueStore {
     }
 
     this.queue = [...this.queue, track];
+    this.shufflePool = [];
+    this.shuffleCycleStarted = false;
   }
 
   /** Hapus lagu tertentu dari antrean Playing Tracks */
@@ -226,6 +230,8 @@ export class QueueStore {
     const insertAt = toIndex > fromIndex ? toIndex - 1 : toIndex;
     list.splice(insertAt, 0, moved);
     this.queue = list;
+    this.shufflePool = [];
+    this.shuffleCycleStarted = false;
   }
 
   toggleShuffle(): void {
@@ -248,7 +254,11 @@ export class QueueStore {
     return tracks;
   }
 
-  private chooseNext(current: Track | null, automatic: boolean): Track | null {
+  peekNext(): Track | null {
+    if (this.repeatMode === 'one') return this.currentTrack;
+    return this.chooseNext(this.currentTrack, true, false);
+  }
+  private chooseNext(current: Track | null, automatic: boolean, consume = true): Track | null {
     const playable = this.playableQueue();
     if (playable.length === 0) return null;
     if (!current) return playable[0];
@@ -264,7 +274,7 @@ export class QueueStore {
       if (this.shufflePool.length === 0) {
         return this.repeatMode === 'off' && automatic ? null : current;
       }
-      return this.shufflePool.shift() ?? null;
+      return (consume ? this.shufflePool.shift() : this.shufflePool[0]) ?? null;
     }
 
     // Urutan Sekuensial Normal

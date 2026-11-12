@@ -122,6 +122,38 @@ it('resolves fresh streams and supports pause, seek, volume and end notification
   expect(AudioFixture.instances).toHaveLength(2);
   store.dispose();
 });
+it('reuses a single prepared source and releases stale in-flight preparation', async () => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'prepare_stream'
+      ? { url: 'http://127.0.0.1/prepared', provider: 'yt-dlp' }
+      : undefined,
+  );
+  store.prepareNext(track);
+  store.prepareNext(track);
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'prepare_stream')).toHaveLength(
+    1,
+  );
+  expect(await store.loadTrack(track)).toBe(true);
+  expect(AudioFixture.instances[0].src).toBe('http://127.0.0.1/prepared');
+  expect(invoke).not.toHaveBeenCalledWith('resolve_stream', expect.anything());
+  expect(invoke).toHaveBeenCalledWith('consume_prepared_stream', expect.anything());
+  let finish!: (value: unknown) => void;
+  vi.mocked(invoke).mockImplementation((command) =>
+    command === 'prepare_stream'
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve(),
+  );
+  store.prepareNext(track);
+  store.cancelPreparation();
+  finish({ url: 'http://127.0.0.1/stale', provider: 'newpipe' });
+  await Promise.resolve();
+  expect(invoke).toHaveBeenCalledWith('cancel_prepared_stream', expect.anything());
+  expect(AudioFixture.instances).toHaveLength(1);
+  store.dispose();
+});
 it('preserves the current YouTube playback when resolving another track fails', async () => {
   const store = new PlayerStore();
   vi.mocked(invoke).mockImplementation(async (command) =>

@@ -23,7 +23,15 @@ struct Target {
     added: Instant,
     local: Option<CachedAudio>,
     cache: Option<(AudioCache, String)>,
+    prefix: Option<PreparedPrefix>,
 }
+#[derive(Clone)]
+struct PreparedPrefix {
+    bytes: axum::body::Bytes,
+    total: u64,
+    content_type: String,
+}
+const PREPARE_BYTES: usize = 256 * 1024;
 #[derive(Clone)]
 pub struct StreamProxy {
     port: u16,
@@ -105,9 +113,90 @@ impl StreamProxy {
                 added: Instant::now(),
                 local,
                 cache,
+                prefix: None,
             },
         );
         Ok(format!("http://127.0.0.1:{}/stream/{token}", self.port))
+    }
+    pub fn release(&self, url: &str) {
+        if let Some(token) = url.rsplit('/').next()
+            && let Ok(mut targets) = self.targets.lock()
+        {
+            targets.remove(token);
+        }
+    }
+    /// Fetch at most one small prefix. Never creates a cache writer or a background download.
+    pub async fn prepare(&self, url: &str) -> Result<(), String> {
+        let token = url.rsplit('/').next().ok_or("Stream tidak valid")?;
+        let target = self
+            .targets
+            .lock()
+            .map_err(|e| e.to_string())?
+            .get(token)
+            .cloned()
+            .ok_or("Stream dibatalkan")?;
+        if target.local.is_some() {
+            return Ok(());
+        }
+        let mut request = self
+            .client
+            .get(&target.url)
+            .timeout(Duration::from_secs(12));
+        for (key, value) in &target.headers {
+            request = request.header(key, value);
+        }
+        let mut response = request
+            .header("range", format!("bytes=0-{}", PREPARE_BYTES - 1))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?;
+        let total = if response.status() == StatusCode::PARTIAL_CONTENT {
+            let range = response
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .ok_or("Range tidak valid")?;
+            if !range.starts_with("bytes 0-") {
+                return Err("Awal audio tidak valid".into());
+            }
+            range
+                .split_once('/')
+                .and_then(|(_, total)| total.parse::<u64>().ok())
+                .ok_or("Ukuran audio tidak valid")?
+        } else {
+            response
+                .content_length()
+                .ok_or("Ukuran audio tidak tersedia")?
+        };
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        if crate::audio_cache::audio_extension(&content_type).is_none() || total == 0 {
+            return Err("Format audio tidak valid".into());
+        }
+        let limit = total.min(PREPARE_BYTES as u64) as usize;
+        let mut bytes = Vec::with_capacity(limit);
+        while bytes.len() < limit {
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("Buffer audio tidak lengkap")?;
+            bytes.extend_from_slice(&chunk[..chunk.len().min(limit - bytes.len())]);
+        }
+        let mut targets = self.targets.lock().map_err(|e| e.to_string())?;
+        let target = targets.get_mut(token).ok_or("Stream dibatalkan")?;
+        target.prefix = Some(PreparedPrefix {
+            bytes: bytes.into(),
+            total,
+            content_type,
+        });
+        Ok(())
     }
 }
 
@@ -127,13 +216,16 @@ async fn stream(
     if target.added.elapsed() > Duration::from_secs(6 * 3600) {
         return StatusCode::GONE.into_response();
     }
-    if let Some(audio) = target.local {
+    if let Some(audio) = target.local.clone() {
         return cached_response(audio, &headers).await;
     }
     if let Some((cache, id)) = &target.cache
         && let Some(audio) = cache.lookup(id, None).await
     {
         return cached_response(audio, &headers).await;
+    }
+    if let Some(response) = prepared_response(&proxy, &target, &headers).await {
+        return response;
     }
     let mut request = proxy.client.get(&target.url);
     for (name, value) in &target.headers {
@@ -230,6 +322,113 @@ async fn stream(
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
+/// Reuse the prepared bytes and fetch only the remaining range once playback actually starts.
+async fn prepared_response(
+    proxy: &StreamProxy,
+    target: &Target,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let prefix = target.prefix.as_ref()?;
+    let range = headers.get("range").and_then(|v| v.to_str().ok());
+    let (start, end) = byte_range(range, prefix.total)?;
+    if start >= prefix.bytes.len() as u64 {
+        return None;
+    }
+    let split = (prefix.bytes.len() as u64).min(end + 1);
+    let head = prefix.bytes.slice(start as usize..split as usize);
+    let mut upstream = if split <= end {
+        let mut request = proxy.client.get(&target.url);
+        for (key, value) in &target.headers {
+            request = request.header(key, value);
+        }
+        let response = request
+            .header("range", format!("bytes={split}-{end}"))
+            .send()
+            .await
+            .ok()?;
+        let expected = format!("bytes {split}-{end}/{}", prefix.total);
+        if response.status() != StatusCode::PARTIAL_CONTENT
+            || response
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                != Some(expected.as_str())
+        {
+            return None;
+        }
+        Some(response)
+    } else {
+        None
+    };
+    let mut writer = if start == 0 && end + 1 == prefix.total {
+        if let Some((cache, id)) = &target.cache {
+            cache.begin(id, &prefix.content_type, prefix.total).await
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let (sender, receiver) =
+        tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(8);
+    tokio::spawn(async move {
+        if let Some(active) = writer.as_mut()
+            && active.write(&head).await.is_err()
+        {
+            writer = None;
+        }
+        let _ = sender.send(Ok(head)).await;
+        if let Some(response) = upstream.as_mut() {
+            loop {
+                match tokio::time::timeout(Duration::from_secs(30), response.chunk()).await {
+                    Ok(Ok(Some(chunk))) => {
+                        if let Some(active) = writer.as_mut()
+                            && active.write(&chunk).await.is_err()
+                        {
+                            writer = None;
+                        }
+                        if !sender.is_closed() {
+                            let _ = sender.send(Ok(chunk)).await;
+                        }
+                    }
+                    Ok(Ok(None)) => break,
+                    _ => {
+                        let _ = sender
+                            .send(Err(std::io::Error::other("Audio stream terputus")))
+                            .await;
+                        return;
+                    }
+                }
+            }
+        }
+        if let Some(writer) = writer {
+            let _ = writer.finish().await;
+        }
+    });
+    let mut builder = Response::builder()
+        .status(if range.is_some() {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
+        .header("content-type", &prefix.content_type)
+        .header("accept-ranges", "bytes")
+        .header("content-length", end - start + 1)
+        .header("cache-control", "no-store");
+    if range.is_some() {
+        builder = builder.header(
+            "content-range",
+            format!("bytes {start}-{end}/{}", prefix.total),
+        );
+    }
+    builder
+        .body(Body::from_stream(futures_util::stream::unfold(
+            receiver,
+            |mut receiver| async move { receiver.recv().await.map(|chunk| (chunk, receiver)) },
+        )))
+        .ok()
+}
+
 fn full_content_range(value: &str, length: u64) -> bool {
     let Some(value) = value.strip_prefix("bytes 0-") else {
         return false;
@@ -305,6 +504,102 @@ fn byte_range(range: Option<&str>, length: u64) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn prepares_only_a_prefix_reuses_it_and_cancels_without_a_background_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = AudioCache::new(dir.path()).unwrap();
+        let ranges = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = ranges.clone();
+        let data = axum::body::Bytes::from(vec![42u8; PREPARE_BYTES * 2]);
+        let bytes = data.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route(
+                    "/audio",
+                    get(move |headers: HeaderMap| {
+                        let data = bytes.clone();
+                        let seen = seen.clone();
+                        async move {
+                            let range = headers.get("range").and_then(|v| v.to_str().ok());
+                            seen.lock().unwrap().push(range.unwrap_or("").into());
+                            let (start, end) = byte_range(range, data.len() as u64).unwrap();
+                            Response::builder()
+                                .status(StatusCode::PARTIAL_CONTENT)
+                                .header("content-type", "audio/mp4")
+                                .header("content-length", end - start + 1)
+                                .header(
+                                    "content-range",
+                                    format!("bytes {start}-{end}/{}", data.len()),
+                                )
+                                .body(Body::from(data.slice(start as usize..=end as usize)))
+                                .unwrap()
+                        }
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let proxy = StreamProxy::start().unwrap();
+        let url = proxy
+            .register_caching(
+                StreamInfo {
+                    url: format!("http://{address}/audio"),
+                    headers: HashMap::new(),
+                },
+                "abcdefghijk".into(),
+                cache.clone(),
+            )
+            .unwrap();
+        proxy.prepare(&url).await.unwrap();
+        assert_eq!(*ranges.lock().unwrap(), vec!["bytes=0-262143"]);
+        assert_eq!(cache.status().await.tracks, 0);
+        let client = reqwest::Client::new();
+        let short = client
+            .get(&url)
+            .header("range", "bytes=10-19")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(short.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(short.bytes().await.unwrap().as_ref(), &[42u8; 10]);
+        assert_eq!(ranges.lock().unwrap().len(), 1);
+        let played = client
+            .get(&url)
+            .header("range", "bytes=0-")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(played.bytes().await.unwrap(), data);
+        assert_eq!(
+            *ranges.lock().unwrap(),
+            vec!["bytes=0-262143", "bytes=262144-524287"]
+        );
+        for _ in 0..100 {
+            if cache.lookup("abcdefghijk", None).await.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(cache.status().await.tracks, 1);
+        let abandoned = proxy
+            .register(StreamInfo {
+                url: format!("http://{address}/audio"),
+                headers: HashMap::new(),
+            })
+            .unwrap();
+        proxy.prepare(&abandoned).await.unwrap();
+        proxy.release(&abandoned);
+        assert_eq!(
+            client.get(&abandoned).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(ranges.lock().unwrap().len(), 3);
+        server.abort();
+    }
     #[test]
     fn validates_complete_objects_and_single_byte_ranges() {
         assert!(full_content_range("bytes 0-9/10", 10));

@@ -118,3 +118,6 @@ Filter Tersedia offline diterapkan di SQLite sebelum count/pagination untuk Coll
 
 Player membedakan loading awal, buffering, playing, paused, error dan idle. waiting/stalled mengaktifkan spinner Play/Pause tanpa mengubah posisi; pause tetap bisa digunakan saat buffering. Watchdog memeriksa kemajuan tiap detik: empat detik tanpa kemajuan menandai buffering, 15 detik memicu satu pemulihan sumber pada posisi terakhir. Sumber pengganti yang kembali macet menjadi error, tanpa loop retry; pause/stop/revisi sumber membatalkan kelanjutan yang sudah usang.
 
+
+Dalam 20 detik terakhir playback aktif, satu kandidat berikutnya dipersiapkan. Peek shuffle tidak mengonsumsi pilihan; repeat-one memilih sumber sekarang, repeat-queue membungkus antrean. Perubahan urutan/isi queue, shuffle, repeat, pause, seek menjauh dari akhir, offline atau unmount membatalkan persiapan. Native memakai request ID dan watch cancellation untuk menghentikan resolver/probe/buffer, termasuk cancel sebelum registrasi. Buffer prefix maksimum 256 KiB, timeout 12 detik, masa simpan frontend 60 detik; tidak menulis cache atau meneruskan download spekulatif. Saat dikonsumsi, proxy memakai ulang prefix dan meminta range sisanya; cache penuh baru boleh dipublikasikan setelah playback dimulai. Kegagalan persiapan kembali ke resolve biasa.
+

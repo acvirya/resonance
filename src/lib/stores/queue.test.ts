@@ -48,7 +48,9 @@ it('skips unavailable sources offline, avoids metadata requests, and stops an em
   expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(tracks[2], 0);
   expect(toasts.items.some((toast) => toast.message.includes('dilewati'))).toBe(true);
   expect(invoke).toHaveBeenCalledWith('available_audio_ids');
-  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'online_metadata')).toHaveLength(1);
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([command]) => command === 'online_metadata'),
+  ).toHaveLength(1);
   vi.mocked(invoke).mockResolvedValue([]);
   queue.cycleRepeat();
   queue.cycleRepeat();
@@ -66,6 +68,26 @@ it('queues whole playlists after the current track or at the end without reversi
   expect(queue.queue.map((t) => t.id)).toEqual(['a', 'x', 'y', 'b', 'c']);
   queue.queueMany(additions, 'last');
   expect(queue.queue.map((t) => t.id)).toEqual(['a', 'x', 'y', 'b', 'c', 'x', 'y']);
+});
+it('peeks the actual next shuffle choice without consuming it and follows repeat modes', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(tracks[0]);
+  expect(queue.peekNext()?.id).toBe('b');
+  queue.toggleShuffle();
+  const next = queue.peekNext();
+  expect(queue.peekNext()).toEqual(next);
+  await queue.playNext();
+  expect(queue.currentTrack?.id).toBe(next?.id);
+  queue.cycleRepeat();
+  queue.cycleRepeat();
+  expect(queue.peekNext()?.id).toBe(queue.currentTrack?.id);
+  queue.toggleShuffle();
+  queue.cycleRepeat();
+  await queue.playTrack(tracks[2]);
+  expect(queue.peekNext()).toBeNull();
+  queue.cycleRepeat();
+  expect(queue.peekNext()?.id).toBe('a');
 });
 it('starts playlist playback from the first track or a random track when shuffle is active', async () => {
   const queue = new QueueStore();

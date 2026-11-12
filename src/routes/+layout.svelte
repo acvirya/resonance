@@ -26,6 +26,7 @@
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
   import { connectPlaybackSession } from '$lib/services/playback-lifecycle.svelte';
+  import { connectPlaybackPreparation } from '$lib/services/playback-preparation.svelte';
 
   let { children } = $props();
   let startupError = $state('');
@@ -75,6 +76,7 @@
   onMount(() => {
     const releaseConnectivity = connectivity.connect();
     const releasePlayback = connectPlaybackSession();
+    const releasePreparation = connectPlaybackPreparation();
     preferences.restore();
     library.restore();
     playlists.restore();
@@ -99,6 +101,7 @@
       });
     return () => {
       releasePlayback();
+      releasePreparation();
       releaseConnectivity();
       disposed = true;
       release();

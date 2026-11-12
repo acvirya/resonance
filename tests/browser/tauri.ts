@@ -381,6 +381,10 @@ export async function installTauriFixture(
                     coverUrl: '/cover.png',
                   }));
                 return [remote];
+              case 'cancel_prepared_stream':
+              case 'consume_prepared_stream':
+                return;
+              case 'prepare_stream':
               case 'resolve_stream':
                 if (playbackDelay)
                   await new Promise((resolve) => setTimeout(resolve, playbackDelay));

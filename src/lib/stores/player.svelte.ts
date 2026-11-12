@@ -5,6 +5,12 @@ import { connectivity } from './connectivity.svelte';
 
 type Provider = 'yt-dlp' | 'newpipe';
 type ResolvedStream = { url: string; provider: Provider | null };
+type Preparation = {
+  id: string;
+  identity: string;
+  claimed: boolean;
+  result: Promise<ResolvedStream | null>;
+};
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -34,8 +40,61 @@ export class PlayerStore {
   private pendingLoads = 0;
   private commandTail: Promise<void> = Promise.resolve();
   private onTrackEnd: ((filePath: string) => void) | null = null;
+  private preparation: Preparation | null = null;
+  private claimedPreparation: Preparation | null = null;
+  private preparationExpiry: ReturnType<typeof setTimeout> | undefined;
+
+  prepareNext(track: Track): void {
+    if (!connectivity.online || !isPlayable(track)) return;
+    const identity = trackIdentity(track);
+    if (this.preparation?.identity === identity) return;
+    this.cancelPreparation();
+    const item: Preparation = {
+      id: crypto.randomUUID(),
+      identity,
+      claimed: false,
+      result: Promise.resolve(null),
+    };
+    this.preparation = item;
+    item.result = invoke<ResolvedStream>('prepare_stream', {
+      preparationId: item.id,
+      youtubeId: track.youtubeId,
+    })
+      .then((resolved) => {
+        if (this.preparation !== item && !item.claimed) {
+          void this.releasePreparation(item.id);
+          return null;
+        }
+        return resolved;
+      })
+      .catch(() => null);
+    this.preparationExpiry = setTimeout(() => this.cancelPreparation(), 60_000);
+  }
+  private async releasePreparation(id: string): Promise<void> {
+    await invoke('cancel_prepared_stream', { preparationId: id }).catch(() => {});
+  }
+  cancelPreparation(): void {
+    clearTimeout(this.preparationExpiry);
+    const item = this.preparation;
+    this.preparation = null;
+    if (item) void this.releasePreparation(item.id);
+  }
+  private claimPreparation(track: Track): Preparation | null {
+    const item = this.preparation;
+    if (!item || item.identity !== trackIdentity(track)) {
+      this.cancelPreparation();
+      return null;
+    }
+    clearTimeout(this.preparationExpiry);
+    item.claimed = true;
+    this.claimedPreparation = item;
+    this.preparation = null;
+    return item;
+  }
 
   dispose(): void {
+    this.cancelPreparation();
+    if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
     this.loadRevision += 1;
     this.onTrackEnd = null;
     this.releaseOnline();
@@ -76,19 +135,35 @@ export class PlayerStore {
     }
 
     const request = ++this.loadRevision;
+    const prepared = this.claimPreparation(track);
     this.wantsPlayback = true;
     this.error = null;
     this.pendingLoads += 1;
     this.isLoading = true;
     return this.enqueue(async () => {
       try {
-        if (request !== this.loadRevision) return false;
-        return await this.loadOnline(track, request, undefined, Math.max(0, startAt));
+        const resolved = prepared ? await prepared.result : null;
+        if (request !== this.loadRevision) {
+          if (prepared) void this.releasePreparation(prepared.id);
+          return false;
+        }
+        if (prepared)
+          void invoke('consume_prepared_stream', { preparationId: prepared.id }).catch(() => {});
+        return await this.loadOnline(
+          track,
+          request,
+          undefined,
+          Math.max(0, startAt),
+          false,
+          false,
+          resolved,
+        );
       } catch (error) {
         // Preserve the playing source if preparing its replacement fails.
         this.reportError('Gagal memutar audio', error);
         return false;
       } finally {
+        if (this.claimedPreparation === prepared) this.claimedPreparation = null;
         this.pendingLoads -= 1;
         this.isLoading = this.pendingLoads > 0;
       }
@@ -120,18 +195,22 @@ export class PlayerStore {
     resumeAt = 0,
     bypassCache = false,
     recoveryAttempted = false,
+    prepared: ResolvedStream | null = null,
   ): Promise<boolean> {
     let next!: HTMLAudioElement;
     let provider!: Provider | null;
     // Prepare playback before stopping the previous engine, preserving it on errors.
     let excluded = excludedProvider;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const resolved = await invoke<ResolvedStream>('resolve_stream', {
-        youtubeId: track.youtubeId,
-        ...(!connectivity.online ? { offlineOnly: true } : {}),
-        ...(excluded ? { excludedProvider: excluded } : {}),
-        ...(bypassCache ? { bypassCache: true } : {}),
-      });
+      const resolved =
+        attempt === 0 && prepared
+          ? prepared
+          : await invoke<ResolvedStream>('resolve_stream', {
+              youtubeId: track.youtubeId,
+              ...(!connectivity.online ? { offlineOnly: true } : {}),
+              ...(excluded ? { excludedProvider: excluded } : {}),
+              ...(bypassCache ? { bypassCache: true } : {}),
+            });
       if (request !== this.loadRevision) return false;
       provider = resolved.provider;
       next = new Audio(resolved.url);
@@ -194,7 +273,7 @@ export class PlayerStore {
     next.onpause = () => {
       if (this.onlineAudio === next) {
         this.isPlaying = false;
-        this.wantsPlayback = false;
+        if (request === this.loadRevision) this.wantsPlayback = false;
         this.isBuffering = false;
       }
     };
@@ -208,6 +287,10 @@ export class PlayerStore {
     };
     next.onended = () => {
       if (this.onlineAudio !== next || this.ended) return;
+      if (request !== this.loadRevision) {
+        this.isPlaying = false;
+        return;
+      }
       this.ended = true;
       this.isPlaying = false;
       this.isBuffering = false;
@@ -303,6 +386,7 @@ export class PlayerStore {
   }
 
   pause(): Promise<boolean> {
+    this.cancelPreparation();
     this.wantsPlayback = false;
     this.isBuffering = false;
     return this.enqueue(async () => {
@@ -318,6 +402,8 @@ export class PlayerStore {
   }
 
   stop(): Promise<void> {
+    this.cancelPreparation();
+    if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
     this.loadRevision += 1;
     this.wantsPlayback = false;
     return this.enqueue(async () => {
