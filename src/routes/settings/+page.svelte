@@ -182,13 +182,33 @@
   </section>
 
   <!-- Section 2: Audio & App Info -->
-  <section class="panel space-y-4">
+  <section class="panel space-y-4" aria-label="Audio preferences">
     <div class="flex items-center gap-3">
       <Volume2 class="h-5 w-5 text-emerald-400" />
       <div>
         <h3 class="text-sm font-semibold text-white">Audio Engine</h3>
         <p class="text-xs text-zinc-400">Output audio untuk streaming dan download offline</p>
       </div>
+    </div>
+    <div class="max-w-sm space-y-2">
+      <div class="flex items-center justify-between gap-4 text-sm">
+        <label for="settings-volume">Volume pemutaran</label>
+        <output for="settings-volume" class="font-mono text-xs text-zinc-400"
+          >{player.volume}%</output
+        >
+      </div>
+      <input
+        id="settings-volume"
+        aria-label="Playback volume"
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        value={player.volume}
+        oninput={(event) => player.setVolume(Number(event.currentTarget.value))}
+        class="settings-volume w-full"
+        style={`--volume: ${player.volume}%;`}
+      />
     </div>
     <div class="grid grid-cols-2 gap-4 text-xs">
       <div class="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
@@ -213,3 +233,38 @@
     </p>
   </section>
 </div>
+
+<style>
+  .settings-volume {
+    appearance: none;
+    height: 44px;
+    border: 0;
+    border-radius: 99px;
+    cursor: pointer;
+    background: linear-gradient(to right, #34d399 var(--volume), #3f3f46 var(--volume)) center /
+      100% 4px no-repeat;
+  }
+  .settings-volume::-webkit-slider-runnable-track {
+    height: 4px;
+    background: transparent;
+  }
+  .settings-volume::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: #fafafa;
+  }
+  .settings-volume::-moz-range-track {
+    height: 4px;
+    background: transparent;
+  }
+  .settings-volume::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: #fafafa;
+  }
+</style>

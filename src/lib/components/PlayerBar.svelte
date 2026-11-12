@@ -215,6 +215,112 @@
     </p>
   </div>
 {/snippet}
+{#snippet favoriteButton()}
+  <button
+    onclick={toggleFavorite}
+    disabled={!queue.currentTrack}
+    aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+    aria-pressed={isFavorite}
+    title="Favorite"
+    class="player-favorite icon-button"
+    class:text-emerald-400={isFavorite}
+  >
+    <Heart class="h-4.5 w-4.5" fill={isFavorite ? 'currentColor' : 'none'} />
+  </button>
+{/snippet}
+{#snippet queueButton()}
+  <button
+    onclick={() => void toggleQueue()}
+    aria-label="Toggle Queue"
+    title="Queue"
+    aria-pressed={queue.isDrawerOpen}
+    class="icon-button"
+    class:ml-1={!expanded}
+    class:text-emerald-400={queue.isDrawerOpen}><ListMusic class="h-5 w-5" /></button
+  >
+{/snippet}
+{#snippet playbackControls()}
+  <div class="player-controls flex items-center justify-center gap-1">
+    <button
+      onclick={() => queue.toggleShuffle()}
+      aria-label={queue.isShuffled ? 'Shuffle on' : 'Shuffle off'}
+      title="Shuffle"
+      aria-pressed={queue.isShuffled}
+      class="icon-button"
+      class:text-emerald-400={queue.isShuffled}><Shuffle class="h-4 w-4" /></button
+    >
+    <button
+      onclick={() => void queue.playPrevious()}
+      disabled={player.isLoading || queue.isNavigating || !queue.currentTrack}
+      aria-label="Previous"
+      title="Previous"
+      class="icon-button"><SkipBack class="h-4.5 w-4.5 fill-current" /></button
+    >
+    <button
+      onclick={() => void queue.togglePlay()}
+      disabled={player.isLoading || queue.isNavigating || !canPlay}
+      aria-label={player.isLoading || queue.isNavigating
+        ? 'Preparing audio'
+        : player.isPlaying
+          ? 'Pause'
+          : 'Play'}
+      aria-busy={player.isLoading || queue.isNavigating}
+      title={player.isPlaying ? 'Pause' : 'Play'}
+      class="primary-play flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-zinc-950 hover:bg-emerald-300"
+    >
+      {#if player.isLoading || queue.isNavigating}<LoaderCircle
+          class="h-5 w-5 animate-spin"
+        />{:else if player.isPlaying}<Pause class="h-5 w-5 fill-current" />{:else}<Play
+          class="ml-0.5 h-5 w-5 fill-current"
+        />{/if}
+    </button>
+    <button
+      onclick={() => void queue.playNext()}
+      disabled={player.isLoading || queue.isNavigating || !canPlay}
+      aria-label="Next"
+      title="Next"
+      class="icon-button"><SkipForward class="h-4.5 w-4.5 fill-current" /></button
+    >
+    <button
+      onclick={() => queue.cycleRepeat()}
+      aria-label={queue.repeatMode === 'off'
+        ? 'Repeat off'
+        : queue.repeatMode === 'queue'
+          ? 'Repeat queue'
+          : 'Repeat one'}
+      title="Repeat"
+      class="icon-button"
+      class:text-emerald-400={queue.repeatMode !== 'off'}
+    >
+      {#if queue.repeatMode === 'one'}<Repeat1 class="h-4 w-4" />{:else}<Repeat
+          class="h-4 w-4"
+        />{/if}
+    </button>
+  </div>
+{/snippet}
+{#snippet seekbar()}
+  <div class="player-progress flex min-w-0 items-center gap-2">
+    <span class="w-8 shrink-0 text-right font-mono text-[10px] text-zinc-500"
+      >{formatTime(displayTime)}</span
+    >
+    <input
+      type="range"
+      min="0"
+      max={seekMax}
+      step="1"
+      value={Math.max(0, Math.min(displayTime, seekMax))}
+      disabled={player.isLoading || queue.isNavigating || !queue.currentTrack || duration <= 0}
+      oninput={handleScrubInput}
+      onchange={commitScrub}
+      onpointercancel={cancelScrub}
+      onblur={commitScrub}
+      aria-label="Track progress"
+      class="player-slider min-w-0 flex-1"
+      style={`--progress: ${seekProgress}%; --fill-color: #34d399;`}
+    />
+    <span class="w-8 shrink-0 font-mono text-[10px] text-zinc-500">{formatTime(duration)}</span>
+  </div>
+{/snippet}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <footer
   bind:this={panel}
@@ -274,126 +380,47 @@
         {@render trackTitle()}
       </div>
     {/if}
-    <button
-      onclick={toggleFavorite}
-      disabled={!queue.currentTrack}
-      aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-      aria-pressed={isFavorite}
-      title="Favorite"
-      class="player-favorite icon-button"
-      class:text-emerald-400={isFavorite}
-    >
-      <Heart class="h-4.5 w-4.5" fill={isFavorite ? 'currentColor' : 'none'} />
-    </button>
+    {#if expanded}
+      <div class="player-track-actions flex items-center">
+        {@render favoriteButton()}
+        {@render queueButton()}
+      </div>
+    {:else}
+      {@render favoriteButton()}
+    {/if}
   </div>
-  <div class="player-controls flex items-center justify-center gap-1">
-    <button
-      onclick={() => queue.toggleShuffle()}
-      aria-label={queue.isShuffled ? 'Shuffle on' : 'Shuffle off'}
-      title="Shuffle"
-      aria-pressed={queue.isShuffled}
-      class="icon-button"
-      class:text-emerald-400={queue.isShuffled}><Shuffle class="h-4 w-4" /></button
-    >
-    <button
-      onclick={() => void queue.playPrevious()}
-      disabled={player.isLoading || queue.isNavigating || !queue.currentTrack}
-      aria-label="Previous"
-      title="Previous"
-      class="icon-button"><SkipBack class="h-4.5 w-4.5 fill-current" /></button
-    >
-    <button
-      onclick={() => void queue.togglePlay()}
-      disabled={player.isLoading || queue.isNavigating || !canPlay}
-      aria-label={player.isLoading || queue.isNavigating
-        ? 'Preparing audio'
-        : player.isPlaying
-          ? 'Pause'
-          : 'Play'}
-      aria-busy={player.isLoading || queue.isNavigating}
-      title={player.isPlaying ? 'Pause' : 'Play'}
-      class="primary-play flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-zinc-950 hover:bg-emerald-300"
-    >
-      {#if player.isLoading || queue.isNavigating}<LoaderCircle
-          class="h-5 w-5 animate-spin"
-        />{:else if player.isPlaying}<Pause class="h-5 w-5 fill-current" />{:else}<Play
-          class="ml-0.5 h-5 w-5 fill-current"
-        />{/if}
-    </button>
-    <button
-      onclick={() => void queue.playNext()}
-      disabled={player.isLoading || queue.isNavigating || !canPlay}
-      aria-label="Next"
-      title="Next"
-      class="icon-button"><SkipForward class="h-4.5 w-4.5 fill-current" /></button
-    >
-    <button
-      onclick={() => queue.cycleRepeat()}
-      aria-label={queue.repeatMode === 'off'
-        ? 'Repeat off'
-        : queue.repeatMode === 'queue'
-          ? 'Repeat queue'
-          : 'Repeat one'}
-      title="Repeat"
-      class="icon-button"
-      class:text-emerald-400={queue.repeatMode !== 'off'}
-    >
-      {#if queue.repeatMode === 'one'}<Repeat1 class="h-4 w-4" />{:else}<Repeat
-          class="h-4 w-4"
-        />{/if}
-    </button>
-  </div>
-  <div class="player-progress flex min-w-0 items-center gap-2">
-    <span class="w-8 shrink-0 text-right font-mono text-[10px] text-zinc-500"
-      >{formatTime(displayTime)}</span
-    >
-    <input
-      type="range"
-      min="0"
-      max={seekMax}
-      step="1"
-      value={Math.max(0, Math.min(displayTime, seekMax))}
-      disabled={player.isLoading || queue.isNavigating || !queue.currentTrack || duration <= 0}
-      oninput={handleScrubInput}
-      onchange={commitScrub}
-      onpointercancel={cancelScrub}
-      onblur={commitScrub}
-      aria-label="Track progress"
-      class="player-slider min-w-0 flex-1"
-      style={`--progress: ${seekProgress}%; --fill-color: #34d399;`}
-    />
-    <span class="w-8 shrink-0 font-mono text-[10px] text-zinc-500">{formatTime(duration)}</span>
-  </div>
-  <div class="player-options flex min-w-0 items-center justify-end">
-    <button
-      onclick={toggleMute}
-      aria-label={player.volume === 0 ? 'Unmute' : 'Mute'}
-      title={player.volume === 0 ? 'Unmute' : 'Mute'}
-      class="icon-button"
-      >{#if player.volume === 0}<VolumeX class="h-4 w-4" />{:else}<Volume2
-          class="h-4 w-4"
-        />{/if}</button
-    >
-    <input
-      type="range"
-      min="0"
-      max="100"
-      step="1"
-      value={player.volume}
-      oninput={handleVolumeInput}
-      aria-label="Volume"
-      class="player-slider min-w-0 flex-1"
-      style={`--progress: ${player.volume}%; --fill-color: #a1a1aa;`}
-    />
-    <button
-      onclick={() => void toggleQueue()}
-      aria-label="Toggle Queue"
-      title="Queue"
-      aria-pressed={queue.isDrawerOpen}
-      class="icon-button ml-1"
-      class:text-emerald-400={queue.isDrawerOpen}><ListMusic class="h-5 w-5" /></button
-    >
-  </div>
+  {#if expanded}
+    {@render seekbar()}
+    {@render playbackControls()}
+  {:else}
+    {@render playbackControls()}
+    {@render seekbar()}
+  {/if}
+  {#if !expanded}
+    <div class="player-options flex min-w-0 items-center justify-end">
+      <button
+        onclick={toggleMute}
+        aria-label={player.volume === 0 ? 'Unmute' : 'Mute'}
+        title={player.volume === 0 ? 'Unmute' : 'Mute'}
+        class="icon-button"
+        >{#if player.volume === 0}<VolumeX class="h-4 w-4" />{:else}<Volume2
+            class="h-4 w-4"
+          />{/if}</button
+      >
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        value={player.volume}
+        oninput={handleVolumeInput}
+        aria-label="Volume"
+        class="player-slider min-w-0 flex-1"
+        style={`--progress: ${player.volume}%; --fill-color: #a1a1aa;`}
+      />
+      {@render queueButton()}
+    </div>
+  {/if}
 </footer>
 
 <style>
@@ -473,7 +500,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     grid-template-columns: minmax(0, 560px);
-    grid-template-areas: 'heading' 'info' 'progress' 'controls' 'options';
+    grid-template-areas: 'heading' 'info' 'progress' 'controls';
     align-content: start;
     justify-content: center;
     gap: clamp(8px, 2dvh, 20px);
@@ -490,7 +517,7 @@
   }
   .expanded .player-info {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 44px;
+    grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 12px;
     row-gap: clamp(16px, 3dvh, 28px);
   }
@@ -519,18 +546,6 @@
   .expanded .primary-play {
     width: 56px;
     height: 56px;
-  }
-  .expanded .player-options {
-    justify-self: stretch;
-    justify-content: start;
-    width: 100%;
-  }
-  .expanded .player-options input {
-    flex: 0 1 128px;
-    max-width: 128px;
-  }
-  .expanded .player-options button:last-child {
-    margin-left: auto;
   }
   .player-slider {
     appearance: none;

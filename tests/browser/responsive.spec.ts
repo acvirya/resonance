@@ -104,7 +104,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       'Next',
       'Shuffle off',
       'Repeat off',
-      'Mute',
+      ...(width >= 768 ? ['Mute'] : []),
       'Toggle Queue',
     ]) {
       const control = page.locator('footer').getByRole('button', { name, exact: true });
@@ -114,7 +114,8 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       expect(bounds!.width).toBeGreaterThanOrEqual(44);
       expect(bounds!.height).toBeGreaterThanOrEqual(44);
     }
-    await expect(page.getByLabel('Volume', { exact: true })).toBeInViewport();
+    if (width >= 768) await expect(page.getByLabel('Volume', { exact: true })).toBeInViewport();
+    else await expect(page.getByLabel('Volume', { exact: true })).toHaveCount(0);
     await fitsViewport(page);
     if (width < 768) {
       await page.keyboard.press('Escape');
@@ -232,7 +233,9 @@ test('minimum full and mini player sizes retain all playback controls', async ({
   await fitsViewport(page);
   await switchPlayerMode(page, 'Full player');
   await page.setViewportSize({ width: 320, height: 480 });
-  await expect(page.getByRole('heading', { name: 'Collections', level: 2, exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Collections', level: 2, exact: true }),
+  ).toBeVisible();
   await fitsViewport(page);
 });
 

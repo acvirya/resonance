@@ -38,7 +38,9 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     }
     if (width < 768) {
       expect((await footer.boundingBox())!.height).toBeLessThanOrEqual(68);
-      await expect(footer.getByRole('img', { name: 'In Collections', exact: true })).toBeInViewport();
+      await expect(
+        footer.getByRole('img', { name: 'In Collections', exact: true }),
+      ).toBeInViewport();
       await expect(
         footer.getByRole('button', { name: 'Add to favorites', exact: true }),
       ).toBeVisible({ visible: width >= 375 });
@@ -54,7 +56,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(close).toBeFocused();
     await expect(page.locator('main').locator('..')).toHaveAttribute('inert', '');
     await page.keyboard.press('Shift+Tab');
-    await expect(dialog.getByRole('button', { name: 'Toggle Queue' })).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Repeat off' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
     for (const name of [
@@ -63,7 +65,6 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       'Next',
       'Shuffle off',
       'Repeat off',
-      'Mute',
       'Toggle Queue',
       'Add to favorites',
     ]) {
@@ -74,7 +75,9 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       expect(bounds.width).toBeGreaterThanOrEqual(44);
       expect(bounds.height).toBeGreaterThanOrEqual(44);
     }
-    for (const label of ['Volume', 'Track progress']) {
+    await expect(dialog.getByLabel('Volume', { exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Mute', exact: true })).toHaveCount(0);
+    for (const label of ['Track progress']) {
       await dialog.getByLabel(label, { exact: true }).scrollIntoViewIfNeeded();
       await expect(dialog.getByLabel(label, { exact: true })).toBeInViewport();
     }
@@ -85,10 +88,18 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     const title = (await dialog.locator('.player-title').boundingBox())!;
     const seek = (await dialog.locator('.player-progress').boundingBox())!;
     const playback = (await dialog.locator('.player-controls').boundingBox())!;
-    const options = (await dialog.locator('.player-options').boundingBox())!;
+    const favorite = (await dialog
+      .getByRole('button', { name: 'Add to favorites', exact: true })
+      .boundingBox())!;
+    const queue = (await dialog
+      .getByRole('button', { name: 'Toggle Queue', exact: true })
+      .boundingBox())!;
+    expect(queue.x).toBeGreaterThanOrEqual(favorite.x + favorite.width);
+    expect(queue.y).toBe(favorite.y);
+    expect(queue.x + queue.width).toBeLessThanOrEqual(width - 20);
+    await expect(dialog.locator('.player-options')).toHaveCount(0);
     expect(title.y + title.height).toBeLessThanOrEqual(seek.y);
     expect(seek.y + seek.height).toBeLessThanOrEqual(playback.y);
-    expect(playback.y + playback.height).toBeLessThanOrEqual(options.y);
     if (width === 320)
       expect(await dialog.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
         true,
@@ -97,12 +108,6 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       body: await page.screenshot({ path: testInfo.outputPath(`expanded-player-${width}.png`) }),
       contentType: 'image/png',
     });
-    await dialog.getByLabel('Volume', { exact: true }).focus();
-    await page.keyboard.press('Home');
-    await expect(dialog.getByLabel('Volume', { exact: true })).toHaveValue('0');
-    await expect(dialog.getByRole('button', { name: 'Unmute', exact: true })).toBeVisible();
-    await dialog.getByRole('button', { name: 'Unmute', exact: true }).click();
-    await expect(dialog.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
     const progress = dialog.getByLabel('Track progress', { exact: true });
     await progress.press('Home');
     // Seek commands briefly disable controls while the queue commits the operation.
@@ -149,8 +154,8 @@ test('touch swipes open and close the player without hijacking controls or chang
   await swipe(page, footer.getByRole('button', { name: 'Pause', exact: true }), 0, -140);
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
-  await dialog.getByLabel('Volume', { exact: true }).scrollIntoViewIfNeeded();
-  await swipe(page, dialog.getByLabel('Volume', { exact: true }), 0, -80);
+  await dialog.getByLabel('Track progress', { exact: true }).scrollIntoViewIfNeeded();
+  await swipe(page, dialog.getByLabel('Track progress', { exact: true }), 0, -80);
   await expect(dialog).toBeVisible();
   await dialog.evaluate((element) => {
     element.scrollTop = 0;
@@ -174,14 +179,14 @@ test('expanded player scrolls naturally before a downward swipe dismisses it at 
   await expect(dialog.getByRole('button', { name: 'Close full player' })).toBeFocused();
   await expect
     .poll(() => dialog.evaluate((element) => element.scrollHeight - element.clientHeight))
-    .toBeGreaterThan(100);
+    .toBeGreaterThan(60);
   await dialog.evaluate((element) => {
-    element.scrollTop = 100;
+    element.scrollTop = 60;
   });
-  await expect.poll(() => dialog.evaluate((element) => element.scrollTop)).toBe(100);
+  await expect.poll(() => dialog.evaluate((element) => element.scrollTop)).toBe(60);
   await swipe(page, dialog.locator('.player-art'), 0, 80);
   await expect(dialog).toBeVisible();
-  await expect.poll(() => dialog.evaluate((element) => element.scrollTop)).toBeLessThan(100);
+  await expect.poll(() => dialog.evaluate((element) => element.scrollTop)).toBeLessThan(60);
   await dialog.evaluate((element) => {
     element.scrollTop = 0;
   });

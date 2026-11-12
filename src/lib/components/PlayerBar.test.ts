@@ -47,6 +47,7 @@ it('keeps the tablet bar complete without an expanded panel, and enables it on p
   const onopen = vi.fn();
   render(PlayerBar, { onopen });
   const footer = screen.getByLabelText('Music player');
+  expect(screen.getByRole('slider', { name: 'Volume' })).toBeInTheDocument();
   expect(footer).not.toHaveClass('compact');
   expect(screen.queryByRole('button', { name: 'Open full player' })).toBeNull();
   window.innerWidth = 375;
@@ -69,6 +70,10 @@ it('waits for the full panel to close before opening the queue', async () => {
   let finish!: () => void;
   const onclose = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
   render(PlayerBar, { expanded: true, onclose });
+  expect(screen.queryByRole('slider', { name: 'Volume' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Toggle Queue' }).parentElement).toContainElement(
+    screen.getByRole('button', { name: 'Add to favorites' }),
+  );
   await fireEvent.click(screen.getByRole('button', { name: 'Toggle Queue' }));
   expect(onclose).toHaveBeenCalledOnce();
   expect(queue.isDrawerOpen).toBe(false);

@@ -95,3 +95,31 @@ test('clear cache errors use a toast and allow retry without clearing displayed 
   await clear.click();
   await expect(cache.getByRole('status')).toContainText('0 lagu tersimpan');
 });
+
+test('Settings volume updates the player immediately, stays synchronized and survives reload', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await installTauriFixture(page);
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  await navigate(page, 'Settings');
+  const slider = page.getByRole('slider', { name: 'Playback volume', exact: true });
+  const footer = page.locator('footer');
+  await slider.fill('35');
+  await expect(page.locator('output[for="settings-volume"]')).toHaveText('35%');
+  await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 768, height: 900 });
+  await expect(footer.getByRole('slider', { name: 'Volume', exact: true })).toHaveValue('35');
+  await footer.getByRole('slider', { name: 'Volume', exact: true }).fill('60');
+  await expect(slider).toHaveValue('60');
+  await footer.getByRole('button', { name: 'Mute', exact: true }).click();
+  await expect(slider).toHaveValue('0');
+  await slider.focus();
+  await slider.press('ArrowRight');
+  await expect(footer.getByRole('slider', { name: 'Volume', exact: true })).toHaveValue('1');
+  await slider.fill('35');
+  await page.reload();
+  await expect(slider).toHaveValue('35');
+  await expect(footer.getByRole('slider', { name: 'Volume', exact: true })).toHaveValue('35');
+});
