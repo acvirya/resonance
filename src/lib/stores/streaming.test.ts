@@ -13,6 +13,8 @@ class AudioFixture {
   onerror: (() => void) | null = null;
   onpause: (() => void) | null = null;
   onplaying: (() => void) | null = null;
+  onwaiting: (() => void) | null = null;
+  onstalled: (() => void) | null = null;
   constructor(public src: string) {
     AudioFixture.instances.push(this);
   }
@@ -40,8 +42,51 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   player.dispose();
+});
+it('distinguishes buffering from loading and pausing preserves the playback position', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockResolvedValue({ url: 'http://127.0.0.1/audio', provider: 'yt-dlp' });
+  await store.loadTrack(track);
+  const audio = AudioFixture.instances[0];
+  audio.currentTime = 19;
+  audio.ontimeupdate?.();
+  audio.onwaiting?.();
+  expect(store.playbackState).toBe('buffering');
+  expect(store.isLoading).toBe(false);
+  expect(store.currentTime).toBe(19);
+  expect(await store.togglePlay()).toBe(false);
+  expect(store.playbackState).toBe('paused');
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(AudioFixture.instances).toHaveLength(1);
+  expect(store.currentTime).toBe(19);
+  store.dispose();
+});
+
+it('recovers a silent stalled connection once at the current position and then reports error', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockImplementation(async (_, args) => ({
+    url: 'http://127.0.0.1/audio',
+    provider: (args as any).excludedProvider ? 'newpipe' : 'yt-dlp',
+  }));
+  await store.loadTrack(track);
+  AudioFixture.instances[0].currentTime = 27;
+  AudioFixture.instances[0].ontimeupdate?.();
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(store.playbackState).toBe('buffering');
+  await vi.advanceTimersByTimeAsync(11000);
+  expect(AudioFixture.instances).toHaveLength(2);
+  expect(AudioFixture.instances[1].currentTime).toBe(27);
+  expect(store.playbackState).toBe('playing');
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(store.playbackState).toBe('error');
+  expect(AudioFixture.instances).toHaveLength(2);
+  expect(store.currentTime).toBe(27);
+  store.dispose();
 });
 
 it('resolves fresh streams and supports pause, seek, volume and end notifications', async () => {

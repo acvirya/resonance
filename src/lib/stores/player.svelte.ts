@@ -14,6 +14,7 @@ function errorMessage(error: unknown): string {
 export class PlayerStore {
   isPlaying = $state(false);
   isLoading = $state(false);
+  isBuffering = $state(false);
   currentTime = $state(0);
   volume = $state(80);
   error = $state<string | null>(null);
@@ -21,6 +22,14 @@ export class PlayerStore {
   private loadedPath: string | null = null;
   private onlineAudio: HTMLAudioElement | null = null;
   private ended = false;
+  private watchdog: ReturnType<typeof setInterval> | undefined;
+  private wantsPlayback = false;
+  get playbackState(): 'loading' | 'buffering' | 'playing' | 'paused' | 'error' | 'idle' {
+    if (this.isLoading) return 'loading';
+    if (this.isBuffering) return 'buffering';
+    if (this.error && !this.isPlaying) return 'error';
+    return this.isPlaying ? 'playing' : this.loadedPath ? 'paused' : 'idle';
+  }
   private loadRevision = 0;
   private pendingLoads = 0;
   private commandTail: Promise<void> = Promise.resolve();
@@ -67,6 +76,8 @@ export class PlayerStore {
     }
 
     const request = ++this.loadRevision;
+    this.wantsPlayback = true;
+    this.error = null;
     this.pendingLoads += 1;
     this.isLoading = true;
     return this.enqueue(async () => {
@@ -85,12 +96,17 @@ export class PlayerStore {
   }
 
   private releaseOnline(): void {
+    clearInterval(this.watchdog);
+    this.watchdog = undefined;
+    this.isBuffering = false;
     if (!this.onlineAudio) return;
     this.onlineAudio.onended = null;
     this.onlineAudio.ontimeupdate = null;
     this.onlineAudio.onerror = null;
     this.onlineAudio.onpause = null;
     this.onlineAudio.onplaying = null;
+    this.onlineAudio.onwaiting = null;
+    this.onlineAudio.onstalled = null;
     this.onlineAudio.pause();
     this.onlineAudio.removeAttribute('src');
     this.onlineAudio.load();
@@ -103,6 +119,7 @@ export class PlayerStore {
     excludedProvider?: Provider,
     resumeAt = 0,
     bypassCache = false,
+    recoveryAttempted = false,
   ): Promise<boolean> {
     let next!: HTMLAudioElement;
     let provider!: Provider | null;
@@ -157,61 +174,113 @@ export class PlayerStore {
     this.loadedPath = trackIdentity(track);
     this.currentTime = resumeAt;
     this.ended = false;
-    this.isPlaying = true;
+    this.isPlaying = this.wantsPlayback;
+    if (!this.wantsPlayback) next.pause();
     this.error = null;
+    let lastProgress = Date.now();
+    let lastPosition = next.currentTime;
+    let recovering = false;
+    const progress = () => {
+      if (next.currentTime !== lastPosition) {
+        lastPosition = next.currentTime;
+        lastProgress = Date.now();
+        this.isBuffering = false;
+      }
+    };
     next.ontimeupdate = () => {
+      progress();
       if (this.onlineAudio === next) this.currentTime = next.currentTime;
     };
     next.onpause = () => {
-      if (this.onlineAudio === next) this.isPlaying = false;
+      if (this.onlineAudio === next) {
+        this.isPlaying = false;
+        this.wantsPlayback = false;
+        this.isBuffering = false;
+      }
     };
     next.onplaying = () => {
-      if (this.onlineAudio === next) this.isPlaying = true;
+      if (this.onlineAudio === next) {
+        this.isPlaying = true;
+        this.wantsPlayback = true;
+        this.isBuffering = false;
+        lastProgress = Date.now();
+      }
     };
     next.onended = () => {
       if (this.onlineAudio !== next || this.ended) return;
       this.ended = true;
       this.isPlaying = false;
+      this.isBuffering = false;
+      this.wantsPlayback = false;
       this.onTrackEnd?.(trackIdentity(track));
     };
-    next.onerror = () => {
-      if (this.onlineAudio === next) {
+    const recover = () => {
+      if (this.onlineAudio !== next || recovering || request !== this.loadRevision) return;
+      recovering = true;
+      next.onerror = null;
+      this.isBuffering = this.wantsPlayback;
+      this.currentTime = next.currentTime;
+      if (excluded || recoveryAttempted || !connectivity.online) {
         this.isPlaying = false;
-        next.onerror = null;
-        if (!excluded) {
-          this.pendingLoads++;
-          this.isLoading = true;
-          void this.enqueue(async () => {
-            try {
-              if (this.onlineAudio === next && request === this.loadRevision)
-                await this.loadOnline(
-                  track,
-                  request,
-                  provider ?? undefined,
-                  next.currentTime,
-                  !provider,
-                );
-            } catch (error) {
-              if (request === this.loadRevision) {
-                this.reportError('Kedua sumber audio gagal', error);
-                this.ended = true;
-              }
-            } finally {
-              this.pendingLoads--;
-              this.isLoading = this.pendingLoads > 0;
-            }
-          });
-        } else {
-          this.error = 'Kedua sumber audio gagal. Tekan Play untuk mencoba ulang.';
-          this.ended = true;
-        }
+        this.isBuffering = false;
+        this.error = 'Kedua sumber audio gagal. Tekan Play untuk mencoba ulang.';
+        this.ended = true;
+        return;
       }
+      void this.enqueue(async () => {
+        try {
+          if (this.onlineAudio === next && request === this.loadRevision && this.wantsPlayback)
+            await this.loadOnline(
+              track,
+              request,
+              provider ?? undefined,
+              next.currentTime,
+              !provider,
+              true,
+            );
+        } catch (error) {
+          if (request === this.loadRevision) {
+            this.reportError('Kedua sumber audio gagal', error);
+            this.isPlaying = false;
+            this.ended = true;
+          }
+        } finally {
+          if (request === this.loadRevision) this.isBuffering = false;
+          // Pausing during recovery must not resume the replacement source.
+          if (!this.wantsPlayback && this.onlineAudio) {
+            this.onlineAudio.pause();
+            this.isPlaying = false;
+          }
+        }
+      });
     };
+    next.onerror = recover;
+    const waiting = () => {
+      if (this.onlineAudio === next && this.wantsPlayback && !this.ended) this.isBuffering = true;
+    };
+    next.onwaiting = waiting;
+    next.onstalled = waiting;
+    this.watchdog = setInterval(() => {
+      if (this.onlineAudio !== next || this.ended || !this.wantsPlayback) {
+        lastProgress = Date.now();
+        return;
+      }
+      progress();
+      if (Date.now() - lastProgress >= 4_000) waiting();
+      if (Date.now() - lastProgress >= 15_000) recover();
+    }, 1000);
     return true;
   }
 
   /** Returns actual engine playing state. A finished track needs loadTrack(). */
   togglePlay(): Promise<boolean> {
+    if (this.isBuffering && this.onlineAudio && this.wantsPlayback) {
+      this.wantsPlayback = false;
+      this.onlineAudio.pause();
+      this.isPlaying = false;
+      this.isBuffering = false;
+      return Promise.resolve(false);
+    }
     return this.enqueue(async () => {
       if (!this.loadedPath) return false;
       if (this.ended) return false;
@@ -221,6 +290,8 @@ export class PlayerStore {
           if (this.onlineAudio.paused) await this.onlineAudio.play();
           else this.onlineAudio.pause();
           this.isPlaying = !this.onlineAudio.paused;
+          this.wantsPlayback = this.isPlaying;
+          this.isBuffering = false;
           return this.isPlaying;
         }
         return false;
@@ -232,6 +303,8 @@ export class PlayerStore {
   }
 
   pause(): Promise<boolean> {
+    this.wantsPlayback = false;
+    this.isBuffering = false;
     return this.enqueue(async () => {
       if (!this.isPlaying) return false;
       try {
@@ -246,6 +319,7 @@ export class PlayerStore {
 
   stop(): Promise<void> {
     this.loadRevision += 1;
+    this.wantsPlayback = false;
     return this.enqueue(async () => {
       try {
         this.releaseOnline();

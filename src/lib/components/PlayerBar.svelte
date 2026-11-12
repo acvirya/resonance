@@ -264,14 +264,16 @@
       disabled={player.isLoading || queue.isNavigating || !canPlay}
       aria-label={player.isLoading || queue.isNavigating
         ? 'Preparing audio'
-        : player.isPlaying
-          ? 'Pause'
-          : 'Play'}
-      aria-busy={player.isLoading || queue.isNavigating}
+        : player.isBuffering
+          ? 'Buffering audio'
+          : player.isPlaying
+            ? 'Pause'
+            : 'Play'}
+      aria-busy={player.isLoading || player.isBuffering || queue.isNavigating}
       title={player.isPlaying ? 'Pause' : 'Play'}
       class="primary-play flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-zinc-950 hover:bg-emerald-300"
     >
-      {#if player.isLoading || queue.isNavigating}<LoaderCircle
+      {#if player.isLoading || player.isBuffering || queue.isNavigating}<LoaderCircle
           class="h-5 w-5 animate-spin"
         />{:else if player.isPlaying}<Pause class="h-5 w-5 fill-current" />{:else}<Play
           class="ml-0.5 h-5 w-5 fill-current"

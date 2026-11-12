@@ -115,3 +115,6 @@ Downloads (/downloads) mengelola antrean sesi bersama dengan dua transfer aktif,
 
 Filter Tersedia offline diterapkan di SQLite sebelum count/pagination untuk Collections, Favorites dan playlist; Recents memfilter snapshot terbaru. Saat navigator melaporkan offline, queue hanya memilih file cache/download yang benar-benar ada, tanpa memanggil metadata/extractor. available_audio_ids memeriksa file pada worker blocking. resolve_stream juga menolak akses jaringan jika offlineOnly aktif. Skip menampilkan satu toast info dan antrean tanpa audio tersedia berhenti, termasuk mode repeat.
 
+
+Player membedakan loading awal, buffering, playing, paused, error dan idle. waiting/stalled mengaktifkan spinner Play/Pause tanpa mengubah posisi; pause tetap bisa digunakan saat buffering. Watchdog memeriksa kemajuan tiap detik: empat detik tanpa kemajuan menandai buffering, 15 detik memicu satu pemulihan sumber pada posisi terakhir. Sumber pengganti yang kembali macet menjadi error, tanpa loop retry; pause/stop/revisi sumber membatalkan kelanjutan yang sudah usang.
+
