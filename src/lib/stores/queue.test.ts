@@ -327,6 +327,70 @@ it('does not restore an old track when the queue is cleared during a pending loa
   expect(player.stop).toHaveBeenCalled();
 });
 
+it('commits a pending Next when a different occurrence is removed', async () => {
+  const queue = new QueueStore();
+  queue.setQueue([tracks[0], tracks[1], tracks[1]]);
+  await queue.playTrack(queue.queue[0]);
+  const target = queue.queue[1];
+  let finish!: (value: boolean) => void;
+  vi.mocked(player.loadTrack).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = queue.playNext();
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  queue.removeFromQueue(queue.queue[2].queueEntryId!);
+  finish(true);
+  expect(await pending).toBe(true);
+  expect(queue.currentTrack?.queueEntryId).toBe(target.queueEntryId);
+});
+
+it('cancels a removed pending occurrence and advances to the following occurrence', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(queue.queue[0]);
+  let finish!: (value: boolean) => void;
+  vi.mocked(player.loadTrack).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = queue.playNext();
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  vi.mocked(player.stop).mockClear();
+  queue.removeFromQueue(queue.queue[1].queueEntryId!);
+  expect(player.stop).toHaveBeenCalledOnce();
+  finish(true);
+  expect(await pending).toBe(false);
+  await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('c'));
+});
+
+it('cancels a resolving Next when undo restores queue data without changing the active entry', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(queue.queue[0]);
+  queue.queueLast(tracks[0]);
+  let finish!: (value: boolean) => void;
+  vi.mocked(player.loadTrack).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = queue.playNext();
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  vi.mocked(player.stop).mockClear();
+  await undo.undo();
+  expect(player.stop).toHaveBeenCalledOnce();
+  finish(true);
+  expect(await pending).toBe(false);
+  expect(queue.queue).toHaveLength(3);
+  expect(queue.currentTrack?.id).toBe('a');
+});
+
 it('restores a paused session without playing and resumes from the saved position on Play', async () => {
   const queue = new QueueStore();
   expect(

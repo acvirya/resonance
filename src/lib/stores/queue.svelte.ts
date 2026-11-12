@@ -71,6 +71,7 @@ export class QueueStore {
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
   private generation = 0;
+  private loadingEntry: Track | null = null;
   private offlineSources = new Set<string>();
   private failedEntries = new Set<string>();
   private unavailableSources = new Set<string>();
@@ -81,6 +82,11 @@ export class QueueStore {
     const position = player.currentTime;
     undo.record(label, async () => {
       this.generation++;
+      const interrupted = this.loadingEntry !== null;
+      const activePosition = player.currentTime;
+      // Cancel a resolving source before restoring the snapshot. It must not start
+      // later and replace the audio while the queue still points to another entry.
+      const stopped = interrupted ? player.stop() : undefined;
       const refresh = (track: Track): Track => ({
         ...library.snapshot(track),
         queueEntryId: track.queueEntryId,
@@ -92,9 +98,12 @@ export class QueueStore {
       this.failedEntries.clear();
       this.unavailableSources.clear();
       if (!this.currentTrack || !this.queue.some((track) => sameEntry(track, this.currentTrack))) {
-        await player.stop();
+        await (stopped ?? player.stop());
         this.currentTrack = current ? refresh(current) : null;
         player.restorePosition(position);
+      } else if (interrupted) {
+        await stopped;
+        player.restorePosition(activePosition);
       }
     });
   }
@@ -205,6 +214,7 @@ export class QueueStore {
   /** Memulai lagu dari Collections: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
     this.generation += 1;
+    if (this.loadingEntry) void player.stop();
     this.queue = tracks.map(newEntry);
     this.failedEntries.clear();
     this.unavailableSources.clear();
@@ -254,6 +264,7 @@ export class QueueStore {
   /** Dipanggil saat user mengklik lagu di Collections: buat antrean baru dengan lagu ini */
   playTrackSolo(track: Track): Promise<boolean> {
     this.generation += 1;
+    if (this.loadingEntry) void player.stop();
     this.queue = [newEntry(track)];
     this.history = [];
     this.shufflePool = [];
@@ -308,15 +319,20 @@ export class QueueStore {
         : this.queue.findIndex((track) => track.queueEntryId === entry);
     if (index < 0 || index >= this.queue.length) return;
     this.rememberChange('Remove from queue');
-    this.generation += 1;
     const target = this.queue[index];
     const isCurrent = sameEntry(target, this.currentTrack);
+    const isLoading = sameEntry(target, this.loadingEntry);
+    // Removing an unrelated occurrence must not invalidate an in-flight Next.
+    if (isCurrent || isLoading) {
+      this.generation += 1;
+      if (this.loadingEntry) void player.stop();
+    }
 
     this.queue = this.queue.filter((_, i) => i !== index);
     this.shufflePool = this.shufflePool.filter((t) => !sameEntry(t, target));
 
     // Jika lagu yang dihapus sedang diputar, otomatis pindah ke lagu berikutnya
-    if (isCurrent) {
+    if (isCurrent || isLoading) {
       if (this.queue.length > 0) {
         void this.playTrack(this.queue[Math.min(index, this.queue.length - 1)]);
       } else {
@@ -436,7 +452,13 @@ export class QueueStore {
       track.source === 'youtube' && connectivity.online
         ? invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null)
         : Promise.resolve(null);
-    const loaded = await player.loadTrack(track, startAt);
+    this.loadingEntry = track;
+    let loaded: boolean;
+    try {
+      loaded = await player.loadTrack(track, startAt);
+    } finally {
+      this.loadingEntry = null;
+    }
     if (!loaded && generation === this.generation && player.error)
       this.reportFailure(track, player.failure ?? player.error);
     if (!loaded || generation !== this.generation) return false;
