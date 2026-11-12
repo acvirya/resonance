@@ -1,0 +1,65 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { migrateTrack, migrateLibrary } from './library';
+import { playlists } from '$lib/stores/playlists.svelte';
+vi.mock('./library-snapshots', () => ({ readFolderSnapshots: vi.fn(async () => new Map()) }));
+vi.mock('@tauri-apps/api/path', () => ({ downloadDir: vi.fn(async () => '/downloads') }));
+const track = {
+  id: 'old',
+  title: 'Song',
+  source: 'local' as const,
+  duration: 1,
+  filePath: '/downloads/abcdefghijk.mp3',
+};
+beforeEach(() => {
+  localStorage.clear();
+  playlists.items = [];
+  vi.mocked(invoke).mockReset();
+});
+it('imports exact downloader filenames only from known old download folders', () => {
+  expect(migrateTrack(track)).toBeNull();
+  expect(migrateTrack(track, ['/downloads'])).toMatchObject({
+    id: 'youtube:abcdefghijk',
+    youtubeId: 'abcdefghijk',
+    source: 'youtube',
+  });
+  expect(migrateTrack({ ...track, filePath: '/music/abcdefghijk.mp3' }, ['/downloads'])).toBeNull();
+  expect(migrateTrack({ ...track, youtubeId: 'abcdefghijk' })).not.toBeNull();
+  expect(migrateTrack({ ...track, youtubeId: '../escape' })).toBeNull();
+});
+it('preserves favorites and playlists, keeps v1 backup, and commits migration marker last', async () => {
+  const remote = {
+    ...track,
+    source: 'youtube',
+    id: 'youtube:abcdefghijk',
+    youtubeId: 'abcdefghijk',
+    filePath: undefined,
+  };
+  localStorage.setItem('resonance.v1.online-favorites', JSON.stringify([remote]));
+  localStorage.setItem('resonance.v1.favorites', JSON.stringify([remote.id]));
+  playlists.items = [
+    { id: 'mix', name: 'Mix', tracks: [{ ...remote, source: 'youtube' as const }, track] },
+  ];
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  await migrateLibrary();
+  expect(invoke).toHaveBeenCalledWith('library_import', {
+    tracks: [expect.objectContaining({ library: true, favorite: true })],
+  });
+  expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['library_migration', { complete: true }]);
+  expect(localStorage.getItem('resonance.v1.favorites')).not.toBeNull();
+});
+it('does not mark a partial migration complete and skips replay after success', async () => {
+  localStorage.setItem(
+    'resonance.v1.online-favorites',
+    JSON.stringify([{ ...track, source: 'youtube', youtubeId: 'abcdefghijk' }]),
+  );
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'library_import') throw 'disk full';
+    return false;
+  });
+  await expect(migrateLibrary()).rejects.toBe('disk full');
+  expect(invoke).not.toHaveBeenCalledWith('library_migration', { complete: true });
+  vi.mocked(invoke).mockReset().mockResolvedValue(true);
+  await migrateLibrary();
+  expect(invoke).toHaveBeenCalledTimes(1);
+});

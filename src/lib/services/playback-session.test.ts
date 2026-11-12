@@ -1,0 +1,73 @@
+import { beforeEach, expect, it } from 'vitest';
+import { readPlaybackCheckpoint, savePlaybackCheckpoint, sessionTrack } from './playback-session';
+
+const track = {
+  id: 'old-id',
+  youtubeId: 'abcdefghijk',
+  source: 'youtube' as const,
+  title: 'Song',
+  duration: 60,
+  artist: 'Artist',
+};
+beforeEach(() => localStorage.clear());
+
+it('stores canonical display metadata without paths, proxy URLs or foreign audio', () => {
+  const sanitized = sessionTrack({
+    ...track,
+    filePath: 'C:/private/hash.opus',
+    coverUrl: 'http://127.0.0.1:1234/private-token',
+    url: 'https://signed.googlevideo.com/token',
+  });
+  expect(sanitized).toEqual({ ...track, id: 'youtube:abcdefghijk' });
+  expect(sessionTrack({ ...track, source: 'local' })).toBeNull();
+  expect(sessionTrack({ ...track, youtubeId: '../../x' })).toBeNull();
+  expect(sessionTrack({ ...track, duration: Infinity })?.duration).toBe(0);
+  expect(
+    sessionTrack({ ...track, coverUrl: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' })
+      ?.coverUrl,
+  ).toContain('i.ytimg.com');
+});
+
+it('recovers from missing, corrupted and partially invalid checkpoints', () => {
+  expect(readPlaybackCheckpoint()).toBeNull();
+  localStorage.setItem('resonance.v1.playback', '{bad');
+  expect(readPlaybackCheckpoint()).toBeNull();
+  localStorage.setItem(
+    'resonance.v1.playback',
+    JSON.stringify({
+      currentTrack: { source: 'local' },
+      volume: 500,
+      currentTime: -10,
+      repeatMode: 'invalid',
+      history: [null, track],
+    }),
+  );
+  expect(readPlaybackCheckpoint()).toMatchObject({
+    currentTrack: null,
+    volume: 100,
+    currentTime: 0,
+    isShuffled: false,
+    repeatMode: 'off',
+    history: [{ id: 'youtube:abcdefghijk' }],
+  });
+});
+
+it('retains playback settings and bounds previous-track history', () => {
+  savePlaybackCheckpoint({
+    currentTrack: track,
+    currentTime: 23,
+    volume: 35,
+    isShuffled: true,
+    repeatMode: 'one',
+    wasPlaying: true,
+    history: Array.from({ length: 120 }, () => track),
+  });
+  expect(readPlaybackCheckpoint()).toMatchObject({
+    currentTime: 23,
+    volume: 35,
+    isShuffled: true,
+    repeatMode: 'one',
+    wasPlaying: true,
+  });
+  expect(readPlaybackCheckpoint()?.history).toHaveLength(100);
+});

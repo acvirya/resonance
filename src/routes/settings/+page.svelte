@@ -1,50 +1,181 @@
 <script lang="ts">
-  import { Settings, FolderOpen, Volume2, Info } from 'lucide-svelte';
-  import { library } from '$lib/stores/library.svelte';
+  import { onMount } from 'svelte';
+  import { isTauri } from '@tauri-apps/api/core';
+  import { toasts } from '$lib/stores/toasts.svelte';
+  import SelectField from '$lib/components/SelectField.svelte';
+  import { preferences } from '$lib/stores/preferences.svelte';
+  import type { SortField, SortOrder } from '$lib/services/track-query';
+  import { Volume2, Info } from 'lucide-svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
+  type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
+  let tools = $state<{ ytDlp: Version; ffmpeg: Version; newpipe: Version } | null>(null);
+  let checking = $state(false);
+  let error = $state('');
+  onMount(() => {
+    if (isTauri()) void preferences.refreshCacheStatus().catch((error) => toasts.show(error));
+  });
+  $effect(() => {
+    if (error) toasts.show(error);
+  });
+  async function checkTools() {
+    checking = true;
+    error = '';
+    try {
+      tools = await invoke('online_status');
+    } catch (e) {
+      error = String(e);
+    } finally {
+      checking = false;
+    }
+  }
 </script>
 
-<div class="max-w-4xl space-y-8">
+<div class="page-content max-w-4xl">
   <div>
-    <h2 class="text-2xl font-bold tracking-tight text-white">Settings</h2>
-    <p class="mt-1 text-xs text-zinc-400">Kelola folder pustaka musik dan preferensi aplikasi</p>
+    <h2 class="page-heading">Settings</h2>
+    <p class="page-description">Kelola koleksi YouTube dan preferensi aplikasi</p>
   </div>
 
-  <!-- Section 1: Scanned Folders -->
-  <section class="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6">
-    <div class="flex items-center gap-3">
-      <FolderOpen class="h-5 w-5 text-emerald-400" />
-      <div>
-        <h3 class="text-sm font-semibold text-white">Folder Koleksi Musik</h3>
-        <p class="text-xs text-zinc-400">
-          Daftar folder lokal yang saat ini dipindai oleh Resonance
-        </p>
+  <section class="panel space-y-4" aria-label="Window preferences">
+    <h3 class="text-sm font-semibold">Jendela aplikasi</h3>
+    <div class="max-w-sm space-y-2">
+      <p class="text-xs text-zinc-400">Saat tombol Close atau Alt+F4 ditekan</p>
+      <SelectField
+        label="Close behavior"
+        value={preferences.value.closeBehavior}
+        options={[
+          { value: 'tray', label: 'Hide to Tray' },
+          { value: 'quit', label: 'Keluar dari aplikasi' },
+        ]}
+        onchange={(value) => preferences.update({ closeBehavior: value as 'tray' | 'quit' })}
+      />
+    </div>
+    <p class="text-sm text-zinc-400">
+      {preferences.value.closeBehavior === 'tray'
+        ? 'Musik tetap diputar di tray. Buka kembali Resonance melalui ikon tray.'
+        : 'Tutup aplikasi sepenuhnya dan hentikan pemutaran musik.'}
+    </p>
+  </section>
+  <section class="panel space-y-4" aria-label="Library preferences">
+    <h3 class="text-sm font-semibold">Urutan pustaka</h3>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="min-w-0 space-y-2">
+        <p class="text-xs text-zinc-400">Urutkan berdasarkan</p>
+        <SelectField
+          label="Sort tracks"
+          value={preferences.value.sortField}
+          options={[
+            { value: 'title', label: 'Judul' },
+            { value: 'artist', label: 'Artis' },
+            { value: 'album', label: 'Album' },
+            { value: 'duration', label: 'Durasi' },
+          ]}
+          onchange={(value) => preferences.update({ sortField: value as SortField })}
+        />
+      </div>
+      <div class="min-w-0 space-y-2">
+        <p class="text-xs text-zinc-400">Arah urutan</p>
+        <SelectField
+          label="Sort direction"
+          value={preferences.value.sortOrder}
+          options={[
+            { value: 'asc', label: 'Menaik' },
+            { value: 'desc', label: 'Menurun' },
+          ]}
+          onchange={(value) => preferences.update({ sortOrder: value as SortOrder })}
+        />
       </div>
     </div>
-
-    {#if library.scannedFolders.length === 0}
-      <p class="text-xs text-zinc-500 italic">Belum ada folder yang dipindai.</p>
-    {:else}
-      <div class="space-y-2">
-        {#each library.scannedFolders as folder}
-          <div
-            class="flex items-center justify-between rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-4 py-3"
-          >
-            <span class="truncate font-mono text-xs text-zinc-300" title={folder}>{folder}</span>
-            <span class="text-[11px] font-medium text-emerald-400">Terpindai</span>
-          </div>
-        {/each}
-      </div>
+  </section>
+  <section class="panel space-y-4" aria-label="Managed music storage">
+    <h3 class="text-sm font-semibold">Penyimpanan musik</h3>
+    <p class="text-sm text-zinc-400">
+      Download disimpan otomatis dalam penyimpanan khusus Resonance. Lagu yang sudah di-download
+      tersedia offline dan tetap tersimpan saat cache dibersihkan.
+    </p>
+    <p class="text-xs text-zinc-500">
+      Favorite, Add to playlist, dan Download otomatis menambahkan lagu ke Library. Remove from
+      library menghapus download, cache, cover, status favorit, dan lagu dari semua playlist.
+      Metadata lagu di Library dapat diedit tanpa mengubah file audio.
+    </p>
+  </section>
+  <section class="panel space-y-4" aria-label="Online audio cache">
+    <h3 class="text-sm font-semibold">Cache audio online</h3>
+    <label class="flex min-h-11 items-center justify-between gap-4 text-sm"
+      ><span>Simpan audio untuk pemutaran berikutnya</span><input
+        type="checkbox"
+        class="h-5 w-5 shrink-0 accent-emerald-400"
+        aria-label="Enable online audio cache"
+        checked={preferences.value.cacheEnabled}
+        onchange={(e) => preferences.update({ cacheEnabled: e.currentTarget.checked })}
+      /></label
+    >
+    <p class="text-sm text-zinc-400">
+      Cache menghemat waktu dan kuota dengan menyimpan audio di perangkat. Lagu yang paling lama
+      tidak digunakan dihapus saat batas tercapai.
+    </p>
+    <label class="block max-w-xs space-y-2 text-xs text-zinc-400"
+      >Jumlah maksimum lagu<input
+        class="field"
+        aria-label="Cached track limit"
+        type="number"
+        min="0"
+        step="1"
+        value={preferences.value.cacheLimit}
+        onchange={(e) => {
+          try {
+            preferences.update({ cacheLimit: e.currentTarget.valueAsNumber });
+          } catch (error) {
+            toasts.show(error);
+            e.currentTarget.value = String(preferences.value.cacheLimit);
+          }
+        }}
+      /></label
+    >
+    <p class="text-xs text-zinc-500">
+      Default 500 lagu. Gunakan 0 untuk tanpa batas. Lebih banyak lagu membutuhkan lebih banyak
+      ruang penyimpanan.
+    </p>
+    {#if preferences.cacheStatus}<p class="text-xs text-zinc-400">
+        {preferences.cacheStatus.tracks} lagu tersimpan &middot; {(
+          preferences.cacheStatus.bytes /
+          1024 /
+          1024
+        ).toFixed(1)} MB
+      </p>{/if}
+  </section>
+  <section class="panel space-y-4">
+    <h3 class="text-sm font-semibold text-white">YouTube tools</h3>
+    <p class="text-sm text-zinc-400">
+      Pencarian, pemutaran, dan download siap digunakan. Jika sumber utama gagal, aplikasi otomatis
+      mencoba sumber cadangan. Metadata lagu diambil dari YouTube Music.
+    </p>
+    <p class="text-xs text-zinc-500">
+      Komponen online disertakan bersama aplikasi dan diperbarui melalui versi aplikasi terbaru.
+    </p>
+    <button onclick={() => void checkTools()} disabled={checking} class="button-secondary"
+      >{checking ? 'Checking...' : 'Check online tools'}</button
+    >
+    {#if tools}
+      {#each [['yt-dlp', tools.ytDlp], ['NewPipe', tools.newpipe], ['FFmpeg', tools.ffmpeg]] as [name, status]}
+        <p
+          class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 text-xs leading-relaxed break-words"
+          class:text-rose-400={typeof status !== 'string' && !!status.Err}
+        >
+          <strong>{name}</strong>: {typeof status === 'string' ? status : (status.Ok ?? status.Err)}
+        </p>
+      {/each}
     {/if}
   </section>
 
   <!-- Section 2: Audio & App Info -->
-  <section class="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6">
+  <section class="panel space-y-4">
     <div class="flex items-center gap-3">
       <Volume2 class="h-5 w-5 text-emerald-400" />
       <div>
         <h3 class="text-sm font-semibold text-white">Audio Engine</h3>
-        <p class="text-xs text-zinc-400">Informasi output native audio Rodio</p>
+        <p class="text-xs text-zinc-400">Output audio untuk streaming dan download offline</p>
       </div>
     </div>
     <div class="grid grid-cols-2 gap-4 text-xs">
@@ -60,7 +191,7 @@
   </section>
 
   <!-- Section 3: About -->
-  <section class="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6">
+  <section class="panel space-y-3">
     <div class="flex items-center gap-3">
       <Info class="h-5 w-5 text-emerald-400" />
       <h3 class="text-sm font-semibold text-white">About Resonance</h3>

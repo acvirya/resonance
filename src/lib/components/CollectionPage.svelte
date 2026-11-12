@@ -1,0 +1,110 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { untrack } from 'svelte';
+  import TrackTable from './TrackTable.svelte';
+  import SearchField from './SearchField.svelte';
+  import EmptyState from './EmptyState.svelte';
+  import { library } from '$lib/stores/library.svelte';
+  import { preferences } from '$lib/stores/preferences.svelte';
+  import { CollectionStore } from '$lib/stores/collection.svelte';
+  import { toasts } from '$lib/stores/toasts.svelte';
+  let { scope = 'library' }: { scope?: 'library' | 'favorites' } = $props();
+  const collection = new CollectionStore();
+  let search = $state('');
+  let offset = $state(0);
+  let title = $derived(scope === 'library' ? 'All Tracks' : 'Favorites');
+  $effect(() => {
+    search;
+    preferences.value.sortField;
+    preferences.value.sortOrder;
+    offset = 0;
+  });
+  $effect(() => {
+    const ready = library.ready;
+    library.revision;
+    const query = search;
+    const start = offset;
+    const { sortField, sortOrder } = preferences.value;
+    const timer = setTimeout(() => {
+      if (ready) untrack(() => void collection.load(scope, query, sortField, sortOrder, start));
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      collection.cancel();
+    };
+  });
+  $effect(() => {
+    if (collection.error) toasts.show(collection.error);
+  });
+  onDestroy(() => collection.cancel());
+  function page(start: number) {
+    offset = start;
+    document.querySelector('main')?.scrollTo({ top: 0 });
+  }
+</script>
+
+<div class="page-content">
+  <header>
+    <p class="mb-2 text-xs font-medium tracking-widest text-emerald-400 uppercase">
+      Your collection
+    </p>
+    <h2 class="page-heading">{title}</h2>
+    <p class="page-description">
+      {collection.total}
+      {scope === 'favorites' ? 'lagu favorit' : 'tracks found in collection'}
+    </p>
+  </header>
+  <SearchField
+    bind:value={search}
+    label={scope === 'favorites' ? 'Cari favorit' : 'Search tracks'}
+    placeholder="Cari judul, artis, atau album..."
+  />
+  {#if !library.ready}<p role="status" class="text-sm text-zinc-400">Menyiapkan library...</p>{/if}
+  {#if collection.busy}<p role="status" class="text-xs text-zinc-400">Memuat koleksi...</p>{/if}
+  {#if collection.tracks.length}
+    <TrackTable
+      tracks={collection.tracks}
+      indexOffset={collection.offset}
+      resetKey={collection.queryKey}
+    />
+  {:else if library.ready && !collection.busy}
+    <EmptyState
+      title={search
+        ? 'Tidak ada lagu yang cocok'
+        : scope === 'favorites'
+          ? 'Belum ada lagu favorit'
+          : 'Library Anda masih kosong'}
+      description={scope === 'favorites'
+        ? 'Ketuk ikon hati pada lagu yang Anda sukai.'
+        : 'Cari musik di Explore lalu pilih Add to library. Download tersedia untuk mendengarkan secara offline.'}
+    >
+      <a class="button-secondary" href="/explore">Temukan musik</a>
+    </EmptyState>
+  {/if}
+  {#if collection.total > collection.pageSize}
+    <nav
+      aria-label="Collection pages"
+      class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 pt-4 text-xs text-zinc-400"
+    >
+      <span
+        >{collection.offset + 1}–{Math.min(
+          collection.offset + collection.tracks.length,
+          collection.total,
+        )} / {collection.total}</span
+      >
+      <div class="flex gap-2">
+        <button
+          class="button-secondary"
+          disabled={collection.offset === 0 || collection.busy}
+          onclick={() => page(Math.max(0, collection.offset - collection.pageSize))}
+          >Previous page</button
+        >
+        <button
+          class="button-secondary"
+          disabled={collection.offset + collection.pageSize >= collection.total || collection.busy}
+          onclick={() => page(collection.offset + collection.pageSize)}>Next page</button
+        >
+      </div>
+    </nav>
+  {/if}
+</div>

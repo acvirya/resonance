@@ -1,24 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
+import { isPlayable, trackIdentity } from '$lib/services/tracks';
 
-type AudioStatus = {
-  position: number;
-  is_playing: boolean;
-  is_finished: boolean;
-  file_path: string | null;
-};
-
-const POLL_INTERVAL_MS = 500;
-const VOLUME_DEBOUNCE_MS = 75;
-
-function isPlayable(track: Track | null | undefined): track is Track & { filePath: string } {
-  return (
-    !!track &&
-    track.source === 'local' &&
-    typeof track.filePath === 'string' &&
-    track.filePath.trim().length > 0
-  );
-}
+type Provider = 'yt-dlp' | 'newpipe';
+type ResolvedStream = { url: string; provider: Provider | null };
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -33,27 +18,17 @@ export class PlayerStore {
   error = $state<string | null>(null);
 
   private loadedPath: string | null = null;
+  private onlineAudio: HTMLAudioElement | null = null;
   private ended = false;
-  private revision = 0;
-  private pendingCommands = 0;
+  private loadRevision = 0;
+  private pendingLoads = 0;
   private commandTail: Promise<void> = Promise.resolve();
-  private polling = false;
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private volumeTimer: ReturnType<typeof setTimeout> | null = null;
   private onTrackEnd: ((filePath: string) => void) | null = null;
 
-  constructor() {
-    if (typeof window !== 'undefined') {
-      this.pollTimer = setInterval(() => void this.pollStatus(), POLL_INTERVAL_MS);
-    }
-  }
-
   dispose(): void {
-    if (this.pollTimer !== null) clearInterval(this.pollTimer);
-    if (this.volumeTimer !== null) clearTimeout(this.volumeTimer);
-    this.pollTimer = null;
-    this.volumeTimer = null;
+    this.loadRevision += 1;
     this.onTrackEnd = null;
+    this.releaseOnline();
   }
 
   setOnTrackEnd(callback: ((filePath: string) => void) | null): void {
@@ -65,7 +40,7 @@ export class PlayerStore {
   }
 
   isLoaded(track: Track | null | undefined): boolean {
-    return isPlayable(track) && this.loadedPath === track.filePath;
+    return isPlayable(track) && this.loadedPath === trackIdentity(track);
   }
 
   private reportError(context: string, error: unknown): void {
@@ -73,90 +48,164 @@ export class PlayerStore {
     console.error(this.error);
   }
 
-  // All hardware commands are serialized, and stale polling results are discarded.
+  // Serialize playback transitions and reject stale source requests.
   private enqueue<T>(action: () => Promise<T>): Promise<T> {
-    this.pendingCommands += 1;
-    this.revision += 1;
     const result = this.commandTail.then(action);
     this.commandTail = result.then(
-      () => {
-        this.pendingCommands -= 1;
-      },
-      () => {
-        this.pendingCommands -= 1;
-      },
+      () => {},
+      () => {},
     );
     return result;
   }
 
-  private async pollStatus(): Promise<void> {
-    if (this.polling || this.pendingCommands > 0 || !this.loadedPath) return;
-
-    const revision = this.revision;
-    const path = this.loadedPath;
-    this.polling = true;
-
-    try {
-      const status = await invoke<AudioStatus>('get_audio_status');
-      if (
-        this.pendingCommands > 0 ||
-        this.revision !== revision ||
-        path !== this.loadedPath ||
-        status.file_path !== path
-      )
-        return;
-
-      if (Number.isFinite(status.position)) {
-        const position = Math.max(0, status.position);
-        this.currentTime = status.is_finished ? Math.max(this.currentTime, position) : position;
-      }
-
-      if (status.is_finished) {
-        const notify = this.isPlaying && !this.ended;
-        this.ended = true;
-        this.isPlaying = false;
-        if (notify) this.onTrackEnd?.(path);
-        return;
-      }
-
-      this.ended = false;
-      this.isPlaying = status.is_playing;
-    } catch (error) {
-      this.reportError('Gagal membaca status audio', error);
-    } finally {
-      this.polling = false;
-    }
-  }
-
-  /** Returns true ONLY when Rust successfully switched to this file. */
-  loadTrack(track: Track): Promise<boolean> {
+  /** Commit only after the chosen audio engine successfully prepares this source. */
+  loadTrack(track: Track, startAt = 0): Promise<boolean> {
     if (!isPlayable(track)) {
-      this.error = 'Track harus berupa file audio lokal dengan filePath valid.';
+      this.error = 'Track tidak memiliki sumber audio yang valid.';
       return Promise.resolve(false);
     }
 
+    const request = ++this.loadRevision;
+    this.pendingLoads += 1;
     this.isLoading = true;
     return this.enqueue(async () => {
       try {
-        await invoke<void>('play_audio', {
-          filePath: track.filePath,
-          volume: this.volume / 100,
-        });
-        this.loadedPath = track.filePath;
-        this.ended = false;
-        this.currentTime = 0;
-        this.isPlaying = true;
-        this.error = null;
-        return true;
+        if (request !== this.loadRevision) return false;
+        return await this.loadOnline(track, request, undefined, Math.max(0, startAt));
       } catch (error) {
-        // Rust prepares the new decoder before stopping the old one;
-        // on failure retain the previous audio state and loadedPath.
+        // Preserve the playing source if preparing its replacement fails.
         this.reportError('Gagal memutar audio', error);
         return false;
       } finally {
-        this.isLoading = false;
+        this.pendingLoads -= 1;
+        this.isLoading = this.pendingLoads > 0;
       }
     });
+  }
+
+  private releaseOnline(): void {
+    if (!this.onlineAudio) return;
+    this.onlineAudio.onended = null;
+    this.onlineAudio.ontimeupdate = null;
+    this.onlineAudio.onerror = null;
+    this.onlineAudio.onpause = null;
+    this.onlineAudio.onplaying = null;
+    this.onlineAudio.pause();
+    this.onlineAudio.removeAttribute('src');
+    this.onlineAudio.load();
+    this.onlineAudio = null;
+  }
+
+  private async loadOnline(
+    track: Track,
+    request: number,
+    excludedProvider?: Provider,
+    resumeAt = 0,
+    bypassCache = false,
+  ): Promise<boolean> {
+    let next!: HTMLAudioElement;
+    let provider!: Provider | null;
+    // Prepare playback before stopping the previous engine, preserving it on errors.
+    let excluded = excludedProvider;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const resolved = await invoke<ResolvedStream>('resolve_stream', {
+        youtubeId: track.youtubeId,
+        ...(excluded ? { excludedProvider: excluded } : {}),
+        ...(bypassCache ? { bypassCache: true } : {}),
+      });
+      if (request !== this.loadRevision) return false;
+      provider = resolved.provider;
+      next = new Audio(resolved.url);
+      next.preload = 'none';
+      next.volume = 0;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          next.play(),
+          new Promise<never>((_, reject) => {
+            deadline = setTimeout(
+              () => reject(new Error('Stream tidak merespons dalam 30 detik')),
+              30_000,
+            );
+          }),
+        ]);
+        if (resumeAt > 0) next.currentTime = resumeAt;
+        break;
+      } catch (error) {
+        next.pause();
+        next.removeAttribute('src');
+        next.load();
+        if (request !== this.loadRevision) return false;
+        if (attempt > 0 || excludedProvider) throw error;
+        excluded = provider ?? undefined;
+        if (!provider) bypassCache = true;
+      } finally {
+        clearTimeout(deadline);
+      }
+    }
+    if (request !== this.loadRevision) {
+      next.pause();
+      next.removeAttribute('src');
+      next.load();
+      return false;
+    }
+    this.releaseOnline();
+    this.onlineAudio = next;
+    next.volume = this.volume / 100;
+    this.loadedPath = trackIdentity(track);
+    this.currentTime = resumeAt;
+    this.ended = false;
+    this.isPlaying = true;
+    this.error = null;
+    next.ontimeupdate = () => {
+      if (this.onlineAudio === next) this.currentTime = next.currentTime;
+    };
+    next.onpause = () => {
+      if (this.onlineAudio === next) this.isPlaying = false;
+    };
+    next.onplaying = () => {
+      if (this.onlineAudio === next) this.isPlaying = true;
+    };
+    next.onended = () => {
+      if (this.onlineAudio !== next || this.ended) return;
+      this.ended = true;
+      this.isPlaying = false;
+      this.onTrackEnd?.(trackIdentity(track));
+    };
+    next.onerror = () => {
+      if (this.onlineAudio === next) {
+        this.isPlaying = false;
+        next.onerror = null;
+        if (!excluded) {
+          this.pendingLoads++;
+          this.isLoading = true;
+          void this.enqueue(async () => {
+            try {
+              if (this.onlineAudio === next && request === this.loadRevision)
+                await this.loadOnline(
+                  track,
+                  request,
+                  provider ?? undefined,
+                  next.currentTime,
+                  !provider,
+                );
+            } catch (error) {
+              if (request === this.loadRevision) {
+                this.reportError('Kedua sumber audio gagal', error);
+                this.ended = true;
+              }
+            } finally {
+              this.pendingLoads--;
+              this.isLoading = this.pendingLoads > 0;
+            }
+          });
+        } else {
+          this.error = 'Kedua sumber audio gagal. Tekan Play untuk mencoba ulang.';
+          this.ended = true;
+        }
+      }
+    };
+    return true;
   }
 
   /** Returns actual engine playing state. A finished track needs loadTrack(). */
@@ -166,18 +215,13 @@ export class PlayerStore {
       if (this.ended) return false;
 
       try {
-        const playing = await invoke<boolean>('toggle_playback');
-        this.isPlaying = playing;
-        this.error = null;
-
-        // The file may have ended between two status polls.
-        if (!playing) {
-          const status = await invoke<AudioStatus>('get_audio_status');
-          if (status.file_path === this.loadedPath && status.is_finished) {
-            this.ended = true;
-          }
+        if (this.onlineAudio) {
+          if (this.onlineAudio.paused) await this.onlineAudio.play();
+          else this.onlineAudio.pause();
+          this.isPlaying = !this.onlineAudio.paused;
+          return this.isPlaying;
         }
-        return playing;
+        return false;
       } catch (error) {
         this.reportError('Gagal mengubah playback', error);
         return this.isPlaying;
@@ -186,39 +230,48 @@ export class PlayerStore {
   }
 
   pause(): Promise<boolean> {
-    if (this.isPlaying) {
-      return this.togglePlay();
-    }
-    return Promise.resolve(false);
+    return this.enqueue(async () => {
+      if (!this.isPlaying) return false;
+      try {
+        if (this.onlineAudio) this.onlineAudio.pause();
+        this.isPlaying = false;
+      } catch (error) {
+        this.reportError('Gagal menjeda audio', error);
+      }
+      return this.isPlaying;
+    });
+  }
+
+  stop(): Promise<void> {
+    this.loadRevision += 1;
+    return this.enqueue(async () => {
+      try {
+        this.releaseOnline();
+        this.loadedPath = null;
+        this.isPlaying = false;
+        this.ended = false;
+        this.currentTime = 0;
+      } catch (error) {
+        this.reportError('Gagal menghentikan audio', error);
+      }
+    });
   }
 
   setVolume(newVolume: number): void {
     if (!Number.isFinite(newVolume)) return;
     this.volume = Math.round(Math.max(0, Math.min(100, newVolume)));
-    if (typeof window === 'undefined') return;
+    if (this.onlineAudio) this.onlineAudio.volume = this.volume / 100;
+  }
 
-    if (this.volumeTimer !== null) clearTimeout(this.volumeTimer);
-    this.volumeTimer = setTimeout(() => {
-      this.volumeTimer = null;
-      void this.enqueue(async () => {
-        try {
-          await invoke<void>('set_audio_volume', { volume: this.volume / 100 });
-        } catch (error) {
-          this.reportError('Gagal mengatur volume', error);
-        }
-      });
-    }, VOLUME_DEBOUNCE_MS);
+  /** Restore a paused session without resolving a source or starting network playback. */
+  restorePosition(seconds: number): void {
+    if (!this.loadedPath && Number.isFinite(seconds)) this.currentTime = Math.max(0, seconds);
   }
 
   /** Guard the path so a queued seek cannot accidentally seek a different song. */
   seek(seconds: number, expectedPath: string | null = this.loadedPath): Promise<boolean> {
     return this.enqueue(async () => {
-      if (
-        !this.loadedPath ||
-        this.loadedPath !== expectedPath ||
-        this.ended ||
-        !Number.isFinite(seconds)
-      )
+      if (!this.loadedPath || this.loadedPath !== expectedPath || !Number.isFinite(seconds))
         return false;
 
       const target = Math.max(0, seconds);
@@ -226,9 +279,9 @@ export class PlayerStore {
       this.currentTime = target;
 
       try {
-        // Contract: seek_audio returns the actual new position as f64.
-        const position = await invoke<number>('seek_audio', { seconds: target });
-        this.currentTime = Number.isFinite(position) ? Math.max(0, position) : target;
+        if (!this.onlineAudio) return false;
+        this.onlineAudio.currentTime = target;
+        this.ended = false;
         this.error = null;
         return true;
       } catch (error) {

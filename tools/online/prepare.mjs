@@ -1,0 +1,146 @@
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readFile, readdir, writeFile, access } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+export function verify(bytes, expected) {
+  if (!/^[a-f0-9]{64}$/.test(expected) || digest(bytes) !== expected)
+    throw new Error('Online dependency checksum mismatch');
+}
+export function validateEntries(list) {
+  for (const entry of list.split(/\r?\n/).filter(Boolean)) {
+    if (/^[\\/]|^[a-z]:/i.test(entry) || entry.replaceAll('\\', '/').split('/').includes('..'))
+      throw new Error('Unsafe archive path');
+  }
+}
+export async function run(program, args) {
+  return new Promise((done, fail) => {
+    const child = spawn(program, args, { windowsHide: true, shell: false });
+    let out = '',
+      err = '';
+    child.stdout.on('data', (b) => {
+      out += b;
+    });
+    child.stderr.on('data', (b) => {
+      err += b;
+    });
+    child.on('error', fail);
+    child.on('close', (code) => (code === 0 ? done(out) : fail(new Error(`${program}: ${err}`))));
+  });
+}
+
+export async function prepare() {
+  if (process.platform !== 'win32' || process.arch !== 'x64')
+    throw new Error('Bundled online tools currently target Windows x64.');
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const lockBytes = await readFile(join(root, 'tools/online/artifacts.lock.json'));
+  const source = join(root, 'tools/newpipe/ResonanceBridge.java');
+  const fingerprint = digest(
+    Buffer.concat([
+      lockBytes,
+      await readFile(source),
+      await readFile(fileURLToPath(import.meta.url)),
+      await readFile(join(root, 'tools/online/THIRD_PARTY.md')),
+    ]),
+  );
+  const output = join(root, 'src-tauri/resources/online');
+  try {
+    if ((await readFile(join(output, 'ready'), 'utf8')) === fingerprint) {
+      for (const path of [
+        'yt-dlp.exe',
+        'deno.exe',
+        'ffmpeg.exe',
+        'ffprobe.exe',
+        'jre/bin/java.exe',
+        'newpipe/ResonanceBridge.class',
+      ])
+        await access(join(output, path));
+      console.log('Bundled online tools ready.');
+      return;
+    }
+  } catch {
+    /* Prepare missing or changed dependencies. */
+  }
+  const lock = JSON.parse(lockBytes);
+  const cache = join(root, '.online-tools-cache');
+  await mkdir(join(cache, 'downloads'), { recursive: true });
+  await mkdir(join(output, 'newpipe/lib'), { recursive: true });
+  for (const asset of lock.assets) {
+    if (!/^[\w.-]+$/.test(asset.name)) throw new Error('Invalid artifact name');
+    const archive = join(cache, 'downloads', asset.name);
+    let bytes;
+    try {
+      bytes = await readFile(archive);
+      verify(bytes, asset.sha256);
+    } catch {
+      console.log(`Fetching ${asset.name}...`);
+      const response = await fetch(asset.url, { signal: AbortSignal.timeout(180_000) });
+      if (!response.ok) throw new Error(`${asset.url}: HTTP ${response.status}`);
+      bytes = Buffer.from(await response.arrayBuffer());
+      verify(bytes, asset.sha256);
+      await writeFile(archive, bytes);
+    }
+    if (asset.name.endsWith('.jar')) {
+      await writeFile(join(output, 'newpipe/lib', asset.name), bytes);
+    } else if (asset.name.endsWith('.exe')) {
+      await writeFile(join(output, asset.name), bytes);
+    } else if (asset.name.endsWith('.txt')) {
+      await writeFile(join(output, asset.name), bytes);
+    } else {
+      const extracted = join(cache, asset.sha256);
+      await mkdir(extracted, { recursive: true });
+      validateEntries(await run('tar', ['-tf', archive]));
+      await run('tar', ['-xf', archive, '-C', extracted]);
+      const entries = await readdir(extracted);
+      if (asset.name === 'deno.zip')
+        await cp(join(extracted, 'deno.exe'), join(output, 'deno.exe'));
+      if (asset.name === 'jre.zip')
+        await cp(
+          join(
+            extracted,
+            entries.find((x) => x.startsWith('jdk-')),
+          ),
+          join(output, 'jre'),
+          { recursive: true },
+        );
+      if (asset.name === 'ffmpeg.zip') {
+        const folder = join(
+          extracted,
+          entries.find((x) => x.startsWith('ffmpeg-')),
+        );
+        for (const exe of ['ffmpeg.exe', 'ffprobe.exe'])
+          await cp(join(folder, 'bin', exe), join(output, exe));
+        await cp(folder, join(output, 'ffmpeg-distribution'), {
+          recursive: true,
+          filter: (p) => !p.includes(`${join('bin', '')}`),
+        });
+      }
+    }
+  }
+  const jdk = process.env.JAVA_HOME;
+  await run(jdk ? join(jdk, 'bin/javac.exe') : 'javac', [
+    '--release',
+    '17',
+    '-encoding',
+    'UTF-8',
+    '-cp',
+    join(output, 'newpipe/lib/*'),
+    '-d',
+    join(output, 'newpipe'),
+    source,
+  ]);
+  await cp(source, join(output, 'newpipe/ResonanceBridge.java'));
+  await cp(join(root, 'tools/online/THIRD_PARTY.md'), join(output, 'THIRD_PARTY.md'));
+  await writeFile(join(output, 'artifacts.lock.json'), lockBytes);
+  await run(join(output, 'jre/bin/java.exe'), [
+    '-cp',
+    `${join(output, 'newpipe')};${join(output, 'newpipe/lib/*')}`,
+    'ResonanceBridge',
+    'version',
+  ]);
+  await writeFile(join(output, 'ready'), fingerprint);
+  console.log('Bundled yt-dlp, Deno, FFmpeg and NewPipe + Java ready.');
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await prepare();

@@ -1,0 +1,70 @@
+import { readSaved, save } from '$lib/services/storage';
+import { invoke } from '@tauri-apps/api/core';
+import type { SortField, SortOrder } from '$lib/services/track-query';
+
+interface Preferences {
+  sortField: SortField;
+  sortOrder: SortOrder;
+  cacheEnabled: boolean;
+  cacheLimit: number;
+  closeBehavior: 'tray' | 'quit';
+}
+const defaults: Preferences = {
+  sortField: 'title',
+  sortOrder: 'asc',
+  cacheEnabled: true,
+  cacheLimit: 500,
+  closeBehavior: 'tray',
+};
+export class PreferencesStore {
+  cacheStatus = $state<{ tracks: number; bytes: number } | null>(null);
+  private cacheTail: Promise<unknown> = Promise.resolve();
+  async refreshCacheStatus(): Promise<void> {
+    await this.cacheTail.catch(() => {});
+    this.cacheStatus = await invoke<{ tracks: number; bytes: number }>('audio_cache_status');
+  }
+  syncCache(): Promise<unknown> {
+    const options = { enabled: this.value.cacheEnabled, limit: this.value.cacheLimit };
+    const result = this.cacheTail
+      .catch(() => {})
+      .then(async () => {
+        const status = await invoke<{ tracks: number; bytes: number }>('configure_audio_cache', {
+          options,
+        });
+        this.cacheStatus = status ?? null;
+      });
+    this.cacheTail = result;
+    return result;
+  }
+  value = $state.raw<Preferences>({ ...defaults });
+  restore(): void {
+    const saved = readSaved<Partial<Preferences>>(
+      'preferences',
+      {},
+      (v): v is Partial<Preferences> => !!v && typeof v === 'object',
+    );
+    this.value = {
+      ...defaults,
+      ...(['title', 'artist', 'album', 'duration'].includes(saved.sortField ?? '')
+        ? { sortField: saved.sortField! }
+        : {}),
+      ...(saved.sortOrder === 'desc' ? { sortOrder: 'desc' as const } : {}),
+      ...(typeof saved.cacheEnabled === 'boolean' ? { cacheEnabled: saved.cacheEnabled } : {}),
+      ...(saved.closeBehavior === 'quit' ? { closeBehavior: 'quit' as const } : {}),
+      ...(Number.isSafeInteger(saved.cacheLimit) && saved.cacheLimit! >= 0
+        ? { cacheLimit: saved.cacheLimit! }
+        : {}),
+    };
+  }
+  update(changes: Partial<Preferences>): void {
+    if (
+      changes.cacheLimit !== undefined &&
+      (!Number.isSafeInteger(changes.cacheLimit) || changes.cacheLimit < 0)
+    )
+      throw new Error('Batas cache harus berupa bilangan bulat minimal 0.');
+    const next = { ...this.value, ...changes };
+    save('preferences', next);
+    this.value = next;
+  }
+}
+export const preferences = new PreferencesStore();

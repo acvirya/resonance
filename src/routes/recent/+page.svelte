@@ -1,20 +1,16 @@
 <script lang="ts">
-  import { History } from 'lucide-svelte';
+  import { library } from '$lib/stores/library.svelte';
+  import TrackTable from '$lib/components/TrackTable.svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
 </script>
 
-<div class="max-w-6xl space-y-6">
-  <div>
-    <h2 class="text-2xl font-bold tracking-tight text-white">Recent Tracks</h2>
-    <p class="mt-1 text-xs text-zinc-400">Riwayat lagu yang baru saja diputar</p>
-  </div>
-
-  <div
-    class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/20 py-20 text-center"
-  >
-    <History class="mb-3 h-10 w-10 text-zinc-600" />
-    <h3 class="text-base font-semibold text-white">Riwayat Pemutaran</h3>
-    <p class="mt-1 max-w-sm text-xs text-zinc-400">
-      Riwayat lagu yang selesai Anda putar akan tercatat di sini.
-    </p>
-  </div>
+<div class="page-content">
+  <header>
+    <h2 class="page-heading">Recent Tracks</h2>
+    <p class="page-description">Dengarkan kembali lagu yang baru Anda putar.</p>
+  </header>
+  {#if library.recentTracks.length}<TrackTable tracks={library.recentTracks} />{:else}<EmptyState
+      title="Belum ada riwayat pemutaran"
+      description="Putar lagu dari Library atau Explore. Riwayat musik Anda akan tersimpan di sini."
+    />{/if}
 </div>

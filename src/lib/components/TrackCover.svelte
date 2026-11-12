@@ -1,73 +1,35 @@
-<script lang="ts" module>
-  // Shared Cache di level modul (berlaku untuk semua 1.425 baris lagu)
-  const coverCache = new Map<string, string | null>();
-</script>
-
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { covers } from '$lib/services/covers';
   import type { Track } from '$lib/types/music';
 
   let { track, size = 'md' }: { track: Track; size?: 'sm' | 'md' } = $props();
-
   let coverUrl = $state<string | null>(null);
   let element = $state<HTMLDivElement | null>(null);
 
-  // Kunci cache berbasis album atau path folder agar lagu dalam 1 album berbagi cover yang sama
-  const cacheKey = $derived(
-    track.album ? `${track.artist}-${track.album}` : (track.filePath ?? track.id),
-  );
-
-  onMount(() => {
-    // 1. Jika sudah ada di cache memori, langsung pasang tanpa memanggil Rust!
-    if (coverCache.has(cacheKey)) {
-      coverUrl = coverCache.get(cacheKey) ?? null;
-      return;
-    }
-
-    if (!element || !track.filePath || !track.hasEmbeddedCover) {
-      return;
-    }
-
-    let timer: number | null = null;
-
-    // 2. Gunakan IntersectionObserver: hanya load jika mendekati area layar (rootMargin 150px)
+  $effect(() => {
+    const path = track.youtubeId;
+    coverUrl = null;
+    if (!element || !path || !track.filePath) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
+      ([entry]) => {
+        clearTimeout(timer);
         if (entry.isIntersecting) {
-          // Debounce 80ms: abaikan jika pengguna scroll secepat kilat melewatinya
-          timer = window.setTimeout(async () => {
-            if (coverCache.has(cacheKey)) {
-              coverUrl = coverCache.get(cacheKey) ?? null;
-            } else {
-              try {
-                const url = await invoke<string | null>('get_track_cover', {
-                  filePath: track.filePath,
-                });
-                coverCache.set(cacheKey, url);
-                coverUrl = url;
-              } catch {
-                coverCache.set(cacheKey, null);
-              }
-            }
+          timer = setTimeout(async () => {
+            observer.disconnect();
+            const url = await covers.load(path, abort.signal);
+            if (!abort.signal.aborted) coverUrl = url;
           }, 80);
-        } else {
-          // Batalkan permintaan jika elemen keluar dari layar sebelum 80ms (fast scroll!)
-          if (timer) {
-            clearTimeout(timer);
-            timer = null;
-          }
         }
       },
       { rootMargin: '150px' },
     );
-
     observer.observe(element);
-
     return () => {
+      abort.abort();
       observer.disconnect();
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
     };
   });
 </script>
@@ -79,9 +41,9 @@
     ? 'h-8 w-8 text-xs'
     : 'h-10 w-10 text-sm'}"
 >
-  {#if coverUrl}
+  {#if track.coverUrl || coverUrl}
     <img
-      src={coverUrl}
+      src={coverUrl || track.coverUrl || undefined}
       alt={track.title}
       class="h-full w-full object-cover transition-opacity duration-200"
       loading="lazy"

@@ -1,0 +1,54 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, expect, it, vi } from 'vitest';
+import { library } from '$lib/stores/library.svelte';
+import RemoveFromLibrary from './RemoveFromLibrary.svelte';
+
+const track = {
+  id: 'youtube:abcdefghijk',
+  youtubeId: 'abcdefghijk',
+  source: 'youtube' as const,
+  title: 'Saved song',
+  duration: 10,
+  inLibrary: true,
+};
+afterEach(() => {
+  library.pendingRemoval = null;
+  vi.restoreAllMocks();
+});
+
+it('explains all effects, initially focuses Cancel, traps focus and cancels without deletion', async () => {
+  const remove = vi.spyOn(library, 'remove').mockResolvedValue(true);
+  library.pendingRemoval = track;
+  render(RemoveFromLibrary);
+  expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(
+    /Favorites.*semua playlist.*Download, cache.*cover/,
+  );
+  const cancel = screen.getByRole('button', { name: 'Cancel' });
+  expect(cancel).toHaveFocus();
+  await fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true });
+  expect(screen.getByRole('button', { name: 'Remove from Library' })).toHaveFocus();
+  await fireEvent.keyDown(cancel, { key: 'Escape' });
+  expect(library.pendingRemoval).toBeNull();
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it('prevents duplicate submissions and closes only after a successful deletion', async () => {
+  let finish!: (value: boolean) => void;
+  const remove = vi
+    .spyOn(library, 'remove')
+    .mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+  library.pendingRemoval = track;
+  render(RemoveFromLibrary);
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove from Library' }));
+  expect(screen.getByRole('button', { name: 'Removing...' })).toBeDisabled();
+  await fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+  expect(library.pendingRemoval).toEqual(track);
+  finish(false);
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Remove from Library' })).toBeEnabled(),
+  );
+  expect(library.pendingRemoval).toEqual(track);
+  remove.mockResolvedValue(true);
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove from Library' }));
+  await waitFor(() => expect(library.pendingRemoval).toBeNull());
+});

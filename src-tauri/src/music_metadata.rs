@@ -1,0 +1,215 @@
+//! Anonymous YouTube Music metadata. Exact video identity is required; never guess another recording.
+use crate::{
+    models::Track,
+    online::{Tools, parse_search, video_url},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+pub struct MusicMetadata {
+    client: reqwest::Client,
+    endpoint: String,
+    cache: Mutex<HashMap<String, (Instant, Track)>>,
+}
+impl Default for MusicMetadata {
+    fn default() -> Self {
+        Self {
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(12))
+                .build()
+                .expect("HTTP client"),
+            endpoint: "https://music.youtube.com/youtubei/v1/next?prettyPrint=false".into(),
+            cache: Mutex::default(),
+        }
+    }
+}
+impl MusicMetadata {
+    pub fn cached(&self, id: &str) -> Option<Track> {
+        let cache = self.cache.lock().ok()?;
+        let (added, track) = cache.get(id)?;
+        (added.elapsed() < Duration::from_secs(900)).then(|| track.clone())
+    }
+    pub async fn fetch(&self, id: &str, tools: &Tools) -> Result<Track, String> {
+        video_url(id)?;
+        if let Some((added, track)) = self.cache.lock().map_err(|e| e.to_string())?.get(id)
+            && added.elapsed() < Duration::from_secs(900)
+        {
+            return Ok(track.clone());
+        }
+        let result = self.fetch_music(id).await;
+        let track = match result {
+            Ok(track) => track,
+            Err(first) => match tools.music_details(id).await {
+                Ok(track) => track,
+                Err(second) => parse_music_next(
+                    &tools.bridge("metadata", &[id]).await.map_err(|third| {
+                        format!("Metadata YouTube Music: {first}; {second}; {third}")
+                    })?,
+                    id,
+                )?,
+            },
+        };
+        let mut cache = self.cache.lock().map_err(|e| e.to_string())?;
+        cache.retain(|_, (time, _)| time.elapsed() < Duration::from_secs(900));
+        if cache.len() >= 128
+            && let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, (time, _))| *time)
+                .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest);
+        }
+        cache.insert(id.into(), (Instant::now(), track.clone()));
+        Ok(track)
+    }
+    async fn fetch_music(&self, id: &str) -> Result<Track, String> {
+        let body = json!({"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261109.01.00","hl":"en","gl":"US"}},"videoId":id,"isAudioOnly":true});
+        let mut response = self
+            .client
+            .post(&self.endpoint)
+            .header("Content-Type", "application/json")
+            .header("User-Agent", "Mozilla/5.0")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+                return Err("Respons YouTube Music terlalu besar".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        parse_music_next(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?, id)
+    }
+}
+fn text(value: &Value) -> String {
+    value["runs"]
+        .as_array()
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|r| r["text"].as_str())
+                .collect::<String>()
+        })
+        .or_else(|| value["simpleText"].as_str().map(String::from))
+        .unwrap_or_default()
+}
+fn selected<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
+    if let Some(item) = value.get("playlistPanelVideoRenderer")
+        && item["videoId"] == id
+    {
+        return Some(item);
+    }
+    match value {
+        Value::Object(map) => map.values().find_map(|v| selected(v, id)),
+        Value::Array(items) => items.iter().find_map(|v| selected(v, id)),
+        _ => None,
+    }
+}
+pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
+    video_url(id)?;
+    let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let item = selected(&value, id).ok_or("Lagu tidak tersedia pada YouTube Music")?;
+    let mut artists = Vec::new();
+    let mut album = None;
+    let mut year = None;
+    if let Some(runs) = item["longBylineText"]["runs"].as_array() {
+        for run in runs {
+            let page = &run["navigationEndpoint"]["browseEndpoint"];
+            let kind = page["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].as_str().unwrap_or("");
+            let name = run["text"].as_str().unwrap_or("").trim();
+            if name.is_empty() {
+                continue;
+            }
+            if kind == "MUSIC_PAGE_TYPE_ARTIST"
+                || page["browseId"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("UC"))
+            {
+                artists.push(name);
+            } else if kind == "MUSIC_PAGE_TYPE_ALBUM"
+                || page["browseId"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("MPRE"))
+            {
+                album = Some(name.to_owned());
+            } else if name.len() == 4 {
+                year = name
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|y| (1000..=9999).contains(y));
+            }
+        }
+    }
+    let duration = text(&item["lengthText"])
+        .split(':')
+        .try_fold(0_f64, |sum, part| {
+            part.parse::<f64>().map(|n| sum * 60. + n)
+        })
+        .unwrap_or(0.);
+    let artist = if artists.is_empty() {
+        text(&item["shortBylineText"])
+    } else {
+        artists.join(", ")
+    };
+    let entry = json!({"id":id,"title":text(&item["title"]),"artist":artist,"album":album,"duration":duration,"year":year,"thumbnails":item["thumbnail"]["thumbnails"]});
+    parse_search(&json!({"entries":[entry]}).to_string())?
+        .pop()
+        .ok_or("Metadata YouTube Music tidak lengkap".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn reads_exact_music_identity_album_artists_and_caches_http_requests() {
+        use axum::{Router, routing::post};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let fixture = include_str!("../tests/fixtures/music-next.json");
+        let track = parse_music_next(fixture, "abcdefghijk").unwrap();
+        assert_eq!(track.title, "Music Title");
+        assert_eq!(track.album.as_deref(), Some("Music Album"));
+        assert_eq!(track.artist.as_deref(), Some("Artist One, Artist Two"));
+        assert_eq!(track.duration, 183.);
+        assert!(parse_music_next(fixture, "different__").is_err());
+        let count = Arc::new(AtomicUsize::new(0));
+        let server_count = count.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/next", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route(
+                    "/next",
+                    post(move || {
+                        server_count.fetch_add(1, Ordering::SeqCst);
+                        async move { fixture }
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let client = MusicMetadata {
+            endpoint,
+            ..MusicMetadata::default()
+        };
+        let tools = Tools::external("missing".into(), "missing".into());
+        assert_eq!(
+            client.fetch("abcdefghijk", &tools).await.unwrap().id,
+            track.id
+        );
+        client.fetch("abcdefghijk", &tools).await.unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+}

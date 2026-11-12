@@ -1,47 +1,79 @@
-# Project Specification: Resonance Desktop & Mobile Music Player
+# Project Specification: Resonance
 
-## 1. Product Overview
-**Resonance** adalah pemutar musik modern, bersih, dan berkinerja tinggi yang menggabungkan koleksi file audio lokal dengan streaming dan pengunduhan musik online (YouTube / YouTube Music) dalam satu antarmuka terpadu.
+## 1. Produk dan cakupan
 
-Aplikasi ini dibangun menggunakan arsitektur hybrid modern dengan **Tauri v2** (Rust core backend + Webview frontend dengan TypeScript & TailwindCSS), dirancang untuk performa hemat sumber daya, privasi tinggi, dan portabilitas lintas platform (Windows, Android, Linux).
+Resonance adalah pemutar musik desktop yang berfokus pada YouTube dan YouTube Music. Semua audio berasal dari streaming atau download YouTube; aplikasi tidak lagi mengindeks folder musik eksternal. Satu track memiliki ID video dan dapat memiliki path aset offline secara bersamaan.
 
----
+Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru menggantikan rancangan lama berupa pemutar file lokal, scanner folder dan editor tag fisik. Petunjuk penggunaan/build ada di [README](../README.md); keputusan penyimpanan dan alur data ada di [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## 2. Target Users & Personal Use Cases
-- Pengguna pribadi yang memiliki arsip file audio lokal kualitas tinggi (MP3, FLAC, WAV, dll.) namun tetap ingin mencari, mendengarkan, dan mengunduh musik baru secara instan dari YouTube.
-- Pengguna yang menginginkan antarmuka bersih tanpa bloatware/iklan seperti pada platform streaming komersial, dengan kendali penuh atas file dan metadata.
+## 2. Fitur
 
----
+### Phase 1: Library terkelola dan playback
 
-## 3. Scope & Feature Matrix
+- [x] Library eksplisit: Add to library tidak memerlukan download atau favorit.
+- [x] Identitas kanonis `youtube:<video ID>`; streaming dan download tidak membuat track duplikat.
+- [x] Katalog SQLite persisten dengan paging maksimal 200 track, indeks sorting dan pencarian judul/artis/album melalui FTS.
+- [x] Play, pause, resume, stop, seek, volume, mute, queue, next/previous, shuffle dan repeat.
+- [x] Playlist dengan overview, pencarian nama, detail, pin, cover otomatis/ikon/warna dan batch Queue Next/Last.
+- [x] Library sebagai induk: Favorite, Add to playlist dan Download otomatis menambah keanggotaan; Unfavorite dan Remove from playlist mempertahankannya. Streaming, queue dan riwayat tidak menambahkan Library.
+- [x] Submenu playlist dengan pencarian dan checkbox keanggotaan; baris track hanya menyediakan tombol Favorite dan menu aksi.
+- [x] Satu badge pasif 10 px di kanan atas judul pada daftar, queue dan player (termasuk mini), tetap terlihat setelah elipsis: ikon Library untuk anggota, diganti centang abu-abu untuk download offline; tanpa indikator di luar Library. Status mengikuti perubahan tanpa reload; cache playback saja tidak dianggap offline.
+- [x] UI responsif, virtual list, scrollbar khusus, toast error dan spinner persiapan audio pada tombol Play.
+- [x] Player bar ringkas di bawah 768 px: informasi lagu, badge, Favorite mulai 375 px dan Play/Pause. Tablet mulai 768 px memakai layout desktop dengan playback di tengah tanpa expanded player. Mobile mendukung swipe seluruh bar; panel penuh dimulai dari atas dan scrollable, dengan header/menu aksi, cover, informasi/Favorite, seekbar, playback, volume pendek dan queue. Swipe turun saat berada di atas, Back atau Esc menutup panel. Slider volume maksimal 128 px; mini desktop tetap terpisah.
+- [x] Drawer mobile muncul dari bawah dengan indikator drag turun; desktop dari samping, di bawah title bar. Klik luar/Esc menutup dan memulihkan fokus. Queue menyediakan pencarian judul/artis/album yang bertahap dan virtualisasi, clear berupa ikon trash, tanpa tombol X header; indeks antrean tetap benar setelah filter.
 
-### Phase 1: MVP (Minimum Viable Product) - Local Player
-- [ ] **Folder Scanning**: Pemindaian otomatis folder musik lokal (rekursif) saat startup atau di-refresh.
-- [ ] **Metadata Extraction**: Membaca metadata audio (Judul, Artis, Album, Durasi, Track Number, Album Artwork) langsung dari file menggunakan library audio tag di Rust.
-- [ ] **Playback Engine**: Play, Pause, Resume, Stop, Seek to position, Volume control, Mute.
-- [ ] **Queue & Playlist Management**: Antrean putar dinamis (Next, Previous, Shuffle, Repeat 1 / Repeat All).
-- [ ] **Modern UI/UX**: Desain clean ala Apple Music / Spotify (Sidebar navigasi, Main library grid/table, Bottom persistent player bar).
-- [ ] **Local Search**: Pencarian instan (fuzzy filtering) berdasarkan judul, artis, atau album.
+### Phase 2: Metadata dan kontrol desktop
 
-### Phase 2: Metadata Management & Enhanced Control
-- [ ] **Tag Editor**: Pengeditan metadata ID3/Vorbis langsung dari UI dan penulisan kembali ke file fisik via Rust.
-- [ ] **Global Media Shortcuts**: Kontrol playback menggunakan tombol media keyboard saat aplikasi di latar belakang.
-- [ ] **System Tray & Mini Player**: Minimalkan ke tray, notifikasi pergantian lagu.
+- [x] Metadata YouTube Music berdasarkan ID video yang sama; pengayaan hasil Explore secara progresif.
+- [x] Editor metadata katalog hanya untuk anggota Library, dengan validasi native; perubahan hanya di database, tidak menulis tag atau mengubah SHA audio.
+- [x] Cover offline sebagai sidecar di folder aset yang sama.
+- [x] Global media keys, tray, mini player always-on-top dan notifikasi saat tidak fokus.
+- [x] Title bar custom dengan menu mini/full, minimize/maximize/restore/close, drag dan double-click maximize.
+- [x] Preferensi Close/Alt+F4: Hide to Tray (default) atau keluar aplikasi.
 
-### Phase 3: Online Integration (YouTube / YouTube Music)
-- [ ] **Online Search**: Integrasi pencarian audio/video dari YouTube.
-- [ ] **Online Streaming**: Memutar audio streaming langsung dari YouTube tanpa harus mengunduh terlebih dahulu.
-- [ ] **Downloader Engine**: Mengunduh audio YouTube ke folder lokal pilihan, mengonversi format, dan menulis metadata otomatis.
+### Phase 3: Integrasi online dan aset offline
 
-### Phase 4: Sync & Cross-Platform (Advanced)
-- [ ] **Hybrid Sync Engine**: Sinkronisasi data playlist/favorit via cloud storage (Google Drive) dan sinkronisasi file audio via P2P antar-perangkat di jaringan lokal.
-- [ ] **Android Build**: Kompilasi target mobile (APK) menggunakan Tauri v2 Android toolchain.
-- [ ] **Linux Build**: Packaging untuk distribusi Linux (AppImage/Debian).
+- [x] Search selalu YouTube Music dan YouTube tanpa API resmi/API key, fallback otomatis, deduplikasi dan hasil parsial jika satu katalog gagal.
+- [x] yt-dlp dan NewPipe berlomba untuk resolusi stream valid pertama; pembatalan provider lain dan retry playback melalui provider alternatif.
+- [x] Seluruh tool/runtime dibundel, tanpa konfigurasi provider atau PATH pengguna.
+- [x] Download format sumber ke penyimpanan internal: SHA-256 byte audio, manifest dan cover sidecar; tanpa konversi/tag injection.
+- [x] Deduplikasi per video, termasuk unduhan bersamaan; promosi cache menjadi download di tempat. Aksi Download dinonaktifkan untuk lagu yang sudah tersedia offline.
+- [x] Cache bersama persisten, aktif default, batas 500 track, 0 tanpa batas; LRU hanya menghapus aset cache, bukan download eksplisit.
+- [x] Remove from library meminta konfirmasi dampak, menghapus download/cache/cover, status favorit dan seluruh relasi playlist, membatalkan job terkait dan mencegah transfer lama memublikasikan ulang aset. Riwayat dipertahankan.
+- [x] Upgrade skema otomatis memasukkan favorit/isi playlist/download lama ke Library tanpa memulihkan track yang sudah dihapus setelah upgrade.
+- [x] Migrasi data YouTube lama yang dapat diulang, mempertahankan backup dan file eksternal asli.
 
----
+### Phase 4: Belum diimplementasikan
 
-## 4. Non-Functional Requirements
-- **Performance**: Startup cepat (< 1 detik), penggunaan memori RAM rendah (< 120MB saat idle/playing).
-- **Safety & Stability**: Bebas crash memori di sisi backend berkat memory-safety Rust.
-- **Maintainability**: Kode terdokumentasi rapi, pemisahan tanggung jawab yang jelas (Separation of Concerns), dan test coverage untuk logika inti.
+- [ ] Sinkronisasi katalog dan aset antarperangkat.
+- [ ] Build Android.
+- [ ] Packaging Linux.
 
+## 3. Persyaratan nonfungsional
+
+- Operasi database, hashing, filesystem dan pembacaan cover berjalan di blocking pool atau I/O async; tidak memuat seluruh katalog ke frontend.
+- Sesi playback mempertahankan antrean, posisi, volume, shuffle/repeat dan riwayat Previous setelah reload. Reload melanjutkan sesi aktif; pembukaan aplikasi baru memulihkan paused. Antrean besar disimpan asynchronous di IndexedDB, terpisah dari checkpoint kecil localStorage, tanpa URL sementara/path privat.
+- Library/Favorites/detail playlist mengambil maksimal 200 track per halaman; riwayat 100 terbaru. Play/queue seluruh playlist mengambil batch bertahap ketika diminta pengguna.
+- Halaman yang sudah tampil dipertahankan selama query berikutnya. Respons lama diabaikan setelah query atau halaman berubah. Edit/favorit/download mempertahankan scroll di seluruh daftar; hanya pencarian, sorting dan perpindahan halaman meresetnya.
+- Breakpoint uji: 320, 375, 768, 1024 dan 1920 px. Minimum full 320 x 480, mini 320 x 260; ukuran awal mini 520 x 280.
+- Audio immutable; metadata disimpan di SQLite. Nama direktori sumber harus aman untuk ID YouTube yang berbeda kapitalisasinya di Windows.
+- Startup < 1 detik dan RAM < 120 MB tetap target, belum hasil benchmark. Pengujian 100.000 track memvalidasi fungsi dan batas pemuatan, bukan jaminan frame time pada semua perangkat.
+
+## 4. Verifikasi migrasi
+
+Validasi lokal Windows untuk perubahan ini:
+
+| Pemeriksaan        | Cakupan                                                                                                                                                                                                                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Svelte/TypeScript  | 0 error, 0 warning                                                                                                                                                                                                                                                                                                   |
+| Vitest             | 97 tes unit/komponen/IPC                                                                                                                                                                                                                                                                                             |
+| Playwright         | 67 tes integrasi, termasuk pemulihan sesi/antrean 5.000 lagu, katalog 100.000 track, playlist 5.000 track, lima breakpoint, batas baris terakhir, scroll saat edit/favorit di lima tampilan, badge judul pendek/panjang, serta gesture/navigasi player, expanded scroll, menu Now Playing dan drawer/pencarian queue |
+| Rust deterministik | 31 tes: katalog 100.000 track, identitas, migrasi berulang, aset immutable, deduplikasi/case safety, cache/promosi/LRU, penghapusan/race, manifest recovery, repair aset, provider dan proxy                                                                                                                         |
+| Build tools        | 4 tes checksum, archive traversal, isolasi workspace dan cleanup                                                                                                                                                                                                                                                     |
+| Java bawaan        | 1 tes lulus untuk classpath Windows dan folder dengan spasi                                                                                                                                                                                                                                                          |
+| YouTube live       | 3 tes lulus: search/stream, cache CDN setelah restart, download SHA/cover dan reuse tanpa extractor                                                                                                                                                                                                                  |
+| Format dan lint    | rustfmt dan Clippy dengan warnings sebagai error                                                                                                                                                                                                                                                                     |
+
+Tes browser memakai fixture IPC dan HTMLAudioElement dengan WAV nyata. Tes native menggunakan SQLite/filesystem/subprocess nyata dalam direktori temporer. Tes live YouTube bersifat opt-in dan terpisah dari suite deterministik; hasil lama untuk konversi/tag/Rodio tidak berlaku bagi arsitektur baru. Script tes audio Rodio dihapus bersama engine lokal.
+
+Installer debug NSIS Windows x64 dibuat sebagai verifikasi packaging. Instalasi di Windows bersih, perilaku tray/media keys/notifikasi OS, window manager dan Alt+F4 pada aplikasi terpasang tetap memerlukan uji manual. Build Android/Linux, release installer, benchmark startup/RAM dan eksekusi CI remote belum divalidasi. Tes tidak menyatakan coverage 100%.

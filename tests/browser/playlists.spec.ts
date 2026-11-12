@@ -1,0 +1,116 @@
+import { test, expect } from '@playwright/test';
+import { installTauriFixture } from './tauri';
+for (const width of [320, 375, 768, 1024, 1920]) {
+  test(`nested playlist picker handles 100 playlists within ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 667 });
+    await installTauriFixture(page);
+    await page.addInitScript(
+      () =>
+        !localStorage.getItem('resonance.v1.playlists') &&
+        localStorage.setItem(
+          'resonance.v1.playlists',
+          JSON.stringify(
+            Array.from({ length: 100 }, (_, i) => ({
+              id: `p${i}`,
+              name: `Playlist ${String(i).padStart(3, '0')}`,
+              tracks: [],
+            })),
+          ),
+        ),
+    );
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Actions for YouTube Fixture', exact: true }).click();
+    const trigger = page.getByRole('menuitem', { name: 'Add to playlist', exact: true });
+    if (width < 640) {
+      await trigger.hover();
+      await expect(page.getByRole('menu', { name: 'Add to playlist', exact: true })).toHaveCount(0);
+    }
+    await trigger.focus();
+    await page.keyboard.press('ArrowRight');
+    const picker = page.getByRole('menu', { name: 'Add to playlist', exact: true });
+    await expect(page.getByLabel('Search destination playlists')).toBeFocused();
+    const bounds = await picker.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(667);
+    await page.getByLabel('Search destination playlists').fill('099');
+    const destination = picker.getByRole('menuitemcheckbox', { name: 'Playlist 099', exact: true });
+    await destination.click();
+    await expect(destination).toHaveAttribute('aria-checked', 'true');
+    await destination.click();
+    await expect(destination).toHaveAttribute('aria-checked', 'false');
+    await picker.getByRole('button', { name: 'New playlist', exact: true }).click();
+    await picker.getByLabel('New playlist name').fill('Fresh');
+    await picker.getByRole('button', { name: 'Create playlist and add track' }).click();
+    await expect(picker.getByRole('menuitemcheckbox', { name: 'Fresh' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Escape');
+    await page.goto('/playlists');
+    await page.getByLabel('Search playlists').fill('Fresh');
+    await page.getByRole('link', { name: 'Open Fresh', exact: true }).click();
+    await expect(
+      page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Pin playlist', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit cover', exact: true }).click();
+    await page.getByRole('button', { name: 'Cover icon heart' }).click();
+    await page.getByRole('button', { name: 'Cover color #831843' }).click();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Unpin playlist', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Edit cover', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Cover icon heart' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+}
+
+test('playlist artwork selects the first available cover and can be overridden and reset', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.addInitScript(() => {
+    if (localStorage.getItem('resonance.v1.playlists')) return;
+    const tracks = [
+      {
+        id: 'youtube:bare0000001',
+        youtubeId: 'bare0000001',
+        title: 'No artwork',
+        source: 'youtube',
+        filePath: '/music/first.wav',
+        duration: 30,
+      },
+      {
+        id: 'youtube:art00000001',
+        youtubeId: 'art00000001',
+        title: 'Has artwork',
+        source: 'youtube',
+        filePath: '/music/second.wav',
+        duration: 90,
+        coverUrl:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5V8AAAAASUVORK5CYII=',
+      },
+    ];
+    localStorage.setItem(
+      'resonance.v1.playlists',
+      JSON.stringify([{ id: 'covers', name: 'Covers', tracks }]),
+    );
+  });
+  await page.goto('/playlists');
+  const playlist = page.getByRole('group', { name: 'Covers', exact: true });
+  await expect(playlist.getByRole('img', { name: 'Has artwork', exact: true })).toBeVisible();
+  await expect(playlist).toContainText('2 tracks \u00b7 2:00');
+  await playlist.getByRole('button', { name: 'Play Covers', exact: true }).click();
+  await expect(page.locator('footer')).toContainText('No artwork');
+  await playlist.getByRole('link', { name: 'Open Covers', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit cover', exact: true }).click();
+  const cover = page.getByRole('button', { name: 'Customize playlist cover', exact: true });
+  await page.getByRole('button', { name: 'Cover icon star', exact: true }).click();
+  await expect(cover.getByRole('img')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Use track artwork', exact: true }).click();
+  await expect(cover.getByRole('img', { name: 'Has artwork', exact: true })).toBeVisible();
+});

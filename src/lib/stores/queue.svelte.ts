@@ -1,21 +1,20 @@
 import { player } from '$lib/stores/player.svelte';
 import type { Track } from '$lib/types/music';
+import { library } from './library.svelte';
+import { isPlayable, trackIdentity } from '$lib/services/tracks';
+import { invoke } from '@tauri-apps/api/core';
+import { online } from './online.svelte';
+import { playlists } from './playlists.svelte';
+import type { PlaybackCheckpoint } from '$lib/services/playback-session';
 
 export type RepeatMode = 'off' | 'queue' | 'one';
 
 const HISTORY_LIMIT = 100;
 
-function isPlayable(track: Track | null | undefined): track is Track & { filePath: string } {
-  return (
-    !!track &&
-    track.source === 'local' &&
-    typeof track.filePath === 'string' &&
-    track.filePath.trim().length > 0
-  );
-}
-
 function sameTrack(a: Track | null | undefined, b: Track | null | undefined): boolean {
-  return !!a && !!b && a.id === b.id && a.source === b.source && a.filePath === b.filePath;
+  return (
+    !!a && !!b && a.id === b.id && a.source === b.source && trackIdentity(a) === trackIdentity(b)
+  );
 }
 
 export class QueueStore {
@@ -26,11 +25,12 @@ export class QueueStore {
   isDrawerOpen = $state(false);
   isNavigating = $state(false);
 
-  private history: Track[] = [];
+  private history = $state.raw<Track[]>([]);
   private shufflePool: Track[] = [];
   private shuffleCycleStarted = false;
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
+  private generation = 0;
 
   constructor() {
     player.setOnTrackEnd((filePath) => {
@@ -38,14 +38,40 @@ export class QueueStore {
     });
   }
 
+  get sessionHistory(): Track[] {
+    return this.history;
+  }
+
+  /** A late startup read must never replace an action already taken by the user. */
+  restoreSession(tracks: Track[], saved: PlaybackCheckpoint): boolean {
+    if (this.generation !== 0 || this.currentTrack || this.queue.length) return false;
+    this.generation++;
+    this.queue = saved.queueEmpty ? [] : tracks;
+    if (saved.currentTrack && !this.queue.some((track) => sameTrack(track, saved.currentTrack)))
+      this.queue = [...this.queue, saved.currentTrack];
+    this.currentTrack = saved.currentTrack;
+    this.history = saved.history;
+    this.isShuffled = saved.isShuffled;
+    this.repeatMode = saved.repeatMode;
+    player.setVolume(saved.volume);
+    const duration = saved.currentTrack?.duration ?? 0;
+    player.restorePosition(
+      duration > 0 ? Math.min(saved.currentTime, duration) : saved.currentTime,
+    );
+    return true;
+  }
+
   toggleDrawer(): void {
     this.isDrawerOpen = !this.isDrawerOpen;
   }
 
-  private serialize<T>(action: () => Promise<T>): Promise<T> {
+  private serialize(action: () => Promise<boolean>): Promise<boolean> {
+    const generation = this.generation;
     this.pendingActions += 1;
     this.isNavigating = true;
-    const result = this.navigationTail.then(action);
+    const result = this.navigationTail.then(() =>
+      generation === this.generation ? action() : false,
+    );
     this.navigationTail = result.then(
       () => {
         this.pendingActions -= 1;
@@ -65,6 +91,7 @@ export class QueueStore {
 
   /** Memulai lagu dari All Tracks: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
+    this.generation += 1;
     this.queue = [...tracks];
     this.history = [];
     this.shufflePool = [];
@@ -75,8 +102,33 @@ export class QueueStore {
     }
   }
 
+  playAll(tracks: Track[]): void {
+    const playable = tracks.filter(isPlayable);
+    if (!playable.length) return;
+    this.setQueue(
+      playable,
+      playable[this.isShuffled ? Math.floor(Math.random() * playable.length) : 0],
+    );
+  }
+
+  queueMany(tracks: Track[], position: 'next' | 'last'): void {
+    const playable = tracks.filter(isPlayable);
+    if (!playable.length) return;
+    if (!this.queue.length || !this.currentTrack) {
+      this.playAll(playable);
+      return;
+    }
+    const index = this.queue.findIndex((t) => sameTrack(t, this.currentTrack));
+    const insertAt = position === 'next' && index >= 0 ? index + 1 : this.queue.length;
+    this.queue = [...this.queue.slice(0, insertAt), ...playable, ...this.queue.slice(insertAt)];
+    // Rebuild the remaining shuffle cycle to include newly queued tracks.
+    this.shufflePool = [];
+    this.shuffleCycleStarted = false;
+  }
+
   /** Dipanggil saat user mengklik lagu di All Tracks: buat antrean baru dengan lagu ini */
   playTrackSolo(track: Track): Promise<boolean> {
+    this.generation += 1;
     this.queue = [track];
     this.history = [];
     this.shufflePool = [];
@@ -118,31 +170,43 @@ export class QueueStore {
   /** Hapus lagu tertentu dari antrean Playing Tracks */
   removeFromQueue(index: number): void {
     if (index < 0 || index >= this.queue.length) return;
+    this.generation += 1;
     const target = this.queue[index];
     const isCurrent = sameTrack(target, this.currentTrack);
 
     this.queue = this.queue.filter((_, i) => i !== index);
+    this.shufflePool = this.shufflePool.filter((t) => !sameTrack(t, target));
 
     // Jika lagu yang dihapus sedang diputar, otomatis pindah ke lagu berikutnya
     if (isCurrent) {
       if (this.queue.length > 0) {
-        void this.playNext(false);
+        void this.playTrack(this.queue[Math.min(index, this.queue.length - 1)]);
       } else {
         this.currentTrack = null;
-        player.pause();
+        void player.stop();
       }
     }
   }
 
   clearQueue(): void {
+    this.generation += 1;
     this.queue = [];
     this.currentTrack = null;
     this.history = [];
     this.shufflePool = [];
-    player.pause();
+    void player.stop();
   }
 
   moveTrack(fromIndex: number, toIndex: number): void {
+    if (
+      !Number.isInteger(fromIndex) ||
+      !Number.isInteger(toIndex) ||
+      fromIndex < 0 ||
+      fromIndex >= this.queue.length ||
+      toIndex < 0 ||
+      toIndex > this.queue.length
+    )
+      return;
     // Jika digeser ke posisi yang sama, abaikan
     if (fromIndex === toIndex || fromIndex + 1 === toIndex) return;
     const list = [...this.queue];
@@ -183,6 +247,7 @@ export class QueueStore {
       if (this.shufflePool.length === 0) {
         if (automatic && this.repeatMode === 'off' && this.shuffleCycleStarted) return null;
         this.shufflePool = this.shuffledTracks(current);
+        this.shuffleCycleStarted = true;
       }
       if (this.shufflePool.length === 0) {
         return this.repeatMode === 'off' && automatic ? null : current;
@@ -204,17 +269,37 @@ export class QueueStore {
     return this.repeatMode === 'queue' || !automatic ? playable[0] : null;
   }
 
-  private async loadAndCommit(track: Track, recordHistory = true): Promise<boolean> {
+  private async loadAndCommit(track: Track, recordHistory = true, startAt = 0): Promise<boolean> {
     if (!isPlayable(track)) return false;
     const previous = this.currentTrack;
-    const loaded = await player.loadTrack(track);
-    if (!loaded) return false;
+    const generation = this.generation;
+    // Metadata never delays playback; only an exact identity can update the current session.
+    const metadata =
+      track.source === 'youtube'
+        ? invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null)
+        : Promise.resolve(null);
+    const loaded = await player.loadTrack(track, startAt);
+    if (!loaded || generation !== this.generation) return false;
 
     if (recordHistory && previous && !sameTrack(previous, track)) {
-      this.history.push(previous);
-      if (this.history.length > HISTORY_LIMIT) this.history.shift();
+      this.history = [...this.history, previous].slice(-HISTORY_LIMIT);
     }
     this.currentTrack = track;
+    library.recordPlay(track);
+    void metadata.then((updated) => {
+      if (
+        !updated ||
+        generation !== this.generation ||
+        !sameTrack(updated, track) ||
+        !sameTrack(this.currentTrack, track)
+      )
+        return;
+      this.currentTrack = updated;
+      this.queue = this.queue.map((item) => (sameTrack(item, updated) ? updated : item));
+      library.replaceTrack(updated);
+      online.replaceTrack(updated);
+      playlists.replaceTrack(updated);
+    });
     return true;
   }
 
@@ -232,7 +317,10 @@ export class QueueStore {
   playNext(automatic = false, expectedFilePath?: string): Promise<boolean> {
     return this.serialize(async () => {
       const current = this.currentTrack;
-      if (automatic && (!current || current.filePath !== expectedFilePath || !player.isFinished)) {
+      if (
+        automatic &&
+        (!current || trackIdentity(current) !== expectedFilePath || !player.isFinished)
+      ) {
         return false;
       }
 
@@ -258,13 +346,13 @@ export class QueueStore {
       if (!current) return false;
 
       if (player.currentTime > 3) {
-        return player.seek(0, current.filePath ?? null);
+        return player.seek(0, trackIdentity(current));
       }
 
       const historyTrack = this.history.at(-1);
       if (historyTrack) {
         const loaded = await this.loadAndCommit(historyTrack, false);
-        if (loaded) this.history.pop();
+        if (loaded) this.history = this.history.slice(0, -1);
         return loaded;
       }
 
@@ -276,7 +364,7 @@ export class QueueStore {
         return this.loadAndCommit(tracks[tracks.length - 1], false);
       }
 
-      return player.seek(0, current.filePath ?? null);
+      return player.seek(0, trackIdentity(current));
     });
   }
 
@@ -285,7 +373,7 @@ export class QueueStore {
       const current = this.currentTrack;
       if (isPlayable(current)) {
         if (!player.isLoaded(current) || player.isFinished) {
-          return this.loadAndCommit(current, false);
+          return this.loadAndCommit(current, false, player.isFinished ? 0 : player.currentTime);
         }
         return player.togglePlay();
       }
@@ -300,7 +388,12 @@ export class QueueStore {
     return this.serialize(async () => {
       const current = this.currentTrack;
       if (!sameTrack(current, expectedTrack) || !isPlayable(current)) return false;
-      return player.seek(seconds, current.filePath);
+      if (!player.isLoaded(current)) {
+        if (!Number.isFinite(seconds)) return false;
+        player.restorePosition(seconds);
+        return true;
+      }
+      return player.seek(seconds, trackIdentity(current));
     });
   }
 

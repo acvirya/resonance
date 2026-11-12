@@ -1,6 +1,8 @@
 export type AudioSource = 'local' | 'youtube';
 
 export interface Track {
+  inLibrary?: boolean;
+  downloaded?: boolean;
   // 1. Identitas & Sumber
   id: string;
   source: AudioSource;
@@ -10,7 +12,7 @@ export interface Track {
   duration: number; // Durasi dalam detik
 
   // 2. Lokasi Fisik / Identitas Jaringan
-  filePath?: string; // Path absolut di harddisk (untuk file lokal)
+  filePath?: string; // Path aset audio yang dikelola aplikasi
   youtubeId?: string; // ID video YouTube (untuk online stream)
 
   // 3. Metadata Tambahan

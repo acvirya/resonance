@@ -1,0 +1,129 @@
+//! Opt-in network smoke tests using only the application's bundled components.
+use tauri_app_lib::{online::Tools, stream_proxy::StreamProxy};
+
+#[tokio::test]
+#[ignore = "requires prepared bundle and access to YouTube"]
+async fn searches_youtube_and_music_and_streams_real_audio_bytes() {
+    let tools = Tools::default();
+    let query = std::env::var("RESONANCE_LIVE_QUERY").unwrap_or("yt-dlp test video".into());
+    let tracks = tools
+        .search_all(&query)
+        .await
+        .expect("combined YouTube/Music search");
+    assert!(!tracks.is_empty());
+    let unique: std::collections::HashSet<_> = tracks.iter().map(|track| &track.id).collect();
+    assert_eq!(unique.len(), tracks.len());
+    assert!(
+        !tools
+            .search(&query, true)
+            .await
+            .expect("YouTube Music search")
+            .is_empty()
+    );
+    let (_, stream) = tools
+        .resolve_with_provider(tracks[0].youtube_id.as_deref().unwrap(), None, true)
+        .await
+        .expect("stream extraction");
+    let url = StreamProxy::start().unwrap().register(stream).unwrap();
+    let response = reqwest::Client::new()
+        .get(url)
+        .header("Range", "bytes=0-1023")
+        .timeout(std::time::Duration::from_secs(45))
+        .send()
+        .await
+        .expect("proxy request");
+    assert!(
+        response.status().is_success(),
+        "upstream status {}",
+        response.status()
+    );
+    assert!(!response.bytes().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires prepared bundle and access to YouTube"]
+async fn caches_a_complete_live_stream_and_serves_it_after_cache_restart() {
+    use tauri_app_lib::audio_cache::AudioCache;
+    let tools = Tools::default();
+    let id = std::env::var("RESONANCE_LIVE_VIDEO").unwrap_or("jNQXAC9IVRw".into());
+    let (_, stream) = tools.resolve_with_provider(&id, None, true).await.unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(directory.path()).unwrap();
+    let proxy = StreamProxy::start().unwrap();
+    let url = proxy
+        .register_caching(stream, id.clone(), cache.clone())
+        .unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .unwrap();
+    let response = client
+        .get(url)
+        .header("Range", "bytes=0-")
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+    let bytes = response.bytes().await.unwrap();
+    assert!(!bytes.is_empty());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while cache.status().await.tracks == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("complete CDN response should be cached");
+    let restored = AudioCache::new(directory.path()).unwrap();
+    let audio = restored.lookup(&id, None).await.unwrap();
+    assert_eq!(audio.bytes, bytes.len() as u64);
+    let url = proxy.register_cached(audio).unwrap();
+    let response = client
+        .get(url)
+        .header("Range", "bytes=0-127")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+    assert_eq!(&response.bytes().await.unwrap()[..], &bytes[..128]);
+}
+
+#[tokio::test]
+#[ignore = "requires prepared bundle and access to YouTube"]
+async fn downloads_native_audio_and_sidecar_then_reuses_the_same_asset_without_extractors() {
+    use sha2::{Digest, Sha256};
+    use tauri_app_lib::{
+        audio_cache::AudioCache,
+        online::{OnlineState, download_managed},
+    };
+    let id = std::env::var("RESONANCE_LIVE_VIDEO").unwrap_or("jNQXAC9IVRw".into());
+    let directory = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(directory.path()).unwrap();
+    let state = OnlineState::with_cache(Tools::default(), cache.clone()).unwrap();
+    let track=serde_json::from_value(serde_json::json!({"id":format!("youtube:{id}"),"youtubeId":id,"source":"youtube","title":"Live fixture","duration":0})).unwrap();
+    let downloaded = tokio::time::timeout(
+        std::time::Duration::from_secs(90),
+        download_managed(&state, "live".into(), id.clone(), track, |_| {}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(downloaded.in_library && downloaded.downloaded);
+    let asset = cache.library.asset(&id).unwrap().unwrap();
+    let bytes = std::fs::read(downloaded.file_path.as_ref().unwrap()).unwrap();
+    assert_eq!(asset.sha256, format!("{:x}", Sha256::digest(&bytes)));
+    assert!(
+        asset.cover.is_some(),
+        "YouTube thumbnail should be stored alongside the audio"
+    );
+    let restored = AudioCache::new(directory.path()).unwrap();
+    let offline = OnlineState::with_cache(
+        Tools::external("missing-extractor".into(), "missing-ffmpeg".into()),
+        restored,
+    )
+    .unwrap();
+    let reused = download_managed(&offline, "reuse".into(), id, downloaded.clone(), |_| {})
+        .await
+        .unwrap();
+    assert_eq!(downloaded.file_path, reused.file_path);
+    assert_eq!(std::fs::read(reused.file_path.unwrap()).unwrap(), bytes);
+}

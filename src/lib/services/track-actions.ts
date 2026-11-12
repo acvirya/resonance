@@ -1,0 +1,55 @@
+import { CornerDownRight, Download, Library, ListPlus } from 'lucide-svelte';
+import { contextMenu } from '$lib/stores/contextMenu.svelte';
+import { downloads } from '$lib/stores/downloads.svelte';
+import { editor } from '$lib/stores/editor.svelte';
+import { library } from '$lib/stores/library.svelte';
+import { queue } from '$lib/stores/queue.svelte';
+import type { Track } from '$lib/types/music';
+import { isPlayable } from './tracks';
+
+/** Shared track actions for lists and Now Playing, with the same membership rules. */
+export function trackMenu(
+  event: MouseEvent,
+  track: Track,
+  {
+    onDownload = (item: Track) => void downloads.start(item),
+    onRemove,
+  }: { onDownload?: (track: Track) => void; onRemove?: () => void } = {},
+): void {
+  if (!isPlayable(track)) return;
+  contextMenu.open(event, [
+    {
+      label: `Download ${track.title}`,
+      icon: Download,
+      get disabled() {
+        return library.snapshot(track).downloaded === true;
+      },
+      action: () => {
+        if (!library.snapshot(track).downloaded) onDownload(track);
+      },
+    },
+    ...(onRemove ? [{ label: 'Remove from playlist', danger: true, action: onRemove }] : []),
+    {
+      label: library.isInLibrary(track) ? 'Remove from library' : 'Add to library',
+      danger: library.isInLibrary(track),
+      icon: Library,
+      action: () => {
+        if (library.isInLibrary(track)) library.pendingRemoval = library.snapshot(track);
+        else void library.add(track);
+      },
+    },
+    ...(library.isInLibrary(track)
+      ? [
+          {
+            label: 'Edit Metadata',
+            action: () => {
+              if (library.isInLibrary(track)) editor.track = library.snapshot(track);
+            },
+          },
+        ]
+      : []),
+    { label: 'Add to playlist', playlistTrack: track, action: () => {} },
+    { label: 'Queue Next', icon: CornerDownRight, action: () => queue.queueNext(track) },
+    { label: 'Queue Last', icon: ListPlus, action: () => queue.queueLast(track) },
+  ]);
+}

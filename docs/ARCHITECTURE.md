@@ -1,87 +1,99 @@
-# Architecture Design Document: Resonance
+# Arsitektur Resonance
 
-## 1. High-Level Architecture
+Implementasi desktop sampai Phase 3 berfokus pada YouTube dan YouTube Music. [PROJECT_SPEC.md](PROJECT_SPEC.md) menjadi sumber cakupan/verifikasi; [README](../README.md) menjelaskan penggunaan dan build.
 
-Resonance mengadopsi pola arsitektur **Clean Architecture & Event-Driven IPC** berbasis Tauri v2:
+## Komponen
 
-```
-+------------------------------------------------------------------+
-|                    FRONTEND (Webview2 / Webkit)                  |
-|  TypeScript + TailwindCSS (Clean UI ala Apple Music / Spotify)   |
-|                                                                  |
-|  +------------------+  +-------------------+  +---------------+  |
-|  | Components       |  | State Stores      |  | Audio Service |  |
-|  | (PlayerBar, etc) |  | (Queue, Library)  |  | (IPC Client)  |  |
-|  +------------------+  +-------------------+  +---------------+  |
-+---------------------------------+--------------------------------+
-                                  |
-               Tauri IPC Layer (invoke & listen/emit)
-                                  |
-+---------------------------------v--------------------------------+
-|                     BACKEND CORE (Rust)                          |
-|                                                                  |
-|  +------------------------------------------------------------+  |
-|  | Tauri Commands API (Entry Points & Request Handlers)       |  |
-|  +------------------------------------------------------------+  |
-|  | Domain Services:                                           |  |
-|  |  - LibraryScanner: Directory traversal & watcher           |  |
-|  |  - MetadataService: ID3 / Vorbis / FLAC tag parsing        |  |
-|  |  - AudioEngine: Native audio playback & stream management  |  |
-|  |  - YouTubeService: Search, stream extraction, downloader   |  |
-|  +------------------------------------------------------------+  |
-|  | Native I/O & OS Layer (File System, Rodio/Symphonia, OS)   |  |
-+------------------------------------------------------------------+
+```mermaid
+flowchart LR
+  UI[Svelte UI] --> Stores[Library / Playlist / Queue / Player]
+  Stores --> IPC[Tauri commands]
+  IPC --> DB[SQLite WAL + FTS5]
+  IPC --> Online[yt-dlp / NewPipe race]
+  IPC --> Music[YouTube Music metadata]
+  Online --> YouTube[YouTube audio CDN]
+  YouTube --> Proxy[Loopback proxy]
+  Proxy --> Audio[HTMLAudioElement]
+  Proxy --> Assets[Immutable shared asset store]
+  IPC --> Assets
+  Assets --> Proxy
+  IPC --> Desktop[Title bar / Tray / Media keys / Mini player]
 ```
 
----
+Rodio, scanner folder, pemutaran path eksternal dan penulisan tag audio dihapus. HTMLAudioElement memutar sumber online maupun aset internal melalui proxy yang sama. Lofty hanya digunakan untuk validasi gambar dan membaca cover download lama saat migrasi, tidak menulis audio.
 
-## 2. Decision Records & Tech Stack
+## Identitas dan database
 
-### Backend (Rust Core)
-- **Framework**: Tauri v2 (`@tauri-apps/api`, `@tauri-apps/cli`)
-- **Audio Playback Engine**: `rodio` / `symphonia` (Native playback tanpa latency Web Audio, mendukung flac, mp3, wav, ogg).
-- **Metadata Tagging**: `lofty` atau `id3` crate (High-performance audio tag reader & writer).
-- **Asynchronous Runtime**: `tokio` (Untuk background scanning & parallel I/O tanpa memblokir thread UI).
-- **Serialization**: `serde`, `serde_json` (Pertukaran data tipe-aman antara Rust dan TypeScript).
+Track memakai `id = youtube:<video ID>` serta `youtubeId` yang peka kapitalisasi. `source` tetap youtube meskipun `filePath` tersedia. Library menjadi induk koleksi: Favorite, penambahan ke playlist, dan Download otomatis menambahkan keanggotaan Library. Unfavorite atau penghapusan dari playlist mempertahankan Library. Streaming, queue, cache playback dan riwayat tidak menambahkan Library. Edit metadata pribadi memerlukan keanggotaan Library dan divalidasi dalam transaksi native sebelum penulisan apa pun.
 
-### Frontend (User Interface)
-- **Language**: TypeScript (Type safety untuk menjamin keselarasan skema data dengan Rust).
-- **Styling**: Tailwind CSS (Utility-first styling untuk membangun antarmuka modern yang cepat dan konsisten).
-- **Build Tool**: Vite (Lightning-fast HMR dan optimized bundling).
-- **UI Paradigm**: Modular Component-Driven Architecture.
+Database `music-library/data/local.db` memakai SQLite WAL, foreign keys, busy timeout, transaksi dan prepared statements. Tabel tracks menyimpan snapshot metadata serta kolom terindeks untuk membership/sort. FTS5 unicode61 mengindeks judul/artis/album; input pencarian diubah menjadi token prefix yang dikutip, bukan SQL/FTS mentah. Relasi playlist menyimpan ID video dan posisi, sehingga edit metadata berlaku pada semua playlist. Katalog playlist hanya mengirim ringkasan jumlah/durasi/artwork, bukan seluruh track.
 
-### Inter-Process Communication (IPC)
-- **Commands (`invoke`)**: Digunakan untuk request-response (misal: "minta daftar lagu", "scan folder", "edit tag").
-- **Events (`emit` / `listen`)**: Digunakan untuk real-time stream data (misal: "playback time tick", "scan progress: 45%", "download progress: 80%").
+Operasi sinkron database/hash/filesystem dipanggil melalui `spawn_blocking`. Query track dibatasi 200 item dan import 250 item per IPC; migrasi frontend memakai batch 200. Library/Favorites/detail playlist memakai paging dan virtualisasi. Cache frontend untuk status track dibatasi 2.000 item, riwayat 100, cover 128 item/8 MiB dengan empat pembacaan bersamaan. Request revision mencegah query lama mengganti hasil baru. Halaman sebelumnya tetap tampil selama query berikutnya.
 
----
+Play/queue seluruh playlist merupakan aksi eksplisit: frontend mengambil beberapa halaman dengan yield antarbatch, lalu memasukkan satu batch ke queue agar Queue Next/Last mempertahankan urutan. Ini tetap membutuhkan memori sesuai panjang queue yang diminta pengguna.
 
-## 3. Directory Layout Standard
+## Penyimpanan aset
 
-```
-resonance/
-├── docs/                     # Dokumentasi arsitektur, spesifikasi, dan catatan belajar
-│   ├── PROJECT_SPEC.md
-│   ├── ARCHITECTURE.md
-│   ├── ROADMAP.md
-│   └── LEARNING_LOG.md
-├── src-tauri/                # Rust Native Core
-│   ├── Cargo.toml            # Manifest dependency Rust
-│   ├── tauri.conf.json       # Konfigurasi Tauri v2
-│   └── src/
-│       ├── main.rs           # Entry point aplikasi desktop
-│       ├── lib.rs            # Core logic & Tauri builder
-│       ├── audio/            # Modul audio playback engine
-│       ├── scanner/          # Modul scanning folder & parsing metadata
-│       └── commands/         # Handler perintah yang dipanggil dari frontend
-├── src/                      # Frontend UI
-│   ├── index.html            # Entry HTML
-│   ├── main.ts               # Entry point TypeScript
-│   ├── styles/               # CSS global & Tailwind setup
-│   ├── components/           # UI Components (Sidebar, PlayerBar, TrackTable, etc.)
-│   ├── services/             # IPC caller wrapper ke Rust
-│   └── types/                # TypeScript interface yang mencerminkan Struct di Rust
-├── package.json              # Manifest dependency Frontend
-└── vite.config.ts            # Konfigurasi bundler Vite
-```
+Root memakai `app_local_data_dir()/music-library`. Direktori sumber adalah `downloads/youtube/<dua karakter hash>/<SHA-256 ID video>`; hash ID mempertahankan perbedaan kapitalisasi di filesystem Windows. Nama file audio adalah SHA-256 byte audio ditambah ekstensi sumber. Satu direktori sumber menyimpan satu audio, `manifest.json`, serta cover JPEG/PNG jika tersedia.
 
+Manifest mencatat video ID, digest, ekstensi, content type, ukuran, pin download dan nama cover. Metadata lagu berada di database. Audio tidak ditranscode, diubah tag-nya atau diinject cover. Format MP3/FLAC/WAV lama dapat dimigrasikan sebagai byte asli, sedangkan download baru menggunakan format stream sumber. Download tidak menawarkan folder atau format pilihan.
+
+Publikasi menghitung SHA dengan buffer 64 KiB, mengambil mutex aset, memeriksa generation sumber, lalu menulis temporary file/sync sebelum publikasi audio dan manifest. Database aset diperbarui setelah manifest. Jika proses berhenti di antara manifest dan commit database, publikasi berikutnya dapat memulihkan manifest valid. Aset yang terpotong tidak digunakan ulang; publikasi memperbaikinya. Tidak ada klaim transaksi atomik lintas SQLite dan filesystem.
+
+Mutex per video menyatukan download bersamaan. Cache dan download memakai objek sama; promosi mengubah status pin tanpa menyalin atau memodifikasi audio. Aset lengkap diverifikasi ukuran sebelum digunakan ulang. File sementara download berada di staging; file staging lama dibersihkan setelah restart. File yang tidak lagi direferensikan oleh publikasi di direktori sumber dibersihkan setelah commit.
+
+## Cache dan penghapusan
+
+Proxy dapat menyimpan transfer playback lengkap yang sama sambil mengirim chunk ke player, tanpa buffering seluruh audio. Hanya transfer lengkap dengan ukuran yang sesuai dipublikasikan. Respons parsial tidak menjadi cache lengkap. Cache aktif default, limit 500 track dan 0 tanpa batas. LRU hanya menghapus aset tanpa pin; menonaktifkan cache menghapus cache biasa tetapi mempertahankan download eksplisit. Status cache menghitung aset tanpa pin.
+
+Remove from library membatalkan job download sumber tersebut, mengosongkan membership dan status favorit, menghapus relasi dari semua playlist, menaikkan generation dan menghapus referensi aset dalam transaksi. Indeks youtube_id pada relasi playlist membatasi pencarian relasi yang harus dihapus. Direktori audio/cover/manifest masuk antrean cleanup. Transfer yang dimulai sebelum remove gagal saat publikasi karena generation berbeda, termasuk jika lagu segera ditambahkan kembali. Persiapan job yang sudah dibatalkan tidak boleh menghidupkan kembali membership.
+
+Cleanup hanya menerima path direktori sumber terkelola. File Windows yang sedang dipakai dapat tertunda; maintenance mencoba lagi setiap 15 detik dan sebelum publikasi sumber tersebut. Publikasi baru ditahan sampai cleanup lama selesai. Riwayat tetap ada dan dapat kembali memakai stream. File eksternal pengguna tidak menjadi target cleanup.
+
+## Migrasi
+
+Upgrade skema SQLite ke versi 2 berjalan sekali dalam transaksi: favorit, isi playlist, dan download eksplisit lama yang belum menjadi anggota dimasukkan ke Library tanpa menghapus referensi pengguna. Trigger Favorite dan penambahan relasi playlist menegakkan keanggotaan yang sama untuk mutasi biasa maupun import lama. Marker versi mencegah startup berikutnya memulihkan lagu yang sudah dihapus pengguna.
+
+`library_migration` lebih dahulu memindahkan cache aplikasi lama jika ada, kemudian memeriksa marker migrasi. Index cache rusak dipertahankan dan tidak menghalangi migrasi katalog. Cache yang sukses dipindahkan dibersihkan dari lokasi cache lama dan mengikuti limit cache baru.
+
+Frontend membaca data v1 di localStorage serta snapshot IndexedDB. ID YouTube eksplisit dipertahankan; file download lama tanpa ID hanya dikenali jika namanya tepat berupa video ID dan berada langsung di folder download lama yang dikenal. File lokal lain dikecualikan. Track dideduplikasi sebelum import, flags digabungkan, riwayat dan relasi playlist dipertahankan. Pengumpulan dan import besar memberi yield ke UI.
+
+Download lama disalin ke aset internal, termasuk cover tertanam yang dapat dibaca, tanpa menulis atau menghapus file asal. Playlist dimigrasikan maksimal 200 track per panggilan dan mempertahankan urutan. Marker selesai ditulis setelah semua tahap berhasil. Import dan batch relasi aman diulang; data v1 tetap ada sebagai cadangan. Jika migrasi gagal, katalog yang sudah tersimpan tetap dapat dibuka dan kegagalan ditampilkan melalui toast; startup berikutnya mencoba lagi.
+
+## Integrasi online
+
+Pencarian selalu mencakup YouTube Music dan YouTube, Music lebih dahulu, exact-ID dedup dan hasil parsial ketika satu katalog gagal. Adapter search memiliki fallback yt-dlp ke NewPipe. Resolusi playback/download berlomba melalui kedua extractor termasuk probe stream; hasil valid pertama dipakai dan future/proses lain dibatalkan. Tidak ada API resmi, API key atau konfigurasi provider.
+
+Metadata menggunakan endpoint anonim Music WEB_REMIX, lalu extractor Music dan bridge NewPipe. Hanya video ID yang sama diterima. Cache metadata 128 lagu/15 menit; respons HTTP maksimum 4 MiB dan timeout 12 detik. Explore memperkaya hasil dengan maksimal tiga lookup bersamaan. Edit metadata katalog dilindungi dari overwrite hasil remote berikutnya.
+
+Subprocess memakai path resource absolut, tanpa shell/config/plugin pengguna. yt-dlp memakai Deno bawaan; NewPipe memakai JRE bawaan dengan heap maksimum 128 MiB. Bridge memakai classpath relatif terhadap resource untuk menghindari ClassNotFoundException pada canonical Windows path. Build mengunci versi/checksum, memverifikasi unduhan dan menyertakan notices/source bridge.
+
+Download dibatasi dua job dan diserialisasi per video, memakai staging, progress serta pembatalan. Cache lengkap dipromosikan langsung; bila tidak ada, audio dari CDN disimpan dalam encoding sumber. Cover dibatasi 5 MiB/12 detik dengan host/redirect allowlist. Kegagalan cover mempertahankan audio yang sukses.
+
+Proxy bind 127.0.0.1 dengan port acak dan token UUID. Upstream harus HTTPS googlevideo.com, redirect maksimum tiga dan header extractor yang diizinkan. Registry dibatasi delapan token/enam jam. Signed URL tidak disimpan sebagai identitas track. File internal mendukung HTTP range/416 untuk seek offline. Jika stream gagal, player mencoba provider alternatif dan memulihkan posisi; retry dibatasi.
+
+## UI, playback dan desktop
+
+Player bar di bawah 768 px memakai mode ringkas; Favorite tersedia mulai 375 px. Tablet mulai 768 px memakai grid desktop dengan kolom kiri/kanan simetris agar playback berada di tengah, tanpa panel expanded. Badge status pasif 10 px berada di kanan atas judul, tetap utuh setelah elipsis; Favorite mengikuti informasi lagu. Pada mobile, ketukan informasi lagu atau swipe naik dari seluruh player bar membuka panel penuh yang dimulai dari atas dan bisa di-scroll: header Now Playing/menu aksi, cover, judul/Favorite, seekbar, playback, volume pendek dan queue. Menu aksi track dibagi dengan TrackTable agar aturan Library/offline konsisten. State panel memakai shallow history SvelteKit: Back menutup, Forward membuka kembali, route/playback tetap berjalan. Panel memerangkap fokus, membuat latar inert dan memulihkan fokus. Swipe turun menutup hanya jika dimulai saat panel berada di atas; selain itu scroll native tetap berfungsi. Slider, gerakan horizontal dan gesture dibatalkan tidak mengubah panel; swipe pada tombol tidak memicu klik tambahan. Resize ke 768 px menutup panel. Mode mini desktop tetap terpisah. Slider volume maksimal 128 px di semua layout.
+
+Command player diserialisasi dan memakai generation guard. Sumber baru disiapkan dengan volume nol sebelum sumber sebelumnya dihentikan; kegagalan persiapan mempertahankan playback lama. Stop membatalkan load tertunda. Seek tetap tersedia setelah queue selesai. Error memakai toast; persiapan audio memakai spinner tombol Play.
+
+Sesi playback memakai checkpoint localStorage berversi (lagu terpilih, posisi, volume, shuffle/repeat, status play dan maksimal 100 riwayat Previous). Posisi disimpan per interval lima detik serta sebelum unload/pagehide, saat visibility berubah, dan sebelum full reload Vite. Antrean disimpan terpisah secara asynchronous di IndexedDB dalam chunk 200 lagu dengan yield ke UI; publikasi revision dan pembersihan snapshot lama bersifat atomik. Penulisan diserialisasi dan perubahan tertunda digabungkan. Snapshot menyimpan ID YouTube dan metadata tampilan, tanpa path privat atau URL stream/proxy sementara. Startup menghidrasi lagu terpilih dari katalog native. Pemulihan yang terlambat tidak menimpa aksi pengguna. Reload melanjutkan sesi aktif dari posisi tersimpan; dokumen aplikasi baru memulihkan sesi paused tanpa resolusi stream sampai Play ditekan.
+
+TrackTable memakai scroller halaman utama sehingga baris terakhir tidak tertutup player; QueueDrawer memakai scroller sendiri. ResizeObserver dan requestAnimationFrame membatasi pembaruan virtual list. Reset scroll memakai key pencarian/sorting/halaman yang sudah diterima, bukan perubahan array track. Pembaruan metadata/favorit/download dan pengayaan Explore mempertahankan posisi; pengembalian fokus overlay memakai preventScroll. Navigasi keyboard meliputi Arrow/Home/End/PageUp/PageDown dan fokus dipulihkan setelah overlay ditutup. Submenu playlist menyesuaikan posisi viewport dan menyediakan pencarian serta checkbox. Hover hanya membuka submenu melalui mouse pada lebar mulai 640 px; layar lebih sempit dan sentuhan memakai klik atau keyboard agar submenu tidak menutupi aksi lain tanpa diminta. Drawer bersama menangani fokus modal, Esc, klik backdrop dan indikator swipe turun mobile. Mobile memakai bottom sheet (<768 px), desktop memakai panel samping; overlay dimulai 44 px di bawah title bar. Animasi mengikuti prefers-reduced-motion. Queue memakai tombol clear ikon saja serta pencarian debounce 100 ms yang memproses 500 track per batch sambil melepas event loop, dengan AbortController untuk membuang hasil lama. Hasil menyimpan indeks asli agar remove/context menu tetap benar setelah filter, termasuk duplikat. Reorder hanya tersedia tanpa filter.
+
+Title bar menggantikan dekorasi Windows. Menu nama Resonance menyediakan mini/full player; API window Tauri menangani minimize/maximize/close dengan capability eksplisit. CloseRequested menangani tombol custom maupun Alt+F4 sesuai preferensi tray/quit; Quit pada tray selalu keluar. Media shortcuts dan notifikasi tetap ditangani native. Minimum full 320 x 480 dan mini 320 x 260.
+
+## IPC dan pengujian
+
+- Katalog: `library_query`, `library_tracks`, `library_action`, `library_remove`, `library_cover`.
+- Migrasi: `library_migration`, `library_import`, `library_migrate_asset`, `library_migrate_playlist`.
+- Playlist: `playlist_catalogue`, `playlist_mutate`, `playlist_memberships`.
+- Online: `search_online`, `online_metadata`, `resolve_stream`, `online_status`, `download_track`, `cancel_download`, `configure_audio_cache`, `audio_cache_status`.
+- Desktop: `desktop_status`, `set_mini_player`, `set_close_behavior`, `hide_to_tray`, `notify_track`.
+
+Event download-progress berisi jobId/percent/stage dan media-control membawa action. Model IPC memakai camelCase. Endpoint scanner, tag writer dan audio Rodio lama tidak lagi didaftarkan.
+
+Vitest menguji stores/komponen/IPC dan race/stale results. Playwright menjalankan aplikasi Svelte dengan fixture IPC serta HTMLAudioElement nyata. Rust menguji SQLite/filesystem, publikasi/hash/migrasi/cache, proxy dan subprocess fixture. Katalog 100.000 track diuji pada native dan browser. Tes jaringan bersifat opt-in; CI Windows menjalankan suite deterministik, Java bundled, formatting/lint serta packaging. Cargo.lock dan package-lock.json dilacak untuk reproduksibilitas.
+
+Check, build dan server Playwright memakai snapshot sumber terpisah di `.svelte-kit/verification/`, dengan generated files serta cache optimizer Vite sendiri. Port browser 1422 terpisah dari dev 1420 dan tidak memakai ulang server pengguna. Watcher dev mengabaikan workspace pemeriksaan, build dan hasil tes. Ini mencegah sync/build SvelteKit menulis ulang generated client yang sedang dipantau dev dan memicu full reload. Build sukses dipublikasikan ke `build/`; workspace temporer dibersihkan, termasuk sisa proses mati pada eksekusi berikutnya.

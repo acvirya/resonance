@@ -1,0 +1,228 @@
+﻿import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { PlayerStore, player } from './player.svelte';
+
+class AudioFixture {
+  static instances: AudioFixture[] = [];
+  currentTime = 0;
+  volume = 1;
+  paused = true;
+  preload = '';
+  onended: (() => void) | null = null;
+  ontimeupdate: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onpause: (() => void) | null = null;
+  onplaying: (() => void) | null = null;
+  constructor(public src: string) {
+    AudioFixture.instances.push(this);
+  }
+  async play() {
+    this.paused = false;
+  }
+  pause() {
+    this.paused = true;
+  }
+  load() {}
+  removeAttribute() {
+    this.src = '';
+  }
+}
+const track = {
+  id: 'youtube:abcdefghijk',
+  youtubeId: 'abcdefghijk',
+  source: 'youtube' as const,
+  title: 'Song',
+  duration: 60,
+};
+beforeEach(() => {
+  vi.stubGlobal('Audio', AudioFixture);
+  AudioFixture.instances = [];
+  vi.mocked(invoke).mockReset();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  player.dispose();
+});
+
+it('resolves fresh streams and supports pause, seek, volume and end notifications', async () => {
+  const store = new PlayerStore();
+  const ended = vi.fn();
+  store.setOnTrackEnd(ended);
+  vi.mocked(invoke).mockResolvedValue({
+    url: 'http://127.0.0.1:1234/stream/token',
+    provider: 'yt-dlp',
+  });
+  expect(await store.loadTrack(track)).toBe(true);
+  expect(invoke).toHaveBeenCalledWith('resolve_stream', { youtubeId: 'abcdefghijk' });
+  const audio = AudioFixture.instances[0];
+  expect(store.isLoaded(track)).toBe(true);
+  expect(await store.togglePlay()).toBe(false);
+  expect(await store.togglePlay()).toBe(true);
+  await store.seek(25, 'youtube:abcdefghijk');
+  expect(audio.currentTime).toBe(25);
+  store.setVolume(35);
+  expect(audio.volume).toBe(0.35);
+  audio.onended?.();
+  audio.onended?.();
+  expect(ended).toHaveBeenCalledExactlyOnceWith('youtube:abcdefghijk');
+  expect(store.isFinished).toBe(true);
+  audio.paused = true;
+  expect(await store.seek(7, 'youtube:abcdefghijk')).toBe(true);
+  expect(store.isFinished).toBe(false);
+  expect(store.isPlaying).toBe(false);
+  expect(audio.currentTime).toBe(7);
+  expect(await store.togglePlay()).toBe(true);
+  expect(AudioFixture.instances).toHaveLength(1);
+  await store.loadTrack(track);
+  expect(AudioFixture.instances).toHaveLength(2);
+  store.dispose();
+});
+it('preserves the current YouTube playback when resolving another track fails', async () => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'resolve_stream'
+      ? { url: 'http://127.0.0.1/audio', provider: 'yt-dlp' }
+      : undefined,
+  );
+  await store.loadTrack(track);
+  vi.mocked(invoke).mockRejectedValue('offline');
+  expect(
+    await store.loadTrack({ ...track, id: 'youtube:12345678901', youtubeId: '12345678901' }),
+  ).toBe(false);
+  expect(store.isLoaded(track)).toBe(true);
+  expect(store.isPlaying).toBe(true);
+  store.dispose();
+});
+it('uses the same canonical playback path for managed offline tracks', async () => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'resolve_stream' ? { url: 'http://127.0.0.1/offline', provider: null } : undefined,
+  );
+  const offline = { ...track, filePath: '/private/hash.opus', downloaded: true };
+  await store.loadTrack(offline);
+  expect(invoke).toHaveBeenCalledWith('resolve_stream', { youtubeId: track.youtubeId });
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'play_audio')).toBe(false);
+  expect(store.isLoaded(track)).toBe(true);
+  store.dispose();
+});
+
+it('does not start a stale resolved stream after Stop', async () => {
+  const store = new PlayerStore();
+  let resolve!: (stream: { url: string; provider: string }) => void;
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const pending = store.loadTrack(track);
+  await vi.waitFor(() => expect(resolve).toBeTypeOf('function'));
+  const stopping = store.stop();
+  resolve({ url: 'http://127.0.0.1/stream/old', provider: 'yt-dlp' });
+  expect(await pending).toBe(false);
+  await stopping;
+  expect(AudioFixture.instances).toEqual([]);
+  expect(store.isPlaying).toBe(false);
+  expect(store.isLoaded(track)).toBe(false);
+  store.dispose();
+});
+
+it('retries a rejected audio source once through the alternate extractor', async () => {
+  const store = new PlayerStore();
+  const play = vi
+    .spyOn(AudioFixture.prototype, 'play')
+    .mockRejectedValueOnce(new Error('HTTP 403'));
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === 'resolve_stream'
+      ? {
+          url: 'http://127.0.0.1/audio',
+          provider: (args as Record<string, unknown> | undefined)?.excludedProvider
+            ? 'newpipe'
+            : 'yt-dlp',
+        }
+      : undefined,
+  );
+  expect(await store.loadTrack(track)).toBe(true);
+  expect(invoke).toHaveBeenCalledWith('resolve_stream', {
+    youtubeId: track.youtubeId,
+    excludedProvider: 'yt-dlp',
+  });
+  expect(AudioFixture.instances[0].src).toBe('');
+  expect(AudioFixture.instances[1].paused).toBe(false);
+  AudioFixture.instances[1].onerror?.();
+  await Promise.resolve();
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'resolve_stream')).toHaveLength(
+    2,
+  );
+  expect(store.isFinished).toBe(true);
+  play.mockRestore();
+  store.dispose();
+});
+
+it('recovers a broken playing stream at the same position and stops retrying if both fail', async () => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === 'resolve_stream'
+      ? {
+          url: 'http://127.0.0.1/audio',
+          provider: (args as Record<string, unknown> | undefined)?.excludedProvider
+            ? 'newpipe'
+            : 'yt-dlp',
+        }
+      : undefined,
+  );
+  await store.loadTrack(track);
+  const first = AudioFixture.instances[0];
+  first.currentTime = 23;
+  first.onerror?.();
+  await vi.waitFor(() => expect(AudioFixture.instances).toHaveLength(2));
+  await vi.waitFor(() => expect(store.isLoading).toBe(false));
+  const backup = AudioFixture.instances[1];
+  expect(backup.currentTime).toBe(23);
+  expect(first.src).toBe('');
+  expect(store.isPlaying).toBe(true);
+  backup.onerror?.();
+  await Promise.resolve();
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'resolve_stream')).toHaveLength(
+    2,
+  );
+  expect(store.isFinished).toBe(true);
+  expect(store.error).toContain('Kedua sumber');
+  store.dispose();
+});
+it('bypasses an unreadable cached audio object and resolves a fresh stream', async () => {
+  const store = new PlayerStore();
+  const play = vi
+    .spyOn(AudioFixture.prototype, 'play')
+    .mockRejectedValueOnce(new Error('Unreadable cache'));
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === 'resolve_stream'
+      ? {
+          url: 'http://127.0.0.1/audio',
+          provider: (args as Record<string, unknown>)?.bypassCache ? 'newpipe' : null,
+        }
+      : undefined,
+  );
+  expect(await store.loadTrack(track)).toBe(true);
+  expect(invoke).toHaveBeenCalledWith('resolve_stream', {
+    youtubeId: track.youtubeId,
+    bypassCache: true,
+  });
+  expect(AudioFixture.instances[0].src).toBe('');
+  expect(store.isPlaying).toBe(true);
+  play.mockRestore();
+  store.dispose();
+});
+
+it('starts a freshly resolved source at the restored position before unmuting', async () => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockResolvedValue({ url: 'http://127.0.0.1/new-token', provider: 'yt-dlp' });
+  store.setVolume(35);
+  expect(await store.loadTrack(track, 23)).toBe(true);
+  expect(AudioFixture.instances[0].currentTime).toBe(23);
+  expect(AudioFixture.instances[0].volume).toBe(0.35);
+  expect(store.currentTime).toBe(23);
+  store.restorePosition(5);
+  expect(store.currentTime).toBe(23);
+  store.dispose();
+});

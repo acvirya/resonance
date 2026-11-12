@@ -1,7 +1,93 @@
-# Tauri + SvelteKit + TypeScript
+# Resonance
 
-This template should help get you started developing with Tauri, SvelteKit and TypeScript in Vite.
+Pemutar musik desktop berbasis Tauri 2, Rust, Svelte 5 dan TypeScript, khusus YouTube dan YouTube Music tanpa API resmi atau API key. Library, favorit, playlist dan riwayat memakai satu identitas video yang sama untuk streaming maupun audio offline.
 
-## Recommended IDE Setup
+Spesifikasi fitur dan hasil verifikasi ada di [PROJECT_SPEC.md](docs/PROJECT_SPEC.md); alur penyimpanan, migrasi dan IPC ada di [ARCHITECTURE.md](docs/ARCHITECTURE.md). Android, Linux packaging dan cloud sync termasuk Phase 4.
 
-[VS Code](https://code.visualstudio.com/) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer).
+## Menjalankan di Windows
+
+Windows x64 membundel yt-dlp/EJS, Deno, FFmpeg/ffprobe, NewPipeExtractor dan Java runtime. Pengguna tidak perlu memasang tool, mengatur PATH, atau memilih provider. Resolusi stream menjalankan yt-dlp dan NewPipe bersamaan, memakai hasil valid pertama dan membatalkan permintaan lainnya. Metadata diambil dari YouTube Music berdasarkan ID video yang sama.
+
+Prasyarat pengembangan: Node.js 24, npm, Rust stable, JDK 17+ untuk mengompilasi bridge, serta [prasyarat Tauri Windows](https://v2.tauri.app/start/prerequisites/) termasuk MSVC Build Tools, Windows SDK dan WebView2.
+
+```powershell
+npm ci
+npm run tauri dev
+```
+
+Hook Tauri menjalankan `npm run tools:prepare`: mengunduh versi terkunci, memverifikasi SHA-256, mengompilasi bridge dan menyiapkan resource. Build berikutnya memakai cache. Tidak ada download dependensi saat startup aplikasi. Notices dan source bridge terdapat pada [THIRD_PARTY.md](tools/online/THIRD_PARTY.md) dan paket aplikasi.
+
+`npm run dev` menyediakan preview frontend; penyimpanan, desktop dan integrasi YouTube memerlukan runtime Tauri.
+
+## Penggunaan
+
+1. Cari lagu di Explore. Pencarian selalu mencakup YouTube Music dan YouTube, mengutamakan hasil Music dan menghapus duplikat video. Metadata yang belum lengkap diperkaya tanpa menunggu playback.
+2. Pilih **Add to library** untuk menyimpan referensi lagu tanpa mendownload atau menjadikannya favorit. **Favorite** dan **Add to playlist** juga otomatis memasukkan lagu ke Library. Unfavorite atau penghapusan dari playlist tetap mempertahankan lagu di Library; streaming dan queue tidak menambahkannya.
+3. Pilih **Download** untuk akses offline. Download otomatis menambahkan lagu ke library dan memakai aset cache yang sudah lengkap. Aksi Download dinonaktifkan jika lagu sudah tersedia offline, termasuk pada hasil Explore yang sama. Format asli stream dipertahankan tanpa konversi atau penyisipan tag.
+4. **Remove from library** meminta konfirmasi, lalu menghapus download, cache, cover, status favorit dan lagu dari semua playlist. Riwayat tetap tersimpan; pemutaran berikutnya kembali memakai internet.
+5. Setiap baris lagu hanya menampilkan tombol Favorite dan **⋯**. Badge pasif 10 px menempel di kanan atas judul pada daftar, queue dan player, tetap terlihat setelah elipsis saat judul panjang. Ikon Library menandakan lagu sudah masuk Library; jika tersedia offline, ikon diganti centang abu-abu. Lagu di luar Library tidak memiliki indikator, dan cache playback saja tidak dianggap download offline. Menu **⋯** atau klik kanan menyediakan Add/Remove from library, Download, Queue Next/Last, dan submenu Add to playlist dengan pencarian serta checkbox. **Edit Metadata** tersedia setelah lagu masuk Library; perubahan tersimpan di database dan byte audio tidak berubah.
+6. Playlists menampilkan cover, nama, jumlah lagu dan durasi. Detail menyediakan play all, rename, pin, hapus serta override ikon/warna cover. Klik kanan playlist untuk queue seluruh isinya. Sidebar menampilkan Pinned Playlists.
+7. Settings mengatur urutan library, cache (aktif default, 500 lagu; 0 tanpa batas), serta perilaku Close: Hide to Tray atau keluar aplikasi. Download tersimpan di area internal aplikasi.
+8. Klik nama Resonance di title bar untuk beralih antara full dan mini player. Kontrol kanan menyediakan Minimize, Maximize/Restore dan Close. Tray dan tombol media keyboard tetap tersedia.
+9. Di bawah 768 px, player bar menampilkan informasi lagu, badge dan Play/Pause; Favorite ikut tampil mulai 375 px. Ketuk informasi lagu atau geser ke atas dari seluruh area bar untuk membuka player penuh. Panel dimulai dari atas dan bisa di-scroll: header Now Playing dengan menu **...**, cover, informasi lagu/Favorite, seekbar, playback, lalu volume pendek di kiri dan queue di kanan. Geser turun dari seluruh panel saat scroll berada di atas, tombol kembali panel, Back atau Esc untuk menutupnya. Slider tetap dapat digerakkan tanpa membuka/menutup panel. Tablet mulai 768 px memakai layout desktop dengan playback di tengah dan tidak membuka panel penuh; badge dan Favorite tetap dekat informasi lagu. Volume dibatasi 128 px; mini player desktop tetap menyediakan kontrol lengkap.
+10. Queue memiliki pencarian judul/artis/album dan tombol ikon hapus antrean. Drawer queue dan navigasi muncul dari bawah pada mobile, dari samping pada desktop, tetap di bawah title bar. Tutup dengan klik area luar atau Esc; pada mobile bisa menarik indikator ke bawah. Pencarian queue berjalan bertahap dan daftar tetap memakai virtualisasi.
+
+Navigasi memakai menu di bawah 768 px, rail pada 768-1023 px, dan sidebar mulai 1024 px. Minimum jendela penuh 320 x 480; mini 320 x 260. Daftar memakai virtualisasi dan halaman maksimal 200 lagu; pencarian/sorting SQLite berjalan di blocking pool Rust. Koleksi sebelumnya tetap terlihat selama permintaan halaman berikutnya berlangsung. Edit metadata, favorit dan pembaruan download mempertahankan posisi scroll; pencarian, sorting dan perpindahan halaman membuka hasil dari atas.
+
+Antrean, lagu terpilih, posisi playback, volume, shuffle dan repeat dipulihkan setelah reload atau pembukaan aplikasi berikutnya. Reload melanjutkan lagu yang sebelumnya sedang diputar; pembukaan aplikasi baru memulihkan sesi dalam keadaan pause. Stream diresolusi ulang saat diperlukan, sehingga URL sementara tidak disimpan. Antrean besar disimpan secara asynchronous di IndexedDB.
+
+## Penyimpanan dan migrasi
+
+Data tersimpan pada direktori lokal aplikasi Tauri, di bawah `music-library/`:
+
+```text
+music-library/
+  downloads/youtube/<2 karakter source hash>/<SHA-256 ID YouTube>/
+    <SHA-256 byte audio>.<format asli>
+    cover.jpg atau cover.png
+    manifest.json
+  staging/
+  data/local.db
+```
+
+Source hash memakai ID video yang peka huruf besar/kecil, sehingga ID berbeda tetap aman pada filesystem Windows. Satu video memiliki satu aset audio per perangkat, dipakai bersama oleh download dan cache. Download eksplisit dipertahankan saat cache dibersihkan atau dinonaktifkan. Cover menjadi file pendamping; metadata berada di SQLite. Jangan mengedit isi direktori ini secara manual.
+
+Saat pertama menjalankan versi ini, data YouTube lama di favorit, riwayat, playlist dan snapshot koleksi dimigrasikan. Download lama disalin ke penyimpanan internal jika sumber YouTube dapat dikenali. Cache lama milik aplikasi dipindahkan. File lokal eksternal tidak lagi menjadi koleksi dan tidak dihapus atau ditulis ulang. Data localStorage/IndexedDB versi lama tetap disimpan sebagai cadangan pemulihan; migrasi memiliki checkpoint dan aman diulang setelah kegagalan.
+
+Upgrade Library memasukkan favorit, isi playlist, dan download lama ke koleksi utama secara otomatis. Riwayat serta cache playback biasa tetap dapat berada di luar Library.
+
+## Pengujian
+
+```powershell
+npx playwright install chromium
+npm run test:all
+```
+
+Suite tersebut mencakup build tools, Svelte/TypeScript, Vitest, Playwright dan Rust deterministik. Jika `tauri dev` sedang berjalan di Windows, gunakan target terpisah untuk menghindari executable yang terkunci:
+
+```powershell
+$env:CARGO_BUILD_TARGET = 'x86_64-pc-windows-msvc'
+npm run test:all
+```
+
+`npm run check`, `npm run build` dan server tes Playwright menggunakan snapshot frontend terpisah di `.svelte-kit/verification/`, termasuk generated files dan cache Vite sendiri. Playwright memakai port 1422 dan tidak memakai ulang server dev pada port 1420. Ini mencegah pemeriksaan/build memicu reload pada aplikasi dev yang sedang berjalan. Workspace dibersihkan setelah selesai; sisa proses yang dihentikan paksa dibersihkan pada pemeriksaan berikutnya. Hasil build sukses tetap dipublikasikan ke `build/` untuk Tauri.
+
+| Perintah                                                                                                        | Tujuan                                                                               |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `npm test`                                                                                                      | Unit, komponen dan kontrak IPC frontend                                              |
+| `npm run test:integration`                                                                                      | Aplikasi Svelte dengan fixture IPC dan audio browser nyata                           |
+| `npm run test:rust`                                                                                             | SQLite, filesystem, cache, proxy, migrasi dan subprocess deterministik               |
+| `npm run test:live`                                                                                             | Search/stream, cache CDN, download immutable/cover dan reuse offline; perlu internet |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml --test bundled -- --ignored`                          | Bridge NewPipe dan JRE bawaan pada path Windows, tanpa internet                      |
+| `cargo fmt --manifest-path src-tauri/Cargo.toml --check`                                                        | Format Rust                                                                          |
+| `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --features test-tools -- -D warnings` | Pemeriksaan native                                                                   |
+
+Tes live memerlukan `npm run tools:prepare`; `RESONANCE_LIVE_QUERY` dan `RESONANCE_LIVE_VIDEO` dapat mengganti fixture. Tes Java mencegah regresi ClassNotFoundException pada canonical Windows path dan folder dengan spasi. Tes browser menggunakan fixture IPC; interaksi window manager, tray dan instalasi tetap memerlukan validasi manual.
+
+## Build
+
+```powershell
+npm run tauri build -- --bundles nsis
+```
+
+Untuk debug installer: `npm run tauri build -- --debug --bundles nsis --target x86_64-pc-windows-msvc`. Output ada di `src-tauri/target/x86_64-pc-windows-msvc/debug/bundle/nsis/`. Installer harus menyertakan resource online; executable aplikasi saja tidak cukup. Bundling saat ini ditujukan untuk Windows x64.

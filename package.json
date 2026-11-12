@@ -5,12 +5,20 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "build": "node tools/frontend.mjs build",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check": "node tools/frontend.mjs check",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "tools:prepare": "node tools/online/prepare.mjs",
+    "test:tools": "node --test tools/online/prepare.test.mjs tools/frontend.test.mjs",
+    "test:integration": "playwright test",
+    "test:rust": "cargo test --locked --manifest-path src-tauri/Cargo.toml --features test-tools",
+    "test:live": "cargo test --locked --manifest-path src-tauri/Cargo.toml --test live_online -- --ignored --nocapture",
+    "test:all": "npm run test:tools && npm run check && npm test && npm run test:integration && npm run test:rust"
   },
   "license": "MIT",
   "dependencies": {
@@ -22,16 +30,22 @@
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.0",
     "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "^2.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@tauri-apps/cli": "^2",
+    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/svelte": "^5.4.2",
+    "@types/node": "^26.6.6",
+    "jsdom": "^31.0.0",
     "prettier": "^3.9.10",
     "prettier-plugin-svelte": "^4.1.1",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.0"
   }
 }

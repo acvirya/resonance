@@ -1,0 +1,605 @@
+use sha2::{Digest, Sha256};
+use tauri_app_lib::{
+    audio_cache::{AudioCache, CacheOptions},
+    library::{ImportTrack, Library, Query, source_key},
+    models::Track,
+};
+fn track(id: &str, title: &str) -> Track {
+    serde_json::from_value(serde_json::json!({"id":"legacy","source":"youtube","youtubeId":id,"title":title,"duration":120})).unwrap()
+}
+#[test]
+fn favorites_belong_to_library_and_removal_clears_relations_but_preserves_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    let favorite = db
+        .remember(track("abcdefghijk", "Song"), "favorite")
+        .unwrap();
+    assert_eq!(favorite.id, "youtube:abcdefghijk");
+    assert!(favorite.in_library);
+    assert_eq!(db.query(Query::default()).unwrap().total, 1);
+    assert_eq!(
+        db.query(Query {
+            scope: Some("favorites".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        1
+    );
+    let item = db.remember(favorite, "add").unwrap();
+    assert!(item.in_library);
+    db.remember(item.clone(), "recent").unwrap();
+    db.playlists(Some(vec![tauri_app_lib::library::Playlist {
+        id: "mix".into(),
+        name: "Mix".into(),
+        pinned: Some(true),
+        cover: None,
+        tracks: vec![item],
+    }]))
+    .unwrap();
+    db.remove("abcdefghijk").unwrap();
+    assert!(!db.get("abcdefghijk").unwrap().unwrap().is_favorite.unwrap());
+    assert!(db.playlists(None).unwrap()[0].tracks.is_empty());
+    assert_eq!(
+        db.query(Query {
+            scope: Some("recent".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        1
+    );
+    assert_eq!(db.query(Query::default()).unwrap().total, 0);
+}
+
+#[test]
+fn metadata_requires_saved_membership_and_rejected_edits_leave_no_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    assert!(
+        db.remember(track("abcdefghijk", "Rejected"), "metadata")
+            .is_err()
+    );
+    assert!(db.get("abcdefghijk").unwrap().is_none());
+    db.remember(track("abcdefghijk", "Original"), "recent")
+        .unwrap();
+    assert!(
+        db.remember(track("abcdefghijk", "Rejected"), "metadata")
+            .is_err()
+    );
+    assert_eq!(db.get("abcdefghijk").unwrap().unwrap().title, "Original");
+    db.remember(track("abcdefghijk", "Original"), "add")
+        .unwrap();
+    db.remember(track("abcdefghijk", "Edited"), "metadata")
+        .unwrap();
+    db.remove("abcdefghijk").unwrap();
+    assert!(
+        db.remember(track("abcdefghijk", "Rejected"), "metadata")
+            .is_err()
+    );
+    assert_eq!(db.get("abcdefghijk").unwrap().unwrap().title, "Edited");
+}
+
+#[test]
+fn unfavorite_and_playlist_removal_keep_library_and_history_alone_does_not_add() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    let song = track("abcdefghijk", "Song");
+    assert!(!db.remember(song.clone(), "recent").unwrap().in_library);
+    assert!(db.remember(song.clone(), "favorite").unwrap().in_library);
+    let saved = db.remember(song.clone(), "favorite").unwrap();
+    assert!(saved.in_library && !saved.is_favorite.unwrap());
+    db.remove("abcdefghijk").unwrap();
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+        .unwrap();
+    db.playlist_mutate("mix", "toggle", None, None, Some(song.clone()))
+        .unwrap();
+    assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
+    assert!(db.generation("abcdefghijk").unwrap().is_some());
+    db.playlist_mutate("mix", "toggle", None, None, Some(song))
+        .unwrap();
+    assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
+    assert!(db.playlists(None).unwrap()[0].tracks.is_empty());
+}
+
+#[test]
+fn upgrades_existing_favorites_playlists_and_downloads_once_without_restoring_removed_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    for id in ["abcdefghijk", "playlist001", "download001", "history0001"] {
+        db.remember(track(id, id), "recent").unwrap();
+    }
+    let sql = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
+    sql.execute_batch(
+        r#"DROP TRIGGER favorite_library; DROP TRIGGER playlist_library;
+        PRAGMA user_version=1;
+        UPDATE tracks SET favorite=1 WHERE youtube_id='abcdefghijk';
+        INSERT INTO playlists VALUES('mix','Mix',0,NULL);
+        INSERT INTO playlist_tracks VALUES('mix','playlist001',0);
+        INSERT INTO assets VALUES('download001','{"youtubeId":"download001","sha256":"hash","extension":"opus","contentType":"audio/ogg","bytes":1,"pinned":true,"cover":null}',0,1);"#,
+    )
+    .unwrap();
+    drop(sql);
+    let upgraded = Library::new(dir.path()).unwrap();
+    for id in ["abcdefghijk", "playlist001", "download001"] {
+        assert!(upgraded.get(id).unwrap().unwrap().in_library);
+    }
+    assert!(!upgraded.get("history0001").unwrap().unwrap().in_library);
+    upgraded.remove("abcdefghijk").unwrap();
+    let restarted = Library::new(dir.path()).unwrap();
+    assert!(!restarted.get("abcdefghijk").unwrap().unwrap().in_library);
+    restarted
+        .import(vec![ImportTrack {
+            track: track("abcdefghijk", "Favorite"),
+            library: false,
+            favorite: true,
+            recent: None,
+        }])
+        .unwrap();
+    assert!(restarted.get("abcdefghijk").unwrap().unwrap().in_library);
+}
+#[test]
+fn immutable_assets_are_deduplicated_case_safe_and_deleted_with_sidecars() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let source = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(source.path(), b"original audio").unwrap();
+    db.remember(track("aB3xY7pQ_2k", "Original"), "add")
+        .unwrap();
+    let generation = db.generation("aB3xY7pQ_2k").unwrap().unwrap();
+    let first = db
+        .publish(
+            "aB3xY7pQ_2k",
+            source.path(),
+            "opus",
+            "audio/ogg",
+            false,
+            generation,
+            Some(b"cover"),
+        )
+        .unwrap();
+    assert_eq!(
+        first.sha256,
+        format!("{:x}", Sha256::digest(b"original audio"))
+    );
+    let second = db
+        .publish(
+            "aB3xY7pQ_2k",
+            source.path(),
+            "m4a",
+            "audio/mp4",
+            true,
+            generation,
+            None,
+        )
+        .unwrap();
+    assert_eq!(first.sha256, second.sha256);
+    assert_eq!(second.extension, "opus");
+    assert!(second.pinned);
+    assert_ne!(source_key("aB3xY7pQ_2k"), source_key("ab3xy7pq_2k"));
+    let directory = db.asset_dir("aB3xY7pQ_2k");
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 3);
+    let mut edited = track("aB3xY7pQ_2k", "Edited");
+    edited.artist = Some("Artist".into());
+    db.remember(edited, "metadata").unwrap();
+    db.remember(track("aB3xY7pQ_2k", "Remote title"), "remember")
+        .unwrap();
+    assert_eq!(db.get("aB3xY7pQ_2k").unwrap().unwrap().title, "Edited");
+    assert_eq!(
+        std::fs::read(directory.join(format!("{}.opus", first.sha256))).unwrap(),
+        b"original audio"
+    );
+    db.remove("aB3xY7pQ_2k").unwrap();
+    assert!(!directory.exists());
+    assert!(source.path().exists());
+    assert!(
+        db.publish(
+            "aB3xY7pQ_2k",
+            source.path(),
+            "opus",
+            "audio/ogg",
+            true,
+            generation,
+            None
+        )
+        .is_err()
+    );
+    db.remember(track("aB3xY7pQ_2k", "Again"), "add").unwrap();
+    assert!(
+        db.publish(
+            "aB3xY7pQ_2k",
+            source.path(),
+            "opus",
+            "audio/ogg",
+            true,
+            generation,
+            None
+        )
+        .is_err()
+    );
+}
+#[test]
+fn migration_is_idempotent_and_queries_are_bounded_and_indexed() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    for batch in 0..400 {
+        let tracks = (0..250)
+            .map(|i| {
+                let n = batch * 250 + i;
+                ImportTrack {
+                    track: track(&format!("{n:011}"), &format!("Song {n:05}")),
+                    library: true,
+                    favorite: n == 99999,
+                    recent: None,
+                }
+            })
+            .collect();
+        db.import(tracks).unwrap();
+    }
+    db.import(vec![ImportTrack {
+        track: track("00000004999", "Song 04999"),
+        library: true,
+        favorite: true,
+        recent: None,
+    }])
+    .unwrap();
+    let page = db
+        .query(Query {
+            offset: Some(99800),
+            limit: Some(10000),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.total, 100000);
+    assert_eq!(page.tracks.len(), 200);
+    assert_eq!(page.tracks.last().unwrap().title, "Song 99999");
+    assert_eq!(
+        db.query(Query {
+            search: Some("04999".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        1
+    );
+    assert_eq!(
+        db.query(Query {
+            search: Some("\" OR 1=1 --".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        0
+    );
+    assert!(db.remember(track("../escape", "Bad"), "add").is_err());
+}
+#[tokio::test]
+async fn cache_promotion_survives_eviction_and_disable_and_removal_blocks_late_writers() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(dir.path()).unwrap();
+    let mut writer = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
+    writer.write(b"data").await.unwrap();
+    writer.finish().await.unwrap();
+    let original = cache.lookup("abcdefghijk", None).await.unwrap();
+    let db = &cache.library;
+    db.remember(track("abcdefghijk", "Song"), "add").unwrap();
+    let generation = db.generation("abcdefghijk").unwrap().unwrap();
+    db.publish(
+        "abcdefghijk",
+        &original.path,
+        "m4a",
+        "audio/mp4",
+        true,
+        generation,
+        None,
+    )
+    .unwrap();
+    cache
+        .configure(CacheOptions {
+            enabled: false,
+            limit: 1,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        cache.lookup("abcdefghijk", None).await.unwrap().path,
+        original.path
+    );
+    cache
+        .configure(CacheOptions {
+            enabled: true,
+            limit: 1,
+        })
+        .await
+        .unwrap();
+    let mut late = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
+    late.write(b"late").await.unwrap();
+    db.remove("abcdefghijk").unwrap();
+    assert!(late.finish().await.is_err());
+    assert!(cache.lookup("abcdefghijk", None).await.is_none());
+    assert!(cache.begin("abcdefghijk", "audio/mp4", 4).await.is_none());
+}
+
+#[test]
+fn incremental_playlists_share_metadata_and_page_in_saved_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+        .unwrap();
+    for i in 0..205 {
+        db.playlist_mutate(
+            "mix",
+            "add",
+            None,
+            None,
+            Some(track(&format!("{i:011}"), &format!("Song {i}"))),
+        )
+        .unwrap();
+    }
+    db.playlist_mutate(
+        "mix",
+        "add",
+        None,
+        None,
+        Some(track("00000000000", "Song 0")),
+    )
+    .unwrap();
+    let summary = serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap();
+    assert_eq!(summary[0]["trackCount"], 205);
+    assert_eq!(summary[0]["totalDuration"].as_f64(), Some(24600.));
+    assert_eq!(summary[0]["tracks"].as_array().unwrap().len(), 0);
+    let page = db
+        .query(Query {
+            playlist_id: Some("mix".into()),
+            offset: Some(200),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.total, 205);
+    assert_eq!(page.tracks.len(), 5);
+    assert_eq!(page.tracks[0].title, "Song 200");
+    db.remember(track("00000000200", "Edited"), "metadata")
+        .unwrap();
+    let page = db
+        .query(Query {
+            playlist_id: Some("mix".into()),
+            offset: Some(200),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.tracks[0].title, "Edited");
+    assert_eq!(db.query(Query::default()).unwrap().total, 205);
+    db.playlist_mutate(
+        "mix",
+        "toggle",
+        None,
+        None,
+        Some(track("00000000200", "Remote")),
+    )
+    .unwrap();
+    assert_eq!(
+        db.query(Query {
+            playlist_id: Some("mix".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        204
+    );
+    db.playlist_mutate("mix", "delete", None, None, None)
+        .unwrap();
+    assert!(db.playlist_catalogue().unwrap().is_empty());
+    assert!(db.get("00000000200").unwrap().is_some());
+}
+#[test]
+fn cancelled_download_preparation_cannot_restore_removed_membership() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    let song = track("abcdefghijk", "Song");
+    db.remember(song.clone(), "add").unwrap();
+    let (cancel, receiver) = tokio::sync::watch::channel(false);
+    cancel.send(true).unwrap();
+    db.remove("abcdefghijk").unwrap();
+    assert!(db.prepare_download(song, &receiver).is_err());
+    assert!(!db.get("abcdefghijk").unwrap().unwrap().in_library);
+    assert!(db.generation("abcdefghijk").unwrap().is_none());
+}
+#[tokio::test]
+async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes() {
+    use tauri_app_lib::online::{OnlineState, Tools, download_managed};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(dir.path()).unwrap();
+    let mut writer = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
+    writer.write(b"data").await.unwrap();
+    writer.finish().await.unwrap();
+    let original = cache.lookup("abcdefghijk", None).await.unwrap();
+    let state = OnlineState::with_cache(
+        Tools::external("missing-yt-dlp".into(), "missing-ffmpeg".into()),
+        cache,
+    )
+    .unwrap();
+    let mut song = track("abcdefghijk", "Title");
+    song.cover_url = Some("invalid-cover".into());
+    let (first, second) = tokio::join!(
+        download_managed(
+            &state,
+            "job1".into(),
+            "abcdefghijk".into(),
+            song.clone(),
+            |_| {}
+        ),
+        download_managed(&state, "job2".into(), "abcdefghijk".into(), song, |_| {})
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert!(first.in_library && first.downloaded);
+    assert_eq!(first.file_path, second.file_path);
+    assert_eq!(
+        std::path::Path::new(first.file_path.as_ref().unwrap()),
+        original.path
+    );
+    assert_eq!(std::fs::read(&original.path).unwrap(), b"data");
+    assert_eq!(
+        std::fs::read_dir(state.library().unwrap().asset_dir("abcdefghijk"))
+            .unwrap()
+            .count(),
+        2
+    );
+}
+#[test]
+fn recovers_a_manifest_published_before_database_commit_without_duplicate_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    db.remember(track("abcdefghijk", "Song"), "add").unwrap();
+    let source = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(source.path(), b"audio").unwrap();
+    let old = db
+        .publish(
+            "abcdefghijk",
+            source.path(),
+            "opus",
+            "audio/ogg",
+            false,
+            0,
+            None,
+        )
+        .unwrap();
+    let conn = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
+    conn.execute("DELETE FROM assets", []).unwrap();
+    std::fs::write(source.path(), b"a different extraction").unwrap();
+    let recovered = db
+        .publish(
+            "abcdefghijk",
+            source.path(),
+            "m4a",
+            "audio/mp4",
+            true,
+            0,
+            None,
+        )
+        .unwrap();
+    assert_eq!(old.sha256, recovered.sha256);
+    assert_eq!(recovered.extension, "opus");
+    assert!(recovered.pinned);
+    assert_eq!(
+        std::fs::read_dir(db.asset_dir("abcdefghijk"))
+            .unwrap()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn migrates_private_legacy_cache_once_and_preserves_a_corrupt_index() {
+    let root = tempfile::tempdir().unwrap();
+    let old = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let audio = old.path().join("abcdefghijk.m4a");
+    std::fs::write(&audio, b"cached audio").unwrap();
+    let index = old.path().join("index.json");
+    std::fs::write(&index, b"broken").unwrap();
+    db.migrate_legacy_cache(old.path()).unwrap();
+    assert!(index.exists() && audio.exists());
+    std::fs::write(
+        &index,
+        serde_json::to_vec(&serde_json::json!({"entries": {
+            "abcdefghijk": {"extension":"m4a","content_type":"audio/mp4","bytes":12}
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
+    db.migrate_legacy_cache(old.path()).unwrap();
+    db.migrate_legacy_cache(old.path()).unwrap();
+    assert!(!index.exists() && !audio.exists());
+    let asset = db.asset("abcdefghijk").unwrap().unwrap();
+    assert!(!asset.pinned);
+    assert!(!db.get("abcdefghijk").unwrap().unwrap().in_library);
+    assert_eq!(
+        std::fs::read(
+            db.asset_dir("abcdefghijk")
+                .join(format!("{}.m4a", asset.sha256))
+        )
+        .unwrap(),
+        b"cached audio"
+    );
+}
+#[test]
+fn legacy_playlist_migration_is_bounded_retryable_and_preserves_order() {
+    use tauri_app_lib::library::Playlist;
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let batch = |offset: usize, count: usize| Playlist {
+        id: "legacy".into(),
+        name: "Legacy".into(),
+        pinned: Some(true),
+        cover: None,
+        tracks: (offset..offset + count)
+            .map(|i| track(&format!("{i:011}"), &format!("Song {i}")))
+            .collect(),
+    };
+    assert!(db.migrate_playlist(batch(0, 201), 0).is_err());
+    db.migrate_playlist(batch(0, 200), 0).unwrap();
+    db.migrate_playlist(batch(200, 5), 200).unwrap();
+    db.migrate_playlist(batch(200, 5), 200).unwrap();
+    let page = db
+        .query(Query {
+            playlist_id: Some("legacy".into()),
+            offset: Some(200),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.total, 205);
+    assert_eq!(page.tracks[4].title, "Song 204");
+    assert!(page.tracks[4].in_library);
+    db.migrate_playlist(batch(0, 200), 0).unwrap();
+    db.migrate_playlist(batch(200, 5), 200).unwrap();
+    assert_eq!(
+        db.query(Query {
+            playlist_id: Some("legacy".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        205
+    );
+}
+#[test]
+fn repairs_truncated_assets_without_publishing_a_second_audio_file() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track("abcdefghijk", "Song"), "add").unwrap();
+    let source = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(source.path(), b"original audio").unwrap();
+    let asset = db
+        .publish(
+            "abcdefghijk",
+            source.path(),
+            "opus",
+            "audio/ogg",
+            true,
+            0,
+            None,
+        )
+        .unwrap();
+    let path = db
+        .asset_dir("abcdefghijk")
+        .join(format!("{}.opus", asset.sha256));
+    std::fs::write(&path, b"truncated").unwrap();
+    db.publish(
+        "abcdefghijk",
+        source.path(),
+        "opus",
+        "audio/ogg",
+        true,
+        0,
+        None,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"original audio");
+    assert_eq!(
+        std::fs::read_dir(db.asset_dir("abcdefghijk"))
+            .unwrap()
+            .count(),
+        2
+    );
+}

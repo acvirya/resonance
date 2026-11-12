@@ -1,43 +1,35 @@
 <script lang="ts">
-  import {
-    Clock,
-    Heart,
-    Loader2,
-    Music2,
-    Pause,
-    Play,
-    CornerDownRight,
-    ListPlus,
-  } from 'lucide-svelte';
+  import { MoreHorizontal, Heart, Music2, Pause } from 'lucide-svelte';
+  import { downloads } from '$lib/stores/downloads.svelte';
+  import { trackMenu } from '$lib/services/track-actions';
 
-  import { contextMenu } from '$lib/stores/contextMenu.svelte';
-
+  import { isPlayable } from '$lib/services/tracks';
   import type { Track } from '$lib/types/music';
   import TrackCover from '$lib/components/TrackCover.svelte';
+  import TrackAvailability from '$lib/components/TrackAvailability.svelte';
+  import VirtualList from '$lib/components/VirtualList.svelte';
   import { library } from '$lib/stores/library.svelte';
   import { player } from '$lib/stores/player.svelte';
   import { queue } from '$lib/stores/queue.svelte';
 
-  let { tracks = [] }: { tracks?: Track[] } = $props();
+  let {
+    tracks = [],
+    onRemove,
+    onDownload = (track: Track) => void downloads.start(track),
+    indexOffset = 0,
+    resetKey,
+  }: {
+    indexOffset?: number;
+    resetKey?: string | number;
+    tracks?: Track[];
+    onRemove?: (index: number) => void;
+    onDownload?: (track: Track) => void;
+  } = $props();
 
-  // Samakan identitas track dengan PlayerStore: ID, source, dan filePath.
+  // Identitas tetap sama setelah audio online tersedia secara offline.
   function isCurrentTrack(track: Track): boolean {
     const current = queue.currentTrack;
-    return (
-      current !== null &&
-      current.id === track.id &&
-      current.source === track.source &&
-      current.filePath === track.filePath
-    );
-  }
-
-  // Pada versi saat ini, hanya audio lokal dengan filePath yang dapat dimainkan.
-  function isPlayable(track: Track): boolean {
-    return (
-      track.source === 'local' &&
-      typeof track.filePath === 'string' &&
-      track.filePath.trim().length > 0
-    );
+    return current !== null && current.id === track.id && current.youtubeId === track.youtubeId;
   }
 
   // Mengklik track yang sedang aktif = pause/resume, bukan memuat ulang dari awal.
@@ -60,158 +52,140 @@
     return `${minutes}:${String(remainingSeconds).padStart(2, '0')}`;
   }
 
-  function handleContextMenu(event: MouseEvent, track: Track): void {
-    if (!isPlayable(track)) return;
-    contextMenu.open(event, [
-      {
-        label: 'Queue Next',
-        icon: CornerDownRight,
-        action: () => queue.queueNext(track),
-      },
-      {
-        label: 'Queue Last',
-        icon: ListPlus,
-        action: () => queue.queueLast(track),
-      },
-    ]);
+  function handleContextMenu(event: MouseEvent, track: Track, index: number): void {
+    trackMenu(event, track, {
+      onDownload,
+      onRemove: onRemove ? () => onRemove?.(index) : undefined,
+    });
   }
 </script>
 
-<div class="w-full select-none">
-  <!-- Header tetap ringan karena ini list dengan tampilan mirip tabel. -->
+<div class="w-full min-w-0 select-none">
   <div
-    class="grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-zinc-800/80 px-4 py-3 text-xs font-semibold tracking-wider text-zinc-500 uppercase md:grid-cols-[2rem_minmax(0,2fr)_minmax(0,1fr)_auto] md:gap-4"
+    class="track-grid items-center border-b border-zinc-800 px-2 py-3 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
   >
-    <span class="text-center">#</span>
-    <span>Title</span>
-    <span class="hidden md:block">Album</span>
-    <span class="flex items-center justify-end pr-2" title="Duration">
-      <span class="sr-only">Duration</span>
-      <Clock class="h-3.5 w-3.5" aria-hidden="true" />
-    </span>
+    <span class="hidden text-center sm:block">#</span><span>Title</span><span
+      class="hidden lg:block">Album</span
+    ><span class="text-right">Actions</span>
   </div>
-
-  {#if player.isLoading || queue.isNavigating}
-    <div role="status" class="flex items-center gap-2 px-4 py-2 text-xs text-zinc-400">
-      <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-      Menyiapkan audio...
-    </div>
-  {/if}
-
-  <div
-    role="list"
-    aria-label="Track list"
-    aria-busy={player.isLoading || queue.isNavigating}
-    class="mt-1 divide-y divide-zinc-900/40"
-  >
-    {#each tracks as track, index (track.id)}
-      {@const current = isCurrentTrack(track)}
-      {@const playing = current && player.isPlaying && player.isLoaded(track)}
-      {@const playable = isPlayable(track)}
-      {@const favorite = library.isFavorite(track.id)}
-      {@const name = track.title?.trim() || 'Untitled track'}
-      {@const playLabel = current ? (playing ? `Pause ${name}` : `Resume ${name}`) : `Play ${name}`}
-
-      <div
-        role="listitem"
-        class={`group relative isolate grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-4 py-2 text-sm transition-colors duration-150 md:grid-cols-[2rem_minmax(0,2fr)_minmax(0,1fr)_auto] md:gap-4 ${current ? 'bg-zinc-800/60' : 'hover:bg-zinc-900/70'}`}
-      >
-        <!-- Tombol playback mencakup baris, tetapi bukan parent tombol favorite. -->
-        <button
-          role="row"
-          type="button"
-          tabindex="0"
-          onclick={() => handlePlay(track)}
-          oncontextmenu={(e) => handleContextMenu(e, track)}
-          disabled={player.isLoading || queue.isNavigating || !playable}
-          aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
-          title={playable ? playLabel : 'Track tidak memiliki file audio lokal yang valid'}
-          class="absolute inset-0 z-0 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed"
-        ></button>
-
-        <!-- Kolom nomor, ikon play/pause muncul ketika hover atau fokus. -->
+  <div class="mt-1" aria-busy={player.isLoading || queue.isNavigating}>
+    <VirtualList
+      {resetKey}
+      items={tracks}
+      rowHeight={64}
+      getKey={(track) => track.id}
+      label="Track list"
+      pageScroll
+    >
+      {#snippet children(track, index)}
+        {@const current = isCurrentTrack(track)}
+        {@const playing = current && player.isPlaying && player.isLoaded(track)}
+        {@const playable = isPlayable(track)}
+        {@const favorite = library.isFavorite(track.id, track)}
+        {@const name = track.title?.trim() || 'Untitled track'}
+        {@const playLabel = current
+          ? playing
+            ? `Pause ${name}`
+            : `Resume ${name}`
+          : `Play ${name}`}
         <div
-          class="pointer-events-none relative z-10 flex w-8 items-center justify-center font-mono text-xs text-zinc-500"
-          aria-hidden="true"
+          class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {current
+            ? 'bg-emerald-400/5'
+            : 'hover:bg-zinc-900/70'}"
         >
-          {#if playable && !player.isLoading && !queue.isNavigating}
-            <div class="hidden group-focus-within:flex group-hover:flex">
-              {#if playing}
-                <Pause class="h-3.5 w-3.5 fill-current text-emerald-400" />
-              {:else}
-                <Play class="h-3.5 w-3.5 fill-current text-zinc-100" />
-              {/if}
-            </div>
-          {/if}
-
-          <div
-            class={playable && !player.isLoading && !queue.isNavigating
-              ? 'group-focus-within:hidden group-hover:hidden'
-              : ''}
-          >
-            {#if playing}
-              <span class="animate-pulse font-bold text-emerald-400">▶</span>
-            {:else}
-              <span class={current ? 'font-bold text-emerald-400' : ''}>{index + 1}</span>
-            {/if}
-          </div>
-        </div>
-
-        <!-- Informasi utama. Hanya tombol favorite yang menangkap pointer. -->
-        <div class="pointer-events-none relative z-10 flex min-w-0 items-center gap-3">
           <button
+            role="row"
+            data-row-focus
             type="button"
-            onclick={() => library.toggleFavorite(track.id)}
-            aria-label={favorite ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
-            aria-pressed={favorite}
-            title={favorite ? 'Remove from favorites' : 'Add to favorites'}
-            class={`pointer-events-auto flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 active:scale-90 ${favorite ? 'text-emerald-400' : 'text-zinc-600 hover:text-zinc-200'}`}
+            onclick={() => handlePlay(track)}
+            oncontextmenu={(e) => handleContextMenu(e, track, index)}
+            disabled={player.isLoading || queue.isNavigating || !playable}
+            aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
+            title={playLabel}
+            class="absolute inset-0 z-0 rounded-xl"
+          ></button>
+          <div
+            class="pointer-events-none relative z-10 hidden items-center justify-center font-mono text-xs text-zinc-500 sm:flex"
+            aria-hidden="true"
           >
-            <Heart
-              class="h-4.25 w-4.25"
-              strokeWidth={1.8}
-              fill={favorite ? 'currentColor' : 'none'}
-              aria-hidden="true"
-            />
-          </button>
-
-          <!-- Tetap gunakan TrackCover yang sudah ada. -->
-          <TrackCover {track} size="sm" />
-
-          <div class="min-w-0 flex-1">
-            <div
-              class={`truncate text-[13px] font-medium ${current ? 'text-emerald-400' : 'text-zinc-100'}`}
-            >
-              {name}
-            </div>
-            <div class="mt-0.5 truncate text-xs text-zinc-500">
-              {track.artist?.trim() || 'Unknown Artist'}
-              {#if !playable}
-                <span class="text-amber-500/80"> · Tidak dapat diputar</span>
-              {/if}
+            {#if playing}<Pause class="h-4 w-4 text-emerald-400" />{:else}<span
+                >{indexOffset + index + 1}</span
+              >{/if}
+          </div>
+          <div class="pointer-events-none relative z-10 flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <TrackCover {track} size="sm" />
+            <div class="min-w-0 flex-1">
+              <p
+                class="flex min-w-0 items-start gap-1 text-[13px] font-medium {current
+                  ? 'text-emerald-300'
+                  : 'text-zinc-100'}"
+              >
+                <span class="min-w-0 truncate">{name}</span>
+                <TrackAvailability {track} />
+              </p>
+              <p class="mt-1 truncate text-xs text-zinc-500">
+                {track.artist?.trim() || 'Unknown Artist'}{#if !playable}<span
+                    class="text-amber-400"
+                  >
+                    · Sumber tidak tersedia</span
+                  >{/if}
+              </p>
             </div>
           </div>
+          <div
+            class="pointer-events-none relative z-10 hidden min-w-0 truncate text-xs text-zinc-400 lg:block"
+          >
+            {track.album?.trim() || '—'}
+          </div>
+          <div class="relative z-10 flex shrink-0 items-center justify-end">
+            <span
+              class="pointer-events-none mr-3 hidden w-10 text-right font-mono text-[11px] text-zinc-500 sm:block"
+              >{formatTime(track.duration)}</span
+            >
+            <button
+              type="button"
+              onclick={() => library.toggleFavorite(track.id, track)}
+              aria-label={favorite ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
+              aria-pressed={favorite}
+              title="Favorite"
+              class="icon-button"
+              class:text-emerald-400={favorite}
+              ><Heart class="h-4 w-4" fill={favorite ? 'currentColor' : 'none'} /></button
+            >
+            <button
+              type="button"
+              onclick={(e) => handleContextMenu(e, track, index)}
+              aria-label={`Actions for ${name}`}
+              aria-haspopup="menu"
+              title="Track actions"
+              class="icon-button"><MoreHorizontal class="h-5 w-5" /></button
+            >
+          </div>
         </div>
-
-        <div
-          class="pointer-events-none relative z-10 hidden min-w-0 truncate pr-4 text-xs text-zinc-400 md:block"
-        >
-          {track.album?.trim() || '—'}
-        </div>
-
-        <div
-          class="pointer-events-none relative z-10 flex items-center justify-end pr-2 font-mono text-xs text-zinc-500 tabular-nums"
-        >
-          {formatTime(track.duration)}
-        </div>
-      </div>
-    {:else}
-      <div
-        class="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center text-zinc-500"
-      >
-        <Music2 class="h-7 w-7" aria-hidden="true" />
-        <p class="text-xs">Tidak ada track untuk ditampilkan.</p>
-      </div>
-    {/each}
+      {/snippet}
+    </VirtualList>
+    {#if !tracks.length}<div class="flex flex-col items-center gap-2 py-10 text-xs text-zinc-500">
+        <Music2 class="h-6 w-6" />
+        <p>Tidak ada track untuk ditampilkan.</p>
+      </div>{/if}
   </div>
 </div>
+
+<style>
+  .track-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  @media (min-width: 640px) {
+    .track-grid {
+      grid-template-columns: 28px minmax(0, 1fr) auto;
+      gap: 12px;
+    }
+  }
+  @media (min-width: 1024px) {
+    .track-grid {
+      grid-template-columns: 28px minmax(0, 2fr) minmax(0, 1fr) auto;
+    }
+  }
+</style>

@@ -1,0 +1,807 @@
+//! Bundled extractors, with no API key or official Data API.
+use crate::models::{AudioSource, Track};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Mutex,
+    time::Duration,
+};
+use tauri::Emitter;
+use tokio::{
+    process::Command,
+    sync::{Semaphore, watch},
+};
+
+#[derive(Clone)]
+pub struct Tools {
+    pub yt_dlp: PathBuf,
+    pub ffmpeg: PathBuf,
+    pub runtime: Option<PathBuf>,
+    pub newpipe_root: Option<PathBuf>,
+}
+impl Default for Tools {
+    fn default() -> Self {
+        Self::bundled(&Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/online"))
+    }
+}
+
+pub(crate) fn command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.stdin(Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    command
+}
+
+// Java also derives java.dll's location from its executable path. Keep Windows
+// extended-length syntax out of both the launcher path and its classpath.
+fn java_root(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        let prefix: Vec<u16> = r"\\?\".encode_utf16().collect();
+        let unc: Vec<u16> = r"\\?\UNC\".encode_utf16().collect();
+        let normalized = if wide.starts_with(&unc) {
+            [vec![92, 92], wide[unc.len()..].to_vec()].concat()
+        } else if wide.starts_with(&prefix) {
+            wide[prefix.len()..].to_vec()
+        } else {
+            wide
+        };
+        PathBuf::from(std::ffi::OsString::from_wide(&normalized))
+    }
+    #[cfg(not(windows))]
+    path.to_owned()
+}
+
+impl Tools {
+    /// All paths are anchored to application resources, never the user's working directory/PATH.
+    pub fn bundled(root: &Path) -> Self {
+        Self {
+            yt_dlp: root.join("yt-dlp.exe"),
+            ffmpeg: root.join("ffmpeg.exe"),
+            runtime: Some(root.join("deno.exe")),
+            newpipe_root: Some(root.to_owned()),
+        }
+    }
+    pub fn external(yt_dlp: PathBuf, ffmpeg: PathBuf) -> Self {
+        Self {
+            yt_dlp,
+            ffmpeg,
+            runtime: None,
+            newpipe_root: None,
+        }
+    }
+    pub(crate) fn runtime_args(&self) -> Vec<String> {
+        strings(&[
+            "--js-runtimes",
+            &self
+                .runtime
+                .as_ref()
+                .map(|p| format!("deno:{}", p.display()))
+                .unwrap_or("node".into()),
+        ])
+    }
+    async fn capture(&self, program: &Path, args: &[String]) -> Result<String, String> {
+        self.capture_in(program, args, None).await
+    }
+    async fn capture_in(
+        &self,
+        program: &Path,
+        args: &[String],
+        directory: Option<&Path>,
+    ) -> Result<String, String> {
+        let runtime = if program == self.yt_dlp {
+            self.runtime_args()
+        } else {
+            Vec::new()
+        };
+        let mut child = command(program);
+        child.args(runtime).args(args);
+        if let Some(directory) = directory {
+            child.current_dir(directory);
+        }
+        let output = tokio::time::timeout(Duration::from_secs(90), child.output())
+            .await
+            .map_err(|_| "Proses melewati batas waktu 90 detik".to_owned())?
+            .map_err(|e| {
+                format!(
+                    "Tidak dapat menjalankan komponen aplikasi {}: {e}.",
+                    program.display()
+                )
+            })?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .take(2000)
+                .collect());
+        }
+        if output.stdout.len() > 8 * 1024 * 1024 {
+            return Err("Respons metadata terlalu besar".into());
+        }
+        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    }
+
+    pub async fn search(&self, query: &str, music: bool) -> Result<Vec<Track>, String> {
+        let query = query.trim();
+        if query.is_empty() || query.len() > 500 {
+            return Err("Pencarian harus berisi 1–500 karakter".into());
+        }
+        fallback(None, |provider| async move {
+            match provider {
+                Provider::YtDlp => self.search_primary(query, music).await,
+                Provider::Newpipe => parse_search(
+                    &self
+                        .bridge("search", &[query, if music { "music" } else { "videos" }])
+                        .await?,
+                ),
+            }
+        })
+        .await
+        .map(|(_, tracks)| tracks)
+    }
+
+    /// Search both catalogs concurrently; one unavailable catalog must not hide
+    /// the other's results. Prefer Music's song titles when video IDs overlap.
+    pub async fn search_all(&self, query: &str) -> Result<Vec<Track>, String> {
+        let (music, videos) = tokio::join!(self.search(query, true), self.search(query, false));
+        merge_search(music, videos)
+    }
+
+    async fn search_primary(&self, query: &str, music: bool) -> Result<Vec<Track>, String> {
+        let target = if music {
+            let mut url = reqwest::Url::parse("https://music.youtube.com/search").unwrap();
+            url.query_pairs_mut().append_pair("q", query);
+            url.to_string()
+        } else {
+            format!("ytsearch20:{query}")
+        };
+        let mut args = base_args();
+        args.extend(strings(&[
+            "--flat-playlist",
+            "--playlist-end",
+            "20",
+            "--dump-single-json",
+            "--",
+            &target,
+        ]));
+        parse_search(&self.capture(&self.yt_dlp, &args).await?)
+    }
+
+    pub async fn resolve(&self, id: &str) -> Result<StreamInfo, String> {
+        self.resolve_with_provider(id, None, false)
+            .await
+            .map(|(_, stream)| stream)
+    }
+    pub async fn resolve_with_provider(
+        &self,
+        id: &str,
+        excluded: Option<Provider>,
+        probe: bool,
+    ) -> Result<(Provider, StreamInfo), String> {
+        video_url(id)?;
+        race_providers(excluded, |provider| async move {
+            let mut stream = match provider {
+                Provider::YtDlp => self.resolve_primary(id).await?,
+                Provider::Newpipe => parse_stream(&self.bridge("resolve", &[id]).await?)?,
+            };
+            if probe {
+                probe_stream(&mut stream).await?;
+            }
+            Ok(stream)
+        })
+        .await
+    }
+    pub(crate) async fn bridge(
+        &self,
+        operation: &str,
+        arguments: &[&str],
+    ) -> Result<String, String> {
+        let root = java_root(
+            self.newpipe_root
+                .as_ref()
+                .ok_or("NewPipe tidak dibundel pada adapter ini")?,
+        );
+        // Tauri can return Windows verbatim paths (\\?\). Java's class loader
+        // cannot resolve those paths, even though Windows can launch java.exe.
+        // Anchor the process to the bundle and use a relative Java classpath.
+        let classpath = std::env::join_paths([Path::new("newpipe"), Path::new("newpipe/lib/*")])
+            .map_err(|e| e.to_string())?;
+        let mut args = strings(&[
+            "-Xmx128m",
+            "-cp",
+            &classpath.to_string_lossy(),
+            "ResonanceBridge",
+            operation,
+        ]);
+        args.extend(arguments.iter().map(|s| s.to_string()));
+        self.capture_in(&root.join("jre/bin/java.exe"), &args, Some(&root))
+            .await
+    }
+    async fn resolve_primary(&self, id: &str) -> Result<StreamInfo, String> {
+        let url = video_url(id)?;
+        let mut args = base_args();
+        args.extend(strings(&[
+            "--no-playlist",
+            "--format",
+            "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]",
+            "--skip-download",
+            "--print",
+            r#"{"url":%(url)j,"http_headers":%(http_headers)j}"#,
+            "--",
+            &url,
+        ]));
+        parse_stream(&self.capture(&self.yt_dlp, &args).await?)
+    }
+
+    pub async fn music_details(&self, id: &str) -> Result<Track, String> {
+        video_url(id)?;
+        let mut args = base_args();
+        args.extend(strings(&[
+            "--no-playlist",
+            "--skip-download",
+            "--dump-single-json",
+            "--",
+            &format!("https://music.youtube.com/watch?v={id}"),
+        ]));
+        let value: Value = serde_json::from_str(&self.capture(&self.yt_dlp, &args).await?)
+            .map_err(|e| e.to_string())?;
+        if value["id"] != id {
+            return Err("Identitas metadata Music tidak cocok".into());
+        }
+        parse_search(&serde_json::json!({"entries":[value]}).to_string())?
+            .pop()
+            .ok_or("Metadata Music tidak lengkap".into())
+    }
+
+    pub async fn diagnostics(&self) -> ToolStatus {
+        let version = strings(&["--version"]);
+        let ffmpeg_version = strings(&["-version"]);
+        let (yt_dlp, ffmpeg, newpipe) = tokio::join!(
+            self.capture(&self.yt_dlp, &version),
+            self.capture(&self.ffmpeg, &ffmpeg_version),
+            self.bridge("version", &[]),
+        );
+        ToolStatus {
+            yt_dlp: yt_dlp.map(|s| s.lines().next().unwrap_or("").to_owned()),
+            ffmpeg: ffmpeg.map(|s| s.lines().next().unwrap_or("").to_owned()),
+            newpipe: newpipe.map(|s| s.trim().into()),
+        }
+    }
+}
+
+pub fn merge_search(
+    music: Result<Vec<Track>, String>,
+    videos: Result<Vec<Track>, String>,
+) -> Result<Vec<Track>, String> {
+    match (music, videos) {
+        (Err(music), Err(videos)) => Err(format!("YouTube Music: {music}\nYouTube: {videos}")),
+        (music, videos) => {
+            let mut seen = HashSet::new();
+            Ok(music
+                .unwrap_or_default()
+                .into_iter()
+                .chain(videos.unwrap_or_default())
+                .filter(|track| seen.insert(track.id.clone()))
+                .collect())
+        }
+    }
+}
+
+pub fn parse_stream(json: &str) -> Result<StreamInfo, String> {
+    let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let url = value["url"]
+        .as_str()
+        .ok_or("Tidak ada stream audio yang tersedia")?
+        .to_owned();
+    validate_stream_url(&url)?;
+    let mut headers = HashMap::new();
+    for name in ["User-Agent", "Referer", "Origin", "Accept-Language"] {
+        if let Some(value) = value["http_headers"][name].as_str() {
+            headers.insert(name.into(), value.into());
+        }
+    }
+    if headers.values().any(|v: &String| v.contains(['\r', '\n'])) {
+        return Err("Header stream tidak valid".into());
+    }
+    Ok(StreamInfo { url, headers })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Provider {
+    YtDlp,
+    Newpipe,
+}
+
+/// Each operation tries both independent extractors; cancellation is handled by the caller.
+pub async fn fallback<T, F, Fut>(
+    excluded: Option<Provider>,
+    mut operation: F,
+) -> Result<(Provider, T), String>
+where
+    F: FnMut(Provider) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut errors = Vec::new();
+    for provider in [Provider::YtDlp, Provider::Newpipe] {
+        if excluded == Some(provider) {
+            continue;
+        }
+        match operation(provider).await {
+            Ok(value) => return Ok((provider, value)),
+            Err(error) => errors.push(format!(
+                "{provider:?}: {}",
+                error.chars().take(1000).collect::<String>()
+            )),
+        }
+    }
+    Err(format!(
+        "Layanan audio belum tersedia. {}",
+        errors.join("; ")
+    ))
+}
+
+/// Start both extractors together. An early error cannot beat a later success;
+/// dropping the losing future also kills its subprocess (kill_on_drop).
+pub async fn race_providers<T, F, Fut>(
+    excluded: Option<Provider>,
+    mut operation: F,
+) -> Result<(Provider, T), String>
+where
+    F: FnMut(Provider) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    if let Some(excluded) = excluded {
+        let provider = if excluded == Provider::YtDlp {
+            Provider::Newpipe
+        } else {
+            Provider::YtDlp
+        };
+        return operation(provider).await.map(|value| (provider, value));
+    }
+    let primary = operation(Provider::YtDlp);
+    let backup = operation(Provider::Newpipe);
+    tokio::pin!(primary, backup);
+    let (first_provider, first, second) = tokio::select! {
+        result = &mut primary => (Provider::YtDlp, result, &mut backup),
+        result = &mut backup => (Provider::Newpipe, result, &mut primary),
+    };
+    match first {
+        Ok(value) => Ok((first_provider, value)),
+        Err(first) => {
+            let other = if first_provider == Provider::YtDlp {
+                Provider::Newpipe
+            } else {
+                Provider::YtDlp
+            };
+            second.await.map(|value| (other, value)).map_err(|second| {
+                format!(
+                    "Layanan audio belum tersedia. {first_provider:?}: {}; {other:?}: {}",
+                    first.chars().take(1000).collect::<String>(),
+                    second.chars().take(1000).collect::<String>()
+                )
+            })
+        }
+    }
+}
+
+pub(crate) fn stream_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > 3 {
+            attempt.error("Terlalu banyak redirect audio")
+        } else if validate_stream_url(attempt.url().as_str()).is_err() {
+            attempt.error("Redirect audio keluar dari CDN YouTube")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .redirect(stream_redirect_policy())
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut request = client.get(&stream.url).header("Range", "bytes=0-1");
+    for (name, value) in &stream.headers {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("Stream ditolak: HTTP {}", response.status()));
+    }
+    stream.url = response.url().to_string();
+    // Drop the body immediately: validation never downloads a complete track.
+    Ok(())
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|v| (*v).to_owned()).collect()
+}
+fn base_args() -> Vec<String> {
+    strings(&[
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-colors",
+        "--socket-timeout",
+        "20",
+        "--retries",
+        "2",
+    ])
+}
+pub fn video_url(id: &str) -> Result<String, String> {
+    if id.len() != 11
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    {
+        return Err("ID YouTube tidak valid".into());
+    }
+    Ok(format!("https://www.youtube.com/watch?v={id}"))
+}
+pub fn validate_stream_url(url: &str) -> Result<(), String> {
+    let url = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
+    if url.scheme() != "https"
+        || !url
+            .host_str()
+            .is_some_and(|h| h.ends_with(".googlevideo.com"))
+        || url.port().is_some_and(|p| p != 443)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Host stream YouTube tidak valid".into());
+    }
+    Ok(())
+}
+
+pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
+    let value: Value =
+        serde_json::from_str(json).map_err(|e| format!("Metadata tidak valid: {e}"))?;
+    let entries = value["entries"]
+        .as_array()
+        .ok_or("Respons pencarian tidak memiliki entries")?;
+    let mut tracks = Vec::new();
+    for entry in entries.iter().take(20) {
+        let Some(id) = entry["id"].as_str().filter(|id| video_url(id).is_ok()) else {
+            continue;
+        };
+        let Some(title) = entry
+            .get("track")
+            .and_then(Value::as_str)
+            .or_else(|| entry["title"].as_str())
+            .filter(|v| !v.is_empty() && *v != "[Deleted video]" && *v != "[Private video]")
+        else {
+            continue;
+        };
+        if tracks
+            .iter()
+            .any(|t: &Track| t.youtube_id.as_deref() == Some(id))
+        {
+            continue;
+        }
+        let text = |key: &str| entry[key].as_str().map(String::from);
+        let cover_url = entry["thumbnail"].as_str().map(String::from).or_else(|| {
+            entry["thumbnails"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|t| t["url"].as_str())
+                .map(String::from)
+        });
+        tracks.push(Track {
+            in_library: false,
+            downloaded: false,
+            id: format!("youtube:{id}"),
+            source: AudioSource::Youtube,
+            title: title.into(),
+            artist: text("artist")
+                .or_else(|| text("uploader"))
+                .or_else(|| text("channel")),
+            album: text("album"),
+            duration: entry["duration"].as_f64().unwrap_or(0.).max(0.),
+            file_path: None,
+            youtube_id: Some(id.into()),
+            album_artist: text("album_artist"),
+            year: entry["release_year"]
+                .as_u64()
+                .or_else(|| entry["year"].as_u64())
+                .and_then(|y| u32::try_from(y).ok()),
+            genre: None,
+            track_number: None,
+            disc_number: None,
+            format: None,
+            bitrate: None,
+            file_size: None,
+            cover_url,
+            has_embedded_cover: Some(false),
+            is_favorite: Some(false),
+            play_count: Some(0),
+            date_added: None,
+        });
+    }
+    Ok(tracks)
+}
+
+pub struct StreamInfo {
+    pub url: String,
+    pub headers: HashMap<String, String>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolStatus {
+    yt_dlp: Result<String, String>,
+    ffmpeg: Result<String, String>,
+    newpipe: Result<String, String>,
+}
+
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadProgress {
+    pub job_id: String,
+    pub percent: Option<f64>,
+    pub stage: String,
+}
+
+pub struct OnlineState {
+    pub tools: Tools,
+    pub proxy: crate::stream_proxy::StreamProxy,
+    pub metadata: crate::music_metadata::MusicMetadata,
+    pub cache: Option<crate::audio_cache::AudioCache>,
+    jobs: Mutex<HashMap<String, (String, watch::Sender<bool>)>>,
+    source_locks: tokio::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    slots: Semaphore,
+}
+impl OnlineState {
+    pub fn new(tools: Tools) -> Result<Self, String> {
+        Ok(Self {
+            tools,
+            proxy: crate::stream_proxy::StreamProxy::start()?,
+            metadata: crate::music_metadata::MusicMetadata::default(),
+            cache: None,
+            jobs: Mutex::new(HashMap::new()),
+            source_locks: tokio::sync::Mutex::new(HashMap::new()),
+            slots: Semaphore::new(2),
+        })
+    }
+    pub fn library(&self) -> Result<&crate::library::Library, String> {
+        self.cache
+            .as_ref()
+            .map(|cache| &cache.library)
+            .ok_or("Library tidak tersedia".into())
+    }
+    pub fn cancel_source(&self, id: &str) -> Result<(), String> {
+        for (source, sender) in self.jobs.lock().map_err(|e| e.to_string())?.values() {
+            if source == id {
+                let _ = sender.send(true);
+            }
+        }
+        Ok(())
+    }
+    pub fn with_cache(tools: Tools, cache: crate::audio_cache::AudioCache) -> Result<Self, String> {
+        let mut state = Self::new(tools)?;
+        state.cache = Some(cache);
+        Ok(state)
+    }
+}
+
+#[tauri::command]
+pub async fn search_online(
+    state: tauri::State<'_, OnlineState>,
+    query: String,
+) -> Result<Vec<Track>, String> {
+    let tracks = state.tools.search_all(&query).await?;
+    match state.library() {
+        Ok(library) => {
+            library
+                .run(move |db| {
+                    tracks
+                        .into_iter()
+                        .map(|track| {
+                            Ok(db
+                                .get(track.youtube_id.as_deref().unwrap_or(""))?
+                                .unwrap_or(track))
+                        })
+                        .collect()
+                })
+                .await
+        }
+        Err(_) => Ok(tracks),
+    }
+}
+#[tauri::command]
+pub async fn resolve_stream(
+    state: tauri::State<'_, OnlineState>,
+    youtube_id: String,
+    excluded_provider: Option<Provider>,
+    bypass_cache: Option<bool>,
+) -> Result<ResolvedStream, String> {
+    video_url(&youtube_id)?;
+    if !bypass_cache.unwrap_or(false)
+        && excluded_provider.is_none()
+        && let Some(cache) = &state.cache
+        && let Some(audio) = cache.lookup(&youtube_id, None).await
+    {
+        return Ok(ResolvedStream {
+            url: state.proxy.register_cached(audio)?,
+            provider: None,
+        });
+    }
+    let (provider, stream) = state
+        .tools
+        .resolve_with_provider(&youtube_id, excluded_provider, true)
+        .await?;
+    Ok(ResolvedStream {
+        url: if let Some(cache) = &state.cache {
+            state
+                .proxy
+                .register_caching(stream, youtube_id, cache.clone())?
+        } else {
+            state.proxy.register(stream)?
+        },
+        provider: Some(provider),
+    })
+}
+#[derive(Serialize)]
+pub struct ResolvedStream {
+    url: String,
+    provider: Option<Provider>,
+}
+
+#[tauri::command]
+pub async fn configure_audio_cache(
+    state: tauri::State<'_, OnlineState>,
+    options: crate::audio_cache::CacheOptions,
+) -> Result<crate::audio_cache::CacheStatus, String> {
+    state
+        .cache
+        .as_ref()
+        .ok_or("Cache audio tidak tersedia")?
+        .configure(options)
+        .await
+}
+#[tauri::command]
+pub async fn audio_cache_status(
+    state: tauri::State<'_, OnlineState>,
+) -> Result<crate::audio_cache::CacheStatus, String> {
+    Ok(state
+        .cache
+        .as_ref()
+        .ok_or("Cache audio tidak tersedia")?
+        .status()
+        .await)
+}
+
+#[tauri::command]
+pub async fn online_metadata(
+    state: tauri::State<'_, OnlineState>,
+    youtube_id: String,
+) -> Result<Track, String> {
+    let track = state.metadata.fetch(&youtube_id, &state.tools).await?;
+    match state.library() {
+        Ok(library) => library.run(move |db| db.remember(track, "remember")).await,
+        Err(_) => Ok(track),
+    }
+}
+#[tauri::command]
+pub async fn online_status(state: tauri::State<'_, OnlineState>) -> Result<ToolStatus, String> {
+    Ok(state.tools.diagnostics().await)
+}
+
+#[tauri::command]
+pub async fn download_track(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, OnlineState>,
+    job_id: String,
+    youtube_id: String,
+    metadata_snapshot: Track,
+) -> Result<Track, String> {
+    download_managed(&state, job_id, youtube_id, metadata_snapshot, |event| {
+        let _ = app.emit("download-progress", event);
+    })
+    .await
+}
+
+/// Downloads preserve the extracted source bytes; cache promotion needs no extractor.
+pub async fn download_managed(
+    state: &OnlineState,
+    job_id: String,
+    youtube_id: String,
+    metadata_snapshot: Track,
+    progress: impl Fn(DownloadProgress),
+) -> Result<Track, String> {
+    video_url(&youtube_id)?;
+    if job_id.is_empty()
+        || job_id.len() > 100
+        || metadata_snapshot.youtube_id.as_deref() != Some(&youtube_id)
+    {
+        return Err("Permintaan download tidak valid".into());
+    }
+    let (cancel, mut receiver) = watch::channel(false);
+    {
+        let mut jobs = state.jobs.lock().map_err(|e| e.to_string())?;
+        if jobs.contains_key(&job_id) {
+            return Err("ID job sedang digunakan".into());
+        }
+        jobs.insert(job_id.clone(), (youtube_id.clone(), cancel));
+    }
+    let result=async {
+        let library=state.library()?.clone();
+        let snapshot=metadata_snapshot.clone();
+        let preparation_cancel=receiver.clone();
+        let generation=library.run(move|db|db.prepare_download(snapshot,&preparation_cancel)).await?;
+        let source_lock={
+            let mut locks=state.source_locks.lock().await;
+            locks.retain(|_,lock|lock.strong_count()>0);
+            if let Some(lock)=locks.get(&youtube_id).and_then(std::sync::Weak::upgrade){lock}
+            else{let lock=std::sync::Arc::new(tokio::sync::Mutex::new(()));locks.insert(youtube_id.clone(),std::sync::Arc::downgrade(&lock));lock}
+        };
+        let _source=tokio::select!{guard=source_lock.lock()=>guard,_=receiver.changed()=>return Err("Unduhan dibatalkan".into())};
+        let _slot=tokio::select!{slot=state.slots.acquire()=>slot.map_err(|e|e.to_string())?,_=receiver.changed()=>return Err("Unduhan dibatalkan".into())};
+        if *receiver.borrow(){return Err("Unduhan dibatalkan".into());}
+        // Complete cache objects are promoted in place, even if caching has since been disabled.
+        let id=youtube_id.clone();
+        let existing=library.run(move|db|{
+            Ok(db.asset(&id)?.filter(|a|std::fs::metadata(db.asset_dir(&id).join(format!("{}.{}",a.sha256,a.extension))).is_ok_and(|m|m.is_file()&&m.len()==a.bytes)))
+        }).await?;
+        let cover_url=metadata_snapshot.cover_url.clone().unwrap_or_else(||format!("https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"));
+        let cover_future=crate::downloads::fetch_artwork(&cover_url);
+        let audio_future=async {
+            if let Some(asset)=existing {
+                let path=library.asset_dir(&youtube_id).join(format!("{}.{}",asset.sha256,asset.extension));
+                return Ok::<_,String>((None,path,asset.extension,asset.content_type));
+            }
+            let (_,stream)=state.tools.resolve_with_provider(&youtube_id,None,true).await?;
+            let client=reqwest::Client::builder().redirect(stream_redirect_policy()).build().map_err(|e|e.to_string())?;
+            let mut request=client.get(&stream.url);
+            for (name,value) in stream.headers{request=request.header(name,value);}
+            let response=request.send().await.map_err(|e|e.to_string())?.error_for_status().map_err(|e|e.to_string())?;
+            let expected=response.content_length();
+            let mime=response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("audio/webm").to_string();
+            let extension=crate::audio_cache::audio_extension(&mime).ok_or("Format audio tidak didukung")?.to_string();
+            let root=library.root().join("staging");
+            let temp=tokio::task::spawn_blocking(move||tempfile::NamedTempFile::new_in(root)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+            let mut file=tokio::fs::File::from_std(temp.reopen().map_err(|e|e.to_string())?);
+            use futures_util::StreamExt;
+            use tokio::io::AsyncWriteExt;
+            let mut chunks=response.bytes_stream();let mut written=0u64;
+            while let Some(chunk)=chunks.next().await {
+                let chunk=chunk.map_err(|e|e.to_string())?;
+                file.write_all(&chunk).await.map_err(|e|e.to_string())?;written+=chunk.len() as u64;
+                progress(DownloadProgress{job_id:job_id.clone(),stage:"downloading".into(),percent:expected.filter(|n|*n>0).map(|n|(written as f64/n as f64*100.).min(99.))});
+            }
+            file.flush().await.map_err(|e|e.to_string())?;file.sync_all().await.map_err(|e|e.to_string())?;drop(file);
+            if written==0||expected.is_some_and(|n|n!=written){return Err("Audio tidak lengkap".into());}
+            let path=temp.path().to_path_buf();Ok((Some(temp),path,extension,mime))
+        };
+        let ((temp,path,extension,mime),artwork)=tokio::select!{
+            result=tokio::time::timeout(Duration::from_secs(3600),async{let (audio,cover)=tokio::join!(audio_future,cover_future);audio.map(|audio|(audio,cover.ok()))})=>result.map_err(|_|"Unduhan melewati batas waktu")??,
+            _=receiver.changed()=>return Err("Unduhan dibatalkan".into()),
+        };
+        if *receiver.borrow(){return Err("Unduhan dibatalkan".into());}
+        let id=youtube_id.clone();
+        library.run(move|db|{
+            let _temp=temp;
+            db.publish(&id,&path,&extension,&mime,true,generation,artwork.as_deref())?;
+            db.get(&id)?.ok_or("Track tidak ditemukan".into())
+        }).await
+    }.await;
+    state
+        .jobs
+        .lock()
+        .map_err(|e| e.to_string())?
+        .remove(&job_id);
+    result
+}
+#[tauri::command]
+pub fn cancel_download(state: tauri::State<'_, OnlineState>, job_id: String) -> Result<(), String> {
+    let jobs = state.jobs.lock().map_err(|e| e.to_string())?;
+    let sender = jobs
+        .get(&job_id)
+        .ok_or("Job tidak ditemukan atau sudah selesai")?;
+    sender.1.send(true).map_err(|e| e.to_string())
+}

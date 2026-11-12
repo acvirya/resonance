@@ -1,0 +1,218 @@
+import { expect, test } from '@playwright/test';
+import { swipe } from './swipe';
+import { installTauriFixture } from './tauri';
+import { expectTitleBadge } from './title-badge';
+
+test.use({ reducedMotion: 'reduce', hasTouch: true });
+
+for (const width of [320, 375, 768, 1024, 1920]) {
+  test(`player layout and navigation fit ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 320 ? 480 : width < 768 ? 800 : 900 });
+    await installTauriFixture(page);
+    await page.goto('/');
+    const footer = page.locator('footer');
+    if (width < 768)
+      await expect(footer.getByRole('button', { name: 'Open full player' })).toBeDisabled();
+    await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+    await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+    await footer.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expectTitleBadge(footer.getByRole('img', { name: 'In Library', exact: true }));
+    await testInfo.attach(`player-bar-${width}`, {
+      body: await footer.screenshot({ path: testInfo.outputPath(`player-bar-${width}.png`) }),
+      contentType: 'image/png',
+    });
+    if (width >= 768) {
+      await expect(footer.getByRole('button', { name: 'Open full player' })).toHaveCount(0);
+      await expect(footer.getByLabel('Volume', { exact: true })).toBeInViewport();
+      expect(
+        (await footer.getByLabel('Volume', { exact: true }).boundingBox())!.width,
+      ).toBeLessThanOrEqual(128);
+      await expect(footer.getByRole('button', { name: 'Previous', exact: true })).toBeInViewport();
+      for (const name of ['Next', 'Shuffle off', 'Repeat off', 'Toggle Queue'])
+        await expect(footer.getByRole('button', { name, exact: true })).toBeInViewport();
+      await expect(footer.getByLabel('Track progress', { exact: true })).toBeInViewport();
+      expect((await footer.boundingBox())!.height).toBeLessThanOrEqual(90);
+      const controls = (await footer.locator('.player-controls').boundingBox())!;
+      expect(Math.abs(controls.x + controls.width / 2 - width / 2)).toBeLessThan(1);
+      return;
+    }
+    if (width < 768) {
+      expect((await footer.boundingBox())!.height).toBeLessThanOrEqual(68);
+      await expect(footer.getByRole('img', { name: 'In Library', exact: true })).toBeInViewport();
+      await expect(
+        footer.getByRole('button', { name: 'Add to favorites', exact: true }),
+      ).toBeVisible({ visible: width >= 375 });
+      for (const label of ['Volume', 'Track progress'])
+        await expect(footer.getByLabel(label, { exact: true })).toBeHidden();
+      for (const name of ['Next', 'Previous', 'Toggle Queue'])
+        await expect(footer.getByRole('button', { name, exact: true })).toBeHidden();
+    }
+    const url = page.url();
+    await footer.getByRole('button', { name: 'Open full player', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Now playing', exact: true });
+    const close = dialog.getByRole('button', { name: 'Close full player', exact: true });
+    await expect(close).toBeFocused();
+    await expect(page.locator('main').locator('..')).toHaveAttribute('inert', '');
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('button', { name: 'Toggle Queue' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    for (const name of [
+      'Previous',
+      'Play',
+      'Next',
+      'Shuffle off',
+      'Repeat off',
+      'Mute',
+      'Toggle Queue',
+      'Add to favorites',
+    ]) {
+      const control = dialog.getByRole('button', { name, exact: true });
+      await control.scrollIntoViewIfNeeded();
+      await expect(control).toBeInViewport();
+      const bounds = (await control.boundingBox())!;
+      expect(bounds.width).toBeGreaterThanOrEqual(44);
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+    }
+    for (const label of ['Volume', 'Track progress']) {
+      await dialog.getByLabel(label, { exact: true }).scrollIntoViewIfNeeded();
+      await expect(dialog.getByLabel(label, { exact: true })).toBeInViewport();
+    }
+    await dialog.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    expect((await dialog.locator('.player-heading').boundingBox())!.y).toBeLessThan(65);
+    const title = (await dialog.locator('.player-title').boundingBox())!;
+    const seek = (await dialog.locator('.player-progress').boundingBox())!;
+    const playback = (await dialog.locator('.player-controls').boundingBox())!;
+    const options = (await dialog.locator('.player-options').boundingBox())!;
+    expect(title.y + title.height).toBeLessThanOrEqual(seek.y);
+    expect(seek.y + seek.height).toBeLessThanOrEqual(playback.y);
+    expect(playback.y + playback.height).toBeLessThanOrEqual(options.y);
+    if (width === 320)
+      expect(await dialog.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+        true,
+      );
+    await testInfo.attach(`expanded-player-${width}`, {
+      body: await page.screenshot({ path: testInfo.outputPath(`expanded-player-${width}.png`) }),
+      contentType: 'image/png',
+    });
+    await dialog.getByLabel('Volume', { exact: true }).focus();
+    await page.keyboard.press('Home');
+    await expect(dialog.getByLabel('Volume', { exact: true })).toHaveValue('0');
+    await expect(dialog.getByRole('button', { name: 'Unmute', exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Unmute', exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
+    const progress = dialog.getByLabel('Track progress', { exact: true });
+    await progress.press('Home');
+    // Seek commands briefly disable controls while the queue commits the operation.
+    await expect(progress).toBeEnabled();
+    await progress.press('ArrowRight');
+    await expect(progress).toHaveValue('1');
+    await page.evaluate(() => history.back());
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(url);
+    await expect(footer.getByRole('button', { name: 'Open full player' })).toBeFocused();
+    await expect(page.locator('main').locator('..')).not.toHaveAttribute('inert');
+    await page.evaluate(() => history.forward());
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(url);
+    await footer.getByRole('button', { name: 'Open full player' }).click();
+    await dialog.getByRole('button', { name: 'Toggle Queue' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('searchbox', { name: 'Search queue' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await footer.getByRole('button', { name: 'Open full player' }).click();
+    await page.setViewportSize({ width: 768, height: 800 });
+    await expect(dialog).toHaveCount(0);
+    await expect(footer.getByLabel('Volume', { exact: true })).toBeInViewport();
+    await expect(page).toHaveURL(url);
+  });
+}
+
+test('touch swipes open and close the player without hijacking controls or changing playback', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await installTauriFixture(page);
+  await page.goto('/');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  const footer = page.locator('footer'),
+    opener = footer.getByRole('button', { name: 'Open full player' });
+  const dialog = page.getByRole('dialog', { name: 'Now playing', exact: true });
+  await swipe(page, opener, 70, -10);
+  await expect(dialog).toHaveCount(0);
+  await swipe(page, opener, 0, -100, true);
+  await expect(dialog).toHaveCount(0);
+  await swipe(page, footer.getByRole('button', { name: 'Pause', exact: true }), 0, -140);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await dialog.getByLabel('Volume', { exact: true }).scrollIntoViewIfNeeded();
+  await swipe(page, dialog.getByLabel('Volume', { exact: true }), 0, -80);
+  await expect(dialog).toBeVisible();
+  await dialog.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await swipe(page, dialog.locator('.player-controls'), 0, 100);
+  await expect(dialog).toHaveCount(0);
+  await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(opener).toBeFocused();
+});
+
+test('expanded player scrolls naturally before a downward swipe dismisses it at the top', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await installTauriFixture(page);
+  await page.goto('/');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  await page.getByRole('button', { name: 'Open full player' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Now playing', exact: true });
+  await expect(dialog.getByRole('button', { name: 'Close full player' })).toBeFocused();
+  await expect
+    .poll(() => dialog.evaluate((element) => element.scrollHeight - element.clientHeight))
+    .toBeGreaterThan(100);
+  await dialog.evaluate((element) => {
+    element.scrollTop = 100;
+  });
+  await expect.poll(() => dialog.evaluate((element) => element.scrollTop)).toBe(100);
+  await swipe(page, dialog.locator('.player-art'), 0, 80);
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => dialog.evaluate((element) => element.scrollTop)).toBeLessThan(100);
+  await dialog.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await swipe(page, dialog.locator('.player-heading'), 0, 120);
+  await expect(dialog).toHaveCount(0);
+});
+
+test('Now Playing actions share track permissions and Escape closes the menu before the player', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await installTauriFixture(page);
+  await page.goto('/');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  await page.getByRole('button', { name: 'Open full player' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Now playing', exact: true });
+  const actions = dialog.getByRole('button', { name: 'Track actions' });
+  await actions.click();
+  await expect(page.getByRole('menuitem', { name: 'Edit Metadata', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'Remove from library', exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(actions).toBeFocused();
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Toggle Queue' }).click();
+  await expect(page.getByRole('list', { name: 'Playing queue' }).getByRole('listitem')).toHaveCount(
+    2,
+  );
+});

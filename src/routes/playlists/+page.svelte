@@ -1,28 +1,90 @@
 <script lang="ts">
-  import { Bookmark, Plus } from 'lucide-svelte';
+  import { playlists } from '$lib/stores/playlists.svelte';
+  import { toasts } from '$lib/stores/toasts.svelte';
+  import { playlistMenu, playlistDuration } from '$lib/services/playlist-actions';
+  import { MoreHorizontal, Pin, Plus } from 'lucide-svelte';
+  import PlaylistCover from '$lib/components/PlaylistCover.svelte';
+  import SearchField from '$lib/components/SearchField.svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
+  let name = $state(''),
+    search = $state('');
+  const filtered = $derived(
+    playlists.items.filter((p) =>
+      p.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+    ),
+  );
+  function create() {
+    try {
+      playlists.create(name);
+      name = '';
+    } catch (error) {
+      toasts.show(error);
+    }
+  }
 </script>
 
-<div class="max-w-6xl space-y-6">
-  <div class="flex items-center justify-between">
-    <div>
-      <h2 class="text-2xl font-bold tracking-tight text-white">Playlists</h2>
-      <p class="mt-1 text-xs text-zinc-400">Koleksi playlist musik buatan Anda</p>
-    </div>
-    <button
-      class="flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-zinc-950 shadow-md shadow-emerald-500/20 transition-colors hover:bg-emerald-400"
-    >
-      <Plus class="h-4 w-4" />
-      <span>New Playlist</span>
-    </button>
-  </div>
-
-  <div
-    class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/20 py-20 text-center"
+<div class="page-content">
+  <header>
+    <h2 class="page-heading">Playlists</h2>
+    <p class="page-description">{playlists.items.length} playlist untuk setiap suasana.</p>
+  </header>
+  <SearchField bind:value={search} label="Search playlists" placeholder="Cari nama playlist..." />
+  <form
+    class="flex flex-col gap-3 sm:flex-row"
+    onsubmit={(e) => {
+      e.preventDefault();
+      create();
+    }}
   >
-    <Bookmark class="mb-3 h-10 w-10 text-zinc-600" />
-    <h3 class="text-base font-semibold text-white">Belum ada playlist</h3>
-    <p class="mt-1 max-w-sm text-xs text-zinc-400">
-      Fitur manajemen playlist lokal akan segera hadir di milestone berikutnya.
-    </p>
+    <input
+      class="field min-w-0 flex-1"
+      aria-label="Playlist name"
+      placeholder="Nama playlist baru"
+      bind:value={name}
+      required
+      maxlength="200"
+    />
+    <button class="button-primary"><Plus class="h-4 w-4" />New Playlist</button>
+  </form>
+  <div class="space-y-2" aria-label="Playlist collection">
+    {#each filtered as playlist (playlist.id)}
+      <div
+        class="flex min-w-0 items-center gap-3 rounded-2xl border border-zinc-800/70 bg-zinc-900/40 p-3 hover:bg-zinc-900/80"
+        oncontextmenu={(e) => playlistMenu(e, playlist)}
+        role="group"
+        aria-label={playlist.name}
+      >
+        <button
+          class="shrink-0 rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400"
+          aria-label={`Play ${playlist.name}`}
+          disabled={!(playlist.trackCount ?? playlist.tracks.length)}
+          onclick={() => void playlists.play(playlist.id)}><PlaylistCover {playlist} /></button
+        >
+        <a
+          href={`/playlists/${encodeURIComponent(playlist.id)}`}
+          class="min-w-0 flex-1 py-2"
+          aria-label={`Open ${playlist.name}`}
+        >
+          <p class="flex items-center gap-2 text-sm font-semibold">
+            <span class="truncate">{playlist.name}</span>{#if playlist.pinned}<Pin
+                class="h-3.5 w-3.5 shrink-0 text-emerald-400"
+              />{/if}
+          </p>
+          <p class="mt-1 text-xs text-zinc-400">
+            {playlist.trackCount ?? playlist.tracks.length} tracks &middot; {playlistDuration(
+              playlist,
+            )}
+          </p>
+        </a>
+        <button
+          class="icon-button shrink-0"
+          aria-label={`Actions for playlist ${playlist.name}`}
+          onclick={(e) => playlistMenu(e, playlist)}><MoreHorizontal class="h-5 w-5" /></button
+        >
+      </div>
+    {:else}<EmptyState
+        title={search ? 'Playlist tidak ditemukan' : 'Belum ada playlist'}
+        description="Buat playlist dan tambahkan lagu melalui menu aksi pada track."
+      />{/each}
   </div>
 </div>

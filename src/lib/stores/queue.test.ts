@@ -1,0 +1,233 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+vi.mock('./player.svelte', () => ({
+  player: {
+    setOnTrackEnd: vi.fn(),
+    loadTrack: vi.fn().mockResolvedValue(true),
+    stop: vi.fn(),
+    pause: vi.fn(),
+    seek: vi.fn().mockResolvedValue(true),
+    isFinished: false,
+    currentTime: 0,
+    isLoaded: vi.fn().mockReturnValue(true),
+    togglePlay: vi.fn(),
+    setVolume: vi.fn(),
+    restorePosition: vi.fn(),
+  },
+}));
+import { QueueStore } from './queue.svelte';
+import { player } from './player.svelte';
+import { invoke } from '@tauri-apps/api/core';
+import type { Track } from '$lib/types/music';
+const tracks = ['a', 'b', 'c'].map((id) => ({
+  id,
+  title: id,
+  source: 'youtube' as const,
+  youtubeId: id.repeat(11),
+  duration: 5,
+  filePath: `/${id}`,
+}));
+beforeEach(() => {
+  vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
+  vi.mocked(player.loadTrack).mockResolvedValue(true);
+  Reflect.set(player, 'isFinished', false);
+  Reflect.set(player, 'currentTime', 0);
+});
+it('queues whole playlists after the current track or at the end without reversing order', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(tracks[0]);
+  const additions = ['x', 'y'].map((id) => ({ ...tracks[0], id, youtubeId: id.repeat(11) }));
+  queue.queueMany(additions, 'next');
+  expect(queue.queue.map((t) => t.id)).toEqual(['a', 'x', 'y', 'b', 'c']);
+  queue.queueMany(additions, 'last');
+  expect(queue.queue.map((t) => t.id)).toEqual(['a', 'x', 'y', 'b', 'c', 'x', 'y']);
+});
+it('starts playlist playback from the first track or a random track when shuffle is active', async () => {
+  const queue = new QueueStore();
+  queue.playAll(tracks);
+  await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('a'));
+  queue.toggleShuffle();
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+  queue.playAll(tracks);
+  await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('c'));
+  expect(queue.queue).toEqual(tracks);
+  random.mockRestore();
+});
+
+it('plays while Music metadata is pending and ignores stale metadata after navigation', async () => {
+  const queue = new QueueStore();
+  const remote: Track = {
+    id: 'youtube:abcdefghijk',
+    youtubeId: 'abcdefghijk',
+    title: 'Search title',
+    source: 'youtube',
+    duration: 0,
+  };
+  let finish!: (track: Track) => void;
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  expect(await queue.playTrackSolo(remote)).toBe(true);
+  expect(queue.currentTrack?.title).toBe('Search title');
+  finish({ ...remote, title: 'Music title', album: 'Music album' });
+  await vi.waitFor(() => expect(queue.currentTrack?.album).toBe('Music album'));
+  expect(queue.queue[0].title).toBe('Music title');
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await queue.playTrackSolo(remote);
+  await queue.playTrackSolo(tracks[0]);
+  finish({ ...remote, title: 'Stale Music title' });
+  await Promise.resolve();
+  expect(queue.currentTrack?.id).toBe('a');
+});
+
+it('rejects metadata for a different recording', async () => {
+  const queue = new QueueStore();
+  const remote: Track = {
+    id: 'youtube:abcdefghijk',
+    youtubeId: 'abcdefghijk',
+    title: 'Original',
+    source: 'youtube',
+    duration: 0,
+  };
+  vi.mocked(invoke).mockResolvedValue({
+    ...remote,
+    youtubeId: 'different__',
+    title: 'Wrong recording',
+  });
+  await queue.playTrackSolo(remote);
+  await Promise.resolve();
+  expect(queue.currentTrack?.title).toBe('Original');
+});
+
+it('commits navigation only after a successful load and supports history', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(tracks[0]);
+  vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
+  expect(await queue.playNext()).toBe(false);
+  expect(queue.currentTrack?.id).toBe('a');
+  await queue.playNext();
+  expect(queue.currentTrack?.id).toBe('b');
+  await queue.playPrevious();
+  expect(queue.currentTrack?.id).toBe('a');
+});
+it('stops automatic navigation at the end and honors repeat one', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(tracks[2]);
+  Reflect.set(player, 'isFinished', true);
+  expect(await queue.playNext(true, 'youtube:ccccccccccc')).toBe(false);
+  queue.repeatMode = 'one';
+  expect(await queue.playNext(true, 'youtube:ccccccccccc')).toBe(true);
+  expect(queue.currentTrack?.id).toBe('c');
+  expect(await queue.playNext(true, '/old')).toBe(false);
+});
+it('does not replay tracks after a complete shuffle cycle', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  queue.toggleShuffle();
+  await queue.playTrack(tracks[0]);
+  Reflect.set(player, 'isFinished', true);
+  const visited = new Set(['a']);
+  for (let i = 0; i < 2; i++) {
+    await queue.playNext(true, `youtube:${queue.currentTrack?.youtubeId}`);
+    visited.add(queue.currentTrack!.id);
+  }
+  expect(visited.size).toBe(3);
+  expect(await queue.playNext(true, `youtube:${queue.currentTrack?.youtubeId}`)).toBe(false);
+});
+
+it('does not restore an old track when the queue is cleared during a pending load', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  let finish!: (value: boolean) => void;
+  vi.mocked(player.loadTrack).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = queue.playTrack(tracks[0]);
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  queue.clearQueue();
+  finish(true);
+  expect(await pending).toBe(false);
+  expect(queue.currentTrack).toBeNull();
+  expect(queue.queue).toEqual([]);
+  expect(player.stop).toHaveBeenCalled();
+});
+
+it('restores a paused session without playing and resumes from the saved position on Play', async () => {
+  const queue = new QueueStore();
+  expect(
+    queue.restoreSession(tracks, {
+      currentTrack: tracks[1],
+      currentTime: 2,
+      volume: 35,
+      isShuffled: true,
+      repeatMode: 'one',
+      history: [tracks[0]],
+      wasPlaying: false,
+    }),
+  ).toBe(true);
+  expect(queue.currentTrack).toEqual(tracks[1]);
+  expect(queue.sessionHistory).toEqual([tracks[0]]);
+  expect(queue.isShuffled).toBe(true);
+  expect(queue.repeatMode).toBe('one');
+  expect(player.restorePosition).toHaveBeenCalledWith(2);
+  expect(player.setVolume).toHaveBeenCalledWith(35);
+  vi.mocked(player.isLoaded).mockReturnValueOnce(false);
+  Reflect.set(player, 'currentTime', 2);
+  await queue.togglePlay();
+  expect(player.loadTrack).toHaveBeenLastCalledWith(tracks[1], 2);
+});
+
+it('does not overwrite a user action with a late session restoration', () => {
+  const queue = new QueueStore();
+  queue.clearQueue();
+  expect(
+    queue.restoreSession(tracks, {
+      currentTrack: tracks[0],
+      currentTime: 2,
+      volume: 35,
+      isShuffled: false,
+      repeatMode: 'off',
+      history: [],
+      wasPlaying: false,
+    }),
+  ).toBe(false);
+  expect(queue.queue).toEqual([]);
+});
+
+it('allows seeking a restored paused track before requesting a stream', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  queue.currentTrack = tracks[0];
+  vi.mocked(player.isLoaded).mockReturnValueOnce(false);
+  expect(await queue.seek(3)).toBe(true);
+  expect(player.restorePosition).toHaveBeenLastCalledWith(3);
+});
+
+it('does not resurrect an old snapshot after clearing the queue', () => {
+  const queue = new QueueStore();
+  queue.restoreSession(tracks, {
+    currentTrack: null,
+    currentTime: 0,
+    volume: 80,
+    isShuffled: false,
+    repeatMode: 'off',
+    history: [],
+    wasPlaying: false,
+    queueEmpty: true,
+  });
+  expect(queue.queue).toEqual([]);
+  expect(queue.currentTrack).toBeNull();
+});

@@ -1,0 +1,417 @@
+import type { Page } from '@playwright/test';
+
+/** Simulate the IPC boundary while exercising the actual Svelte UI and browser audio. */
+export async function installTauriFixture(
+  page: Page,
+  options: {
+    trackCount?: number;
+    scanDelay?: number;
+    failPrimaryStream?: boolean;
+    metadataTitle?: string;
+    playbackError?: string;
+    playbackDelay?: number;
+    remoteCount?: number;
+  } = {},
+) {
+  const audio = Buffer.alloc(44 + 8000 * 2 * 30);
+  audio.write('RIFF');
+  audio.writeUInt32LE(audio.length - 8, 4);
+  audio.write('WAVEfmt ', 8);
+  audio.writeUInt32LE(16, 16);
+  audio.writeUInt16LE(1, 20);
+  audio.writeUInt16LE(1, 22);
+  audio.writeUInt32LE(8000, 24);
+  audio.writeUInt32LE(16000, 28);
+  audio.writeUInt16LE(2, 32);
+  audio.writeUInt16LE(16, 34);
+  audio.write('data', 36);
+  audio.writeUInt32LE(audio.length - 44, 40);
+  await page.route('**/fixture.wav', (route) => {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
+    if (!range)
+      return route.fulfill({
+        contentType: 'audio/wav',
+        headers: { 'Accept-Ranges': 'bytes' },
+        body: audio,
+      });
+    const start = Number(range[1]);
+    const end = range[2] ? Math.min(Number(range[2]), audio.length - 1) : audio.length - 1;
+    if (start > end)
+      return route.fulfill({
+        status: 416,
+        headers: { 'Content-Range': `bytes */${audio.length}` },
+      });
+    return route.fulfill({
+      status: 206,
+      contentType: 'audio/wav',
+      headers: {
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${start}-${end}/${audio.length}`,
+      },
+      body: audio.subarray(start, end + 1),
+    });
+  });
+  await page.route('**/broken-audio', (route) => route.fulfill({ status: 403, body: 'Forbidden' }));
+  await page.addInitScript(
+    ({
+      trackCount,
+      scanDelay,
+      failPrimaryStream,
+      metadataTitle,
+      playbackError,
+      playbackDelay,
+      remoteCount,
+    }) => {
+      const remote = {
+        id: 'youtube:abcdefghijk',
+        youtubeId: 'abcdefghijk',
+        title: 'Online Fixture',
+        artist: 'Test Artist',
+        duration: 30,
+        source: 'youtube',
+      };
+      type Song = typeof remote & {
+        inLibrary?: boolean;
+        isFavorite?: boolean;
+        filePath?: string;
+        downloaded?: boolean;
+        edited?: boolean;
+        recent?: number;
+        album?: string;
+        coverUrl?: string;
+      };
+      const base: Song[] = Array.from({ length: trackCount }, (_, i) => ({
+        id: `youtube:${trackCount === 1 ? 'fixture0001' : String(i).padStart(11, '0')}`,
+        youtubeId: trackCount === 1 ? 'fixture0001' : String(i).padStart(11, '0'),
+        title: trackCount === 1 ? 'YouTube Fixture' : `Song ${String(i).padStart(5, '0')}`,
+        artist: i === trackCount - 1 && trackCount > 1 ? 'Needle Artist' : 'Test Artist',
+        duration: 30,
+        source: 'youtube',
+        inLibrary: true,
+      }));
+      const baseById = new Map(base.map((t) => [t.id, t]));
+      const saved = () =>
+        JSON.parse(
+          localStorage.getItem('__native_fixture') ??
+            '{"records":{},"playlists":[],"migrated":false}',
+        );
+      let db = saved();
+      const persist = () => localStorage.setItem('__native_fixture', JSON.stringify(db));
+      const get = (track: Song): Song => ({
+        ...baseById.get(track.id),
+        ...track,
+        ...db.records[track.id],
+      });
+      const all = (): Song[] => [
+        ...new Map(
+          [...base, ...(Object.values(db.records) as Song[])].map((t) => [t.id, get(t)]),
+        ).values(),
+      ];
+      const catalogue = () =>
+        db.playlists.map((p: any) => ({
+          ...p,
+          trackCount: p.tracks.length,
+          totalDuration: p.tracks.reduce((n: number, t: Song) => n + get(t).duration, 0),
+          artwork: p.tracks.map(get).find((t: Song) => t.coverUrl),
+          tracks: [],
+        }));
+      const callbacks = new Map<number, (data: unknown) => void>();
+      const listeners = new Map<string, number[]>();
+      const calls: { command: string; args: Record<string, unknown> }[] = [];
+      const completedScans: string[] = [];
+      let nextId = 1;
+      let playing = false;
+      let loaded: string | null = null;
+      let maximized = false;
+      Object.assign(window, {
+        isTauri: true,
+        __calls: calls,
+        __completedScans: completedScans,
+        __emitNative(event: string, payload: unknown) {
+          for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
+        },
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+        __TAURI_INTERNALS__: {
+          metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+          transformCallback(callback: (data: unknown) => void) {
+            const id = nextId++;
+            callbacks.set(id, callback);
+            return id;
+          },
+          unregisterCallback(id: number) {
+            callbacks.delete(id);
+          },
+          async invoke(command: string, args: Record<string, unknown> = {}) {
+            calls.push({ command, args });
+            switch (command) {
+              case 'plugin:window|is_maximized':
+                return maximized;
+              case 'plugin:window|toggle_maximize':
+                maximized = !maximized;
+                for (const id of listeners.get('tauri://resize') ?? [])
+                  callbacks.get(id)?.({
+                    event: 'tauri://resize',
+                    id,
+                    payload: { width: 1200, height: 800 },
+                  });
+                return;
+              case 'plugin:event|listen': {
+                const event = String(args.event);
+                listeners.set(event, [...(listeners.get(event) ?? []), Number(args.handler)]);
+                return args.handler;
+              }
+              case 'plugin:event|unlisten':
+                listeners.set(
+                  String(args.event),
+                  (listeners.get(String(args.event)) ?? []).filter((id) => id !== args.eventId),
+                );
+                return;
+              case 'plugin:event|emit':
+                for (const id of listeners.get(String(args.event)) ?? [])
+                  callbacks.get(id)?.({ event: args.event, id, payload: args.payload });
+                return;
+              case 'desktop_status':
+                return [];
+              case 'plugin:path|resolve_directory':
+                return '/music';
+              case 'library_migration':
+                if (args.complete) {
+                  db.migrated = true;
+                  persist();
+                }
+                return db.migrated;
+              case 'library_import':
+                for (const item of args.tracks as any[]) {
+                  const track = item.track;
+                  db.records[track.id] = {
+                    ...get(track),
+                    ...track,
+                    inLibrary: item.library || item.favorite || get(track).inLibrary,
+                    isFavorite: item.favorite || get(track).isFavorite,
+                    recent: item.recent,
+                  };
+                }
+                persist();
+                return;
+              case 'library_migrate_asset':
+                return;
+              case 'library_migrate_playlist': {
+                const playlist = args.playlist as any;
+                let p = db.playlists.find((p: any) => p.id === playlist.id);
+                if (args.offset === 0) {
+                  db.playlists = db.playlists.filter((p: any) => p.id !== playlist.id);
+                  p = { ...playlist, tracks: [] };
+                  db.playlists.push(p);
+                }
+                p.tracks.push(...playlist.tracks);
+                for (const track of playlist.tracks)
+                  db.records[track.id] = { ...get(track), inLibrary: true };
+                persist();
+                return;
+              }
+              case 'playlist_catalogue':
+                return catalogue();
+              case 'playlist_memberships':
+                return db.playlists
+                  .filter((p: any) => p.tracks.some((t: Song) => t.youtubeId === args.youtubeId))
+                  .map((p: any) => p.id);
+              case 'playlist_mutate': {
+                const p = db.playlists.find((p: any) => p.id === args.id);
+                const track = args.track as Song;
+                switch (args.action) {
+                  case 'create':
+                    db.playlists.push({ id: args.id, name: args.name, tracks: [] });
+                    break;
+                  case 'rename':
+                    p.name = args.name;
+                    break;
+                  case 'pin':
+                    p.pinned = !p.pinned;
+                    break;
+                  case 'cover':
+                    p.cover = args.cover;
+                    break;
+                  case 'delete':
+                    db.playlists = db.playlists.filter((p: any) => p.id !== args.id);
+                    break;
+                  default: {
+                    const exists = p.tracks.some((t: Song) => t.id === track.id);
+                    if (args.action === 'remove' || (args.action === 'toggle' && exists))
+                      p.tracks = p.tracks.filter((t: Song) => t.id !== track.id);
+                    else {
+                      if (!exists) p.tracks.push(track);
+                      db.records[track.id] = { ...get(track), inLibrary: true };
+                    }
+                    break;
+                  }
+                }
+                persist();
+                return catalogue();
+              }
+              case 'library_query': {
+                if (scanDelay) await new Promise((resolve) => setTimeout(resolve, scanDelay));
+                const q = args.query as any;
+                let tracks: Song[] = q.playlistId
+                  ? (db.playlists.find((p: any) => p.id === q.playlistId)?.tracks ?? []).map(get)
+                  : all().filter((t) =>
+                      q.scope === 'favorites'
+                        ? t.isFavorite
+                        : q.scope === 'recent'
+                          ? t.recent
+                          : t.inLibrary,
+                    );
+                if (q.search)
+                  tracks = tracks.filter((t) =>
+                    String(q.search)
+                      .toLowerCase()
+                      .split(/\s+/)
+                      .every((word: string) =>
+                        [t.title, t.artist, t.album].join(' ').toLowerCase().includes(word),
+                      ),
+                  );
+                if (!q.playlistId)
+                  tracks.sort((a: any, b: any) =>
+                    q.scope === 'recent'
+                      ? (b.recent ?? 0) - (a.recent ?? 0)
+                      : String(a[q.sort ?? 'title'] ?? '').localeCompare(
+                          String(b[q.sort ?? 'title'] ?? ''),
+                          'en',
+                          { numeric: true },
+                        ) * (q.descending ? -1 : 1),
+                  );
+                const offset = q.offset ?? 0;
+                return {
+                  tracks: tracks.slice(offset, offset + (q.limit ?? 200)),
+                  total: tracks.length,
+                  offset,
+                };
+              }
+              case 'library_tracks':
+                return all().filter((t) => (args.ids as string[]).includes(t.youtubeId));
+              case 'library_action': {
+                const track = args.track as Song;
+                const previous = get(track);
+                let updated = { ...previous, ...track };
+                if (previous.edited && args.action !== 'metadata')
+                  updated = { ...updated, ...previous };
+                if (args.action === 'add') updated.inLibrary = true;
+                if (args.action === 'favorite') {
+                  updated.isFavorite = !previous.isFavorite;
+                  if (updated.isFavorite) updated.inLibrary = true;
+                }
+                if (args.action === 'recent') updated.recent = Date.now();
+                if (args.action === 'metadata') {
+                  if (!previous.inLibrary)
+                    throw 'Tambahkan lagu ke Library sebelum mengedit metadata';
+                  updated.edited = true;
+                }
+                db.records[track.id] = updated;
+                persist();
+                return updated;
+              }
+              case 'library_remove': {
+                const track = all().find((t) => t.youtubeId === args.youtubeId);
+                if (track)
+                  db.records[track.id] = {
+                    ...track,
+                    inLibrary: false,
+                    isFavorite: false,
+                    downloaded: false,
+                    filePath: undefined,
+                  };
+                for (const p of db.playlists)
+                  p.tracks = p.tracks.filter((t: Song) => t.youtubeId !== args.youtubeId);
+                persist();
+                return;
+              }
+              case 'library_cover':
+                return null;
+              case 'search_online':
+                if (args.query === 'offline') throw 'Network unavailable';
+                if (remoteCount > 1)
+                  return Array.from({ length: remoteCount }, (_, i) => ({
+                    ...remote,
+                    id: `youtube:${String(i).padStart(11, '0')}`,
+                    youtubeId: String(i).padStart(11, '0'),
+                    title: `Song ${String(i).padStart(5, '0')}`,
+                    album: 'Fixture Album',
+                    coverUrl: '/cover.png',
+                  }));
+                return [remote];
+              case 'resolve_stream':
+                if (playbackDelay)
+                  await new Promise((resolve) => setTimeout(resolve, playbackDelay));
+                if (playbackError) throw new Error(playbackError);
+                return {
+                  url: `${location.origin}/${failPrimaryStream && !args.excludedProvider ? 'broken-audio' : 'fixture.wav'}`,
+                  provider: args.excludedProvider ? 'newpipe' : 'yt-dlp',
+                };
+              case 'online_metadata': {
+                const known = all().find((t) => t.youtubeId === args.youtubeId);
+                return known?.edited
+                  ? known
+                  : {
+                      ...(known ?? remote),
+                      ...(metadataTitle ? { title: metadataTitle, album: 'Music Album' } : {}),
+                    };
+              }
+              case 'play_audio':
+                if (playbackDelay)
+                  await new Promise((resolve) => setTimeout(resolve, playbackDelay));
+                if (playbackError) throw new Error(playbackError);
+                playing = true;
+                loaded = String(args.filePath);
+                return;
+              case 'toggle_playback':
+                playing = !playing;
+                return playing;
+              case 'stop_audio':
+                playing = false;
+                loaded = null;
+                return;
+              case 'get_audio_status':
+                return { position: 0, is_playing: playing, is_finished: false, file_path: loaded };
+              case 'seek_audio':
+                return args.seconds;
+              case 'configure_audio_cache':
+                return { ...(args.options as object), tracks: 0, bytes: 0 };
+              case 'audio_cache_status':
+                return { enabled: true, limit: 500, tracks: 0, bytes: 0 };
+              case 'online_status':
+                return {
+                  ytDlp: { Ok: 'fixture-version' },
+                  ffmpeg: { Err: 'FFmpeg missing' },
+                  newpipe: { Ok: 'NewPipe fixture' },
+                };
+              case 'download_track':
+                for (const id of listeners.get('download-progress') ?? [])
+                  callbacks.get(id)?.({
+                    event: 'download-progress',
+                    id,
+                    payload: { jobId: args.jobId, stage: 'downloading', percent: 50 },
+                  });
+                const downloaded = {
+                  ...get(args.metadataSnapshot as Song),
+                  inLibrary: true,
+                  downloaded: true,
+                  filePath: '/private/music-library/downloads/youtube/hash/hash.opus',
+                };
+                db.records[downloaded.id] = downloaded;
+                persist();
+                return downloaded;
+            }
+          },
+        },
+      });
+    },
+    {
+      trackCount: options.trackCount ?? 1,
+      scanDelay: options.scanDelay ?? 0,
+      failPrimaryStream: options.failPrimaryStream ?? false,
+      metadataTitle: options.metadataTitle,
+      playbackError: options.playbackError,
+      playbackDelay: options.playbackDelay ?? 0,
+      remoteCount: options.remoteCount ?? 1,
+    },
+  );
+}

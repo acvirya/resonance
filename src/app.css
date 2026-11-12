@@ -1,1 +1,101 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  }
+  html,
+  body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #52525b #101013;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+    }
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #101013;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #52525b;
+    border: 2px solid #101013;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #34d399;
+  }
+  ::-webkit-scrollbar-corner {
+    background: #101013;
+  }
+  :focus-visible {
+    outline: 2px solid #34d399;
+    outline-offset: 3px;
+  }
+  button,
+  a,
+  input,
+  select {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  input,
+  select {
+    min-width: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .page-content {
+    @apply mx-auto w-full max-w-7xl min-w-0 space-y-6;
+  }
+  .page-heading {
+    @apply text-2xl font-bold tracking-tight text-white sm:text-3xl;
+  }
+  .page-description {
+    @apply mt-2 text-sm leading-relaxed text-zinc-400;
+  }
+  .panel {
+    @apply min-w-0 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-4 sm:p-6;
+  }
+  .button-primary {
+    @apply inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-300;
+  }
+  .button-secondary {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-700/70 bg-zinc-800/60 px-4 text-sm font-medium text-zinc-200 transition-colors hover:border-zinc-500 hover:bg-zinc-800;
+  }
+  .icon-button {
+    @apply inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white;
+  }
+  .field {
+    @apply min-h-11 w-full min-w-0 rounded-xl border border-zinc-700 bg-zinc-950/70 px-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-400;
+  }
+}

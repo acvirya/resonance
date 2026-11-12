@@ -10,6 +10,10 @@ pub enum AudioSource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
+    #[serde(default)]
+    pub in_library: bool,
+    #[serde(default)]
+    pub downloaded: bool,
     // 1. Identitas & Sumber
     pub id: String,
     pub source: AudioSource,

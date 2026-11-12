@@ -11,15 +11,85 @@
     Volume2,
     VolumeX,
     ListMusic,
+    Music2,
+    LoaderCircle,
+    ChevronDown,
+    MoreHorizontal,
   } from 'lucide-svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { covers } from '$lib/services/covers';
   import { player } from '$lib/stores/player.svelte';
   import { queue } from '$lib/stores/queue.svelte';
   import type { Track } from '$lib/types/music';
   import { library } from '$lib/stores/library.svelte';
+  import { desktop } from '$lib/stores/desktop.svelte';
+  import TrackAvailability from '$lib/components/TrackAvailability.svelte';
+  import { tick } from 'svelte';
+  import { verticalSwipe } from '$lib/services/vertical-swipe';
+  import { trackMenu } from '$lib/services/track-actions';
+  import { contextMenu } from '$lib/stores/contextMenu.svelte';
+
+  let {
+    expanded = false,
+    onopen = () => {},
+    onclose = () => {},
+  }: {
+    expanded?: boolean;
+    onopen?: () => void;
+    onclose?: () => void | Promise<void>;
+  } = $props();
+  let width = $state(1280);
+  const compact = $derived(width < 768 && !desktop.mini);
+  const expandable = $derived(width < 768 && !desktop.mini);
+  let panel: HTMLElement;
+
+  $effect(() => {
+    if (expanded && (!expandable || !queue.currentTrack)) void onclose();
+  });
+  $effect(() => {
+    if (!expanded) return;
+    const previous = document.activeElement;
+    let active = true;
+    void tick().then(() => {
+      if (active)
+        panel
+          .querySelector<HTMLButtonElement>('[aria-label="Close full player"]')
+          ?.focus({ preventScroll: true });
+    });
+    return () => {
+      active = false;
+      cancelScrub();
+      void tick().then(() => {
+        if (expanded || queue.isDrawerOpen) return;
+        const opener = panel?.querySelector<HTMLButtonElement>('[data-player-opener]');
+        if (opener) opener.focus();
+        else if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      });
+    };
+  });
+
+  function panelKeydown(event: KeyboardEvent) {
+    if (!expanded || contextMenu.isOpen) return;
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      void onclose();
+    }
+    if (event.key !== 'Tab') return;
+    const controls = [
+      ...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'),
+    ].filter((element) => element.getClientRects().length);
+    const first = controls[0],
+      last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
 
   let isFavorite = $derived(
-    queue.currentTrack !== null && library.isFavorite(queue.currentTrack.id),
+    queue.currentTrack !== null && library.isFavorite(queue.currentTrack.id, queue.currentTrack),
   );
 
   let isScrubbing = $state(false);
@@ -38,15 +108,16 @@
   let canPlay = $derived(queue.canPlay);
 
   $effect(() => {
-    const track = queue.currentTrack;
+    const track = queue.currentTrack ? library.snapshot(queue.currentTrack) : null;
     let active = true;
-    currentCoverUrl = null;
+    currentCoverUrl = track?.coverUrl ?? null;
     cancelScrub();
 
-    if (track?.filePath && track.hasEmbeddedCover) {
-      invoke<string | null>('get_track_cover', { filePath: track.filePath })
+    if (track?.filePath && track.youtubeId) {
+      covers
+        .load(track.youtubeId)
         .then((url) => {
-          if (active) currentCoverUrl = url;
+          if (active && url) currentCoverUrl = url;
         })
         .catch((error) => {
           if (active) console.error('Gagal mengambil cover:', error);
@@ -60,7 +131,15 @@
 
   function toggleFavorite(): void {
     const id = queue.currentTrack?.id;
-    if (id) library.toggleFavorite(id);
+    if (id) library.toggleFavorite(id, queue.currentTrack!);
+  }
+
+  async function toggleQueue(): Promise<void> {
+    if (expanded) await onclose();
+    if (desktop.mini) {
+      await desktop.toggleMini();
+      if (!desktop.mini) queue.isDrawerOpen = true;
+    } else queue.toggleDrawer();
   }
 
   function toggleMute(): void {
@@ -79,7 +158,7 @@
   }
 
   function sameTrack(a: Track | null, b: Track | null): boolean {
-    return !!a && !!b && a.id === b.id && a.source === b.source && a.filePath === b.filePath;
+    return !!a && !!b && a.id === b.id && a.youtubeId === b.youtubeId;
   }
 
   function handleScrubInput(event: Event): void {
@@ -112,267 +191,383 @@
   }
 </script>
 
+<svelte:window bind:innerWidth={width} />
+{#snippet artwork()}
+  <div
+    class="player-art flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-linear-to-br from-emerald-700 to-zinc-900 text-emerald-200"
+  >
+    {#if currentCoverUrl}<img
+        src={currentCoverUrl}
+        alt="Album art"
+        draggable="false"
+        class="h-full w-full object-cover"
+      />{:else}<Music2 class="h-5 w-5" />{/if}
+  </div>
+{/snippet}
+{#snippet trackTitle()}
+  <div class="player-title min-w-0 flex-1">
+    <h3 class="flex min-w-0 items-start gap-1 text-sm font-semibold">
+      <span class="min-w-0 truncate">{queue.currentTrack?.title ?? 'No Track Selected'}</span>
+      {#if queue.currentTrack}<TrackAvailability track={queue.currentTrack} />{/if}
+    </h3>
+    <p class="mt-1 truncate text-xs text-zinc-500">
+      {queue.currentTrack?.artist ?? 'Select a track to play'}
+    </p>
+  </div>
+{/snippet}
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <footer
-  class="grid min-h-20 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 border-t border-zinc-800 bg-zinc-950/95 px-4 py-3 backdrop-blur-xl select-none lg:h-20 lg:grid-cols-[minmax(0,1fr)_minmax(320px,1.4fr)_minmax(0,1fr)] lg:px-6 lg:py-0"
+  bind:this={panel}
+  role={expanded ? 'dialog' : undefined}
+  aria-modal={expanded ? true : undefined}
+  aria-label={expanded ? 'Now playing' : 'Music player'}
+  onkeydown={panelKeydown}
+  use:verticalSwipe={{
+    enabled: expandable,
+    onUp: expanded
+      ? undefined
+      : () => {
+          if (queue.currentTrack) onopen();
+        },
+    onDown: expanded ? () => void onclose() : undefined,
+    atStart: () => panel.scrollTop <= 0,
+  }}
+  onscroll={() => contextMenu.closeIfAnchorMoved()}
+  class:compact
+  class:expandable
+  class:expanded
+  class="player-bar shrink-0 border-t border-zinc-800 bg-zinc-950 px-3 py-2 select-none sm:px-5"
 >
-  <!-- LEFT: Track Information -->
-  <div class="flex min-w-0 items-center gap-3">
-    <div
-      class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md bg-linear-to-br from-emerald-700 via-teal-800 to-zinc-900 text-lg text-emerald-100 shadow-md"
-    >
-      {#if currentCoverUrl}
-        <img src={currentCoverUrl} alt="Album art" class="h-full w-full object-cover" />
-      {:else}
-        ♪
-      {/if}
+  {#if expanded}
+    <div class="player-heading">
+      <button class="icon-button" aria-label="Close full player" onclick={() => void onclose()}
+        ><ChevronDown class="h-6 w-6" /></button
+      >
+      <span class="text-xs font-semibold tracking-widest text-zinc-400 uppercase">Now playing</span>
+      <button
+        class="icon-button"
+        aria-label="Track actions"
+        aria-haspopup="menu"
+        onclick={(event) => {
+          if (queue.currentTrack) trackMenu(event, queue.currentTrack);
+        }}><MoreHorizontal class="h-5 w-5" /></button
+      >
     </div>
-
-    <div class="min-w-0">
-      <h3 class="truncate text-[13px] font-semibold text-zinc-100">
-        {queue.currentTrack?.title ?? 'No Track Selected'}
-      </h3>
-      <p class="mt-0.5 truncate text-[11px] text-zinc-500">
-        {queue.currentTrack
-          ? `${queue.currentTrack.artist ?? 'Unknown Artist'} • ${queue.currentTrack.album ?? 'Single'}`
-          : 'Select a track to play'}
-      </p>
-    </div>
-
+  {/if}
+  <div class="player-info flex min-w-0 items-center gap-3">
+    {#if expanded}
+      {@render artwork()}
+      {@render trackTitle()}
+    {:else}
+      <div class="player-track relative flex min-w-0 items-center gap-3">
+        {#if expandable && !expanded}
+          <button
+            data-player-opener
+            aria-label="Open full player"
+            aria-haspopup="dialog"
+            disabled={!queue.currentTrack}
+            onclick={onopen}
+            class="absolute inset-0 z-10 rounded-xl"
+          ></button>
+        {/if}
+        {@render artwork()}
+        {@render trackTitle()}
+      </div>
+    {/if}
     <button
       onclick={toggleFavorite}
       disabled={!queue.currentTrack}
       aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
       aria-pressed={isFavorite}
-      title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-      class={`ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
-        isFavorite ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
-      }`}
+      title="Favorite"
+      class="player-favorite icon-button"
+      class:text-emerald-400={isFavorite}
     >
-      <Heart class="h-4.25 w-4.25" fill={isFavorite ? 'currentColor' : 'none'} strokeWidth={1.8} />
+      <Heart class="h-4.5 w-4.5" fill={isFavorite ? 'currentColor' : 'none'} />
     </button>
   </div>
-
-  <!-- CENTER: Playback & Progress -->
-  <div
-    class="col-span-2 row-start-2 flex w-full max-w-xl min-w-0 flex-col items-center gap-2 justify-self-center lg:col-span-1 lg:col-start-2 lg:row-start-1"
-  >
-    <div class="flex items-center gap-5">
-      <button
-        onclick={() => void queue.playPrevious()}
-        disabled={player.isLoading || queue.isNavigating || !queue.currentTrack}
-        title="Previous"
-        aria-label="Previous"
-        class="text-zinc-400 transition-colors hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        <SkipBack class="h-4.5 w-4.5 fill-current" />
-      </button>
-
-      <button
-        onclick={() => void queue.togglePlay()}
-        disabled={player.isLoading || queue.isNavigating || !canPlay}
-        title={player.isPlaying ? 'Pause' : 'Play'}
-        aria-label={player.isPlaying ? 'Pause' : 'Play'}
-        class="text-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        {#if player.isPlaying}
-          <Pause class="h-4.25 w-4.25 fill-current" />
-        {:else}
-          <Play class="ml-0.5 h-4.25 w-4.25 fill-current" />
-        {/if}
-      </button>
-
-      <button
-        onclick={() => void queue.playNext()}
-        disabled={player.isLoading || queue.isNavigating || !canPlay}
-        title="Next"
-        aria-label="Next"
-        class="text-zinc-400 transition-colors hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        <SkipForward class="h-4.5 w-4.5 fill-current" />
-      </button>
-    </div>
-
-    <div class="flex w-full items-center gap-3">
-      <span class="w-9 text-right font-mono text-[10px] text-zinc-500 tabular-nums">
-        {formatTime(displayTime)}
-      </span>
-
-      <input
-        type="range"
-        min="0"
-        max={seekMax}
-        disabled={player.isLoading || queue.isNavigating || !queue.currentTrack || duration <= 0}
-        step="1"
-        value={Math.max(0, Math.min(displayTime, seekMax))}
-        oninput={handleScrubInput}
-        onchange={commitScrub}
-        onpointercancel={cancelScrub}
-        onblur={commitScrub}
-        aria-label="Track progress"
-        class="player-slider w-full min-w-0 flex-1 disabled:cursor-not-allowed disabled:opacity-50"
-        style={`--progress: ${seekProgress}%; --fill-color: #34d399;`}
-      />
-
-      <span class="w-9 font-mono text-[10px] text-zinc-500 tabular-nums">
-        {formatTime(duration)}
-      </span>
-    </div>
-
-    {#if player.error}
-      <p class="max-w-full truncate text-[10px] text-rose-400" role="status" title={player.error}>
-        {player.error}
-      </p>
-    {/if}
-  </div>
-
-  <!-- RIGHT: Playback Options & Volume -->
-  <div class="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-3 lg:col-start-3">
+  <div class="player-controls flex items-center justify-center gap-1">
     <button
       onclick={() => queue.toggleShuffle()}
-      title={queue.isShuffled ? 'Shuffle on' : 'Shuffle off'}
       aria-label={queue.isShuffled ? 'Shuffle on' : 'Shuffle off'}
+      title="Shuffle"
       aria-pressed={queue.isShuffled}
-      class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-        queue.isShuffled ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
-      }`}
+      class="icon-button"
+      class:text-emerald-400={queue.isShuffled}><Shuffle class="h-4 w-4" /></button
     >
-      <Shuffle class="h-4.25 w-4.25" strokeWidth={1.8} />
+    <button
+      onclick={() => void queue.playPrevious()}
+      disabled={player.isLoading || queue.isNavigating || !queue.currentTrack}
+      aria-label="Previous"
+      title="Previous"
+      class="icon-button"><SkipBack class="h-4.5 w-4.5 fill-current" /></button
+    >
+    <button
+      onclick={() => void queue.togglePlay()}
+      disabled={player.isLoading || queue.isNavigating || !canPlay}
+      aria-label={player.isLoading || queue.isNavigating
+        ? 'Preparing audio'
+        : player.isPlaying
+          ? 'Pause'
+          : 'Play'}
+      aria-busy={player.isLoading || queue.isNavigating}
+      title={player.isPlaying ? 'Pause' : 'Play'}
+      class="primary-play flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-zinc-950 hover:bg-emerald-300"
+    >
+      {#if player.isLoading || queue.isNavigating}<LoaderCircle
+          class="h-5 w-5 animate-spin"
+        />{:else if player.isPlaying}<Pause class="h-5 w-5 fill-current" />{:else}<Play
+          class="ml-0.5 h-5 w-5 fill-current"
+        />{/if}
     </button>
-
+    <button
+      onclick={() => void queue.playNext()}
+      disabled={player.isLoading || queue.isNavigating || !canPlay}
+      aria-label="Next"
+      title="Next"
+      class="icon-button"><SkipForward class="h-4.5 w-4.5 fill-current" /></button
+    >
     <button
       onclick={() => queue.cycleRepeat()}
-      title={queue.repeatMode === 'off'
-        ? 'Repeat off'
-        : queue.repeatMode === 'queue'
-          ? 'Repeat queue'
-          : 'Repeat one'}
       aria-label={queue.repeatMode === 'off'
         ? 'Repeat off'
         : queue.repeatMode === 'queue'
           ? 'Repeat queue'
           : 'Repeat one'}
-      class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-        queue.repeatMode !== 'off' ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-200'
-      }`}
+      title="Repeat"
+      class="icon-button"
+      class:text-emerald-400={queue.repeatMode !== 'off'}
     >
-      {#if queue.repeatMode === 'one'}
-        <Repeat1 class="h-4.25 w-4.25" strokeWidth={1.8} />
-      {:else}
-        <Repeat class="h-4.25 w-4.25" strokeWidth={1.8} />
-      {/if}
+      {#if queue.repeatMode === 'one'}<Repeat1 class="h-4 w-4" />{:else}<Repeat
+          class="h-4 w-4"
+        />{/if}
     </button>
-
-    <div class="flex items-center gap-2">
-      <button
-        onclick={toggleMute}
-        title={player.volume === 0 ? 'Unmute' : 'Mute'}
-        aria-label={player.volume === 0 ? 'Unmute' : 'Mute'}
-        class="flex h-8 w-8 shrink-0 items-center justify-center text-zinc-500 transition-colors hover:text-zinc-200"
-      >
-        {#if player.volume === 0}
-          <VolumeX class="h-4.25 w-4.25" strokeWidth={1.8} />
-        {:else}
-          <Volume2 class="h-4.25 w-4.25" strokeWidth={1.8} />
-        {/if}
-      </button>
-
-      <input
-        type="range"
-        min="0"
-        max="100"
-        step="1"
-        value={player.volume}
-        oninput={handleVolumeInput}
-        aria-label="Volume"
-        class="player-slider hidden w-20 sm:block lg:w-24"
-        style={`--progress: ${player.volume}%; --fill-color: #a1a1aa;`}
-      />
-
-      <!-- Tombol Toggle Queue Drawer -->
-      <button
-        onclick={() => queue.toggleDrawer()}
-        title="Queue"
-        aria-label="Toggle Queue"
-        aria-pressed={queue.isDrawerOpen}
-        class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-          queue.isDrawerOpen
-            ? 'bg-emerald-500/10 text-emerald-400'
-            : 'text-zinc-500 hover:text-zinc-200'
-        }`}
-      >
-        <ListMusic class="h-4.25 w-4.25" strokeWidth={1.8} />
-      </button>
-    </div>
+  </div>
+  <div class="player-progress flex min-w-0 items-center gap-2">
+    <span class="w-8 shrink-0 text-right font-mono text-[10px] text-zinc-500"
+      >{formatTime(displayTime)}</span
+    >
+    <input
+      type="range"
+      min="0"
+      max={seekMax}
+      step="1"
+      value={Math.max(0, Math.min(displayTime, seekMax))}
+      disabled={player.isLoading || queue.isNavigating || !queue.currentTrack || duration <= 0}
+      oninput={handleScrubInput}
+      onchange={commitScrub}
+      onpointercancel={cancelScrub}
+      onblur={commitScrub}
+      aria-label="Track progress"
+      class="player-slider min-w-0 flex-1"
+      style={`--progress: ${seekProgress}%; --fill-color: #34d399;`}
+    />
+    <span class="w-8 shrink-0 font-mono text-[10px] text-zinc-500">{formatTime(duration)}</span>
+  </div>
+  <div class="player-options flex min-w-0 items-center justify-end">
+    <button
+      onclick={toggleMute}
+      aria-label={player.volume === 0 ? 'Unmute' : 'Mute'}
+      title={player.volume === 0 ? 'Unmute' : 'Mute'}
+      class="icon-button"
+      >{#if player.volume === 0}<VolumeX class="h-4 w-4" />{:else}<Volume2
+          class="h-4 w-4"
+        />{/if}</button
+    >
+    <input
+      type="range"
+      min="0"
+      max="100"
+      step="1"
+      value={player.volume}
+      oninput={handleVolumeInput}
+      aria-label="Volume"
+      class="player-slider min-w-0 flex-1"
+      style={`--progress: ${player.volume}%; --fill-color: #a1a1aa;`}
+    />
+    <button
+      onclick={() => void toggleQueue()}
+      aria-label="Toggle Queue"
+      title="Queue"
+      aria-pressed={queue.isDrawerOpen}
+      class="icon-button ml-1"
+      class:text-emerald-400={queue.isDrawerOpen}><ListMusic class="h-5 w-5" /></button
+    >
   </div>
 </footer>
 
 <style>
+  .player-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'info' 'controls' 'progress' 'options';
+    gap: 0;
+  }
+  .player-info {
+    grid-area: info;
+  }
+  .player-controls {
+    grid-area: controls;
+  }
+  .player-progress {
+    grid-area: progress;
+  }
+  .player-options {
+    grid-area: options;
+    width: min(100%, 240px);
+    justify-self: end;
+  }
+  .player-options input {
+    max-width: 128px;
+  }
+  @media (min-width: 640px) {
+    .player-bar {
+      grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+      grid-template-areas: 'info options' 'controls controls' 'progress progress';
+      column-gap: 24px;
+    }
+  }
+  @media (min-width: 768px) {
+    .player-bar {
+      grid-template-columns: minmax(0, 1fr) minmax(228px, 1.2fr) minmax(0, 1fr);
+      grid-template-areas: 'info controls options' 'info progress options';
+      column-gap: 12px;
+    }
+  }
+  @media (min-width: 1024px) {
+    .player-bar {
+      grid-template-columns: minmax(0, 1fr) minmax(260px, 1.4fr) minmax(0, 1fr);
+      grid-template-areas: 'info controls options' 'info progress options';
+      column-gap: 24px;
+    }
+  }
+  .compact:not(.expanded) {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    grid-template-areas: 'info controls';
+    column-gap: 8px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .compact:not(.expanded) .player-info {
+    gap: 8px;
+  }
+  .compact:not(.expanded) .player-controls > button:not(.primary-play),
+  .compact:not(.expanded) .player-progress,
+  .compact:not(.expanded) .player-options {
+    display: none;
+  }
+  .compact:not(.expanded) .player-favorite {
+    display: none;
+  }
+  @media (min-width: 375px) {
+    .compact:not(.expanded) .player-favorite {
+      display: inline-flex;
+    }
+  }
+  .expandable:not(.expanded) {
+    touch-action: pan-x;
+  }
+  .expanded {
+    position: fixed;
+    inset: 44px 0 0;
+    z-index: 50;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    grid-template-columns: minmax(0, 560px);
+    grid-template-areas: 'heading' 'info' 'progress' 'controls' 'options';
+    align-content: start;
+    justify-content: center;
+    gap: clamp(8px, 2dvh, 20px);
+    padding: 12px max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+      max(20px, env(safe-area-inset-left));
+    background: radial-gradient(ellipse at top, #12382f, #09090b 70%);
+    border: 0;
+  }
+  .player-heading {
+    grid-area: heading;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .expanded .player-info {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    column-gap: 12px;
+    row-gap: clamp(16px, 3dvh, 28px);
+  }
+  .expanded .player-art {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: min(100%, 320px);
+    height: auto;
+    aspect-ratio: 1;
+    border-radius: 20px;
+    box-shadow: 0 16px 48px #0005;
+  }
+  .expanded .player-art :global(svg) {
+    width: 30%;
+    height: 30%;
+  }
+  .expanded .player-title h3 {
+    font-size: clamp(16px, 3vw, 24px);
+  }
+  .expanded .player-title p {
+    font-size: 14px;
+  }
+  .expanded .player-controls {
+    gap: 8px;
+  }
+  .expanded .primary-play {
+    width: 56px;
+    height: 56px;
+  }
+  .expanded .player-options {
+    justify-self: stretch;
+    justify-content: start;
+    width: 100%;
+  }
+  .expanded .player-options input {
+    flex: 0 1 128px;
+    max-width: 128px;
+  }
+  .expanded .player-options button:last-child {
+    margin-left: auto;
+  }
   .player-slider {
-    -webkit-appearance: none;
     appearance: none;
-    height: 4px;
+    height: 24px;
     border: none;
-    border-radius: 9999px;
-    outline: none;
+    border-radius: 99px;
     cursor: pointer;
     background: linear-gradient(
       to right,
-      var(--fill-color, #34d399) 0%,
-      var(--fill-color, #34d399) var(--progress),
-      #3f3f46 var(--progress),
-      #3f3f46 100%
+      var(--fill-color) var(--progress),
+      #3f3f46 var(--progress)
     );
+    background-size: 100% 4px;
+    background-position: center;
+    background-repeat: no-repeat;
   }
-
   .player-slider::-webkit-slider-runnable-track {
     height: 4px;
-    border: none;
     background: transparent;
   }
-
   .player-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
     appearance: none;
-    width: 9px;
-    height: 9px;
-    margin-top: -2.5px;
-    border: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4px;
     border-radius: 50%;
     background: #fafafa;
-    opacity: 0;
-    transition: opacity 150ms ease;
   }
-
   .player-slider::-moz-range-track {
     height: 4px;
-    border: none;
     background: transparent;
   }
-
   .player-slider::-moz-range-thumb {
-    width: 9px;
-    height: 9px;
+    width: 12px;
+    height: 12px;
     border: none;
     border-radius: 50%;
     background: #fafafa;
-    opacity: 0;
-    transition: opacity 150ms ease;
-  }
-
-  .player-slider:hover::-webkit-slider-thumb,
-  .player-slider:active::-webkit-slider-thumb,
-  .player-slider:focus-visible::-webkit-slider-thumb {
-    opacity: 1;
-  }
-
-  .player-slider:hover::-moz-range-thumb,
-  .player-slider:active::-moz-range-thumb,
-  .player-slider:focus-visible::-moz-range-thumb {
-    opacity: 1;
-  }
-
-  .player-slider:focus-visible {
-    outline: 2px solid #34d399;
-    outline-offset: 5px;
   }
 </style>
