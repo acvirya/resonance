@@ -119,3 +119,28 @@ it('retries failed transfers and clears history without removing active jobs', a
   store.clearHistory();
   expect(store.jobs).toHaveLength(0);
 });
+
+it('cancels a large batch while yielding and prevents later chunks from being enqueued', async () => {
+  const listeners: ((stop: () => void) => void)[] = [];
+  vi.mocked(listen).mockImplementation(() => new Promise((resolve) => listeners.push(resolve)));
+  vi.mocked(invoke).mockReset();
+  const store = new DownloadStore();
+  const songs = Array.from({ length: 5000 }, (_, index) => ({
+    ...track,
+    id: `youtube:${String(index).padStart(11, '0')}`,
+    youtubeId: String(index).padStart(11, '0'),
+  }));
+  const batch = store.startMany([...songs, ...songs]);
+  expect(store.jobs).toHaveLength(100);
+  await store.cancelAll();
+  listeners.forEach((ready) => ready(vi.fn()));
+  await batch;
+  await vi.waitFor(() => expect(store.activeCount).toBe(0));
+  expect(store.jobs.length).toBeLessThanOrEqual(100);
+  expect(invoke).not.toHaveBeenCalled();
+  // Cancelling also releases source deduplication so retry can create a fresh job.
+  store.retry(store.jobs[0].jobId);
+  expect(store.activeCount).toBe(1);
+  listeners.at(-1)!(vi.fn());
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+});

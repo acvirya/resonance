@@ -23,6 +23,7 @@ export class DownloadStore {
   private cancelled = new Set<string>();
   private suspended = false;
   private batchRevision = 0;
+  private activeSources = new Map<string, string>();
   private completions = new Map<string, { promise: Promise<void>; done: () => void }>();
   get activeCount(): number {
     return this.jobs.filter((job) => !this.terminal(job)).length;
@@ -33,29 +34,34 @@ export class DownloadStore {
   private update(id: string, changes: Partial<DownloadJob>): void {
     this.jobs = this.jobs.map((job) => (job.jobId === id ? { ...job, ...changes } : job));
   }
-  async start(track: Track): Promise<void> {
+  private enqueue(track: Track, batch: DownloadJob[]): Promise<void> | undefined {
     if (!track.youtubeId || library.snapshot(track).downloaded === true) return;
-    const duplicate = this.jobs.find(
-      (job) => job.track.youtubeId === track.youtubeId && !this.terminal(job),
-    );
-    if (duplicate) return this.completions.get(duplicate.jobId)?.promise;
+    const duplicate = this.activeSources.get(track.youtubeId);
+    if (duplicate) return this.completions.get(duplicate)?.promise;
     const jobId = crypto.randomUUID();
     let done!: () => void;
     const promise = new Promise<void>((resolve) => {
       done = resolve;
     });
     this.completions.set(jobId, { promise, done });
-    this.jobs = [
-      ...this.jobs,
-      { jobId, title: track.title, track, percent: null, stage: 'queued' },
-    ];
-    this.pump();
+    this.activeSources.set(track.youtubeId, jobId);
+    batch.push({ jobId, title: track.title, track, percent: null, stage: 'queued' });
     return promise;
+  }
+  async start(track: Track): Promise<void> {
+    const batch: DownloadJob[] = [];
+    const completion = this.enqueue(track, batch);
+    if (batch.length) this.jobs = [...this.jobs, ...batch];
+    this.pump();
+    return completion;
   }
   async startMany(tracks: Track[]): Promise<void> {
     const revision = this.batchRevision;
     for (let offset = 0; offset < tracks.length && revision === this.batchRevision; offset += 100) {
-      for (const track of tracks.slice(offset, offset + 100)) void this.start(track);
+      const batch: DownloadJob[] = [];
+      for (const track of tracks.slice(offset, offset + 100)) this.enqueue(track, batch);
+      if (batch.length) this.jobs = [...this.jobs, ...batch];
+      this.pump();
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
@@ -109,6 +115,7 @@ export class DownloadStore {
       this.started.delete(jobId);
       this.cancelled.delete(jobId);
       this.running.delete(jobId);
+      this.activeSources.delete(track.youtubeId!);
       this.completions.get(jobId)?.done();
       this.completions.delete(jobId);
       const history = new Set(
@@ -130,6 +137,7 @@ export class DownloadStore {
       this.completions.get(jobId)?.done();
       this.completions.delete(jobId);
       this.cancelled.delete(jobId);
+      this.activeSources.delete(job.track.youtubeId!);
       return;
     }
     this.update(jobId, { stage: 'cancelling' });
@@ -140,9 +148,21 @@ export class DownloadStore {
     this.batchRevision++;
     this.suspended = true;
     try {
-      await Promise.all(
-        this.jobs.filter((job) => !this.terminal(job)).map((job) => this.cancel(job.jobId)),
-      );
+      const cancellations: Promise<void>[] = [];
+      // Publish one list update, even when thousands of waiting jobs are cancelled.
+      this.jobs = this.jobs.map((job) => {
+        if (this.terminal(job)) return job;
+        if (this.running.has(job.jobId)) {
+          this.cancelled.add(job.jobId);
+          if (this.started.has(job.jobId)) cancellations.push(this.sendCancel(job.jobId));
+          return { ...job, stage: 'cancelling' };
+        }
+        this.activeSources.delete(job.track.youtubeId!);
+        this.completions.get(job.jobId)?.done();
+        this.completions.delete(job.jobId);
+        return { ...job, stage: 'cancelled' };
+      });
+      await Promise.all(cancellations);
     } finally {
       this.suspended = false;
       this.pump();
