@@ -31,8 +31,10 @@ it('serializes incremental mutations and reads exact membership without copying 
   expect(library.isInLibrary(song)).toBe(true);
   expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toEqual([
     'playlist_mutate',
+    'undo_history',
     'playlist_mutate',
     'library_tracks',
+    'undo_history',
     'playlist_memberships',
   ]);
   expect(localStorage.getItem('resonance.v1.playlists')).toBeNull();

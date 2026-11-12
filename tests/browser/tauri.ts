@@ -239,6 +239,8 @@ export async function installTauriFixture(
               }
               case 'playlist_catalogue':
                 return catalogue();
+              case 'undo_history':
+                return [];
               case 'playlist_memberships':
                 return db.playlists
                   .filter((p: any) => p.tracks.some((t: Song) => t.youtubeId === args.youtubeId))

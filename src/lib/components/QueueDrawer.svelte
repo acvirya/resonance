@@ -114,6 +114,7 @@
   }
   $effect(() => {
     void search;
+    void queue.queue;
     cancelDrag();
   });
   function resetDragState(): void {

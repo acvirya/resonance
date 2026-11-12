@@ -9,6 +9,7 @@ import { connectivity } from './connectivity.svelte';
 import { toasts } from './toasts.svelte';
 import type { PlaybackCheckpoint } from '$lib/services/playback-session';
 import { sourceFailure } from '$lib/services/source-failure';
+import { undo } from './undo.svelte';
 
 export type RepeatMode = 'off' | 'queue' | 'one';
 
@@ -73,6 +74,30 @@ export class QueueStore {
   private offlineSources = new Set<string>();
   private failedEntries = new Set<string>();
   private unavailableSources = new Set<string>();
+  private rememberChange(label: string): void {
+    const items = this.queue,
+      current = this.currentTrack,
+      history = this.history;
+    const position = player.currentTime;
+    undo.record(label, async () => {
+      this.generation++;
+      const refresh = (track: Track): Track => ({
+        ...library.snapshot(track),
+        queueEntryId: track.queueEntryId,
+      });
+      this.queue = items.map(refresh);
+      this.history = history.map(refresh);
+      this.shufflePool = [];
+      this.shuffleCycleStarted = false;
+      this.failedEntries.clear();
+      this.unavailableSources.clear();
+      if (!this.currentTrack || !this.queue.some((track) => sameEntry(track, this.currentTrack))) {
+        await player.stop();
+        this.currentTrack = current ? refresh(current) : null;
+        player.restorePosition(position);
+      }
+    });
+  }
   private allowed(track: Track): boolean {
     return (
       this.available(track) &&
@@ -213,6 +238,7 @@ export class QueueStore {
   queueMany(tracks: Track[], position: 'next' | 'last'): void {
     const playable = tracks.filter(isPlayable).map(newEntry);
     if (!playable.length) return;
+    this.rememberChange('Add playlist to queue');
     if (!this.queue.length || !this.currentTrack) {
       this.playAll(playable);
       return;
@@ -238,6 +264,7 @@ export class QueueStore {
   /** Menyisipkan lagu tepat setelah lagu yang sedang aktif diputar */
   queueNext(track: Track): void {
     if (!isPlayable(track)) return;
+    this.rememberChange('Queue next');
     track = newEntry(track);
 
     if (this.queue.length === 0 || !this.currentTrack) {
@@ -259,6 +286,7 @@ export class QueueStore {
   /** Menambahkan lagu ke paling belakang antrean */
   queueLast(track: Track): void {
     if (!isPlayable(track)) return;
+    this.rememberChange('Queue last');
     track = newEntry(track);
 
     if (this.queue.length === 0 || !this.currentTrack) {
@@ -279,6 +307,7 @@ export class QueueStore {
         ? entry
         : this.queue.findIndex((track) => track.queueEntryId === entry);
     if (index < 0 || index >= this.queue.length) return;
+    this.rememberChange('Remove from queue');
     this.generation += 1;
     const target = this.queue[index];
     const isCurrent = sameEntry(target, this.currentTrack);
@@ -298,6 +327,7 @@ export class QueueStore {
   }
 
   clearQueue(): void {
+    if (this.queue.length) this.rememberChange('Clear queue');
     this.generation += 1;
     this.queue = [];
     this.currentTrack = null;
@@ -318,6 +348,7 @@ export class QueueStore {
       return;
     // Jika digeser ke posisi yang sama, abaikan
     if (fromIndex === toIndex || fromIndex + 1 === toIndex) return;
+    this.rememberChange('Reorder queue');
     const list = [...this.queue];
     const [moved] = list.splice(fromIndex, 1);
     if (!moved) return;
@@ -349,7 +380,8 @@ export class QueueStore {
   }
 
   peekNext(): Track | null {
-    if (this.repeatMode === 'one') return this.currentTrack;
+    if (this.repeatMode === 'one' && this.currentTrack && this.allowed(this.currentTrack))
+      return this.currentTrack;
     return this.chooseNext(this.currentTrack, true, false);
   }
   private chooseNext(current: Track | null, automatic: boolean, consume = true): Track | null {
@@ -366,7 +398,11 @@ export class QueueStore {
         this.shuffleCycleStarted = true;
       }
       if (this.shufflePool.length === 0) {
-        return this.repeatMode === 'off' && automatic ? null : current;
+        return this.repeatMode === 'off' && automatic
+          ? null
+          : this.allowed(current)
+            ? current
+            : playable[0];
       }
       return (consume ? this.shufflePool.shift() : this.shufflePool[0]) ?? null;
     }
@@ -492,7 +528,7 @@ export class QueueStore {
         return player.seek(0, trackIdentity(current));
       }
 
-      const historyIndex = this.history.findLastIndex((track) => this.available(track));
+      const historyIndex = this.history.findLastIndex((track) => this.allowed(track));
       const historyTrack = this.history[historyIndex];
       if (historyTrack) {
         const loaded = await this.loadAndCommit(historyTrack, false);

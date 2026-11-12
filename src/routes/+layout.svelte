@@ -29,6 +29,7 @@
   import { connectPlaybackPreparation } from '$lib/services/playback-preparation.svelte';
   import { trackIdentity } from '$lib/services/tracks';
   import { downloads } from '$lib/stores/downloads.svelte';
+  import { undo } from '$lib/stores/undo.svelte';
 
   let { children } = $props();
   let startupError = $state('');
@@ -96,7 +97,8 @@
       try {
         if (isTauri()) await initializeLibrary();
         else library.ready = true;
-        } catch (error) {
+        await undo.refresh();
+      } catch (error) {
         startupError = `Migrasi collections belum selesai: ${String(error)}`;
       }
     })();

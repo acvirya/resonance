@@ -120,21 +120,33 @@ impl AudioCache {
                 let mut generation = publication.lock().map_err(|e| e.to_string())?;
                 *generation = generation.wrapping_add(1);
                 // Evict unpinned assets without changing the user's cache preferences.
-                Self::evict(
+                Self::evict_recorded(
                     &library,
                     CacheOptions {
                         enabled: false,
                         limit: 0,
                         max_bytes: 0,
                     },
+                    true,
                 )?;
                 Self::status_sync(&library)
             })
             .await
     }
     pub(crate) fn evict(library: &Library, options: CacheOptions) -> Result<(), String> {
+        Self::evict_recorded(library, options, false)
+    }
+    fn evict_recorded(
+        library: &Library,
+        options: CacheOptions,
+        manual: bool,
+    ) -> Result<(), String> {
         let _guard = library.assets.lock().map_err(|e| e.to_string())?;
-        let db = library.connect()?;
+        let mut connection = library.connect()?;
+        let db = connection.transaction().map_err(|e| e.to_string())?;
+        if manual {
+            crate::history::begin(&db, "Clear cache")?;
+        }
         let (mut count, mut bytes): (usize, u64) = db
             .query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=0", [], |r| {
                 Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as u64))
@@ -171,6 +183,8 @@ impl AudioCache {
             count = count.saturating_sub(1);
             bytes = bytes.saturating_sub(size);
         }
+        crate::history::finish(&db)?;
+        db.commit().map_err(|e| e.to_string())?;
         library.retry_cleanup()
     }
     pub async fn status(&self) -> CacheStatus {

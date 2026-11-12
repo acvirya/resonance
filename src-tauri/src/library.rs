@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -96,6 +96,31 @@ pub struct Asset {
     pub pinned: bool,
     pub cover: Option<String>,
 }
+impl Asset {
+    pub(crate) fn valid(&self) -> bool {
+        crate::online::video_url(&self.youtube_id).is_ok()
+            && self.sha256.len() == 64
+            && self
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            && ["m4a", "webm", "opus", "ogg", "mp3", "flac", "wav"]
+                .contains(&self.extension.as_str())
+            && self.bytes > 0
+            && self
+                .cover
+                .as_deref()
+                .is_none_or(|s| ["cover.jpg", "cover.png"].contains(&s))
+    }
+}
+pub(crate) fn write_manifest(directory: &Path, asset: &Asset) -> Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(err)?;
+    temp.write_all(serde_json::to_string_pretty(asset).map_err(err)?.as_bytes())
+        .map_err(err)?;
+    temp.as_file().sync_all().map_err(err)?;
+    temp.persist(directory.join("manifest.json")).map_err(err)?;
+    Ok(())
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportTrack {
@@ -184,6 +209,7 @@ impl Library {
               PRAGMA user_version=3;
               COMMIT;").map_err(err)?;
         }
+        crate::history::install(&db)?;
         library.retry_cleanup()?;
         // Abandoned incomplete transfers are never library assets.
         for entry in fs::read_dir(root.join("staging")).map_err(err)?.flatten() {
@@ -197,6 +223,7 @@ impl Library {
                 let _ = fs::remove_file(entry.path());
             }
         }
+        library.prune_undo_files()?;
         Ok(library)
     }
     pub fn start_maintenance(&self) {
@@ -207,6 +234,7 @@ impl Library {
                 let _ = library
                     .run(|db| {
                         let _guard = db.assets.lock().map_err(err)?;
+                        db.prune_undo_files()?;
                         db.retry_cleanup()
                     })
                     .await;
@@ -315,7 +343,7 @@ impl Library {
             .await
             .map_err(err)?
     }
-    fn upsert(db: &Connection, track: Track, refresh: bool) -> Result<Track> {
+    pub(crate) fn upsert(db: &Connection, track: Track, refresh: bool) -> Result<Track> {
         let mut track = canonical(track)?;
         let previous: Option<(String, bool)> = db
             .query_row(
@@ -399,6 +427,16 @@ impl Library {
             }
         }
         let requested = track.clone();
+        if ["add", "favorite", "metadata"].contains(&action) {
+            crate::history::begin(
+                &tx,
+                match action {
+                    "add" => "Add to Collections",
+                    "favorite" => "Change favorite",
+                    _ => "Edit metadata",
+                },
+            )?;
+        }
         let track = if action == "metadata" {
             let json: String = tx
                 .query_row(
@@ -451,6 +489,7 @@ impl Library {
             "remember" => {}
             _ => return Err("Aksi library tidak dikenal".into()),
         }
+        crate::history::finish(&tx)?;
         tx.commit().map_err(err)?;
         self.get(id)?.ok_or("Track tidak ditemukan".into())
     }
@@ -515,7 +554,12 @@ impl Library {
             .map_err(err)?;
         let mut ids = Vec::new();
         for row in rows {
-            let asset: Asset = serde_json::from_str(&row.map_err(err)?).map_err(err)?;
+            let Ok(asset) = serde_json::from_str::<Asset>(&row.map_err(err)?) else {
+                continue;
+            };
+            if !asset.valid() {
+                continue;
+            }
             let path = self
                 .asset_dir(&asset.youtube_id)
                 .join(format!("{}.{}", asset.sha256, asset.extension));
@@ -622,14 +666,16 @@ impl Library {
             .join(key)
     }
     pub fn asset(&self, id: &str) -> Result<Option<Asset>> {
-        self.connect()?
+        let json = self
+            .connect()?
             .query_row("SELECT json FROM assets WHERE youtube_id=?1", [id], |r| {
                 r.get::<_, String>(0)
             })
             .optional()
-            .map_err(err)?
-            .map(|s| serde_json::from_str(&s).map_err(err))
-            .transpose()
+            .map_err(err)?;
+        Ok(json
+            .and_then(|s| serde_json::from_str::<Asset>(&s).ok())
+            .filter(|asset| asset.youtube_id == id && asset.valid()))
     }
     pub fn generation(&self, id: &str) -> Result<Option<i64>> {
         self.connect()?
@@ -647,6 +693,7 @@ impl Library {
             let _guard = self.assets.lock().map_err(err)?;
             let mut db = self.connect()?;
             let tx = db.transaction().map_err(err)?;
+            crate::history::begin(&tx, "Delete download")?;
             tx.execute(
                 "UPDATE tracks SET generation=generation+1 WHERE youtube_id=?1",
                 [id],
@@ -659,6 +706,7 @@ impl Library {
                 [self.asset_dir(id).to_string_lossy().as_ref()],
             )
             .map_err(err)?;
+            crate::history::finish(&tx)?;
             tx.commit().map_err(err)?;
             self.retry_cleanup()?;
         }
@@ -669,6 +717,7 @@ impl Library {
         let _guard = self.assets.lock().map_err(err)?;
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
+        crate::history::begin(&tx, "Remove from Collections")?;
         tx.execute(
             "UPDATE tracks SET in_library=0,favorite=0,removed=1,generation=generation+1 WHERE youtube_id=?1",
             [id],
@@ -683,6 +732,7 @@ impl Library {
             [self.asset_dir(id).to_string_lossy().as_ref()],
         )
         .map_err(err)?;
+        crate::history::finish(&tx)?;
         tx.commit().map_err(err)?;
         self.retry_cleanup()
     }
@@ -706,7 +756,12 @@ impl Library {
             {
                 continue;
             }
-            if fs::remove_dir_all(&path).is_ok() || !path.exists() {
+            let removed = match self.quarantine(&path) {
+                Ok(true) => true,
+                Ok(false) => fs::remove_dir_all(&path).is_ok() || !path.exists(),
+                Err(_) => false,
+            };
+            if removed {
                 db.execute(
                     "DELETE FROM cleanup WHERE path=?1",
                     [path.to_string_lossy().as_ref()],
@@ -830,7 +885,14 @@ impl Library {
         manifest
             .persist(directory.join("manifest.json"))
             .map_err(err)?;
-        db.execute("INSERT INTO assets(youtube_id,json,accessed,pinned) VALUES(?1,?2,?3,?4) ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,accessed=excluded.accessed,pinned=excluded.pinned",params![id,json,now(),asset.pinned]).map_err(err)?;
+        let mut writer = self.connect()?;
+        let tx = writer.transaction().map_err(err)?;
+        if pinned && existing.as_ref().is_none_or(|a| !a.pinned) {
+            crate::history::begin(&tx, "Download track")?;
+        }
+        tx.execute("INSERT INTO assets(youtube_id,json,accessed,pinned) VALUES(?1,?2,?3,?4) ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,accessed=excluded.accessed,pinned=excluded.pinned",params![id,json,now(),asset.pinned]).map_err(err)?;
+        crate::history::finish(&tx)?;
+        tx.commit().map_err(err)?;
         for entry in fs::read_dir(&directory).map_err(err)?.flatten() {
             let name = entry.file_name();
             if name != target.file_name().unwrap()
@@ -905,6 +967,17 @@ impl Library {
         if id.is_empty() || id.len() > 200 {
             return Err("ID playlist tidak valid".into());
         }
+        crate::history::begin(
+            &tx,
+            match action {
+                "create" => "Create playlist",
+                "rename" => "Rename playlist",
+                "delete" => "Delete playlist",
+                "pin" => "Pin playlist",
+                "cover" => "Change playlist cover",
+                _ => "Change playlist tracks",
+            },
+        )?;
         match action {
             "create" | "rename" => {
                 let name = name.unwrap_or_default().trim().to_string();
@@ -956,6 +1029,7 @@ impl Library {
             }
             _ => return Err("Aksi playlist tidak valid".into()),
         }
+        crate::history::finish(&tx)?;
         tx.commit().map_err(err)
     }
 }

@@ -1,6 +1,7 @@
 import { readSaved, save } from '$lib/services/storage';
 import { invoke } from '@tauri-apps/api/core';
 import type { SortField, SortOrder } from '$lib/services/track-query';
+import { undo } from './undo.svelte';
 
 interface Preferences {
   sortField: SortField;
@@ -44,6 +45,7 @@ export class PreferencesStore {
       .catch(() => {})
       .then(async () => {
         this.cacheStatus = await invoke<{ tracks: number; bytes: number }>('clear_audio_cache');
+        await undo.refresh();
       })
       .finally(() => {
         this.clearingCache = false;
@@ -108,6 +110,12 @@ export class PreferencesStore {
     )
       throw new Error('Batas cache harus berupa bilangan bulat minimal 0.');
     const next = { ...this.value, ...changes };
+    if (JSON.stringify(next) === JSON.stringify(this.value)) return;
+    const previous = this.value;
+    undo.record('Change settings', () => {
+      save('preferences', previous);
+      this.value = previous;
+    });
     save('preferences', next);
     this.value = next;
   }

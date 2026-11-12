@@ -21,6 +21,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 import { connectivity } from './connectivity.svelte';
 import { toasts } from './toasts.svelte';
+import { undo } from './undo.svelte';
 const tracks = ['a', 'b', 'c'].map((id) => ({
   id,
   title: id,
@@ -30,6 +31,7 @@ const tracks = ['a', 'b', 'c'].map((id) => ({
   filePath: `/${id}`,
 }));
 beforeEach(() => {
+  undo.entries = [];
   connectivity.online = true;
   toasts.clear();
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
@@ -37,6 +39,26 @@ beforeEach(() => {
   Reflect.set(player, 'isFinished', false);
   Reflect.set(player, 'currentTime', 0);
   Reflect.set(player, 'error', null);
+});
+it('undoes duplicate removal, clear and reorder with stable IDs, while play/next are excluded', async () => {
+  const queue = new QueueStore();
+  queue.setQueue([tracks[0], tracks[0], tracks[1]]);
+  const entries = queue.queue;
+  await queue.playTrack(entries[1]);
+  await queue.playNext();
+  expect(undo.entries).toHaveLength(0);
+  queue.moveTrack(0, 3);
+  await undo.undo();
+  expect(queue.queue.map((t) => t.queueEntryId)).toEqual(entries.map((t) => t.queueEntryId));
+  queue.removeFromQueue(entries[0].queueEntryId!);
+  await undo.undo();
+  expect(queue.queue).toHaveLength(3);
+  expect(queue.currentTrack?.queueEntryId).toBe(entries[2].queueEntryId);
+  queue.clearQueue();
+  await undo.undo();
+  expect(queue.queue.map((t) => t.queueEntryId)).toEqual(entries.map((t) => t.queueEntryId));
+  expect(queue.currentTrack?.queueEntryId).toBe(entries[2].queueEntryId);
+  expect(player.restorePosition).toHaveBeenCalled();
 });
 it('offers retry/skip and excludes permanent failures even across repeated queue cycles', async () => {
   const queue = new QueueStore();

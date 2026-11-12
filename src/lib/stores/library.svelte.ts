@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { SvelteMap } from 'svelte/reactivity';
 import type { Track } from '$lib/types/music';
 import { toasts } from './toasts.svelte';
+import { undo } from './undo.svelte';
 
 /** A bounded view of the native catalogue. SQLite owns membership and metadata. */
 export class LibraryStore {
@@ -48,6 +49,7 @@ export class LibraryStore {
     this.tail = result;
     const updated = await result;
     if (updated) this.applyTrack(updated);
+    if (['add', 'favorite', 'metadata'].includes(action)) await undo.refresh();
     return updated ?? track;
   }
   async add(track: Track): Promise<void> {
@@ -74,6 +76,7 @@ export class LibraryStore {
       this.favoriteTracks = this.favoriteTracks.filter((t) => t.id !== track.id);
       const { playlists } = await import('./playlists.svelte');
       await playlists.refreshAfterRemoval(track);
+      await undo.refresh();
       return true;
     } catch (e) {
       toasts.show(e);
@@ -87,6 +90,7 @@ export class LibraryStore {
         .then(() => invoke<Track>('delete_download', { youtubeId: track.youtubeId }));
       this.tail = result;
       this.applyTrack(await result);
+      await undo.refresh();
     } catch (error) {
       toasts.show(error);
     }

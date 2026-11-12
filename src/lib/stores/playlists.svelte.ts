@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { toasts } from './toasts.svelte';
 import { readSaved, save } from '$lib/services/storage';
 import { library } from './library.svelte';
+import { undo } from './undo.svelte';
 
 export interface Playlist {
   id: string;
@@ -68,8 +69,17 @@ export class PlaylistStore {
   private tail: Promise<unknown> = Promise.resolve();
   async hydrate(): Promise<void> {
     this.items = (await invoke<Playlist[]>('playlist_catalogue')) ?? [];
+    this.membership.clear();
+    this.revision++;
   }
-  private commit(items: Playlist[]): void {
+  private commit(items: Playlist[], label?: string): void {
+    if (label) {
+      const previous = this.items;
+      undo.record(label, () => {
+        this.commit(previous);
+        this.revision++;
+      });
+    }
     save('playlists', items);
     this.items = items;
   }
@@ -85,6 +95,7 @@ export class PlaylistStore {
           if (saved?.[0]) library.applyTrack(saved[0]);
         }
         this.revision++;
+        await undo.refresh();
       })
       .catch(async (error) => {
         toasts.show(error);
@@ -153,7 +164,7 @@ export class PlaylistStore {
         { id, name: name.trim(), tracks: [], trackCount: 0, totalDuration: 0 },
       ];
       this.mutate(id, 'create', { name: name.trim() });
-    } else this.commit([...this.items, { id, name: name.trim(), tracks: [] }]);
+    } else this.commit([...this.items, { id, name: name.trim(), tracks: [] }], 'Create playlist');
     return id;
   }
   rename(id: string, name: string): void {
@@ -162,21 +173,30 @@ export class PlaylistStore {
       this.mutate(id, 'rename', { name: name.trim() });
       return;
     }
-    this.commit(this.items.map((p) => (p.id === id ? { ...p, name: name.trim() } : p)));
+    this.commit(
+      this.items.map((p) => (p.id === id ? { ...p, name: name.trim() } : p)),
+      'Rename playlist',
+    );
   }
   remove(id: string): void {
     if (isTauri()) {
       this.mutate(id, 'delete');
       return;
     }
-    this.commit(this.items.filter((p) => p.id !== id));
+    this.commit(
+      this.items.filter((p) => p.id !== id),
+      'Delete playlist',
+    );
   }
   pin(id: string): void {
     if (isTauri()) {
       this.mutate(id, 'pin');
       return;
     }
-    this.commit(this.items.map((p) => (p.id === id ? { ...p, pinned: !p.pinned } : p)));
+    this.commit(
+      this.items.map((p) => (p.id === id ? { ...p, pinned: !p.pinned } : p)),
+      'Pin playlist',
+    );
   }
   setCover(id: string, cover: Playlist['cover']): void {
     if (
@@ -189,7 +209,10 @@ export class PlaylistStore {
       this.mutate(id, 'cover', { cover });
       return;
     }
-    this.commit(this.items.map((p) => (p.id === id ? { ...p, cover } : p)));
+    this.commit(
+      this.items.map((p) => (p.id === id ? { ...p, cover } : p)),
+      'Change playlist cover',
+    );
   }
   contains(id: string, track: Track): boolean {
     if (isTauri()) return this.membership.get(`${id}\0${track.youtubeId}`) ?? false;
@@ -212,6 +235,7 @@ export class PlaylistStore {
             }
           : p,
       ),
+      'Change playlist tracks',
     );
   }
   add(id: string, track: Track): void {
@@ -226,6 +250,7 @@ export class PlaylistStore {
           ? { ...p, tracks: [...p.tracks, track] }
           : p,
       ),
+      'Add to playlist',
     );
   }
   removeTrack(id: string, index: number, track?: Track): void {
@@ -237,6 +262,7 @@ export class PlaylistStore {
       this.items.map((p) =>
         p.id === id ? { ...p, tracks: p.tracks.filter((_, i) => i !== index) } : p,
       ),
+      'Remove from playlist',
     );
   }
   replaceTrack(track: Track): void {

@@ -1,0 +1,59 @@
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { toasts } from './toasts.svelte';
+
+export interface Change {
+  id: string;
+  label: string;
+  created: number;
+  undo?: () => void | Promise<unknown>;
+}
+const lifetime = 24 * 60 * 60 * 1000;
+/** Explicit commands opt in here; playback and automatic enrichment never record history. */
+export class UndoStore {
+  entries = $state.raw<Change[]>([]);
+  busy = $state(false);
+  get latest(): Change | undefined {
+    return this.entries.find((entry) => entry.created >= Date.now() - lifetime);
+  }
+  record(label: string, action: Change['undo']): void {
+    if (this.busy) return;
+    this.entries = [
+      { id: crypto.randomUUID(), label, created: Date.now(), undo: action },
+      ...this.entries,
+    ].slice(0, 50);
+  }
+  async refresh(): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      const native = await invoke<Change[]>('undo_history');
+      this.entries = [...this.entries.filter((entry) => entry.undo), ...(native ?? [])]
+        .filter((entry) => entry.created >= Date.now() - lifetime)
+        .sort((a, b) => b.created - a.created)
+        .slice(0, 50);
+    } catch (error) {
+      toasts.show(`Riwayat Undo gagal dimuat: ${String(error)}`);
+    }
+  }
+  async undo(): Promise<void> {
+    const change = this.latest;
+    if (!change || this.busy) return;
+    this.busy = true;
+    try {
+      if (change.undo) await change.undo();
+      else await invoke('undo_change', { id: change.id });
+      this.entries = this.entries.filter((entry) => entry.id !== change.id);
+      await this.refresh();
+      if (!change.undo) {
+        const { refreshCatalogue } = await import('$lib/services/catalogue');
+        await refreshCatalogue();
+      }
+      toasts.show(`Undo ${change.label}`, 'info');
+    } catch (error) {
+      toasts.show(error);
+      await this.refresh();
+    } finally {
+      this.busy = false;
+    }
+  }
+}
+export const undo = new UndoStore();

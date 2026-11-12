@@ -1,5 +1,6 @@
 <script lang="ts">
   import { MoreHorizontal, Heart, Music2, Pause } from 'lucide-svelte';
+  import { toasts } from '$lib/stores/toasts.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { trackMenu } from '$lib/services/track-actions';
 
@@ -15,7 +16,7 @@
   let {
     tracks = [],
     onRemove,
-    onDownload = (track: Track) => void downloads.start(track),
+    onDownload = (track: Track) => void downloads.start(track).catch((error) => toasts.show(error)),
     indexOffset = 0,
     resetKey,
   }: {

@@ -6,6 +6,7 @@ import { DownloadStore } from './downloads.svelte';
 import { library } from './library.svelte';
 import { recoverJobs } from '$lib/services/download-session';
 import type { DownloadJob } from './downloads.svelte';
+import { undo } from './undo.svelte';
 const track = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',
@@ -15,6 +16,22 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('undoes clearing history and cancelling a recovered job without silently restarting transfers', async () => {
+  undo.entries = [];
+  const store = new DownloadStore();
+  store.jobs = [
+    { jobId: 'recovered', title: track.title, track, stage: 'interrupted', percent: null },
+  ];
+  await store.cancel('recovered');
+  expect(store.jobs[0].stage).toBe('cancelled');
+  await undo.undo();
+  expect(store.jobs[0].stage).toBe('interrupted');
+  store.clearHistory();
+  expect(store.jobs).toEqual([]);
+  await undo.undo();
+  expect(store.jobs[0].stage).toBe('interrupted');
+  expect(invoke).not.toHaveBeenCalled();
+});
 
 it('durably queues work before native transfer and restores interrupted jobs without auto-starting', async () => {
   let saved: DownloadJob[] = [];

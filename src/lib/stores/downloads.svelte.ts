@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { library } from './library.svelte';
 import type { Track } from '$lib/types/music';
 import { downloadRepository, type DownloadRepository } from '$lib/services/download-session';
+import { undo } from './undo.svelte';
 
 interface Progress {
   jobId: string;
@@ -29,6 +30,18 @@ export class DownloadStore {
   private initialization: Promise<void> | null = null;
   private persistence: Promise<void> = Promise.resolve();
   constructor(private repository?: DownloadRepository) {}
+  private rememberChange(label: string): void {
+    const saved = this.jobs;
+    undo.record(label, async () => {
+      await this.cancelAll();
+      await Promise.all([...this.completions.values()].map((item) => item.promise));
+      // Queue recovery intentionally restarts transfers; it never reuses expiring URLs/partial bytes.
+      this.jobs = saved.map((job) =>
+        this.terminal(job) ? job : { ...job, stage: 'interrupted', percent: null },
+      );
+      await this.persist();
+    });
+  }
   initialize(): Promise<void> {
     return (this.initialization ??= (async () => {
       if (!this.repository) return;
@@ -49,8 +62,12 @@ export class DownloadStore {
   }
   async resumeInterrupted(): Promise<void> {
     const jobs = this.jobs.filter((job) => job.stage === 'interrupted');
+    if (jobs.length) this.rememberChange('Resume downloads');
     for (const job of jobs) this.update(job.jobId, { stage: 'cancelled' });
-    await this.startMany(jobs.map((job) => job.track));
+    await this.startMany(
+      jobs.map((job) => job.track),
+      false,
+    );
   }
   get activeCount(): number {
     return this.jobs.filter((job) => !this.terminal(job)).length;
@@ -75,17 +92,21 @@ export class DownloadStore {
     batch.push({ jobId, title: track.title, track, percent: null, stage: 'queued' });
     return promise;
   }
-  async start(track: Track): Promise<void> {
+  async start(track: Track, record = true): Promise<void> {
     if (this.repository) await this.initialize();
     const batch: DownloadJob[] = [];
     const completion = this.enqueue(track, batch);
-    if (batch.length) this.jobs = [...this.jobs, ...batch];
+    if (batch.length) {
+      if (record) this.rememberChange('Add download');
+      this.jobs = [...this.jobs, ...batch];
+    }
     if (this.repository) await this.persist();
     this.pump();
     return completion;
   }
-  async startMany(tracks: Track[]): Promise<void> {
+  async startMany(tracks: Track[], record = true): Promise<void> {
     if (this.repository) await this.initialize();
+    if (tracks.length && record) this.rememberChange('Download playlist');
     const revision = this.batchRevision;
     for (let offset = 0; offset < tracks.length && revision === this.batchRevision; offset += 100) {
       const batch: DownloadJob[] = [];
@@ -99,11 +120,13 @@ export class DownloadStore {
   retry(jobId: string): void {
     const job = this.jobs.find((item) => item.jobId === jobId);
     if (job && ['failed', 'cancelled', 'interrupted'].includes(job.stage)) {
+      this.rememberChange('Retry download');
       if (job.stage === 'interrupted') this.update(jobId, { stage: 'cancelled' });
-      void this.start(job.track);
+      void this.start(job.track, false).catch((error) => toasts.show(error));
     }
   }
   clearHistory(): void {
+    if (this.jobs.some((job) => this.terminal(job))) this.rememberChange('Clear download history');
     this.jobs = this.jobs.filter((job) => !this.terminal(job));
     void this.persist().catch((error) => toasts.show(error));
   }
@@ -139,6 +162,7 @@ export class DownloadStore {
         metadataSnapshot: track,
       });
       library.applyTrack(downloaded);
+      await undo.refresh();
       this.update(jobId, { stage: 'completed', percent: 100, filePath: downloaded.filePath });
     } catch (e) {
       const cancelled = this.cancelled.has(jobId) || String(e).includes('dibatalkan');
@@ -171,6 +195,7 @@ export class DownloadStore {
   async cancel(jobId: string): Promise<void> {
     const job = this.jobs.find((item) => item.jobId === jobId);
     if (!job || (this.terminal(job) && job.stage !== 'interrupted')) return;
+    this.rememberChange('Cancel download');
     this.cancelled.add(jobId);
     if (!this.running.has(jobId)) {
       this.update(jobId, { stage: 'cancelled' });
@@ -186,6 +211,7 @@ export class DownloadStore {
     await this.sendCancel(jobId);
   }
   async cancelAll(): Promise<void> {
+    if (this.activeCount) this.rememberChange('Cancel all downloads');
     this.batchRevision++;
     this.suspended = true;
     try {

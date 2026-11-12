@@ -1,5 +1,16 @@
 <script lang="ts">
-  import { Disc3, ChevronDown, Minus, Square, Copy, X, Minimize2, Expand } from 'lucide-svelte';
+  import {
+    Disc3,
+    ChevronDown,
+    Minus,
+    Square,
+    Copy,
+    X,
+    Minimize2,
+    Expand,
+    Undo2,
+  } from 'lucide-svelte';
+  import { undo } from '$lib/stores/undo.svelte';
   import { desktop } from '$lib/stores/desktop.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
 
@@ -18,6 +29,12 @@
         label: desktop.mini ? 'Full player' : 'Mini player',
         icon: desktop.mini ? Expand : Minimize2,
         action: switchMode,
+      },
+      {
+        label: undo.latest ? `Undo ${undo.latest.label}` : 'Undo',
+        icon: Undo2,
+        disabled: !undo.latest || undo.busy,
+        action: () => void undo.undo(),
       },
     ]);
     const bounds = menuButton.getBoundingClientRect();

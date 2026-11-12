@@ -58,8 +58,12 @@
     <h2 id="remove-library-title" class="text-lg font-semibold">Remove from Collections?</h2>
     <p class="text-sm font-medium break-words">{track.title}</p>
     <p id="remove-library-description" class="text-sm leading-relaxed text-zinc-400">
-      Lagu akan dihapus dari Collections, Favorites, dan semua playlist. Download, cache, serta cover di
-      perangkat juga dihapus. Riwayat pemutaran tetap tersimpan.
+      Lagu akan dihapus dari Collections, Favorites, dan semua playlist. Download, cache, serta
+      cover di perangkat juga dihapus. Riwayat pemutaran tetap tersimpan.
+    </p>
+    <p class="text-xs leading-relaxed text-zinc-500">
+      Undo tersedia melalui menu Resonance (maksimal 50 perubahan selama 24 jam). Audio dan cover
+      yang dihapus disimpan sementara sampai riwayat Undo berakhir.
     </p>
     <div class="flex flex-wrap justify-end gap-2">
       <button

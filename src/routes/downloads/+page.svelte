@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toasts } from '$lib/stores/toasts.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { library } from '$lib/stores/library.svelte';
   import TrackCover from '$lib/components/TrackCover.svelte';
@@ -17,7 +18,8 @@
   <div class="flex flex-wrap gap-2">
     {#if downloads.jobs.some((job) => job.stage === 'interrupted')}<button
         class="button-secondary"
-        onclick={() => void downloads.resumeInterrupted()}>Resume interrupted downloads</button
+        onclick={() => void downloads.resumeInterrupted().catch((error) => toasts.show(error))}
+        >Resume interrupted downloads</button
       >{/if}
     <button
       class="button-secondary"
