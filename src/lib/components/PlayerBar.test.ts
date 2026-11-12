@@ -38,7 +38,7 @@ it.each([false, true])('opens shared track actions in the bar with mini mode %s'
   expect(contextMenu.items.map((item) => item.label)).toEqual(
     expect.arrayContaining(['Edit Metadata', 'Add to playlist', 'Queue Next', 'Queue Last']),
   );
-  expect(queue.currentTrack).toBe(track);
+  expect(queue.currentTrack).toMatchObject(track);
   expect(desktop.mini).toBe(mini);
 });
 
@@ -57,7 +57,7 @@ it('opens the compact player without changing playback and requests dismissal wi
   const { rerender } = render(PlayerBar, { onopen, onclose });
   await fireEvent.click(screen.getByRole('button', { name: 'Open full player' }));
   expect(onopen).toHaveBeenCalledOnce();
-  expect(queue.currentTrack).toBe(track);
+  expect(queue.currentTrack).toMatchObject(track);
   await rerender({ onopen, onclose, expanded: true });
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Close full player' })).toHaveFocus(),
@@ -109,7 +109,7 @@ it('opens and toggles the queue without closing the expanded player or changing 
   expect(queue.isDrawerOpen).toBe(true);
   expect(onclose).not.toHaveBeenCalled();
   expect(screen.getByRole('dialog', { name: 'Now playing' })).toHaveClass('expanded');
-  expect(queue.currentTrack).toBe(track);
+  expect(queue.currentTrack).toMatchObject(track);
   await fireEvent.click(screen.getByRole('button', { name: 'Toggle Queue' }));
   expect(queue.isDrawerOpen).toBe(false);
   expect(onclose).not.toHaveBeenCalled();
@@ -142,7 +142,7 @@ it('updates one availability indicator without replacing the current track', asy
   library.applyTrack(track);
   await waitFor(() => expect(screen.queryByRole('img', { name: 'Available offline' })).toBeNull());
   expect(screen.queryByRole('img', { name: 'In Collections' })).toBeNull();
-  expect(queue.currentTrack).toBe(track);
+  expect(queue.currentTrack).toMatchObject(track);
 });
 
 it('reads managed sidecar artwork after the current stream is downloaded', async () => {

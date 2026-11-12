@@ -38,6 +38,49 @@ beforeEach(() => {
   Reflect.set(player, 'currentTime', 0);
   Reflect.set(player, 'error', null);
 });
+it('navigates, removes and reorders duplicate occurrences by entry identity', async () => {
+  const queue = new QueueStore();
+  queue.setQueue([tracks[0], tracks[0], tracks[1]]);
+  const [first, second, last] = queue.queue;
+  expect(new Set(queue.queue.map((track) => track.queueEntryId)).size).toBe(3);
+  await queue.playTrack(first);
+  expect(queue.peekNext()?.queueEntryId).toBe(second.queueEntryId);
+  await queue.playNext();
+  expect(queue.currentTrack?.queueEntryId).toBe(second.queueEntryId);
+  queue.removeFromQueue(first.queueEntryId!);
+  expect(queue.currentTrack?.queueEntryId).toBe(second.queueEntryId);
+  queue.moveTrack(0, 2);
+  expect(queue.queue.map((track) => track.queueEntryId)).toEqual([
+    last.queueEntryId,
+    second.queueEntryId,
+  ]);
+  await queue.playPrevious();
+  expect(queue.currentTrack?.queueEntryId).toBe(first.queueEntryId);
+});
+
+it('preserves the active duplicate and all entry IDs across session restore and metadata refresh', async () => {
+  const original = new QueueStore();
+  original.setQueue([tracks[0], tracks[0]]);
+  const second = original.queue[1];
+  const restored = new QueueStore();
+  restored.restoreSession(original.queue, {
+    currentTrack: second,
+    currentTime: 2,
+    volume: 80,
+    isShuffled: false,
+    repeatMode: 'off',
+    history: [],
+    wasPlaying: false,
+  });
+  expect(restored.currentTrack?.queueEntryId).toBe(second.queueEntryId);
+  vi.mocked(invoke).mockResolvedValue({ ...tracks[0], title: 'Fresh title' });
+  await restored.playTrack(second);
+  await vi.waitFor(() => expect(restored.currentTrack?.title).toBe('Fresh title'));
+  expect(restored.queue.map((track) => track.queueEntryId)).toEqual(
+    original.queue.map((track) => track.queueEntryId),
+  );
+  expect(restored.currentTrack?.queueEntryId).toBe(second.queueEntryId);
+});
 it('skips unavailable sources offline, avoids metadata requests, and stops an empty offline queue', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);
@@ -47,7 +90,7 @@ it('skips unavailable sources offline, avoids metadata requests, and stops an em
   vi.mocked(player.loadTrack).mockClear();
   expect(await queue.playNext()).toBe(true);
   expect(queue.currentTrack?.id).toBe('c');
-  expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(tracks[2], 0);
+  expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(tracks[2]), 0);
   expect(toasts.items.some((toast) => toast.message.includes('dilewati'))).toBe(true);
   expect(invoke).toHaveBeenCalledWith('available_audio_ids');
   expect(
@@ -77,8 +120,8 @@ it('starts an offline playlist from an available track and does not loop when no
   vi.mocked(invoke).mockResolvedValue([tracks[2].youtubeId]);
   queue.playAll(tracks);
   await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('c'));
-  expect(player.loadTrack).toHaveBeenLastCalledWith(tracks[2], 0);
-  expect(queue.queue).toEqual(tracks);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[2]), 0);
+  expect(queue.queue).toMatchObject(tracks);
   vi.mocked(invoke).mockResolvedValue([]);
   vi.mocked(player.loadTrack).mockClear();
   vi.mocked(player.pause).mockClear();
@@ -94,10 +137,10 @@ it('retries an errored source at its last position but restarts a naturally fini
   Reflect.set(player, 'currentTime', 3);
   Reflect.set(player, 'error', 'Connection stalled');
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(tracks[0], 3);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 3);
   Reflect.set(player, 'error', null);
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(tracks[0], 0);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 0);
 });
 it('peeks the actual next shuffle choice without consuming it and follows repeat modes', async () => {
   const queue = new QueueStore();
@@ -127,7 +170,7 @@ it('starts playlist playback from the first track or a random track when shuffle
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.9);
   queue.playAll(tracks);
   await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('c'));
-  expect(queue.queue).toEqual(tracks);
+  expect(queue.queue).toMatchObject(tracks);
   random.mockRestore();
 });
 
@@ -255,8 +298,8 @@ it('restores a paused session without playing and resumes from the saved positio
       wasPlaying: false,
     }),
   ).toBe(true);
-  expect(queue.currentTrack).toEqual(tracks[1]);
-  expect(queue.sessionHistory).toEqual([tracks[0]]);
+  expect(queue.currentTrack).toMatchObject(tracks[1]);
+  expect(queue.sessionHistory).toMatchObject([tracks[0]]);
   expect(queue.isShuffled).toBe(true);
   expect(queue.repeatMode).toBe('one');
   expect(player.restorePosition).toHaveBeenCalledWith(2);
@@ -264,7 +307,7 @@ it('restores a paused session without playing and resumes from the saved positio
   vi.mocked(player.isLoaded).mockReturnValueOnce(false);
   Reflect.set(player, 'currentTime', 2);
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(tracks[1], 2);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[1]), 2);
 });
 
 it('does not overwrite a user action with a late session restoration', () => {

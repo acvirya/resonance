@@ -25,6 +25,8 @@ export function sessionTrack(value: unknown): Track | null {
     title: track.title.slice(0, 4096),
     duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
   };
+  if (typeof track.queueEntryId === 'string' && /^[\w-]{1,100}$/.test(track.queueEntryId))
+    result.queueEntryId = track.queueEntryId;
   if (typeof track.rawTitle === 'string') result.rawTitle = track.rawTitle.slice(0, 4096);
   if (typeof track.musicMetadata === 'boolean') result.musicMetadata = track.musicMetadata;
   for (const key of ['artist', 'album'] as const)

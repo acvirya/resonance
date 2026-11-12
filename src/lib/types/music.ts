@@ -1,6 +1,8 @@
 export type AudioSource = 'local' | 'youtube';
 
 export interface Track {
+  /** Session-only identity of one queue occurrence; never a catalogue/source identity. */
+  queueEntryId?: string;
   inLibrary?: boolean;
   downloaded?: boolean;
   // 1. Identitas & Sumber

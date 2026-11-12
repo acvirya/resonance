@@ -59,8 +59,11 @@
       library.replaceTrack(updated);
       online.replaceTrack(updated);
       playlists.replaceTrack(updated);
-      queue.queue = queue.queue.map((t) => (t.id === updated.id ? updated : t));
-      if (queue.currentTrack?.id === updated.id) queue.currentTrack = updated;
+      queue.queue = queue.queue.map((t) =>
+        t.id === updated.id ? { ...updated, queueEntryId: t.queueEntryId } : t,
+      );
+      if (queue.currentTrack?.id === updated.id)
+        queue.currentTrack = { ...updated, queueEntryId: queue.currentTrack.queueEntryId };
       editor.track = null;
     } catch (e) {
       error = String(e);

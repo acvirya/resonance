@@ -13,6 +13,16 @@ const track = {
 };
 beforeEach(() => localStorage.clear());
 
+it('retains occurrence identity without turning it into the source identity', () => {
+  expect(sessionTrack({ ...track, queueEntryId: 'entry-second' })).toMatchObject({
+    id: 'youtube:abcdefghijk',
+    queueEntryId: 'entry-second',
+  });
+  expect(sessionTrack({ ...track, queueEntryId: '../../invalid' })).not.toHaveProperty(
+    'queueEntryId',
+  );
+});
+
 it('stores canonical display metadata without paths, proxy URLs or foreign audio', () => {
   const sanitized = sessionTrack({
     ...track,

@@ -46,7 +46,7 @@
   let startY = 0;
 
   function sameTrack(a: Track | null | undefined, b: Track | null | undefined): boolean {
-    return !!a && !!b && a.id === b.id && a.source === b.source && a.youtubeId === b.youtubeId;
+    return !!a && !!b && !!a.queueEntryId && a.queueEntryId === b.queueEntryId;
   }
 
   const currentIndex = $derived(
@@ -127,12 +127,15 @@
   }
 
   function handleContextMenu(event: MouseEvent, index: number): void {
+    const entryId = queue.queue[index]?.queueEntryId;
     contextMenu.open(event, [
       {
         label: 'Remove from Queue',
         icon: Trash2,
         danger: true,
-        action: () => queue.removeFromQueue(index),
+        action: () => {
+          if (entryId) queue.removeFromQueue(entryId);
+        },
       },
     ]);
   }
@@ -198,7 +201,7 @@
       <VirtualList
         items={filtered}
         rowHeight={56}
-        getKey={({ track, index }) => track.id + '-' + index}
+        getKey={({ track }) => track.queueEntryId!}
         resetKey={search}
         label="Playing queue"
         maxHeight="100%"
@@ -281,7 +284,7 @@
               }}
               onclick={(e) => {
                 e.stopPropagation();
-                queue.removeFromQueue(i);
+                queue.removeFromQueue(track.queueEntryId!);
               }}><X class="h-4 w-4" /></button
             >
             <!-- Indikator Bawah: Khusus lagu terakhir -->

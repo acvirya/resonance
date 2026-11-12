@@ -19,9 +19,45 @@ function sameTrack(a: Track | null | undefined, b: Track | null | undefined): bo
   );
 }
 
+function sameEntry(a: Track | null | undefined, b: Track | null | undefined): boolean {
+  return !!a && !!b && !!a.queueEntryId && a.queueEntryId === b.queueEntryId;
+}
+
+function entries(tracks: Track[]): Track[] {
+  const used = new Set<string>();
+  return tracks.map((track) => {
+    const queueEntryId =
+      track.queueEntryId && !used.has(track.queueEntryId)
+        ? track.queueEntryId
+        : crypto.randomUUID();
+    used.add(queueEntryId);
+    return track.queueEntryId === queueEntryId ? track : { ...track, queueEntryId };
+  });
+}
+
+function newEntry(track: Track): Track {
+  return { ...track, queueEntryId: crypto.randomUUID() };
+}
+
 export class QueueStore {
-  currentTrack = $state.raw<Track | null>(null);
-  queue = $state.raw<Track[]>([]);
+  private current = $state.raw<Track | null>(null);
+  private items = $state.raw<Track[]>([]);
+  get queue(): Track[] {
+    return this.items;
+  }
+  set queue(tracks: Track[]) {
+    this.items = entries(tracks);
+  }
+  get currentTrack(): Track | null {
+    return this.current;
+  }
+  set currentTrack(track: Track | null) {
+    this.current = !track
+      ? null
+      : (this.items.find((item) =>
+          track.queueEntryId ? sameEntry(item, track) : item === track || sameTrack(item, track),
+        ) ?? (track.queueEntryId ? track : newEntry(track)));
+  }
   isShuffled = $state(false);
   repeatMode = $state<RepeatMode>('off');
   isDrawerOpen = $state(false);
@@ -58,10 +94,17 @@ export class QueueStore {
     if (this.generation !== 0 || this.currentTrack || this.queue.length) return false;
     this.generation++;
     this.queue = saved.queueEmpty ? [] : tracks;
-    if (saved.currentTrack && !this.queue.some((track) => sameTrack(track, saved.currentTrack)))
+    if (
+      saved.currentTrack &&
+      !this.queue.some((track) =>
+        saved.currentTrack?.queueEntryId
+          ? sameEntry(track, saved.currentTrack)
+          : sameTrack(track, saved.currentTrack),
+      )
+    )
       this.queue = [...this.queue, saved.currentTrack];
     this.currentTrack = saved.currentTrack;
-    this.history = saved.history;
+    this.history = entries(saved.history);
     this.isShuffled = saved.isShuffled;
     this.repeatMode = saved.repeatMode;
     player.setVolume(saved.volume);
@@ -103,7 +146,7 @@ export class QueueStore {
   /** Memulai lagu dari Collections: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
     this.generation += 1;
-    this.queue = [...tracks];
+    this.queue = tracks.map(newEntry);
     this.history = [];
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
@@ -132,13 +175,13 @@ export class QueueStore {
   }
 
   queueMany(tracks: Track[], position: 'next' | 'last'): void {
-    const playable = tracks.filter(isPlayable);
+    const playable = tracks.filter(isPlayable).map(newEntry);
     if (!playable.length) return;
     if (!this.queue.length || !this.currentTrack) {
       this.playAll(playable);
       return;
     }
-    const index = this.queue.findIndex((t) => sameTrack(t, this.currentTrack));
+    const index = this.queue.findIndex((t) => sameEntry(t, this.currentTrack));
     const insertAt = position === 'next' && index >= 0 ? index + 1 : this.queue.length;
     this.queue = [...this.queue.slice(0, insertAt), ...playable, ...this.queue.slice(insertAt)];
     // Rebuild the remaining shuffle cycle to include newly queued tracks.
@@ -149,7 +192,7 @@ export class QueueStore {
   /** Dipanggil saat user mengklik lagu di Collections: buat antrean baru dengan lagu ini */
   playTrackSolo(track: Track): Promise<boolean> {
     this.generation += 1;
-    this.queue = [track];
+    this.queue = [newEntry(track)];
     this.history = [];
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
@@ -159,6 +202,7 @@ export class QueueStore {
   /** Menyisipkan lagu tepat setelah lagu yang sedang aktif diputar */
   queueNext(track: Track): void {
     if (!isPlayable(track)) return;
+    track = newEntry(track);
 
     if (this.queue.length === 0 || !this.currentTrack) {
       this.queue = [track];
@@ -166,7 +210,7 @@ export class QueueStore {
       return;
     }
 
-    const currentIndex = this.queue.findIndex((t) => sameTrack(t, this.currentTrack));
+    const currentIndex = this.queue.findIndex((t) => sameEntry(t, this.currentTrack));
     const insertAt = currentIndex >= 0 ? currentIndex + 1 : this.queue.length;
 
     const updated = [...this.queue];
@@ -179,6 +223,7 @@ export class QueueStore {
   /** Menambahkan lagu ke paling belakang antrean */
   queueLast(track: Track): void {
     if (!isPlayable(track)) return;
+    track = newEntry(track);
 
     if (this.queue.length === 0 || !this.currentTrack) {
       this.queue = [track];
@@ -192,14 +237,18 @@ export class QueueStore {
   }
 
   /** Hapus lagu tertentu dari antrean Playing Tracks */
-  removeFromQueue(index: number): void {
+  removeFromQueue(entry: number | string): void {
+    const index =
+      typeof entry === 'number'
+        ? entry
+        : this.queue.findIndex((track) => track.queueEntryId === entry);
     if (index < 0 || index >= this.queue.length) return;
     this.generation += 1;
     const target = this.queue[index];
-    const isCurrent = sameTrack(target, this.currentTrack);
+    const isCurrent = sameEntry(target, this.currentTrack);
 
     this.queue = this.queue.filter((_, i) => i !== index);
-    this.shufflePool = this.shufflePool.filter((t) => !sameTrack(t, target));
+    this.shufflePool = this.shufflePool.filter((t) => !sameEntry(t, target));
 
     // Jika lagu yang dihapus sedang diputar, otomatis pindah ke lagu berikutnya
     if (isCurrent) {
@@ -255,7 +304,7 @@ export class QueueStore {
   }
 
   private shuffledTracks(exclude: Track): Track[] {
-    const tracks = this.playableQueue().filter((track) => !sameTrack(track, exclude));
+    const tracks = this.playableQueue().filter((track) => !sameEntry(track, exclude));
     for (let i = tracks.length - 1; i > 0; i -= 1) {
       const j = Math.floor(Math.random() * (i + 1));
       [tracks[i], tracks[j]] = [tracks[j], tracks[i]];
@@ -288,7 +337,7 @@ export class QueueStore {
 
     // Urutan Sekuensial Normal
     const ordered = this.queue.filter(isPlayable);
-    const index = ordered.findIndex((track) => sameTrack(track, current));
+    const index = ordered.findIndex((track) => sameEntry(track, current));
     if (index < 0) return playable[0];
     const next = ordered.slice(index + 1).find((track) => this.available(track));
     if (next) return next;
@@ -318,7 +367,7 @@ export class QueueStore {
     const loaded = await player.loadTrack(track, startAt);
     if (!loaded || generation !== this.generation) return false;
 
-    if (recordHistory && previous && !sameTrack(previous, track)) {
+    if (recordHistory && previous && !sameEntry(previous, track)) {
       this.history = [...this.history, previous].slice(-HISTORY_LIMIT);
     }
     this.currentTrack = track;
@@ -328,11 +377,13 @@ export class QueueStore {
         !updated ||
         generation !== this.generation ||
         !sameTrack(updated, track) ||
-        !sameTrack(this.currentTrack, track)
+        !sameEntry(this.currentTrack, track)
       )
         return;
-      this.currentTrack = updated;
-      this.queue = this.queue.map((item) => (sameTrack(item, updated) ? updated : item));
+      this.queue = this.queue.map((item) =>
+        sameTrack(item, updated) ? { ...updated, queueEntryId: item.queueEntryId } : item,
+      );
+      this.currentTrack = { ...updated, queueEntryId: track.queueEntryId };
       library.replaceTrack(updated);
       online.replaceTrack(updated);
       playlists.replaceTrack(updated);
@@ -341,6 +392,10 @@ export class QueueStore {
   }
 
   playTrack(track: Track): Promise<boolean> {
+    track =
+      this.queue.find((item) =>
+        track.queueEntryId ? sameEntry(item, track) : sameTrack(item, track),
+      ) ?? newEntry(track);
     return this.serialize(async () => {
       const loaded = await this.loadAndCommit(track);
       if (loaded) {
@@ -352,11 +407,15 @@ export class QueueStore {
   }
 
   playNext(automatic = false, expectedFilePath?: string): Promise<boolean> {
+    const expectedEntryId = this.currentTrack?.queueEntryId;
     return this.serialize(async () => {
       const current = this.currentTrack;
       if (
         automatic &&
-        (!current || trackIdentity(current) !== expectedFilePath || !player.isFinished)
+        (!current ||
+          current.queueEntryId !== expectedEntryId ||
+          trackIdentity(current) !== expectedFilePath ||
+          !player.isFinished)
       ) {
         return false;
       }
@@ -402,7 +461,7 @@ export class QueueStore {
       }
 
       const tracks = this.playableQueue();
-      const index = tracks.findIndex((track) => sameTrack(track, current));
+      const index = tracks.findIndex((track) => sameEntry(track, current));
       if (index > 0) {
         return this.loadAndCommit(tracks[index - 1], false);
       } else if (this.repeatMode === 'queue' && tracks.length > 0) {
@@ -436,7 +495,7 @@ export class QueueStore {
   seek(seconds: number, expectedTrack: Track | null = this.currentTrack): Promise<boolean> {
     return this.serialize(async () => {
       const current = this.currentTrack;
-      if (!sameTrack(current, expectedTrack) || !isPlayable(current)) return false;
+      if (!sameEntry(current, expectedTrack) || !isPlayable(current)) return false;
       if (!player.isLoaded(current)) {
         if (!Number.isFinite(seconds)) return false;
         player.restorePosition(seconds);

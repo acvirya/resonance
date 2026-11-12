@@ -10,10 +10,10 @@ export function connectPlaybackPreparation(): () => void {
     // Recompute queue identity only when its contents change, never on time updates.
     const identity = $derived(
       JSON.stringify([
-        queue.queue.map(trackIdentity),
+        queue.queue.map((track) => [track.queueEntryId, trackIdentity(track)]),
         queue.isShuffled,
         queue.repeatMode,
-        queue.currentTrack ? trackIdentity(queue.currentTrack) : null,
+        queue.currentTrack ? queue.currentTrack.queueEntryId : null,
       ]),
     );
     $effect(() => {
