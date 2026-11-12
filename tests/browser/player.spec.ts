@@ -126,10 +126,20 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(page).toHaveURL(url);
     await footer.getByRole('button', { name: 'Open full player' }).click();
     await dialog.getByRole('button', { name: 'Toggle Queue' }).click();
-    await expect(dialog).toHaveCount(0);
+    // The player stays mounted beneath the queue and is temporarily inert.
+    await expect(footer).toHaveClass(/expanded/);
+    await expect(footer.locator('..')).toHaveAttribute('inert', '');
     await expect(page.getByRole('searchbox', { name: 'Search queue' })).toBeFocused();
     await page.keyboard.press('Escape');
-    await footer.getByRole('button', { name: 'Open full player' }).click();
+    await expect(page.getByRole('dialog', { name: 'Playing tracks' })).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Toggle Queue' })).toBeFocused();
+    await expect(progress).toHaveValue('1');
+    // Opening the queue must also preserve the player's shallow history entry.
+    await page.evaluate(() => history.back());
+    await expect(dialog).toHaveCount(0);
+    await page.evaluate(() => history.forward());
+    await expect(dialog).toBeVisible();
     await page.setViewportSize({ width: 768, height: 800 });
     await expect(dialog).toHaveCount(0);
     await expect(footer.getByLabel('Volume', { exact: true })).toBeInViewport();

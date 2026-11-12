@@ -135,7 +135,6 @@
   }
 
   async function toggleQueue(): Promise<void> {
-    if (expanded) await onclose();
     if (desktop.mini) {
       await desktop.toggleMini();
       if (!desktop.mini) queue.isDrawerOpen = true;
@@ -498,7 +497,8 @@
   .expanded {
     position: fixed;
     inset: 44px 0 0;
-    z-index: 50;
+    /* Keep the player below drawers (40) and action menus/dialogs (50). */
+    z-index: 30;
     overflow-y: auto;
     overscroll-behavior: contain;
     grid-template-columns: minmax(0, 560px);

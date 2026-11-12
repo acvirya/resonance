@@ -185,6 +185,10 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       contentType: 'image/png',
     });
     await page.keyboard.press('Escape');
+    if (width < 768) {
+      await page.getByRole('button', { name: 'Close full player', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Open full player' })).toBeVisible();
+    }
     await fitsViewport(page);
     await testInfo.attach(`playlists-${width}`, {
       body: await page.screenshot({ path: testInfo.outputPath(`playlists-${width}.png`) }),

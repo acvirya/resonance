@@ -38,12 +38,17 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       expect(bounds.width).toBeCloseTo(384, 2);
       expect(bounds.x).toBeCloseTo(width - 384, 2);
     }
-    expect(
-      await page.getByRole('banner', { name: 'Title bar' }).evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        return element.contains(document.elementFromPoint(rect.right - 22, rect.top + 22));
-      }),
-    ).toBe(true);
+    expect((await page.locator('.drawer-layer').boundingBox())!.y).toBe(44);
+    if (width < 768) {
+      await expect(page.locator('footer.expanded')).toHaveCount(1);
+      await expect(page.locator('footer').locator('..')).toHaveAttribute('inert', '');
+    } else
+      expect(
+        await page.getByRole('banner', { name: 'Title bar' }).evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(rect.right - 22, rect.top + 22));
+        }),
+      ).toBe(true);
     await testInfo.attach(`drawer-${width}`, {
       body: await page.screenshot(),
       contentType: 'image/png',
@@ -52,12 +57,8 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       .getByRole('button', { name: 'Dismiss playing tracks' })
       .click({ position: { x: 5, y: 5 } });
     await expect(dialog).toHaveCount(0);
-    await expect(
-      page.getByRole('button', {
-        name: width < 768 ? 'Open full player' : 'Toggle Queue',
-        exact: true,
-      }),
-    ).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Toggle Queue', exact: true })).toBeFocused();
+    if (width < 768) await expect(page.getByRole('dialog', { name: 'Now playing' })).toBeVisible();
   });
 }
 
@@ -122,4 +123,8 @@ test('mobile queue drag indicator dismisses its bottom sheet', async ({ page }) 
   await expect(dialog).toBeVisible();
   await swipe(page, indicator, 0, 120);
   await expect(dialog).toHaveCount(0);
+  const player = page.getByRole('dialog', { name: 'Now playing' });
+  await expect(player).toBeVisible();
+  await expect(player.getByRole('button', { name: 'Toggle Queue' })).toBeFocused();
+  await expect(player.getByRole('heading', { name: 'YouTube Fixture' })).toBeVisible();
 });

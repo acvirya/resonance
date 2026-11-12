@@ -57,7 +57,7 @@ it('keeps the tablet bar complete without an expanded panel, and enables it on p
   expect(onopen).toHaveBeenCalledOnce();
 });
 
-it('waits for the full panel to close before opening the queue', async () => {
+it('opens and toggles the queue without closing the expanded player or changing playback', async () => {
   window.innerWidth = 375;
   queue.currentTrack = {
     id: 'youtube:queue123456',
@@ -67,18 +67,21 @@ it('waits for the full panel to close before opening the queue', async () => {
     duration: 30,
   };
   queue.isDrawerOpen = false;
-  let finish!: () => void;
-  const onclose = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+  const track = queue.currentTrack;
+  const onclose = vi.fn();
   render(PlayerBar, { expanded: true, onclose });
   expect(screen.queryByRole('slider', { name: 'Volume' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Toggle Queue' }).parentElement).toContainElement(
     screen.getByRole('button', { name: 'Add to favorites' }),
   );
   await fireEvent.click(screen.getByRole('button', { name: 'Toggle Queue' }));
-  expect(onclose).toHaveBeenCalledOnce();
+  expect(queue.isDrawerOpen).toBe(true);
+  expect(onclose).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog', { name: 'Now playing' })).toHaveClass('expanded');
+  expect(queue.currentTrack).toBe(track);
+  await fireEvent.click(screen.getByRole('button', { name: 'Toggle Queue' }));
   expect(queue.isDrawerOpen).toBe(false);
-  finish();
-  await waitFor(() => expect(queue.isDrawerOpen).toBe(true));
+  expect(onclose).not.toHaveBeenCalled();
 });
 
 it('updates one availability indicator without replacing the current track', async () => {
