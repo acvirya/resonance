@@ -137,6 +137,30 @@
       Default 500 lagu. Gunakan 0 untuk tanpa batas. Lebih banyak lagu membutuhkan lebih banyak
       ruang penyimpanan.
     </p>
+    <label class="block max-w-xs space-y-2 text-xs text-zinc-400"
+      >Ukuran maksimum cache (GB)
+      <input
+        class="field"
+        aria-label="Cache size limit in GB"
+        type="number"
+        min="0"
+        max="1024"
+        step="0.1"
+        value={preferences.value.cacheGB}
+        onchange={(e) => {
+          try {
+            preferences.update({ cacheGB: e.currentTarget.valueAsNumber });
+          } catch (error) {
+            toasts.show(error);
+            e.currentTarget.value = String(preferences.value.cacheGB);
+          }
+        }}
+      />
+    </label>
+    <p class="text-xs text-zinc-500">
+      Default 5 GB (1 GB = 1024³ byte). Kedua batas cache berlaku bersamaan; 0 menonaktifkan batas
+      terkait. Download tidak ikut dibersihkan.
+    </p>
     {#if preferences.cacheStatus}<p class="text-xs text-zinc-400" role="status">
         {preferences.cacheStatus.tracks} lagu tersimpan &middot; {(
           preferences.cacheStatus.bytes /
@@ -144,6 +168,22 @@
           1024
         ).toFixed(1)} MB
       </p>{/if}
+    {#if preferences.cacheStatus}<div class="grid gap-3 sm:grid-cols-2" aria-label="Storage usage">
+        <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+          <p class="text-xs text-zinc-500">Cache sementara</p>
+          <p class="mt-1 text-sm">
+            {(preferences.cacheStatus.bytes / 1024 ** 3).toFixed(2)} GB · {preferences.cacheStatus
+              .tracks} lagu
+          </p>
+        </div>
+        <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+          <p class="text-xs text-zinc-500">Download offline</p>
+          <p class="mt-1 text-sm">
+            {((preferences.cacheStatus.downloadBytes ?? 0) / 1024 ** 3).toFixed(2)} GB · {preferences
+              .cacheStatus.downloadTracks ?? 0} lagu
+          </p>
+        </div>
+      </div>{/if}
     <button
       class="button-secondary inline-flex items-center gap-2"
       aria-label="Clear audio cache"

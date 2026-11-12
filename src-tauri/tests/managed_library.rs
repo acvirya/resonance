@@ -7,6 +7,111 @@ use tauri_app_lib::{
 fn track(id: &str, title: &str) -> Track {
     serde_json::from_value(serde_json::json!({"id":"legacy","source":"youtube","youtubeId":id,"title":title,"duration":120})).unwrap()
 }
+#[tokio::test]
+async fn byte_budget_and_track_limit_evict_lru_but_never_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(dir.path()).unwrap();
+    for id in ["abcdefghijk", "12345678901", "ABCDEFGHIJK"] {
+        let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
+        writer.write(b"data").await.unwrap();
+        writer.finish().await.unwrap();
+    }
+    let pinned = cache.lookup("abcdefghijk", None).await.unwrap();
+    cache
+        .library
+        .publish(
+            "abcdefghijk",
+            &pinned.path,
+            "m4a",
+            "audio/mp4",
+            true,
+            cache.library.generation("abcdefghijk").unwrap().unwrap(),
+            None,
+        )
+        .unwrap();
+    let status = cache
+        .configure(CacheOptions {
+            enabled: true,
+            limit: 0,
+            max_bytes: 4,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            status.tracks,
+            status.bytes,
+            status.download_tracks,
+            status.download_bytes
+        ),
+        (1, 4, 1, 4)
+    );
+    assert!(cache.lookup("abcdefghijk", None).await.is_some());
+    assert!(cache.begin("zzzzzzzzzzz", "audio/mp4", 5).await.is_none());
+    let status = cache
+        .configure(CacheOptions {
+            enabled: true,
+            limit: 1,
+            max_bytes: 0,
+        })
+        .await
+        .unwrap();
+    assert_eq!(status.tracks, 1);
+    assert_eq!(
+        AudioCache::new(dir.path())
+            .unwrap()
+            .status()
+            .await
+            .max_bytes,
+        0
+    );
+    let old: CacheOptions = serde_json::from_str(r#"{"enabled":true,"limit":500}"#).unwrap();
+    assert_eq!(old.max_bytes, 5 * 1024 * 1024 * 1024);
+}
+
+#[test]
+fn delete_download_preserves_catalogue_relations_and_blocks_stale_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    let track = db
+        .remember(track("abcdefghijk", "Keep me"), "favorite")
+        .unwrap();
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+        .unwrap();
+    db.playlist_mutate("mix", "toggle", None, None, Some(track))
+        .unwrap();
+    let source = dir.path().join("source.m4a");
+    std::fs::write(&source, b"data").unwrap();
+    let generation = db.generation("abcdefghijk").unwrap().unwrap();
+    db.publish(
+        "abcdefghijk",
+        &source,
+        "m4a",
+        "audio/mp4",
+        true,
+        generation,
+        Some(b"cover"),
+    )
+    .unwrap();
+    let updated = db.remove_download("abcdefghijk").unwrap();
+    assert!(updated.in_library && updated.is_favorite.unwrap() && !updated.downloaded);
+    assert!(updated.file_path.is_none());
+    assert_eq!(db.playlists(None).unwrap()[0].tracks.len(), 1);
+    assert!(
+        db.publish(
+            "abcdefghijk",
+            &source,
+            "m4a",
+            "audio/mp4",
+            true,
+            generation,
+            None
+        )
+        .is_err()
+    );
+    assert!(!db.asset_dir("abcdefghijk").exists());
+    assert!(source.exists());
+}
 #[test]
 fn favorites_belong_to_library_and_removal_clears_relations_but_preserves_history() {
     let dir = tempfile::tempdir().unwrap();
@@ -281,6 +386,7 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
         .configure(CacheOptions {
             enabled: true,
             limit: 42,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -363,6 +469,7 @@ async fn cache_promotion_survives_eviction_and_disable_and_removal_blocks_late_w
         .configure(CacheOptions {
             enabled: false,
             limit: 1,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -374,6 +481,7 @@ async fn cache_promotion_survives_eviction_and_disable_and_removal_blocks_late_w
         .configure(CacheOptions {
             enabled: true,
             limit: 1,
+            ..Default::default()
         })
         .await
         .unwrap();

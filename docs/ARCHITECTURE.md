@@ -50,6 +50,8 @@ Mutex per video menyatukan download bersamaan. Cache dan download memakai objek 
 
 ## Cache dan penghapusan
 
+Cache memiliki dua batas yang berlaku bersamaan: 500 track dan 5 GB (1024³ byte) secara default; masing-masing 0 menonaktifkan batas tersebut. LRU menghapus aset tanpa pin sampai kedua batas terpenuhi. Audio tunggal yang melebihi batas ukuran tidak dicache. Settings memisahkan jumlah/ukuran byte audio cache dan download offline. `delete_download` membatalkan transfer sumber, menaikkan generation dan menghapus aset/cover tanpa mengubah Collections, favorit, playlist atau riwayat; publikasi lama tidak dapat mengembalikan download tersebut.
+
 Settings menyediakan `clear_audio_cache` untuk menghapus seluruh aset tanpa pin, tanpa mengubah preferensi cache, keanggotaan Collections atau download offline. Clear dan publikasi transfer diserialisasi dengan generation guard bersama; transfer yang dimulai sebelum clear tidak dapat mengisi ulang cache. I/O tetap berjalan pada blocking pool. Frontend mengantrekan clear bersama konfigurasi cache, menggabungkan klik berulang, menampilkan progress dan memperbolehkan retry setelah toast error.
 
 Proxy dapat menyimpan transfer playback lengkap yang sama sambil mengirim chunk ke player, tanpa buffering seluruh audio. Hanya transfer lengkap dengan ukuran yang sesuai dipublikasikan. Respons parsial tidak menjadi cache lengkap. Cache aktif default, limit 500 track dan 0 tanpa batas. LRU hanya menghapus aset tanpa pin; menonaktifkan cache menghapus cache biasa tetapi mempertahankan download eksplisit. Status cache menghitung aset tanpa pin.

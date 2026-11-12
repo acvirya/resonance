@@ -7,6 +7,7 @@ interface Preferences {
   sortOrder: SortOrder;
   cacheEnabled: boolean;
   cacheLimit: number;
+  cacheGB: number;
   closeBehavior: 'tray' | 'quit';
 }
 const defaults: Preferences = {
@@ -14,10 +15,16 @@ const defaults: Preferences = {
   sortOrder: 'asc',
   cacheEnabled: true,
   cacheLimit: 500,
+  cacheGB: 5,
   closeBehavior: 'tray',
 };
 export class PreferencesStore {
-  cacheStatus = $state<{ tracks: number; bytes: number } | null>(null);
+  cacheStatus = $state<{
+    tracks: number;
+    bytes: number;
+    downloadTracks?: number;
+    downloadBytes?: number;
+  } | null>(null);
   clearingCache = $state(false);
   private clearPending: Promise<void> | null = null;
   private cacheTail: Promise<unknown> = Promise.resolve();
@@ -47,7 +54,11 @@ export class PreferencesStore {
     return result;
   }
   syncCache(): Promise<unknown> {
-    const options = { enabled: this.value.cacheEnabled, limit: this.value.cacheLimit };
+    const options = {
+      enabled: this.value.cacheEnabled,
+      limit: this.value.cacheLimit,
+      maxBytes: Math.round(this.value.cacheGB * 1024 ** 3),
+    };
     const result = this.cacheTail
       .catch(() => {})
       .then(async () => {
@@ -77,9 +88,20 @@ export class PreferencesStore {
       ...(Number.isSafeInteger(saved.cacheLimit) && saved.cacheLimit! >= 0
         ? { cacheLimit: saved.cacheLimit! }
         : {}),
+      ...(typeof saved.cacheGB === 'number' &&
+      Number.isFinite(saved.cacheGB) &&
+      saved.cacheGB >= 0 &&
+      saved.cacheGB <= 1024
+        ? { cacheGB: saved.cacheGB }
+        : {}),
     };
   }
   update(changes: Partial<Preferences>): void {
+    if (
+      changes.cacheGB !== undefined &&
+      (!Number.isFinite(changes.cacheGB) || changes.cacheGB < 0 || changes.cacheGB > 1024)
+    )
+      throw new Error('Batas cache harus antara 0 dan 1024 GB.');
     if (
       changes.cacheLimit !== undefined &&
       (!Number.isSafeInteger(changes.cacheLimit) || changes.cacheLimit < 0)

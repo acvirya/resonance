@@ -331,6 +331,12 @@ export async function installTauriFixture(
                 persist();
                 return updated;
               }
+              case 'delete_download': {
+                const track = all().find((t) => t.youtubeId === args.youtubeId)!;
+                db.records[track.id] = { ...track, downloaded: false, filePath: undefined };
+                persist();
+                return db.records[track.id];
+              }
               case 'library_remove': {
                 const track = all().find((t) => t.youtubeId === args.youtubeId);
                 if (track)
@@ -408,6 +414,8 @@ export async function installTauriFixture(
                   ...(args.options as object),
                   tracks: cachedTracks,
                   bytes: cachedTracks * 1048576,
+                  downloadTracks: all().filter((t) => t.downloaded).length,
+                  downloadBytes: all().filter((t) => t.downloaded).length * 1048576,
                 };
               case 'audio_cache_status':
                 return {
@@ -415,6 +423,8 @@ export async function installTauriFixture(
                   limit: 500,
                   tracks: cachedTracks,
                   bytes: cachedTracks * 1048576,
+                  downloadTracks: all().filter((t) => t.downloaded).length,
+                  downloadBytes: all().filter((t) => t.downloaded).length * 1048576,
                 };
               case 'clear_audio_cache':
                 if (cacheClearDelay)

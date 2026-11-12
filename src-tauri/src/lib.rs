@@ -53,6 +53,7 @@ pub fn run() {
             library::library_import,
             library::library_tracks,
             library::library_remove,
+            library::delete_download,
             library::library_migrate_asset,
             library::library_cover,
             library::library_migrate_playlist,

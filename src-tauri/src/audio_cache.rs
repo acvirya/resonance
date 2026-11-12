@@ -13,12 +13,18 @@ use tokio::io::AsyncWriteExt;
 pub struct CacheOptions {
     pub enabled: bool,
     pub limit: usize,
+    #[serde(default = "default_max_bytes")]
+    pub max_bytes: u64,
+}
+fn default_max_bytes() -> u64 {
+    5 * 1024 * 1024 * 1024
 }
 impl Default for CacheOptions {
     fn default() -> Self {
         Self {
             enabled: true,
             limit: 500,
+            max_bytes: default_max_bytes(),
         }
     }
 }
@@ -43,6 +49,9 @@ pub struct CacheStatus {
     pub limit: usize,
     pub tracks: usize,
     pub bytes: u64,
+    pub max_bytes: u64,
+    pub download_tracks: usize,
+    pub download_bytes: u64,
 }
 pub struct CacheWriter {
     cache: AudioCache,
@@ -90,11 +99,15 @@ impl AudioCache {
         let db = library.connect()?;
         let options = Self::options(&db)?;
         let (tracks,bytes)=db.query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=0",[],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,i64>(1)? as u64))).map_err(|e|e.to_string())?;
+        let (download_tracks, download_bytes) = db.query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=1", [], |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as u64))).map_err(|e| e.to_string())?;
         Ok(CacheStatus {
             enabled: options.enabled,
             limit: options.limit,
             tracks,
             bytes,
+            max_bytes: options.max_bytes,
+            download_tracks,
+            download_bytes,
         })
     }
     pub async fn configure(&self, options: CacheOptions) -> Result<CacheStatus, String> {
@@ -112,6 +125,7 @@ impl AudioCache {
                     CacheOptions {
                         enabled: false,
                         limit: 0,
+                        max_bytes: 0,
                     },
                 )?;
                 Self::status_sync(&library)
@@ -121,26 +135,31 @@ impl AudioCache {
     pub(crate) fn evict(library: &Library, options: CacheOptions) -> Result<(), String> {
         let _guard = library.assets.lock().map_err(|e| e.to_string())?;
         let db = library.connect()?;
-        let count: i64 = db
-            .query_row("SELECT count(*) FROM assets WHERE pinned=0", [], |r| {
-                r.get(0)
+        let (mut count, mut bytes): (usize, u64) = db
+            .query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=0", [], |r| {
+                Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as u64))
             })
             .map_err(|e| e.to_string())?;
-        let remove = if !options.enabled {
-            count
-        } else if options.limit == 0 {
-            0
-        } else {
-            count.saturating_sub(options.limit as i64).max(0)
-        };
+        if options.enabled
+            && (options.limit == 0 || count <= options.limit)
+            && (options.max_bytes == 0 || bytes <= options.max_bytes)
+        {
+            return Ok(());
+        }
         let ids = db
-            .prepare("SELECT youtube_id FROM assets WHERE pinned=0 ORDER BY accessed ASC LIMIT ?1")
+            .prepare("SELECT youtube_id,json_extract(json,'$.bytes') FROM assets WHERE pinned=0 ORDER BY accessed ASC,youtube_id ASC")
             .map_err(|e| e.to_string())?
-            .query_map([remove], |r| r.get::<_, String>(0))
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        for id in ids {
+        for (id, size) in ids {
+            if options.enabled
+                && (options.limit == 0 || count <= options.limit)
+                && (options.max_bytes == 0 || bytes <= options.max_bytes)
+            {
+                break;
+            }
             let path = library.asset_dir(&id);
             db.execute(
                 "INSERT OR IGNORE INTO cleanup(path) VALUES(?1)",
@@ -149,6 +168,8 @@ impl AudioCache {
             .map_err(|e| e.to_string())?;
             db.execute("DELETE FROM assets WHERE youtube_id=?1", [id])
                 .map_err(|e| e.to_string())?;
+            count = count.saturating_sub(1);
+            bytes = bytes.saturating_sub(size);
         }
         library.retry_cleanup()
     }
@@ -161,6 +182,9 @@ impl AudioCache {
                 limit: 500,
                 tracks: 0,
                 bytes: 0,
+                max_bytes: default_max_bytes(),
+                download_tracks: 0,
+                download_bytes: 0,
             })
     }
     pub async fn lookup(&self, id: &str, extension: Option<&str>) -> Option<CachedAudio> {
@@ -214,7 +238,8 @@ impl AudioCache {
         }
         let source = id.to_string();
         let setup=self.library.run(move|library|{
-    if !Self::options(&library.connect()?)?.enabled{return Err("Cache nonaktif".into())}
+    let options=Self::options(&library.connect()?)?;
+    if !options.enabled || (options.max_bytes>0 && bytes>options.max_bytes){return Err("Cache nonaktif atau audio melebihi batas ukuran".into())}
     if library.get(&source)?.is_none(){library.remember(serde_json::from_value(serde_json::json!({"id":format!("youtube:{source}"),"youtubeId":source,"source":"youtube","title":source,"duration":0})).map_err(|e|e.to_string())?,"remember")?;}
     let generation=library.generation(&source)?.ok_or("Track telah dihapus")?;
     let temp=tempfile::NamedTempFile::new_in(library.root().join("staging")).map_err(|e|e.to_string())?;
@@ -343,6 +368,7 @@ mod tests {
             .configure(CacheOptions {
                 enabled: true,
                 limit: 1,
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -353,6 +379,7 @@ mod tests {
             .configure(CacheOptions {
                 enabled: true,
                 limit: 0,
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -362,6 +389,7 @@ mod tests {
             .configure(CacheOptions {
                 enabled: false,
                 limit: 0,
+                ..Default::default()
             })
             .await
             .unwrap();

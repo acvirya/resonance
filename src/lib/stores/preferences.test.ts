@@ -8,6 +8,7 @@ it('persists sorting, close behavior and optional bounded cache', async () => {
   store.restore();
   expect(store.value).toMatchObject({ cacheEnabled: true, cacheLimit: 500, closeBehavior: 'tray' });
   store.update({
+    cacheGB: 1.5,
     sortField: 'album',
     sortOrder: 'desc',
     cacheLimit: 0,
@@ -18,6 +19,12 @@ it('persists sorting, close behavior and optional bounded cache', async () => {
   restored.restore();
   expect(restored.value).toEqual(store.value);
   expect(() => restored.update({ cacheLimit: -1 })).toThrow();
+  for (const cacheGB of [-1, NaN, Infinity, 1025])
+    expect(() => restored.update({ cacheGB })).toThrow();
+  await store.syncCache();
+  expect(invoke).toHaveBeenCalledWith('configure_audio_cache', {
+    options: { enabled: false, limit: 0, maxBytes: 1.5 * 1024 ** 3 },
+  });
 });
 it('recovers invalid individual preferences without losing valid ones', () => {
   localStorage.setItem(

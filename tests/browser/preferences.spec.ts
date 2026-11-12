@@ -38,7 +38,7 @@ test('sorting and managed cache preferences live in Settings, support keyboard a
             .at(-1)?.args.options,
       ),
     )
-    .toEqual({ enabled: false, limit: 0 });
+    .toEqual({ enabled: false, limit: 0, maxBytes: 5 * 1024 ** 3 });
 
   await page.goto('/explore');
   await page.getByLabel('Search online').fill('fixture');

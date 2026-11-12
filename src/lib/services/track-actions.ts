@@ -1,4 +1,4 @@
-import { CornerDownRight, Download, Library, ListPlus } from 'lucide-svelte';
+import { CornerDownRight, Download, Library, ListPlus, Trash2 } from 'lucide-svelte';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { downloads } from '$lib/stores/downloads.svelte';
 import { editor } from '$lib/stores/editor.svelte';
@@ -28,6 +28,16 @@ export function trackMenu(
         if (!library.snapshot(track).downloaded) onDownload(track);
       },
     },
+    ...(library.snapshot(track).downloaded
+      ? [
+          {
+            label: 'Delete download',
+            icon: Trash2,
+            danger: true,
+            action: () => void library.deleteDownload(track),
+          },
+        ]
+      : []),
     ...(onRemove ? [{ label: 'Remove from playlist', danger: true, action: onRemove }] : []),
     {
       label: library.isInLibrary(track) ? 'Remove from collections' : 'Add to collections',

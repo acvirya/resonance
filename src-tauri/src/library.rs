@@ -616,6 +616,29 @@ impl Library {
             .optional()
             .map_err(err)
     }
+    pub fn remove_download(&self, id: &str) -> Result<Track> {
+        crate::online::video_url(id)?;
+        {
+            let _guard = self.assets.lock().map_err(err)?;
+            let mut db = self.connect()?;
+            let tx = db.transaction().map_err(err)?;
+            tx.execute(
+                "UPDATE tracks SET generation=generation+1 WHERE youtube_id=?1",
+                [id],
+            )
+            .map_err(err)?;
+            tx.execute("DELETE FROM assets WHERE youtube_id=?1", [id])
+                .map_err(err)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO cleanup(path) VALUES(?1)",
+                [self.asset_dir(id).to_string_lossy().as_ref()],
+            )
+            .map_err(err)?;
+            tx.commit().map_err(err)?;
+            self.retry_cleanup()?;
+        }
+        self.get(id)?.ok_or("Track tidak ditemukan".into())
+    }
     pub fn remove(&self, id: &str) -> Result<()> {
         crate::online::video_url(id)?;
         let _guard = self.assets.lock().map_err(err)?;
@@ -991,6 +1014,17 @@ pub async fn library_tracks(
     state
         .library()?
         .run(move |db| ids.iter().filter_map(|id| db.get(id).transpose()).collect())
+        .await
+}
+#[tauri::command]
+pub async fn delete_download(
+    state: tauri::State<'_, crate::online::OnlineState>,
+    youtube_id: String,
+) -> Result<Track> {
+    state.cancel_source(&youtube_id)?;
+    state
+        .library()?
+        .run(move |db| db.remove_download(&youtube_id))
         .await
 }
 #[tauri::command]

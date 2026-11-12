@@ -80,6 +80,17 @@ export class LibraryStore {
       return false;
     }
   }
+  async deleteDownload(track: Track): Promise<void> {
+    try {
+      const result = this.tail
+        .catch(() => {})
+        .then(() => invoke<Track>('delete_download', { youtubeId: track.youtubeId }));
+      this.tail = result;
+      this.applyTrack(await result);
+    } catch (error) {
+      toasts.show(error);
+    }
+  }
   toggleFavorite(_id: string, track?: Track): void {
     if (track) void this.action(track, 'favorite').catch((e) => toasts.show(e));
   }
