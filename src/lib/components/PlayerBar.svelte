@@ -23,6 +23,7 @@
   import { library } from '$lib/stores/library.svelte';
   import { desktop } from '$lib/stores/desktop.svelte';
   import TrackAvailability from '$lib/components/TrackAvailability.svelte';
+  import ArtworkImage from '$lib/components/ArtworkImage.svelte';
   import { tick } from 'svelte';
   import { verticalSwipe } from '$lib/services/vertical-swipe';
   import { trackMenu } from '$lib/services/track-actions';
@@ -103,21 +104,22 @@
   let seekMax = $derived(Math.max(1, duration));
   let seekProgress = $derived(Math.min(100, Math.max(0, (displayTime / seekMax) * 100)));
   let previousVolume = $state(80);
-  let currentCoverUrl = $state<string | null>(null);
+  const artworkTrack = $derived(queue.currentTrack ? library.snapshot(queue.currentTrack) : null);
+  let localCoverUrl = $state<string | null>(null);
 
   let canPlay = $derived(queue.canPlay);
 
   $effect(() => {
-    const track = queue.currentTrack ? library.snapshot(queue.currentTrack) : null;
+    const track = artworkTrack;
     let active = true;
-    currentCoverUrl = track?.coverUrl ?? null;
+    localCoverUrl = null;
     cancelScrub();
 
     if (track?.filePath && track.youtubeId) {
       covers
         .load(track.youtubeId)
         .then((url) => {
-          if (active && url) currentCoverUrl = url;
+          if (active && url) localCoverUrl = url;
         })
         .catch((error) => {
           if (active) console.error('Gagal mengambil cover:', error);
@@ -195,12 +197,12 @@
   <div
     class="player-art flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-linear-to-br from-emerald-700 to-zinc-900 text-emerald-200"
   >
-    {#if currentCoverUrl}<img
-        src={currentCoverUrl}
-        alt="Album art"
-        draggable="false"
-        class="h-full w-full object-cover"
-      />{:else}<Music2 class="h-5 w-5" />{/if}
+    <ArtworkImage
+      sources={[localCoverUrl, artworkTrack?.coverUrl]}
+      youtubeId={artworkTrack?.youtubeId}
+      alt="Album art"
+      loading="eager"><Music2 class="h-5 w-5" /></ArtworkImage
+    >
   </div>
 {/snippet}
 {#snippet trackTitle()}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { covers } from '$lib/services/covers';
   import type { Track } from '$lib/types/music';
+  import ArtworkImage from './ArtworkImage.svelte';
 
   let { track, size = 'md' }: { track: Track; size?: 'sm' | 'md' } = $props();
   let coverUrl = $state<string | null>(null);
@@ -41,14 +42,7 @@
     ? 'h-8 w-8 text-xs'
     : 'h-10 w-10 text-sm'}"
 >
-  {#if track.coverUrl || coverUrl}
-    <img
-      src={coverUrl || track.coverUrl || undefined}
-      alt={track.title}
-      class="h-full w-full object-cover transition-opacity duration-200"
-      loading="lazy"
-    />
-  {:else}
+  <ArtworkImage sources={[coverUrl, track.coverUrl]} youtubeId={track.youtubeId} alt={track.title}>
     ♪
-  {/if}
+  </ArtworkImage>
 </div>

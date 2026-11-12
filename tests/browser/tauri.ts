@@ -9,6 +9,7 @@ export async function installTauriFixture(
     failPrimaryStream?: boolean;
     metadataTitle?: string;
     metadataArtist?: string;
+    remoteCoverUrl?: string;
     playbackError?: string;
     playbackDelay?: number;
     remoteCount?: number;
@@ -63,6 +64,7 @@ export async function installTauriFixture(
       failPrimaryStream,
       metadataTitle,
       metadataArtist,
+      remoteCoverUrl,
       playbackError,
       playbackDelay,
       remoteCount,
@@ -79,6 +81,7 @@ export async function installTauriFixture(
         rawTitle: 'Online Fixture',
         musicMetadata: false,
         artist: metadataArtist ?? 'Test Artist',
+        ...(remoteCoverUrl ? { coverUrl: remoteCoverUrl } : {}),
         duration: 30,
         source: 'youtube',
       };
@@ -452,6 +455,7 @@ export async function installTauriFixture(
       failPrimaryStream: options.failPrimaryStream ?? false,
       metadataTitle: options.metadataTitle,
       metadataArtist: options.metadataArtist,
+      remoteCoverUrl: options.remoteCoverUrl,
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,
       remoteCount: options.remoteCount ?? 1,

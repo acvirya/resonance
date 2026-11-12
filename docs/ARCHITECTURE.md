@@ -34,6 +34,8 @@ Database `music-library/data/local.db` memakai SQLite WAL, foreign keys, busy ti
 
 Operasi sinkron database/hash/filesystem dipanggil melalui `spawn_blocking`. Query track dibatasi 200 item dan import 250 item per IPC; migrasi frontend memakai batch 200. Collections/Favorites/detail playlist memakai paging dan virtualisasi. Cache frontend untuk status track dibatasi 2.000 item, riwayat 100, cover 128 item/8 MiB dengan empat pembacaan bersamaan. Request revision mencegah query lama mengganti hasil baru. Halaman sebelumnya tetap tampil selama query berikutnya.
 
+Artwork di daftar track, playlist, queue dan semua mode player memakai komponen yang sama. Urutannya adalah sidecar lokal jika tersedia, cover metadata YouTube Music, lalu thumbnail video dengan ID yang sama jika cover gagal dimuat. Jika semua sumber gagal (termasuk byte gambar rusak), ikon placeholder menggantikan elemen gambar. Setiap URL dicoba sekali per set sumber; perubahan judul/status tidak mengulang URL gagal, sedangkan perubahan sumber/track mengizinkan percobaan baru. Gambar remote tidak mengirim Referer dan decoding berjalan asinkron; daftar tetap memakai lazy loading.
+
 Play/queue seluruh playlist merupakan aksi eksplisit: frontend mengambil beberapa halaman dengan yield antarbatch, lalu memasukkan satu batch ke queue agar Queue Next/Last mempertahankan urutan. Ini tetap membutuhkan memori sesuai panjang queue yang diminta pengguna.
 
 ## Penyimpanan aset
