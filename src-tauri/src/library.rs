@@ -332,7 +332,7 @@ impl Library {
                 )
                 .map_err(err)?;
             if !member {
-                return Err("Tambahkan lagu ke Library sebelum mengedit metadata".into());
+                return Err("Tambahkan lagu ke Collections sebelum mengedit metadata".into());
             }
         }
         let track = Self::upsert(&tx, track)?;

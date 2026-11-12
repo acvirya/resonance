@@ -8,16 +8,16 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 ## 2. Fitur
 
-### Phase 1: Library terkelola dan playback
+### Phase 1: Collections terkelola dan playback
 
-- [x] Library eksplisit: Add to library tidak memerlukan download atau favorit.
+- [x] Collections eksplisit: Add to collections tidak memerlukan download atau favorit.
 - [x] Identitas kanonis `youtube:<video ID>`; streaming dan download tidak membuat track duplikat.
 - [x] Katalog SQLite persisten dengan paging maksimal 200 track, indeks sorting dan pencarian judul/artis/album melalui FTS.
 - [x] Play, pause, resume, stop, seek, volume, mute, queue, next/previous, shuffle dan repeat.
 - [x] Playlist dengan overview, pencarian nama, detail, pin, cover otomatis/ikon/warna dan batch Queue Next/Last.
-- [x] Library sebagai induk: Favorite, Add to playlist dan Download otomatis menambah keanggotaan; Unfavorite dan Remove from playlist mempertahankannya. Streaming, queue dan riwayat tidak menambahkan Library.
+- [x] Collections sebagai induk: Favorite, Add to playlist dan Download otomatis menambah keanggotaan; Unfavorite dan Remove from playlist mempertahankannya. Streaming, queue dan riwayat tidak menambahkan Collections.
 - [x] Submenu playlist dengan pencarian dan checkbox keanggotaan; baris track hanya menyediakan tombol Favorite dan menu aksi.
-- [x] Satu badge pasif 10 px di kanan atas judul pada daftar, queue dan player (termasuk mini), tetap terlihat setelah elipsis: ikon Library untuk anggota, diganti centang abu-abu untuk download offline; tanpa indikator di luar Library. Status mengikuti perubahan tanpa reload; cache playback saja tidak dianggap offline.
+- [x] Satu badge pasif 10 px di kanan atas judul pada daftar, queue dan player (termasuk mini), tetap terlihat setelah elipsis: ikon Library untuk anggota, diganti centang abu-abu untuk download offline; tanpa indikator di luar Collections. Status mengikuti perubahan tanpa reload; cache playback saja tidak dianggap offline.
 - [x] Home untuk rekomendasi mendatang; Library sebagai hub Recents, Collections, Favorites dan Playlists. Collections menggantikan nama halaman Library lama. Empat navigasi utama Home/Explore/Library/Settings memakai bottom bar mobile tanpa burger menu, serta rail/sidebar desktop.
 - [x] UI responsif, virtual list, scrollbar khusus, toast error dan spinner persiapan audio pada tombol Play.
 - [x] Player bar ringkas di bawah 768 px: informasi lagu, badge, Favorite mulai 375 px dan Play/Pause. Tablet mulai 768 px memakai layout desktop dengan playback di tengah tanpa expanded player. Mobile mendukung swipe seluruh bar; panel penuh dimulai dari atas dan scrollable, dengan header/menu aksi, cover, informasi dengan Favorite/queue berdampingan, seekbar, lalu playback. Volume tersedia di Settings dan tersinkron langsung dengan player; expanded tidak menampilkan volume. Swipe turun saat berada di atas, Back atau Esc menutup panel. Slider volume bar maksimal 128 px; mini desktop tetap terpisah.
@@ -26,7 +26,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 ### Phase 2: Metadata dan kontrol desktop
 
 - [x] Metadata YouTube Music berdasarkan ID video yang sama; pengayaan hasil Explore secara progresif.
-- [x] Editor metadata katalog hanya untuk anggota Library, dengan validasi native; perubahan hanya di database, tidak menulis tag atau mengubah SHA audio.
+- [x] Editor metadata katalog hanya untuk anggota Collections, dengan validasi native; perubahan hanya di database, tidak menulis tag atau mengubah SHA audio.
 - [x] Cover offline sebagai sidecar di folder aset yang sama.
 - [x] Global media keys, tray, mini player always-on-top dan notifikasi saat tidak fokus.
 - [x] Title bar custom dengan menu mini/full, minimize/maximize/restore/close, drag dan double-click maximize.
@@ -40,8 +40,9 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 - [x] Download format sumber ke penyimpanan internal: SHA-256 byte audio, manifest dan cover sidecar; tanpa konversi/tag injection.
 - [x] Deduplikasi per video, termasuk unduhan bersamaan; promosi cache menjadi download di tempat. Aksi Download dinonaktifkan untuk lagu yang sudah tersedia offline.
 - [x] Cache bersama persisten, aktif default, batas 500 track, 0 tanpa batas; LRU hanya menghapus aset cache, bukan download eksplisit.
-- [x] Remove from library meminta konfirmasi dampak, menghapus download/cache/cover, status favorit dan seluruh relasi playlist, membatalkan job terkait dan mencegah transfer lama memublikasikan ulang aset. Riwayat dipertahankan.
-- [x] Upgrade skema otomatis memasukkan favorit/isi playlist/download lama ke Library tanpa memulihkan track yang sudah dihapus setelah upgrade.
+- [x] Settings menyediakan Clear cache dengan progress dan retry, mempertahankan download offline serta preferensi cache, dan mencegah transfer cache lama memublikasikan ulang aset.
+- [x] Remove from collections meminta konfirmasi dampak, menghapus download/cache/cover, status favorit dan seluruh relasi playlist, membatalkan job terkait dan mencegah transfer lama memublikasikan ulang aset. Riwayat dipertahankan.
+- [x] Upgrade skema otomatis memasukkan favorit/isi playlist/download lama ke Collections tanpa memulihkan track yang sudah dihapus setelah upgrade.
 - [x] Migrasi data YouTube lama yang dapat diulang, mempertahankan backup dan file eksternal asli.
 
 ### Phase 4: Belum diimplementasikan
@@ -54,7 +55,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 - Operasi database, hashing, filesystem dan pembacaan cover berjalan di blocking pool atau I/O async; tidak memuat seluruh katalog ke frontend.
 - Sesi playback mempertahankan antrean, posisi, volume, shuffle/repeat dan riwayat Previous setelah reload. Reload melanjutkan sesi aktif; pembukaan aplikasi baru memulihkan paused. Antrean besar disimpan asynchronous di IndexedDB, terpisah dari checkpoint kecil localStorage, tanpa URL sementara/path privat.
-- Library/Favorites/detail playlist mengambil maksimal 200 track per halaman; riwayat 100 terbaru. Play/queue seluruh playlist mengambil batch bertahap ketika diminta pengguna.
+- Collections/Favorites/detail playlist mengambil maksimal 200 track per halaman; riwayat 100 terbaru. Play/queue seluruh playlist mengambil batch bertahap ketika diminta pengguna.
 - Halaman yang sudah tampil dipertahankan selama query berikutnya. Respons lama diabaikan setelah query atau halaman berubah. Edit/favorit/download mempertahankan scroll di seluruh daftar; hanya pencarian, sorting dan perpindahan halaman meresetnya.
 - Breakpoint uji: 320, 375, 768, 1024 dan 1920 px. Minimum full 320 x 480, mini 320 x 260; ukuran awal mini 520 x 280.
 - Audio immutable; metadata disimpan di SQLite. Nama direktori sumber harus aman untuk ID YouTube yang berbeda kapitalisasinya di Windows.
@@ -67,7 +68,7 @@ Validasi lokal Windows untuk perubahan ini:
 | Pemeriksaan        | Cakupan                                                                                                                                                                                                                                                                                                              |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Svelte/TypeScript  | 0 error, 0 warning                                                                                                                                                                                                                                                                                                   |
-| Vitest             | 103 tes unit/komponen/IPC                                                                                                                                                                                                                                                                                             |
+| Vitest             | 103 tes unit/komponen/IPC                                                                                                                                                                                                                                                                                            |
 | Playwright         | 74 tes integrasi, termasuk pemulihan sesi/antrean 5.000 lagu, katalog 100.000 track, playlist 5.000 track, lima breakpoint, batas baris terakhir, scroll saat edit/favorit di lima tampilan, badge judul pendek/panjang, serta gesture/navigasi player, expanded scroll, menu Now Playing dan drawer/pencarian queue |
 | Rust deterministik | 33 tes: katalog 100.000 track, identitas, migrasi berulang, aset immutable, deduplikasi/case safety, cache/promosi/LRU, penghapusan/race, manifest recovery, repair aset, provider dan proxy                                                                                                                         |
 | Build tools        | 4 tes checksum, archive traversal, isolasi workspace dan cleanup                                                                                                                                                                                                                                                     |

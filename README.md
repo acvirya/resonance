@@ -1,6 +1,6 @@
 # Resonance
 
-Pemutar musik desktop berbasis Tauri 2, Rust, Svelte 5 dan TypeScript, khusus YouTube dan YouTube Music tanpa API resmi atau API key. Library, favorit, playlist dan riwayat memakai satu identitas video yang sama untuk streaming maupun audio offline.
+Pemutar musik desktop berbasis Tauri 2, Rust, Svelte 5 dan TypeScript, khusus YouTube dan YouTube Music tanpa API resmi atau API key. Collections, favorit, playlist dan riwayat memakai satu identitas video yang sama untuk streaming maupun audio offline.
 
 Spesifikasi fitur dan hasil verifikasi ada di [PROJECT_SPEC.md](docs/PROJECT_SPEC.md); alur penyimpanan, migrasi dan IPC ada di [ARCHITECTURE.md](docs/ARCHITECTURE.md). Android, Linux packaging dan cloud sync termasuk Phase 4.
 
@@ -22,10 +22,10 @@ Hook Tauri menjalankan `npm run tools:prepare`: mengunduh versi terkunci, memver
 ## Penggunaan
 
 1. Cari lagu di Explore. Pencarian selalu mencakup YouTube Music dan YouTube, mengutamakan hasil Music dan menghapus duplikat video. Metadata yang belum lengkap diperkaya tanpa menunggu playback.
-2. Pilih **Add to library** untuk menyimpan referensi lagu tanpa mendownload atau menjadikannya favorit. **Favorite** dan **Add to playlist** juga otomatis memasukkan lagu ke Library. Unfavorite atau penghapusan dari playlist tetap mempertahankan lagu di Library; streaming dan queue tidak menambahkannya.
-3. Pilih **Download** untuk akses offline. Download otomatis menambahkan lagu ke library dan memakai aset cache yang sudah lengkap. Aksi Download dinonaktifkan jika lagu sudah tersedia offline, termasuk pada hasil Explore yang sama. Format asli stream dipertahankan tanpa konversi atau penyisipan tag.
-4. **Remove from library** meminta konfirmasi, lalu menghapus download, cache, cover, status favorit dan lagu dari semua playlist. Riwayat tetap tersimpan; pemutaran berikutnya kembali memakai internet.
-5. Setiap baris lagu hanya menampilkan tombol Favorite dan **⋯**. Badge pasif 10 px menempel di kanan atas judul pada daftar, queue dan player, tetap terlihat setelah elipsis saat judul panjang. Ikon Library menandakan lagu sudah masuk Library; jika tersedia offline, ikon diganti centang abu-abu. Lagu di luar Library tidak memiliki indikator, dan cache playback saja tidak dianggap download offline. Menu **⋯** atau klik kanan menyediakan Add/Remove from library, Download, Queue Next/Last, dan submenu Add to playlist dengan pencarian serta checkbox. **Edit Metadata** tersedia setelah lagu masuk Library; perubahan tersimpan di database dan byte audio tidak berubah.
+2. Pilih **Add to collections** untuk menyimpan referensi lagu tanpa mendownload atau menjadikannya favorit. **Favorite** dan **Add to playlist** juga otomatis memasukkan lagu ke Collections. Unfavorite atau penghapusan dari playlist tetap mempertahankan lagu di Collections; streaming dan queue tidak menambahkannya.
+3. Pilih **Download** untuk akses offline. Download otomatis menambahkan lagu ke Collections dan memakai aset cache yang sudah lengkap. Aksi Download dinonaktifkan jika lagu sudah tersedia offline, termasuk pada hasil Explore yang sama. Format asli stream dipertahankan tanpa konversi atau penyisipan tag.
+4. **Remove from collections** meminta konfirmasi, lalu menghapus download, cache, cover, status favorit dan lagu dari semua playlist. Riwayat tetap tersimpan; pemutaran berikutnya kembali memakai internet.
+5. Setiap baris lagu hanya menampilkan tombol Favorite dan **⋯**. Badge pasif 10 px menempel di kanan atas judul pada daftar, queue dan player, tetap terlihat setelah elipsis saat judul panjang. Ikon koleksi menandakan lagu sudah masuk Collections; jika tersedia offline, ikon diganti centang abu-abu. Lagu di luar Collections tidak memiliki indikator, dan cache playback saja tidak dianggap download offline. Menu **⋯** atau klik kanan menyediakan Add/Remove from collections, Download, Queue Next/Last, dan submenu Add to playlist dengan pencarian serta checkbox. **Edit Metadata** tersedia setelah lagu masuk Collections; perubahan tersimpan di database dan byte audio tidak berubah.
 6. Playlists menampilkan cover, nama, jumlah lagu dan durasi. Detail menyediakan play all, rename, pin, hapus serta override ikon/warna cover. Klik kanan playlist untuk queue seluruh isinya. Sidebar menampilkan Pinned Playlists.
 7. Settings mengatur urutan Collections, cache (aktif default, 500 lagu; 0 tanpa batas), volume yang tersinkron dengan player, menyediakan **Clear cache** untuk menghapus cache playback tanpa menghapus download offline, serta perilaku Close: Hide to Tray atau keluar aplikasi. Download tersimpan di area internal aplikasi.
 8. Klik nama Resonance di title bar untuk beralih antara full dan mini player. Kontrol kanan menyediakan Minimize, Maximize/Restore dan Close. Tray dan tombol media keyboard tetap tersedia.
@@ -54,7 +54,7 @@ Source hash memakai ID video yang peka huruf besar/kecil, sehingga ID berbeda te
 
 Saat pertama menjalankan versi ini, data YouTube lama di favorit, riwayat, playlist dan snapshot koleksi dimigrasikan. Download lama disalin ke penyimpanan internal jika sumber YouTube dapat dikenali. Cache lama milik aplikasi dipindahkan. File lokal eksternal tidak lagi menjadi koleksi dan tidak dihapus atau ditulis ulang. Data localStorage/IndexedDB versi lama tetap disimpan sebagai cadangan pemulihan; migrasi memiliki checkpoint dan aman diulang setelah kegagalan.
 
-Upgrade Library memasukkan favorit, isi playlist, dan download lama ke koleksi utama secara otomatis. Riwayat serta cache playback biasa tetap dapat berada di luar Library.
+Upgrade Collections memasukkan favorit, isi playlist, dan download lama ke koleksi utama secara otomatis. Riwayat serta cache playback biasa tetap dapat berada di luar Collections.
 
 ## Pengujian
 
