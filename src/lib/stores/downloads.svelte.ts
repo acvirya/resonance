@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { library } from './library.svelte';
 import type { Track } from '$lib/types/music';
+import { downloadRepository, type DownloadRepository } from '$lib/services/download-session';
 
 interface Progress {
   jobId: string;
@@ -25,11 +26,37 @@ export class DownloadStore {
   private batchRevision = 0;
   private activeSources = new Map<string, string>();
   private completions = new Map<string, { promise: Promise<void>; done: () => void }>();
+  private initialization: Promise<void> | null = null;
+  private persistence: Promise<void> = Promise.resolve();
+  constructor(private repository?: DownloadRepository) {}
+  initialize(): Promise<void> {
+    return (this.initialization ??= (async () => {
+      if (!this.repository) return;
+      this.jobs = await this.repository.read();
+      if (this.jobs.some((job) => job.stage === 'interrupted'))
+        toasts.show(
+          'Antrean download dipulihkan. Pilih Resume untuk memulai ulang transfer yang terputus.',
+          'info',
+        );
+    })());
+  }
+  private persist(): Promise<void> {
+    if (!this.repository) return Promise.resolve();
+    const jobs = this.jobs;
+    const write = this.persistence.catch(() => {}).then(() => this.repository!.write(jobs));
+    this.persistence = write;
+    return write;
+  }
+  async resumeInterrupted(): Promise<void> {
+    const jobs = this.jobs.filter((job) => job.stage === 'interrupted');
+    for (const job of jobs) this.update(job.jobId, { stage: 'cancelled' });
+    await this.startMany(jobs.map((job) => job.track));
+  }
   get activeCount(): number {
     return this.jobs.filter((job) => !this.terminal(job)).length;
   }
   private terminal(job: DownloadJob): boolean {
-    return ['completed', 'cancelled', 'failed'].includes(job.stage);
+    return ['completed', 'cancelled', 'failed', 'interrupted'].includes(job.stage);
   }
   private update(id: string, changes: Partial<DownloadJob>): void {
     this.jobs = this.jobs.map((job) => (job.jobId === id ? { ...job, ...changes } : job));
@@ -49,28 +76,36 @@ export class DownloadStore {
     return promise;
   }
   async start(track: Track): Promise<void> {
+    if (this.repository) await this.initialize();
     const batch: DownloadJob[] = [];
     const completion = this.enqueue(track, batch);
     if (batch.length) this.jobs = [...this.jobs, ...batch];
+    if (this.repository) await this.persist();
     this.pump();
     return completion;
   }
   async startMany(tracks: Track[]): Promise<void> {
+    if (this.repository) await this.initialize();
     const revision = this.batchRevision;
     for (let offset = 0; offset < tracks.length && revision === this.batchRevision; offset += 100) {
       const batch: DownloadJob[] = [];
       for (const track of tracks.slice(offset, offset + 100)) this.enqueue(track, batch);
       if (batch.length) this.jobs = [...this.jobs, ...batch];
+      if (this.repository) await this.persist();
       this.pump();
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
   retry(jobId: string): void {
     const job = this.jobs.find((item) => item.jobId === jobId);
-    if (job && ['failed', 'cancelled'].includes(job.stage)) void this.start(job.track);
+    if (job && ['failed', 'cancelled', 'interrupted'].includes(job.stage)) {
+      if (job.stage === 'interrupted') this.update(jobId, { stage: 'cancelled' });
+      void this.start(job.track);
+    }
   }
   clearHistory(): void {
     this.jobs = this.jobs.filter((job) => !this.terminal(job));
+    void this.persist().catch((error) => toasts.show(error));
   }
   private pump(): void {
     if (this.suspended) return;
@@ -86,6 +121,8 @@ export class DownloadStore {
     const { jobId, track } = job;
     let unlisten: (() => void) | undefined;
     try {
+      // Commit queued/preparing identities before starting external work.
+      if (this.repository) await this.persist();
       unlisten = await listen<Progress>('download-progress', ({ payload }) => {
         if (payload.jobId !== jobId) return;
         if (this.cancelled.has(jobId)) void this.sendCancel(jobId);
@@ -125,12 +162,15 @@ export class DownloadStore {
           .map((item) => item.jobId),
       );
       this.jobs = this.jobs.filter((item) => !this.terminal(item) || history.has(item.jobId));
+      await this.persist().catch((error) =>
+        toasts.show(`Antrean download gagal disimpan: ${String(error)}`),
+      );
       this.pump();
     }
   }
   async cancel(jobId: string): Promise<void> {
     const job = this.jobs.find((item) => item.jobId === jobId);
-    if (!job || this.terminal(job)) return;
+    if (!job || (this.terminal(job) && job.stage !== 'interrupted')) return;
     this.cancelled.add(jobId);
     if (!this.running.has(jobId)) {
       this.update(jobId, { stage: 'cancelled' });
@@ -138,6 +178,7 @@ export class DownloadStore {
       this.completions.delete(jobId);
       this.cancelled.delete(jobId);
       this.activeSources.delete(job.track.youtubeId!);
+      await this.persist().catch((error) => toasts.show(error));
       return;
     }
     this.update(jobId, { stage: 'cancelling' });
@@ -163,6 +204,7 @@ export class DownloadStore {
         return { ...job, stage: 'cancelled' };
       });
       await Promise.all(cancellations);
+      await this.persist().catch((error) => toasts.show(error));
     } finally {
       this.suspended = false;
       this.pump();
@@ -176,4 +218,4 @@ export class DownloadStore {
     }
   }
 }
-export const downloads = new DownloadStore();
+export const downloads = new DownloadStore(downloadRepository);

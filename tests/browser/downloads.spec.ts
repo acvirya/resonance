@@ -1,6 +1,23 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('restores interrupted downloads after reload and waits for an explicit resume', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { downloadDelay: 60_000 });
+  await page.goto('/collections');
+  await page.getByRole('button', { name: 'Actions for YouTube Fixture', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
+  await page.getByRole('link', { name: 'Open Downloads', exact: true }).click();
+  await expect(page.getByLabel('Cancel download YouTube Fixture')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Resume interrupted downloads' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cancel all downloads' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Resume interrupted downloads' }).click();
+  await expect(page.getByLabel('Cancel download YouTube Fixture')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel all downloads' }).click();
+});
+
 test('playlist downloads share a bounded queue with cancellation, retry, and offline deletion', async ({
   page,
 }) => {

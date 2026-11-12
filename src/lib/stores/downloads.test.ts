@@ -4,6 +4,8 @@ import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { DownloadStore } from './downloads.svelte';
 import { library } from './library.svelte';
+import { recoverJobs } from '$lib/services/download-session';
+import type { DownloadJob } from './downloads.svelte';
 const track = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',
@@ -13,6 +15,34 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+
+it('durably queues work before native transfer and restores interrupted jobs without auto-starting', async () => {
+  let saved: DownloadJob[] = [];
+  const repo = {
+    read: async () => recoverJobs(saved),
+    write: async (jobs: DownloadJob[]) => {
+      saved = structuredClone(jobs);
+    },
+  };
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'download_track') {
+      expect(saved).toHaveLength(1);
+      throw new Error('Application closed');
+    }
+  });
+  const original = new DownloadStore(repo);
+  await original.start(track);
+  saved = [{ ...saved[0], stage: 'downloading' }];
+  vi.mocked(invoke).mockClear();
+  const restored = new DownloadStore(repo);
+  await restored.initialize();
+  expect(restored.jobs[0].stage).toBe('interrupted');
+  expect(invoke).not.toHaveBeenCalled();
+  vi.mocked(invoke).mockResolvedValue({ ...track, downloaded: true });
+  await restored.resumeInterrupted();
+  await vi.waitFor(() => expect(restored.jobs.at(-1)?.stage).toBe('completed'));
+});
 
 it('does not create a job or call native tools for an already downloaded library snapshot', async () => {
   library.remember({ ...track, inLibrary: true, downloaded: true, filePath: '/private/hash.opus' });

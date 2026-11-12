@@ -28,6 +28,7 @@
   import { connectPlaybackSession } from '$lib/services/playback-lifecycle.svelte';
   import { connectPlaybackPreparation } from '$lib/services/playback-preparation.svelte';
   import { trackIdentity } from '$lib/services/tracks';
+  import { downloads } from '$lib/stores/downloads.svelte';
 
   let { children } = $props();
   let startupError = $state('');
@@ -88,11 +89,14 @@
     preferences.restore();
     library.restore();
     playlists.restore();
+    void downloads
+      .initialize()
+      .catch((error) => toasts.show(`Antrean download gagal dipulihkan: ${String(error)}`));
     void (async () => {
       try {
         if (isTauri()) await initializeLibrary();
         else library.ready = true;
-      } catch (error) {
+        } catch (error) {
         startupError = `Migrasi collections belum selesai: ${String(error)}`;
       }
     })();

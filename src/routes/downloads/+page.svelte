@@ -10,11 +10,15 @@
   <header>
     <h2 class="page-heading">Downloads</h2>
     <p class="page-description">
-      {downloads.activeCount} aktif · Maksimal {downloads.concurrency} transfer bersamaan. Antrean berlaku
-      selama aplikasi terbuka.
+      {downloads.activeCount} aktif · Maksimal {downloads.concurrency} transfer bersamaan. Antrean tersimpan
+      setelah aplikasi ditutup; transfer terputus dimulai ulang saat dilanjutkan.
     </p>
   </header>
   <div class="flex flex-wrap gap-2">
+    {#if downloads.jobs.some((job) => job.stage === 'interrupted')}<button
+        class="button-secondary"
+        onclick={() => void downloads.resumeInterrupted()}>Resume interrupted downloads</button
+      >{/if}
     <button
       class="button-secondary"
       disabled={!downloads.activeCount}
@@ -54,7 +58,7 @@
                 class="h-1.5 w-full accent-emerald-400"
               ></progress>{/if}
           </div>
-          {#if ['failed', 'cancelled'].includes(job.stage)}
+          {#if ['failed', 'cancelled', 'interrupted'].includes(job.stage)}
             <button
               class="icon-button"
               aria-label={`Retry download ${job.title}`}
