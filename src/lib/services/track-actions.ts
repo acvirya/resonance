@@ -30,7 +30,7 @@ export function trackMenu(
     },
     ...(onRemove ? [{ label: 'Remove from playlist', danger: true, action: onRemove }] : []),
     {
-      label: library.isInLibrary(track) ? 'Remove from library' : 'Add to library',
+      label: library.isInLibrary(track) ? 'Remove from collections' : 'Add to collections',
       danger: library.isInLibrary(track),
       icon: Library,
       action: () => {

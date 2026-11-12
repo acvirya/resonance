@@ -10,7 +10,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   }, testInfo) => {
     await page.setViewportSize({ width, height: width === 320 ? 480 : 800 });
     await installTauriFixture(page);
-    await page.goto('/');
+    await page.goto('/collections');
     await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
     if (width < 768) await page.getByRole('button', { name: 'Open full player' }).click();
     await page.getByRole('button', { name: 'Toggle Queue' }).click();
@@ -107,17 +107,10 @@ test('queue search retains original indices for removal and playback in a large 
   await expect(dialog.getByRole('button', { name: 'Clear Queue' })).toBeDisabled();
 });
 
-test('mobile queue and navigation drag indicators dismiss their bottom sheets', async ({
-  page,
-}) => {
+test('mobile queue drag indicator dismisses its bottom sheet', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await installTauriFixture(page);
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Open navigation' }).click();
-  const nav = page.getByRole('dialog', { name: 'Navigation', exact: true });
-  await swipe(page, nav.getByRole('button', { name: 'Close navigation', exact: true }), 0, 120);
-  await expect(nav).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeFocused();
+  await page.goto('/collections');
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   await page.getByRole('button', { name: 'Open full player' }).click();
   await page.getByRole('button', { name: 'Toggle Queue' }).click();

@@ -181,7 +181,7 @@
         onRemove={(index) => playlists.removeTrack(playlist.id, index, tracks[index])}
       />{:else}<EmptyState
         title="Playlist masih kosong"
-        description="Tambahkan lagu melalui menu Add to playlist di Library atau Explore."
+        description="Tambahkan lagu melalui menu Add to playlist di Collections atau Explore."
       />{/if}
     {#if total > 200}<nav
         aria-label="Playlist pages"

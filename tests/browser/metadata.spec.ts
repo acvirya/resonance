@@ -6,7 +6,7 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   page,
 }) => {
   await installTauriFixture(page);
-  await page.goto('/');
+  await page.goto('/collections');
   await expect(page.getByRole('button', { name: 'Scan Folder' })).toHaveCount(0);
   const row = page.getByRole('row', { name: 'Play YouTube Fixture', exact: true });
   await expect(row).toBeVisible();
@@ -32,7 +32,7 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   });
   await expect(page.getByRole('row', { name: 'Resume Edited Song', exact: true })).toBeVisible();
   await switchPlayerMode(page, 'Mini player');
-  await expect(page.getByRole('heading', { name: 'All Tracks' })).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Collections', level: 2, exact: true })).not.toBeVisible();
   await switchPlayerMode(page, 'Full player');
   await page.reload();
   await expect(page.getByRole('row', { name: 'Resume Edited Song', exact: true })).toBeVisible();

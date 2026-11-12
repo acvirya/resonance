@@ -89,7 +89,7 @@ export class QueueStore {
     return this.queue.filter(isPlayable);
   }
 
-  /** Memulai lagu dari All Tracks: bersihkan antrean lama dan set daftar baru */
+  /** Memulai lagu dari Collections: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
     this.generation += 1;
     this.queue = [...tracks];
@@ -126,7 +126,7 @@ export class QueueStore {
     this.shuffleCycleStarted = false;
   }
 
-  /** Dipanggil saat user mengklik lagu di All Tracks: buat antrean baru dengan lagu ini */
+  /** Dipanggil saat user mengklik lagu di Collections: buat antrean baru dengan lagu ini */
   playTrackSolo(track: Track): Promise<boolean> {
     this.generation += 1;
     this.queue = [track];

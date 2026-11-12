@@ -9,14 +9,14 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   test(`player layout and navigation fit ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width === 320 ? 480 : width < 768 ? 800 : 900 });
     await installTauriFixture(page);
-    await page.goto('/');
+    await page.goto('/collections');
     const footer = page.locator('footer');
     if (width < 768)
       await expect(footer.getByRole('button', { name: 'Open full player' })).toBeDisabled();
     await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
     await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
     await footer.getByRole('button', { name: 'Pause', exact: true }).click();
-    await expectTitleBadge(footer.getByRole('img', { name: 'In Library', exact: true }));
+    await expectTitleBadge(footer.getByRole('img', { name: 'In Collections', exact: true }));
     await testInfo.attach(`player-bar-${width}`, {
       body: await footer.screenshot({ path: testInfo.outputPath(`player-bar-${width}.png`) }),
       contentType: 'image/png',
@@ -38,7 +38,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     }
     if (width < 768) {
       expect((await footer.boundingBox())!.height).toBeLessThanOrEqual(68);
-      await expect(footer.getByRole('img', { name: 'In Library', exact: true })).toBeInViewport();
+      await expect(footer.getByRole('img', { name: 'In Collections', exact: true })).toBeInViewport();
       await expect(
         footer.getByRole('button', { name: 'Add to favorites', exact: true }),
       ).toBeVisible({ visible: width >= 375 });
@@ -137,7 +137,7 @@ test('touch swipes open and close the player without hijacking controls or chang
 }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await installTauriFixture(page);
-  await page.goto('/');
+  await page.goto('/collections');
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   const footer = page.locator('footer'),
     opener = footer.getByRole('button', { name: 'Open full player' });
@@ -158,7 +158,7 @@ test('touch swipes open and close the player without hijacking controls or chang
   await swipe(page, dialog.locator('.player-controls'), 0, 100);
   await expect(dialog).toHaveCount(0);
   await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/collections$/);
   await expect(opener).toBeFocused();
 });
 
@@ -167,7 +167,7 @@ test('expanded player scrolls naturally before a downward swipe dismisses it at 
 }) => {
   await page.setViewportSize({ width: 320, height: 480 });
   await installTauriFixture(page);
-  await page.goto('/');
+  await page.goto('/collections');
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   await page.getByRole('button', { name: 'Open full player' }).click();
   const dialog = page.getByRole('dialog', { name: 'Now playing', exact: true });
@@ -194,7 +194,7 @@ test('Now Playing actions share track permissions and Escape closes the menu bef
 }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await installTauriFixture(page);
-  await page.goto('/');
+  await page.goto('/collections');
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   await page.getByRole('button', { name: 'Open full player' }).click();
   const dialog = page.getByRole('dialog', { name: 'Now playing', exact: true });
@@ -202,7 +202,7 @@ test('Now Playing actions share track permissions and Escape closes the menu bef
   await actions.click();
   await expect(page.getByRole('menuitem', { name: 'Edit Metadata', exact: true })).toBeVisible();
   await expect(
-    page.getByRole('menuitem', { name: 'Remove from library', exact: true }),
+    page.getByRole('menuitem', { name: 'Remove from collections', exact: true }),
   ).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);

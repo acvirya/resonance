@@ -6,7 +6,7 @@ test('custom title bar controls the native window and its mode menu supports key
   page,
 }) => {
   await installTauriFixture(page);
-  await page.goto('/');
+  await page.goto('/collections');
   const brand = page.getByRole('button', { name: 'Resonance menu', exact: true });
   await brand.focus();
   await page.keyboard.press('ArrowDown');

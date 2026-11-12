@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
-for (const path of ['/', '/favorites', '/recent', '/playlists/scroll', '/explore']) {
+for (const path of ['/collections', '/favorites', '/recent', '/playlists/scroll', '/explore']) {
   test(`track updates preserve page scroll in ${path}`, async ({ page }) => {
     await installTauriFixture(page, { trackCount: 150, remoteCount: 150 });
-    await page.goto('/');
+    await page.goto('/collections');
     await page.evaluate(() => {
       const tracks = Array.from({ length: 150 }, (_, i) => ({
         id: `youtube:${String(i).padStart(11, '0')}`,
@@ -26,7 +26,7 @@ for (const path of ['/', '/favorites', '/recent', '/playlists/scroll', '/explore
         }),
       );
     });
-    await page.goto(path === '/explore' ? '/' : path);
+    await page.goto(path === '/explore' ? '/collections' : path);
     if (path === '/explore') {
       await expect(page.getByRole('row', { name: 'Play Song 00000', exact: true })).toBeVisible();
       await page.getByRole('link', { name: 'Explore', exact: true }).click();

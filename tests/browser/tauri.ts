@@ -302,7 +302,7 @@ export async function installTauriFixture(
                 if (args.action === 'recent') updated.recent = Date.now();
                 if (args.action === 'metadata') {
                   if (!previous.inLibrary)
-                    throw 'Tambahkan lagu ke Library sebelum mengedit metadata';
+                    throw 'Tambahkan lagu ke Collections sebelum mengedit metadata';
                   updated.edited = true;
                 }
                 db.records[track.id] = updated;

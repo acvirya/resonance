@@ -55,10 +55,10 @@
     onkeydown={keydown}
     class="max-h-[calc(100dvh-24px)] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-zinc-700 bg-zinc-900 p-4 sm:p-6"
   >
-    <h2 id="remove-library-title" class="text-lg font-semibold">Remove from Library?</h2>
+    <h2 id="remove-library-title" class="text-lg font-semibold">Remove from Collections?</h2>
     <p class="text-sm font-medium break-words">{track.title}</p>
     <p id="remove-library-description" class="text-sm leading-relaxed text-zinc-400">
-      Lagu akan dihapus dari Library, Favorites, dan semua playlist. Download, cache, serta cover di
+      Lagu akan dihapus dari Collections, Favorites, dan semua playlist. Download, cache, serta cover di
       perangkat juga dihapus. Riwayat pemutaran tetap tersimpan.
     </p>
     <div class="flex flex-wrap justify-end gap-2">
@@ -70,7 +70,7 @@
       <button
         class="button-secondary border-rose-500/40 text-rose-400 hover:bg-rose-500/10"
         disabled={saving}
-        onclick={() => void remove()}>{saving ? 'Removing...' : 'Remove from Library'}</button
+        onclick={() => void remove()}>{saving ? 'Removing...' : 'Remove from Collections'}</button
       >
     </div>
   </div>

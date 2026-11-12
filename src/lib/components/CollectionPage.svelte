@@ -12,7 +12,7 @@
   const collection = new CollectionStore();
   let search = $state('');
   let offset = $state(0);
-  let title = $derived(scope === 'library' ? 'All Tracks' : 'Favorites');
+  let title = $derived(scope === 'library' ? 'Collections' : 'Favorites');
   $effect(() => {
     search;
     preferences.value.sortField;
@@ -59,7 +59,7 @@
     label={scope === 'favorites' ? 'Cari favorit' : 'Search tracks'}
     placeholder="Cari judul, artis, atau album..."
   />
-  {#if !library.ready}<p role="status" class="text-sm text-zinc-400">Menyiapkan library...</p>{/if}
+  {#if !library.ready}<p role="status" class="text-sm text-zinc-400">Menyiapkan collections...</p>{/if}
   {#if collection.busy}<p role="status" class="text-xs text-zinc-400">Memuat koleksi...</p>{/if}
   {#if collection.tracks.length}
     <TrackTable
@@ -73,10 +73,10 @@
         ? 'Tidak ada lagu yang cocok'
         : scope === 'favorites'
           ? 'Belum ada lagu favorit'
-          : 'Library Anda masih kosong'}
+          : 'Collections Anda masih kosong'}
       description={scope === 'favorites'
         ? 'Ketuk ikon hati pada lagu yang Anda sukai.'
-        : 'Cari musik di Explore lalu pilih Add to library. Download tersedia untuk mendengarkan secara offline.'}
+        : 'Cari musik di Explore lalu pilih Add to collections. Download tersedia untuk mendengarkan secara offline.'}
     >
       <a class="button-secondary" href="/explore">Temukan musik</a>
     </EmptyState>

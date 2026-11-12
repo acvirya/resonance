@@ -18,8 +18,8 @@ test('list and player switch a single status icon as a track is saved, downloade
     await footer.getByRole('button', { name: 'Open full player', exact: true }).click();
     await footer.getByRole('button', { name: 'Toggle Queue', exact: true }).click();
     const queued = page.getByRole('list', { name: 'Playing queue', exact: true });
-    await expect(queued.getByRole('img', { name: 'In Library', exact: true })).toHaveCount(
-      label === 'In Library' ? 1 : 0,
+    await expect(queued.getByRole('img', { name: 'In Collections', exact: true })).toHaveCount(
+      label === 'In Collections' ? 1 : 0,
     );
     await expect(queued.getByRole('img', { name: 'Available offline', exact: true })).toHaveCount(
       label === 'Available offline' ? 1 : 0,
@@ -31,22 +31,22 @@ test('list and player switch a single status icon as a track is saved, downloade
   await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
   await footer.getByRole('button', { name: 'Pause', exact: true }).click();
   for (const region of [row, footer]) {
-    await expect(region.getByRole('img', { name: 'In Library', exact: true })).toHaveCount(0);
+    await expect(region.getByRole('img', { name: 'In Collections', exact: true })).toHaveCount(0);
     await expect(region.getByRole('img', { name: 'Available offline', exact: true })).toHaveCount(
       0,
     );
   }
   await row.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Add to library', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Add to collections', exact: true }).click();
   for (const region of [row, footer]) {
-    const indicator = region.getByRole('img', { name: 'In Library', exact: true });
+    const indicator = region.getByRole('img', { name: 'In Collections', exact: true });
     await expect(indicator).toBeInViewport();
     await expect(indicator.locator('svg')).toHaveCount(1);
     await expect(region.getByRole('img', { name: 'Available offline', exact: true })).toHaveCount(
       0,
     );
   }
-  await checkQueue('In Library');
+  await checkQueue('In Collections');
   await row.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
   await expect(page.getByLabel('Downloads')).toContainText('completed');
@@ -54,7 +54,7 @@ test('list and player switch a single status icon as a track is saved, downloade
     const indicator = region.getByRole('img', { name: 'Available offline', exact: true });
     await expect(indicator).toBeInViewport();
     await expect(indicator.locator('svg')).toHaveCount(1);
-    await expect(region.getByRole('img', { name: 'In Library', exact: true })).toHaveCount(0);
+    await expect(region.getByRole('img', { name: 'In Collections', exact: true })).toHaveCount(0);
   }
   await checkQueue('Available offline');
   await row.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
@@ -78,15 +78,15 @@ test('list and player switch a single status icon as a track is saved, downloade
   await switchPlayerMode(page, 'Full player');
   await page.setViewportSize({ width: 320, height: 667 });
   await row.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Remove from library', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
   await page
     .getByRole('alertdialog')
-    .getByRole('button', { name: 'Remove from Library', exact: true })
+    .getByRole('button', { name: 'Remove from Collections', exact: true })
     .click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await checkQueue(null);
   for (const region of [row, footer]) {
-    await expect(region.getByRole('img', { name: 'In Library', exact: true })).toHaveCount(0);
+    await expect(region.getByRole('img', { name: 'In Collections', exact: true })).toHaveCount(0);
     await expect(region.getByRole('img', { name: 'Available offline', exact: true })).toHaveCount(
       0,
     );
@@ -102,8 +102,8 @@ test('adds without favorite or download, then removes the managed download and r
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Edit Metadata' })).toHaveCount(0);
-  await page.getByRole('menuitem', { name: 'Add to library', exact: true }).click();
-  await page.goto('/');
+  await page.getByRole('menuitem', { name: 'Add to collections', exact: true }).click();
+  await page.goto('/collections');
   const row = page.getByRole('row', { name: 'Play Online Fixture', exact: true });
   await expect(row).toHaveCount(1);
   await expect(
@@ -120,10 +120,10 @@ test('adds without favorite or download, then removes the managed download and r
   await expect(
     page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }),
   ).toBeDisabled();
-  await page.getByRole('menuitem', { name: 'Remove from library', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
   await page
     .getByRole('alertdialog')
-    .getByRole('button', { name: 'Remove from Library', exact: true })
+    .getByRole('button', { name: 'Remove from Collections', exact: true })
     .click();
   await expect(row).toHaveCount(0);
   await page.reload();
@@ -181,7 +181,7 @@ for (const action of ['favorite', 'playlist', 'download']) {
         0,
       );
     }
-    await page.goto('/');
+    await page.goto('/collections');
     await expect(page.getByRole('row', { name: 'Play Online Fixture', exact: true })).toHaveCount(
       1,
     );
@@ -222,14 +222,14 @@ test('confirms removal of favorites, all playlist memberships and offline audio 
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Remove from library', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toHaveAccessibleDescription(
     /Favorites.*semua playlist.*Download, cache.*cover/,
   );
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await expect(
-    dialog.getByRole('button', { name: 'Remove from Library', exact: true }),
+    dialog.getByRole('button', { name: 'Remove from Collections', exact: true }),
   ).toBeInViewport();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -237,8 +237,8 @@ test('confirms removal of favorites, all playlist memberships and offline audio 
     page.getByRole('button', { name: 'Remove Online Fixture from favorites', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Remove from library', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Remove from Library', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Remove from Collections', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Add Online Fixture to favorites', exact: true }),
@@ -246,7 +246,7 @@ test('confirms removal of favorites, all playlist memberships and offline audio 
   await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Edit Metadata' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  for (const path of ['/', '/favorites', '/playlists/A', '/playlists/B']) {
+  for (const path of ['/collections', '/favorites', '/playlists/A', '/playlists/B']) {
     await page.goto(path);
     await expect(page.getByRole('row', { name: /Online Fixture/ })).toHaveCount(0);
   }

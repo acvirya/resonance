@@ -90,19 +90,19 @@ it('updates one availability indicator without replacing the current track', asy
   library.applyTrack({ ...track, filePath: '/cache/hash.m4a' });
   render(PlayerBar);
   // A playback cache path alone does not imply Library or offline membership.
-  expect(screen.queryByRole('img', { name: 'In Library' })).toBeNull();
+  expect(screen.queryByRole('img', { name: 'In Collections' })).toBeNull();
   expect(screen.queryByRole('img', { name: 'Available offline' })).toBeNull();
   library.applyTrack({ ...track, inLibrary: true });
-  await waitFor(() => expect(screen.getByRole('img', { name: 'In Library' })).toBeVisible());
+  await waitFor(() => expect(screen.getByRole('img', { name: 'In Collections' })).toBeVisible());
   expect(screen.getByRole('heading', { level: 3 })).toContainElement(
-    screen.getByRole('img', { name: 'In Library' }),
+    screen.getByRole('img', { name: 'In Collections' }),
   );
   library.applyTrack({ ...track, inLibrary: true, downloaded: true });
   await waitFor(() => expect(screen.getByRole('img', { name: 'Available offline' })).toBeVisible());
-  expect(screen.queryByRole('img', { name: 'In Library' })).toBeNull();
+  expect(screen.queryByRole('img', { name: 'In Collections' })).toBeNull();
   library.applyTrack(track);
   await waitFor(() => expect(screen.queryByRole('img', { name: 'Available offline' })).toBeNull());
-  expect(screen.queryByRole('img', { name: 'In Library' })).toBeNull();
+  expect(screen.queryByRole('img', { name: 'In Collections' })).toBeNull();
   expect(queue.currentTrack).toBe(track);
 });
 

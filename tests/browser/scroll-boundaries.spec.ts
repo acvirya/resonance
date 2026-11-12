@@ -21,14 +21,14 @@ for (const width of [320, 375, 768, 1024, 1920]) {
         JSON.stringify([{ id: 'bulk', name: 'Bulk playlist', tracks }]),
       );
     });
-    for (const route of ['/', '/favorites', '/recent', '/playlists/bulk', '/explore']) {
+    for (const route of ['/collections', '/favorites', '/recent', '/playlists/bulk', '/explore']) {
       await page.goto(route);
       if (route === '/explore') {
         await page.getByLabel('Search online').fill('fixture');
         await page.getByRole('button', { name: 'Search', exact: true }).click();
       }
       await expect(page.getByRole('row').first()).toBeVisible();
-      if (['/', '/favorites', '/playlists/bulk'].includes(route)) {
+      if (['/collections', '/favorites', '/playlists/bulk'].includes(route)) {
         for (let i = 0; i < 7; i++) {
           const next = page.getByRole('button', { name: 'Next page', exact: true });
           await expect(next).toBeEnabled();

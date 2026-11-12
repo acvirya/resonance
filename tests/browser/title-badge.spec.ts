@@ -34,16 +34,16 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     for (let i = 0; i < titles.length; i++) {
       const item = list.getByRole('listitem').nth(i);
       await item.scrollIntoViewIfNeeded();
-      await expectTitleBadge(item.getByRole('img', { name: 'In Library', exact: true }), i === 1);
+      await expectTitleBadge(item.getByRole('img', { name: 'In Collections', exact: true }), i === 1);
       await item.getByRole('row').click();
       const footer = page.locator('footer');
       await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
       await footer.getByRole('button', { name: 'Pause', exact: true }).click();
-      await expectTitleBadge(footer.getByRole('img', { name: 'In Library', exact: true }), i === 1);
+      await expectTitleBadge(footer.getByRole('img', { name: 'In Collections', exact: true }), i === 1);
       if (width < 768) {
         await footer.getByRole('button', { name: 'Open full player', exact: true }).click();
         await expectTitleBadge(
-          footer.getByRole('img', { name: 'In Library', exact: true }),
+          footer.getByRole('img', { name: 'In Collections', exact: true }),
           i === 1,
         );
         await page.keyboard.press('Escape');
@@ -59,7 +59,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
         await expectTitleBadge(
           page
             .getByRole('list', { name: 'Playing queue', exact: true })
-            .getByRole('img', { name: 'In Library', exact: true }),
+            .getByRole('img', { name: 'In Collections', exact: true }),
           true,
         );
         await page.keyboard.press('Escape');

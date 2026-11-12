@@ -26,7 +26,7 @@ it('explains all effects, initially focuses Cancel, traps focus and cancels with
   const cancel = screen.getByRole('button', { name: 'Cancel' });
   expect(cancel).toHaveFocus();
   await fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true });
-  expect(screen.getByRole('button', { name: 'Remove from Library' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'Remove from Collections' })).toHaveFocus();
   await fireEvent.keyDown(cancel, { key: 'Escape' });
   expect(library.pendingRemoval).toBeNull();
   expect(remove).not.toHaveBeenCalled();
@@ -39,16 +39,16 @@ it('prevents duplicate submissions and closes only after a successful deletion',
     .mockImplementation(() => new Promise((resolve) => (finish = resolve)));
   library.pendingRemoval = track;
   render(RemoveFromLibrary);
-  await fireEvent.click(screen.getByRole('button', { name: 'Remove from Library' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove from Collections' }));
   expect(screen.getByRole('button', { name: 'Removing...' })).toBeDisabled();
   await fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
   expect(library.pendingRemoval).toEqual(track);
   finish(false);
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Remove from Library' })).toBeEnabled(),
+    expect(screen.getByRole('button', { name: 'Remove from Collections' })).toBeEnabled(),
   );
   expect(library.pendingRemoval).toEqual(track);
   remove.mockResolvedValue(true);
-  await fireEvent.click(screen.getByRole('button', { name: 'Remove from Library' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove from Collections' }));
   await waitFor(() => expect(library.pendingRemoval).toBeNull());
 });

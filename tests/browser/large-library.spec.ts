@@ -1,9 +1,10 @@
+import { navigate } from './navigation';
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
 test('keeps a 100,000 track catalogue bounded, searchable and navigable', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 100_000 });
-  await page.goto('/');
+  await page.goto('/collections');
   await expect(page.getByText('100000 tracks found in collection')).toBeVisible();
   const list = page.getByRole('list', { name: 'Track list', exact: true });
   expect(await list.getByRole('row').count()).toBeLessThan(30);
@@ -27,11 +28,11 @@ test('allows navigation while a catalogue request is pending and discards stale 
   page,
 }) => {
   await installTauriFixture(page, { trackCount: 1425, scanDelay: 1500 });
-  await page.goto('/');
+  await page.goto('/collections');
   await expect(page.getByLabel('Search tracks')).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Library', exact: true }).click();
+  await navigate(page, 'Collections');
   await page.getByLabel('Search tracks').fill('Song 00001');
   await expect(page.getByRole('row', { name: 'Play Song 00001', exact: true })).toBeVisible();
   await expect(page.getByRole('row', { name: 'Play Song 00000', exact: true })).toHaveCount(0);

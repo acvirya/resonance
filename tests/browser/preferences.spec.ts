@@ -5,7 +5,7 @@ test('sorting and managed cache preferences live in Settings, support keyboard a
 }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await installTauriFixture(page);
-  await page.goto('/');
+  await page.goto('/collections');
   await expect(page.getByLabel('Sort tracks')).toHaveCount(0);
   await page.goto('/settings');
   const sort = page.getByRole('button', { name: 'Sort tracks', exact: true });

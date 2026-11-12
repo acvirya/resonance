@@ -1,17 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 import { switchPlayerMode } from './player-mode';
+import { navigate } from './navigation';
 
 test.use({ reducedMotion: 'reduce' });
-
-async function navigate(page: Page, name: string) {
-  const menu = page.getByRole('button', { name: 'Open navigation', exact: true });
-  if (await menu.isVisible()) await menu.click();
-  await page.getByRole('link', { name, exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toHaveCount(0);
-  const current = page.locator('nav').getByRole('link', { name, exact: true, includeHidden: true });
-  await expect(current).toHaveAttribute('aria-current', 'page');
-}
 
 async function fitsViewport(page: Page) {
   const overflow = await page.evaluate(() => {
@@ -58,7 +50,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
         ]),
       );
     });
-    await page.goto('/');
+    await page.goto('/collections');
     const titleBar = page.getByRole('banner', { name: 'Title bar', exact: true });
     for (const name of ['Resonance menu', 'Minimize', 'Maximize', 'Close']) {
       const control = titleBar.getByRole('button', { name, exact: true });
@@ -96,10 +88,10 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(editor).not.toBeVisible();
     await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
     await expect(
-      page.locator('main').getByRole('img', { name: 'In Library', exact: true }),
+      page.locator('main').getByRole('img', { name: 'In Collections', exact: true }),
     ).toBeInViewport();
     await expect(
-      page.locator('footer').getByRole('img', { name: 'In Library', exact: true }),
+      page.locator('footer').getByRole('img', { name: 'In Collections', exact: true }),
     ).toBeInViewport();
     if (width < 768) {
       if (width < 768) await expect(page.getByLabel('Volume', { exact: true })).toBeHidden();
@@ -198,8 +190,8 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       contentType: 'image/png',
     });
 
-    await navigate(page, 'Recent');
-    await expect(page.getByRole('heading', { name: 'Recent Tracks' })).toBeVisible();
+    await navigate(page, 'Recents');
+    await expect(page.getByRole('heading', { name: 'Recents' })).toBeVisible();
     await fitsViewport(page);
     await testInfo.attach(`recent-${width}`, {
       body: await page.screenshot({ path: testInfo.outputPath(`recent-${width}.png`) }),
@@ -220,34 +212,11 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   });
 }
 
-test('navigation dialog traps focus, closes on Escape and restores its trigger', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 320, height: 480 });
-  await installTauriFixture(page);
-  await page.goto('/');
-  const trigger = page.getByRole('button', { name: 'Open navigation' });
-  await trigger.click();
-  const close = page.getByRole('link', { name: 'Explore', exact: true });
-  await expect(close).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('button', { name: 'Close navigation', exact: true })).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('link', { name: 'Pinned Playlists' })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Close navigation', exact: true })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(close).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(trigger).toBeFocused();
-  await fitsViewport(page);
-});
-
 test('minimum full and mini player sizes retain all playback controls', async ({ page }) => {
   const error = 'Audio device unavailable. '.repeat(30);
   await installTauriFixture(page, { playbackError: error });
   await page.setViewportSize({ width: 320, height: 480 });
-  await page.goto('/');
+  await page.goto('/collections');
   await expect(page.getByRole('row', { name: 'Play YouTube Fixture', exact: true })).toBeVisible();
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Audio device unavailable');
@@ -263,14 +232,14 @@ test('minimum full and mini player sizes retain all playback controls', async ({
   await fitsViewport(page);
   await switchPlayerMode(page, 'Full player');
   await page.setViewportSize({ width: 320, height: 480 });
-  await expect(page.getByRole('heading', { name: 'All Tracks' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Collections', level: 2, exact: true })).toBeVisible();
   await fitsViewport(page);
 });
 
 test('mini player queue action opens the full player and a dismissible queue', async ({ page }) => {
   await installTauriFixture(page);
   await page.setViewportSize({ width: 520, height: 480 });
-  await page.goto('/');
+  await page.goto('/collections');
   await switchPlayerMode(page, 'Mini player');
   await page.setViewportSize({ width: 520, height: 280 });
   await page.getByRole('button', { name: 'Toggle Queue', exact: true }).click();

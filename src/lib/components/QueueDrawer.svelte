@@ -190,7 +190,7 @@
       <div
         class="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-xs text-zinc-500"
       >
-        Antrean kosong. Putar lagu dari library atau klik kanan "Queue Next" / "Queue Last".
+        Antrean kosong. Putar lagu dari Collections atau klik kanan "Queue Next" / "Queue Last".
       </div>
     {:else if filtered.length === 0}
       <p class="px-4 py-10 text-center text-sm text-zinc-500">Tidak ada lagu yang cocok.</p>

@@ -40,7 +40,7 @@ for (const playing of [false, true]) {
     page,
   }) => {
     await installTauriFixture(page, { trackCount: 3 });
-    await page.goto('/');
+    await page.goto('/collections');
     await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
     const footer = page.locator('footer');
     await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
@@ -98,12 +98,12 @@ for (const playing of [false, true]) {
 
 test('a new app document restores paused', async ({ page, context }) => {
   await installTauriFixture(page);
-  await page.goto('/');
+  await page.goto('/collections');
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   await queueSaved(page, 1);
   const next = await context.newPage();
   await installTauriFixture(next);
-  await next.goto('/');
+  await next.goto('/collections');
   await expect(
     next.locator('footer').getByRole('heading', { name: 'YouTube Fixture' }),
   ).toBeVisible();
@@ -115,7 +115,7 @@ test('a new app document restores paused', async ({ page, context }) => {
 test('corrupt playback settings do not prevent startup or playback', async ({ page }) => {
   await installTauriFixture(page);
   await page.addInitScript(() => localStorage.setItem('resonance.v1.playback', '{broken'));
-  await page.goto('/');
+  await page.goto('/collections');
   await expect(
     page.locator('footer').getByRole('heading', { name: 'No Track Selected' }),
   ).toBeVisible();

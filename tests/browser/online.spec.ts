@@ -1,3 +1,4 @@
+import { navigate } from './navigation';
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
@@ -27,12 +28,12 @@ test('searches Music, plays real browser audio, favorites and downloads into the
     command: 'search_online',
     args: { query: 'fixture' },
   });
-  await page.getByRole('link', { name: 'Library', exact: true }).click();
+  await navigate(page, 'Collections');
   await expect(page.getByRole('row', { name: 'Resume Online Fixture', exact: true })).toHaveCount(
     1,
   );
   await page.reload();
-  await page.getByRole('link', { name: 'Favorites', exact: true }).click();
+  await navigate(page, 'Favorites');
   await expect(page.getByRole('row', { name: 'Resume Online Fixture', exact: true })).toBeVisible();
 });
 
@@ -78,7 +79,7 @@ test('audio preparation uses the play button spinner without inserting a page ba
   page,
 }) => {
   await installTauriFixture(page, { playbackDelay: 1500 });
-  await page.goto('/');
+  await page.goto('/collections');
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   const preparing = page
     .locator('footer')

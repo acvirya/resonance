@@ -5,14 +5,14 @@
 
   let { track }: { track: Track } = $props();
   const saved = $derived(library.snapshot(track));
-  const label = $derived(saved.downloaded ? 'Available offline' : 'In Library');
+  const label = $derived(saved.downloaded ? 'Available offline' : 'In Collections');
 </script>
 
 {#if saved.downloaded || saved.inLibrary}
   <span
     role="img"
     aria-label={label}
-    title={saved.downloaded ? 'Available offline · In Library' : label}
+    title={saved.downloaded ? 'Available offline · In Collections' : label}
     class="pointer-events-none mt-0.5 inline-flex size-2.5 shrink-0 items-center text-zinc-400"
   >
     {#if saved.downloaded}

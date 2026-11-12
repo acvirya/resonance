@@ -35,7 +35,7 @@ it('shares membership restrictions, download protection and playlist actions wit
   const open = () => trackMenu(new MouseEvent('click'), track, { onDownload, onRemove });
   open();
   expect(contextMenu.items.some((item) => item.label === 'Edit Metadata')).toBe(false);
-  contextMenu.items.find((item) => item.label === 'Add to library')!.action();
+  contextMenu.items.find((item) => item.label === 'Add to collections')!.action();
   expect(add).toHaveBeenCalledWith(track);
   contextMenu.items.find((item) => item.label === 'Download Song')!.action();
   expect(onDownload).toHaveBeenCalledOnce();
@@ -58,7 +58,7 @@ it('shares membership restrictions, download protection and playlist actions wit
   contextMenu.items.find((item) => item.label === 'Edit Metadata')!.action();
   expect(editor.track).toBeNull();
   member = true;
-  contextMenu.items.find((item) => item.label === 'Remove from library')!.action();
+  contextMenu.items.find((item) => item.label === 'Remove from collections')!.action();
   expect(library.pendingRemoval?.id).toBe(track.id);
 });
 

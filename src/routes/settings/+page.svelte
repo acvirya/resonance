@@ -57,7 +57,7 @@
         : 'Tutup aplikasi sepenuhnya dan hentikan pemutaran musik.'}
     </p>
   </section>
-  <section class="panel space-y-4" aria-label="Library preferences">
+  <section class="panel space-y-4" aria-label="Collection preferences">
     <h3 class="text-sm font-semibold">Urutan pustaka</h3>
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="min-w-0 space-y-2">
@@ -95,9 +95,9 @@
       tersedia offline dan tetap tersimpan saat cache dibersihkan.
     </p>
     <p class="text-xs text-zinc-500">
-      Favorite, Add to playlist, dan Download otomatis menambahkan lagu ke Library. Remove from
-      library menghapus download, cache, cover, status favorit, dan lagu dari semua playlist.
-      Metadata lagu di Library dapat diedit tanpa mengubah file audio.
+      Favorite, Add to playlist, dan Download otomatis menambahkan lagu ke Collections. Remove from
+      collections menghapus download, cache, cover, status favorit, dan lagu dari semua playlist.
+      Metadata lagu di Collections dapat diedit tanpa mengubah file audio.
     </p>
   </section>
   <section class="panel space-y-4" aria-label="Online audio cache">

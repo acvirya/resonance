@@ -11,7 +11,7 @@
   import TitleBar from '$lib/components/TitleBar.svelte';
   import PlayerBar from '$lib/components/PlayerBar.svelte';
   import QueueDrawer from '$lib/components/QueueDrawer.svelte';
-  import Drawer from '$lib/components/Drawer.svelte';
+  import BottomNavigation from '$lib/components/BottomNavigation.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import TagEditor from '$lib/components/TagEditor.svelte';
   import RemoveFromLibrary from '$lib/components/RemoveFromLibrary.svelte';
@@ -24,12 +24,10 @@
   import { player } from '$lib/stores/player.svelte';
   import { queue } from '$lib/stores/queue.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
-  import { Menu } from 'lucide-svelte';
   import { connectPlaybackSession } from '$lib/services/playback-lifecycle.svelte';
 
   let { children } = $props();
   let startupError = $state('');
-  let navigationOpen = $state(false);
   const playerExpanded = $derived(page.state.playerExpanded === true);
   let closingPlayer: Promise<void> | null = null;
   function openPlayer() {
@@ -83,7 +81,7 @@
         if (isTauri()) await initializeLibrary();
         else library.ready = true;
       } catch (error) {
-        startupError = `Migrasi library belum selesai: ${String(error)}`;
+        startupError = `Migrasi collections belum selesai: ${String(error)}`;
       }
     })();
     let disposed = false;
@@ -125,7 +123,6 @@
   }}
   onresize={() => {
     contextMenu.close();
-    if (window.innerWidth >= 768) navigationOpen = false;
   }}
 />
 
@@ -134,7 +131,7 @@
 >
   <div inert={playerExpanded}><TitleBar /></div>
   {#if !desktop.mini}<div
-      inert={playerExpanded || queue.isDrawerOpen || navigationOpen}
+      inert={playerExpanded || queue.isDrawerOpen}
       class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
     >
       <Sidebar />
@@ -143,26 +140,18 @@
         class="min-h-0 min-w-0 flex-1 overflow-y-auto bg-zinc-950 p-4 sm:p-6 lg:p-8"
         onscrollcapture={() => contextMenu.closeIfAnchorMoved()}
       >
-        <button
-          class="button-secondary sticky top-0 z-20 mb-4 bg-zinc-950 md:hidden"
-          aria-label="Open navigation"
-          aria-expanded={navigationOpen}
-          onclick={() => (navigationOpen = true)}><Menu class="h-4 w-4" />Menu</button
-        >
         {@render children()}
       </main>
     </div>{:else}<div class="flex-1"></div>{/if}
 
-  <div class="contents" inert={queue.isDrawerOpen || navigationOpen}>
+  <div class="contents" inert={queue.isDrawerOpen}>
     <PlayerBar expanded={playerExpanded} onopen={openPlayer} onclose={closePlayer} />
   </div>
 
   {#if queue.isDrawerOpen && !desktop.mini}<QueueDrawer />{/if}
 
-  {#if navigationOpen && !desktop.mini}
-    <Drawer label="Navigation" onclose={() => (navigationOpen = false)}>
-      <Sidebar mobile onclose={() => (navigationOpen = false)} />
-    </Drawer>
+  {#if !desktop.mini && !playerExpanded}
+    <div class="contents" inert={queue.isDrawerOpen}><BottomNavigation /></div>
   {/if}
 
   <!-- Mount Custom Context Menu -->

@@ -18,7 +18,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
           ),
         ),
     );
-    await page.goto('/');
+    await page.goto('/collections');
     await page.getByRole('button', { name: 'Actions for YouTube Fixture', exact: true }).click();
     const trigger = page.getByRole('menuitem', { name: 'Add to playlist', exact: true });
     if (width < 640) {
