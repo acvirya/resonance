@@ -242,6 +242,18 @@
     class:text-emerald-400={queue.isDrawerOpen}><ListMusic class="h-5 w-5" /></button
   >
 {/snippet}
+{#snippet actionsButton()}
+  <button
+    class="icon-button"
+    aria-label="Track actions"
+    title="Track actions"
+    aria-haspopup="menu"
+    disabled={!queue.currentTrack}
+    onclick={(event) => {
+      if (queue.currentTrack) trackMenu(event, queue.currentTrack);
+    }}><MoreHorizontal class="h-5 w-5" /></button
+  >
+{/snippet}
 {#snippet playbackControls()}
   <div class="player-controls flex items-center justify-center gap-1">
     <button
@@ -355,14 +367,7 @@
         ><ChevronDown class="h-6 w-6" /></button
       >
       <span class="text-xs font-semibold tracking-widest text-zinc-400 uppercase">Now playing</span>
-      <button
-        class="icon-button"
-        aria-label="Track actions"
-        aria-haspopup="menu"
-        onclick={(event) => {
-          if (queue.currentTrack) trackMenu(event, queue.currentTrack);
-        }}><MoreHorizontal class="h-5 w-5" /></button
-      >
+      {@render actionsButton()}
     </div>
   {/if}
   <div class="player-info flex min-w-0 items-center gap-3">
@@ -424,6 +429,7 @@
         style={`--progress: ${player.volume}%; --fill-color: #a1a1aa;`}
       />
       {@render queueButton()}
+      {@render actionsButton()}
     </div>
   {/if}
 </footer>
@@ -446,7 +452,7 @@
   }
   .player-options {
     grid-area: options;
-    width: min(100%, 240px);
+    width: min(100%, 268px);
     justify-self: end;
   }
   .player-options input {

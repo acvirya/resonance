@@ -106,6 +106,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       'Repeat off',
       ...(width >= 768 ? ['Mute'] : []),
       'Toggle Queue',
+      'Track actions',
     ]) {
       const control = page.locator('footer').getByRole('button', { name, exact: true });
       await control.scrollIntoViewIfNeeded();
@@ -257,3 +258,46 @@ test('mini player queue action opens the full player and a dismissible queue', a
   await expect(page.getByRole('dialog', { name: 'Playing tracks', exact: true })).toHaveCount(0);
   await fitsViewport(page);
 });
+
+for (const width of [320, 520]) {
+  test(`mini player track actions fit beside the queue at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await installTauriFixture(page);
+    await page.goto('/collections');
+    await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+    await switchPlayerMode(page, 'Mini player');
+    await page.setViewportSize({ width, height: 260 });
+    const footer = page.locator('footer');
+    const actions = footer.getByRole('button', { name: 'Track actions', exact: true });
+    await expect(actions).toBeInViewport();
+    const queueBounds = (await footer.getByRole('button', { name: 'Toggle Queue' }).boundingBox())!;
+    const actionBounds = (await actions.boundingBox())!;
+    expect(actionBounds.x).toBeGreaterThanOrEqual(queueBounds.x + queueBounds.width);
+    expect(actionBounds.y).toBe(queueBounds.y);
+    expect(actionBounds.width).toBeGreaterThanOrEqual(44);
+    const volume = (await footer.getByLabel('Volume', { exact: true }).boundingBox())!;
+    expect(volume.width).toBeGreaterThanOrEqual(64);
+    expect(volume.width).toBeLessThanOrEqual(128);
+    await fitsViewport(page);
+    await testInfo.attach(`mini-player-actions-${width}`, {
+      body: await page.screenshot({
+        path: testInfo.outputPath(`mini-player-actions-${width}.png`),
+      }),
+      contentType: 'image/png',
+    });
+    await actions.click();
+    const menu = page.getByRole('menu', { exact: true });
+    await expect(menu).toBeInViewport();
+    await expect(page.getByRole('menuitem', { name: 'Queue Last', exact: true })).toBeVisible();
+    await fitsViewport(page);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(actions).toBeFocused();
+    await expect(page.locator('main')).toHaveCount(0);
+    await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}

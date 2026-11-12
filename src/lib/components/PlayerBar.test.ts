@@ -4,11 +4,42 @@ import { invoke } from '@tauri-apps/api/core';
 import PlayerBar from './PlayerBar.svelte';
 import { queue } from '$lib/stores/queue.svelte';
 import { library } from '$lib/stores/library.svelte';
+import { desktop } from '$lib/stores/desktop.svelte';
+import { contextMenu } from '$lib/stores/contextMenu.svelte';
 
 const originalWidth = window.innerWidth;
 afterEach(() => {
   window.innerWidth = originalWidth;
   queue.isDrawerOpen = false;
+  desktop.mini = false;
+  contextMenu.close();
+});
+
+it.each([false, true])('opens shared track actions in the bar with mini mode %s', async (mini) => {
+  window.innerWidth = mini ? 320 : 1024;
+  desktop.mini = mini;
+  queue.currentTrack = null;
+  render(PlayerBar);
+  const actions = screen.getByRole('button', { name: 'Track actions' });
+  expect(actions).toBeDisabled();
+  const track = {
+    id: 'youtube:actions1234',
+    youtubeId: 'actions1234',
+    source: 'youtube' as const,
+    title: 'Current song',
+    duration: 30,
+    inLibrary: true,
+  };
+  queue.currentTrack = track;
+  await waitFor(() => expect(actions).toBeEnabled());
+  expect(screen.getByRole('button', { name: 'Toggle Queue' }).nextElementSibling).toBe(actions);
+  await fireEvent.click(actions);
+  expect(contextMenu.isOpen).toBe(true);
+  expect(contextMenu.items.map((item) => item.label)).toEqual(
+    expect.arrayContaining(['Edit Metadata', 'Add to playlist', 'Queue Next', 'Queue Last']),
+  );
+  expect(queue.currentTrack).toBe(track);
+  expect(desktop.mini).toBe(mini);
 });
 
 it('opens the compact player without changing playback and requests dismissal with Escape', async () => {

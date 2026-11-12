@@ -28,12 +28,29 @@ for (const width of [320, 375, 768, 1024, 1920]) {
         (await footer.getByLabel('Volume', { exact: true }).boundingBox())!.width,
       ).toBeLessThanOrEqual(128);
       await expect(footer.getByRole('button', { name: 'Previous', exact: true })).toBeInViewport();
-      for (const name of ['Next', 'Shuffle off', 'Repeat off', 'Toggle Queue'])
+      for (const name of ['Next', 'Shuffle off', 'Repeat off', 'Toggle Queue', 'Track actions'])
         await expect(footer.getByRole('button', { name, exact: true })).toBeInViewport();
       await expect(footer.getByLabel('Track progress', { exact: true })).toBeInViewport();
       expect((await footer.boundingBox())!.height).toBeLessThanOrEqual(90);
       const controls = (await footer.locator('.player-controls').boundingBox())!;
       expect(Math.abs(controls.x + controls.width / 2 - width / 2)).toBeLessThan(1);
+      const actions = footer.getByRole('button', { name: 'Track actions', exact: true });
+      const queueBounds = (await footer
+        .getByRole('button', { name: 'Toggle Queue' })
+        .boundingBox())!;
+      const actionBounds = (await actions.boundingBox())!;
+      expect(actionBounds.x).toBeGreaterThanOrEqual(queueBounds.x + queueBounds.width);
+      expect(actionBounds.y).toBe(queueBounds.y);
+      expect(actionBounds.width).toBeGreaterThanOrEqual(44);
+      await actions.focus();
+      await page.keyboard.press('Enter');
+      await expect(
+        page.getByRole('menuitem', { name: 'Edit Metadata', exact: true }),
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await expect(actions).toBeFocused();
+      await expect(footer.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
       return;
     }
     if (width < 768) {
@@ -46,7 +63,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       ).toBeVisible({ visible: width >= 375 });
       for (const label of ['Volume', 'Track progress'])
         await expect(footer.getByLabel(label, { exact: true })).toBeHidden();
-      for (const name of ['Next', 'Previous', 'Toggle Queue'])
+      for (const name of ['Next', 'Previous', 'Toggle Queue', 'Track actions'])
         await expect(footer.getByRole('button', { name, exact: true })).toBeHidden();
     }
     const url = page.url();
