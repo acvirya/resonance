@@ -259,11 +259,18 @@ test('confirms removal of favorites, all playlist memberships and offline audio 
 });
 
 test('creates, renames, restores and deletes a playlist through the UI', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/playlists');
   await page.getByLabel('Playlist name', { exact: true }).fill('Road Trip');
   await page.locator('main').getByRole('button', { name: 'New Playlist' }).click();
   await page.getByRole('link', { name: 'Open Road Trip', exact: true }).click();
   await expect(page.getByLabel('Rename playlist')).toBeVisible();
+  await page.getByRole('button', { name: 'Tersedia offline', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Tersedia offline', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await page.getByLabel('Rename playlist').fill('Travel');
   await page.getByRole('button', { name: 'Edit cover', exact: true }).focus();
   await page.reload();
@@ -272,4 +279,5 @@ test('creates, renames, restores and deletes a playlist through the UI', async (
   await page.getByRole('menuitem', { name: 'Delete playlist' }).click();
   await page.getByRole('link', { name: 'All playlists', exact: true }).click();
   await expect(page.getByText('Belum ada playlist', { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
 });

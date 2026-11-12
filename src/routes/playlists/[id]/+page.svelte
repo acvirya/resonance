@@ -49,10 +49,11 @@
       return;
     }
     if (!isTauri()) {
-      tracks = (playlist?.tracks ?? []).filter(
+      const visible = (playlist?.tracks ?? []).filter(
         (track) => !offline || library.snapshot(track).downloaded,
       );
-      total = tracks.length;
+      tracks = visible;
+      total = visible.length;
       return;
     }
     void invoke<{ tracks: Track[]; total: number }>('library_query', {
