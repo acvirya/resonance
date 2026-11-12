@@ -23,6 +23,7 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';
   import { queue } from '$lib/stores/queue.svelte';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
   import { connectPlaybackSession } from '$lib/services/playback-lifecycle.svelte';
 
@@ -72,6 +73,7 @@
     if (startupError) toasts.show(startupError);
   });
   onMount(() => {
+    const releaseConnectivity = connectivity.connect();
     const releasePlayback = connectPlaybackSession();
     preferences.restore();
     library.restore();
@@ -97,6 +99,7 @@
       });
     return () => {
       releasePlayback();
+      releaseConnectivity();
       disposed = true;
       release();
     };

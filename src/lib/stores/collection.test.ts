@@ -29,6 +29,7 @@ it('retains the visible page while loading and rejects stale IPC completions', a
   expect(invoke).toHaveBeenLastCalledWith('library_query', {
     query: {
       scope: 'library',
+      offlineOnly: false,
       search: 'latest',
       sort: 'title',
       descending: false,

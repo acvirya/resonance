@@ -9,6 +9,12 @@
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
+  import OfflineFilter from '$lib/components/OfflineFilter.svelte';
+  let offlineOnly = $state(false);
+  $effect(() => {
+    offlineOnly;
+    offset = 0;
+  });
   import {
     ArrowLeft,
     Download,
@@ -34,6 +40,7 @@
   $effect(() => {
     const id = playlist?.id;
     const start = offset;
+    const offline = offlineOnly;
     playlists.revision;
     library.revision;
     const revision = ++request;
@@ -42,16 +49,18 @@
       return;
     }
     if (!isTauri()) {
-      tracks = playlist?.tracks ?? [];
+      tracks = (playlist?.tracks ?? []).filter(
+        (track) => !offline || library.snapshot(track).downloaded,
+      );
       total = tracks.length;
       return;
     }
     void invoke<{ tracks: Track[]; total: number }>('library_query', {
-      query: { playlistId: id, offset: start, limit: 200 },
+      query: { playlistId: id, offset: start, limit: 200, offlineOnly: offline },
     })
       .then((page) => {
         if (revision !== request) return;
-        resultKey = `${id}:${start}`;
+        resultKey = `${id}:${start}:${offline}`;
         tracks = page.tracks;
         total = page.total;
         tracks.forEach((track) => library.remember(track));
@@ -181,6 +190,7 @@
         >
       </section>
     {/if}
+    <OfflineFilter bind:value={offlineOnly} />
     {#if tracks.length}<TrackTable
         resetKey={resultKey}
         {tracks}

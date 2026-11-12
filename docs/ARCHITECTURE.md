@@ -112,3 +112,6 @@ Check, build dan server Playwright memakai snapshot sumber terpisah di `.svelte-
 
 Downloads (/downloads) mengelola antrean sesi bersama dengan dua transfer aktif, deduplikasi YouTube ID, pembatalan dan retry. Download playlist memakai pagination katalog dan melepas event loop saat menambah antrean. Riwayat selesai dibatasi 100 job; daftar divirtualisasi. Native mengakui registrasi job sebelum resolve sehingga cancel yang berlomba dengan registrasi dapat diulang, membatasi update progress 200 ms dan menghentikan koneksi tanpa data setelah 30 detik. Menghapus download tetap mempertahankan Collections.
 
+
+Filter Tersedia offline diterapkan di SQLite sebelum count/pagination untuk Collections, Favorites dan playlist; Recents memfilter snapshot terbaru. Saat navigator melaporkan offline, queue hanya memilih file cache/download yang benar-benar ada, tanpa memanggil metadata/extractor. available_audio_ids memeriksa file pada worker blocking. resolve_stream juga menolak akses jaringan jika offlineOnly aktif. Skip menampilkan satu toast info dan antrean tanpa audio tersedia berhenti, termasuk mode repeat.
+

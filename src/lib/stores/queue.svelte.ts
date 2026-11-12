@@ -5,6 +5,8 @@ import { isPlayable, trackIdentity } from '$lib/services/tracks';
 import { invoke } from '@tauri-apps/api/core';
 import { online } from './online.svelte';
 import { playlists } from './playlists.svelte';
+import { connectivity } from './connectivity.svelte';
+import { toasts } from './toasts.svelte';
 import type { PlaybackCheckpoint } from '$lib/services/playback-session';
 
 export type RepeatMode = 'off' | 'queue' | 'one';
@@ -31,6 +33,15 @@ export class QueueStore {
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
   private generation = 0;
+  private offlineSources = new Set<string>();
+  private async refreshOffline(): Promise<void> {
+    if (!connectivity.online) {
+      this.offlineSources = new Set(await invoke<string[]>('available_audio_ids').catch(() => []));
+    }
+  }
+  private available(track: Track): boolean {
+    return connectivity.online || this.offlineSources.has(track.youtubeId ?? '');
+  }
 
   constructor() {
     player.setOnTrackEnd((filePath) => {
@@ -86,7 +97,7 @@ export class QueueStore {
   }
 
   private playableQueue(): Track[] {
-    return this.queue.filter(isPlayable);
+    return this.queue.filter((track) => isPlayable(track) && this.available(track));
   }
 
   /** Memulai lagu dari Collections: bersihkan antrean lama dan set daftar baru */
@@ -244,6 +255,7 @@ export class QueueStore {
 
     // Mode Shuffle
     if (this.isShuffled) {
+      this.shufflePool = this.shufflePool.filter((track) => this.available(track));
       if (this.shufflePool.length === 0) {
         if (automatic && this.repeatMode === 'off' && this.shuffleCycleStarted) return null;
         this.shufflePool = this.shuffledTracks(current);
@@ -256,12 +268,11 @@ export class QueueStore {
     }
 
     // Urutan Sekuensial Normal
-    const index = playable.findIndex((track) => sameTrack(track, current));
+    const ordered = this.queue.filter(isPlayable);
+    const index = ordered.findIndex((track) => sameTrack(track, current));
     if (index < 0) return playable[0];
-
-    if (index < playable.length - 1) {
-      return playable[index + 1];
-    }
+    const next = ordered.slice(index + 1).find((track) => this.available(track));
+    if (next) return next;
 
     // MENTOK DI UJUNG ANTREAN:
     // Jika repeat off -> berhenti (null).
@@ -271,11 +282,18 @@ export class QueueStore {
 
   private async loadAndCommit(track: Track, recordHistory = true, startAt = 0): Promise<boolean> {
     if (!isPlayable(track)) return false;
+    if (!connectivity.online) {
+      await this.refreshOffline();
+      if (!this.available(track)) {
+        toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
+        return false;
+      }
+    }
     const previous = this.currentTrack;
     const generation = this.generation;
     // Metadata never delays playback; only an exact identity can update the current session.
     const metadata =
-      track.source === 'youtube'
+      track.source === 'youtube' && connectivity.online
         ? invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null)
         : Promise.resolve(null);
     const loaded = await player.loadTrack(track, startAt);
@@ -325,7 +343,13 @@ export class QueueStore {
       }
 
       // Repeat One: Putar ulang lagu ini dari detik ke-0
-      if (automatic && this.repeatMode === 'one' && current) {
+      await this.refreshOffline();
+      if (
+        !connectivity.online &&
+        this.queue.some((track) => isPlayable(track) && !this.available(track))
+      )
+        toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
+      if (automatic && this.repeatMode === 'one' && current && this.available(current)) {
         return this.loadAndCommit(current, false);
       }
 

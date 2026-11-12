@@ -288,6 +288,7 @@ export async function installTauriFixture(
                           ? t.recent
                           : t.inLibrary,
                     );
+                if (q.offlineOnly) tracks = tracks.filter((t) => t.downloaded);
                 if (q.search)
                   tracks = tracks.filter((t) =>
                     String(q.search)
@@ -314,6 +315,10 @@ export async function installTauriFixture(
                   offset,
                 };
               }
+              case 'available_audio_ids':
+                return all()
+                  .filter((t) => t.downloaded && t.filePath)
+                  .map((t) => t.youtubeId);
               case 'library_tracks':
                 return all().filter((t) => (args.ids as string[]).includes(t.youtubeId));
               case 'library_action': {

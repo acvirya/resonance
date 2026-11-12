@@ -18,6 +18,8 @@ import { QueueStore } from './queue.svelte';
 import { player } from './player.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
+import { connectivity } from './connectivity.svelte';
+import { toasts } from './toasts.svelte';
 const tracks = ['a', 'b', 'c'].map((id) => ({
   id,
   title: id,
@@ -27,10 +29,33 @@ const tracks = ['a', 'b', 'c'].map((id) => ({
   filePath: `/${id}`,
 }));
 beforeEach(() => {
+  connectivity.online = true;
+  toasts.clear();
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
   vi.mocked(player.loadTrack).mockResolvedValue(true);
   Reflect.set(player, 'isFinished', false);
   Reflect.set(player, 'currentTime', 0);
+});
+it('skips unavailable sources offline, avoids metadata requests, and stops an empty offline queue', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(tracks[0]);
+  connectivity.online = false;
+  vi.mocked(invoke).mockResolvedValue([tracks[0].youtubeId, tracks[2].youtubeId]);
+  vi.mocked(player.loadTrack).mockClear();
+  expect(await queue.playNext()).toBe(true);
+  expect(queue.currentTrack?.id).toBe('c');
+  expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(tracks[2], 0);
+  expect(toasts.items.some((toast) => toast.message.includes('dilewati'))).toBe(true);
+  expect(invoke).toHaveBeenCalledWith('available_audio_ids');
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'online_metadata')).toHaveLength(1);
+  vi.mocked(invoke).mockResolvedValue([]);
+  queue.cycleRepeat();
+  queue.cycleRepeat();
+  Reflect.set(player, 'isFinished', true);
+  expect(await queue.playNext(true, `youtube:${tracks[2].youtubeId}`)).toBe(false);
+  expect(player.pause).toHaveBeenCalled();
+  connectivity.online = true;
 });
 it('queues whole playlists after the current track or at the end without reversing order', async () => {
   const queue = new QueueStore();

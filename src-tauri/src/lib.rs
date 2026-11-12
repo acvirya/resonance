@@ -49,6 +49,7 @@ pub fn run() {
             library::playlist_mutate,
             library::playlist_memberships,
             library::library_query,
+            library::available_audio_ids,
             library::library_action,
             library::library_import,
             library::library_tracks,

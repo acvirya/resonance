@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
+import { connectivity } from './connectivity.svelte';
 
 type Provider = 'yt-dlp' | 'newpipe';
 type ResolvedStream = { url: string; provider: Provider | null };
@@ -110,6 +111,7 @@ export class PlayerStore {
     for (let attempt = 0; attempt < 2; attempt++) {
       const resolved = await invoke<ResolvedStream>('resolve_stream', {
         youtubeId: track.youtubeId,
+        ...(!connectivity.online ? { offlineOnly: true } : {}),
         ...(excluded ? { excludedProvider: excluded } : {}),
         ...(bypassCache ? { bypassCache: true } : {}),
       });

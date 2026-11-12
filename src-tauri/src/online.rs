@@ -638,6 +638,7 @@ pub async fn resolve_stream(
     youtube_id: String,
     excluded_provider: Option<Provider>,
     bypass_cache: Option<bool>,
+    offline_only: Option<bool>,
 ) -> Result<ResolvedStream, String> {
     video_url(&youtube_id)?;
     if !bypass_cache.unwrap_or(false)
@@ -649,6 +650,9 @@ pub async fn resolve_stream(
             url: state.proxy.register_cached(audio)?,
             provider: None,
         });
+    }
+    if offline_only.unwrap_or(false) {
+        return Err("Audio tidak tersedia offline".into());
     }
     let (provider, stream) = state
         .tools

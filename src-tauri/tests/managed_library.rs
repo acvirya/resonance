@@ -8,6 +8,46 @@ fn track(id: &str, title: &str) -> Track {
     serde_json::from_value(serde_json::json!({"id":"legacy","source":"youtube","youtubeId":id,"title":title,"duration":120})).unwrap()
 }
 #[tokio::test]
+async fn offline_filter_is_paged_and_availability_checks_actual_files_including_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(dir.path()).unwrap();
+    for id in ["abcdefghijk", "12345678901"] {
+        cache.library.remember(track(id, id), "add").unwrap();
+        let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
+        writer.write(b"data").await.unwrap();
+        writer.finish().await.unwrap();
+    }
+    let audio = cache.lookup("abcdefghijk", None).await.unwrap();
+    cache
+        .library
+        .publish(
+            "abcdefghijk",
+            &audio.path,
+            "m4a",
+            "audio/mp4",
+            true,
+            cache.library.generation("abcdefghijk").unwrap().unwrap(),
+            None,
+        )
+        .unwrap();
+    let page = cache
+        .library
+        .query(Query {
+            offline_only: Some(true),
+            limit: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.tracks[0].youtube_id.as_deref(), Some("abcdefghijk"));
+    assert_eq!(cache.library.available_audio_ids().unwrap().len(), 2);
+    std::fs::remove_file(audio.path).unwrap();
+    assert_eq!(
+        cache.library.available_audio_ids().unwrap(),
+        vec!["12345678901"]
+    );
+}
+#[tokio::test]
 async fn byte_budget_and_track_limit_evict_lru_but_never_downloads() {
     let dir = tempfile::tempdir().unwrap();
     let cache = AudioCache::new(dir.path()).unwrap();

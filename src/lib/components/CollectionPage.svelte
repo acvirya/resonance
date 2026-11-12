@@ -4,6 +4,7 @@
   import TrackTable from './TrackTable.svelte';
   import SearchField from './SearchField.svelte';
   import EmptyState from './EmptyState.svelte';
+  import OfflineFilter from './OfflineFilter.svelte';
   import { library } from '$lib/stores/library.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { CollectionStore } from '$lib/stores/collection.svelte';
@@ -11,10 +12,12 @@
   let { scope = 'library' }: { scope?: 'library' | 'favorites' } = $props();
   const collection = new CollectionStore();
   let search = $state('');
+  let offlineOnly = $state(false);
   let offset = $state(0);
   let title = $derived(scope === 'library' ? 'Collections' : 'Favorites');
   $effect(() => {
     search;
+    offlineOnly;
     preferences.value.sortField;
     preferences.value.sortOrder;
     offset = 0;
@@ -23,10 +26,12 @@
     const ready = library.ready;
     library.revision;
     const query = search;
+    const offline = offlineOnly;
     const start = offset;
     const { sortField, sortOrder } = preferences.value;
     const timer = setTimeout(() => {
-      if (ready) untrack(() => void collection.load(scope, query, sortField, sortOrder, start));
+      if (ready)
+        untrack(() => void collection.load(scope, query, sortField, sortOrder, start, offline));
     }, 150);
     return () => {
       clearTimeout(timer);
@@ -59,7 +64,10 @@
     label={scope === 'favorites' ? 'Cari favorit' : 'Search tracks'}
     placeholder="Cari judul, artis, atau album..."
   />
-  {#if !library.ready}<p role="status" class="text-sm text-zinc-400">Menyiapkan collections...</p>{/if}
+  <OfflineFilter bind:value={offlineOnly} />
+  {#if !library.ready}<p role="status" class="text-sm text-zinc-400">
+      Menyiapkan collections...
+    </p>{/if}
   {#if collection.busy}<p role="status" class="text-xs text-zinc-400">Memuat koleksi...</p>{/if}
   {#if collection.tracks.length}
     <TrackTable
