@@ -8,6 +8,7 @@ import { playlists } from './playlists.svelte';
 import { connectivity } from './connectivity.svelte';
 import { toasts } from './toasts.svelte';
 import type { PlaybackCheckpoint } from '$lib/services/playback-session';
+import { sourceFailure } from '$lib/services/source-failure';
 
 export type RepeatMode = 'off' | 'queue' | 'one';
 
@@ -70,6 +71,39 @@ export class QueueStore {
   private pendingActions = 0;
   private generation = 0;
   private offlineSources = new Set<string>();
+  private failedEntries = new Set<string>();
+  private unavailableSources = new Set<string>();
+  private allowed(track: Track): boolean {
+    return (
+      this.available(track) &&
+      !this.failedEntries.has(track.queueEntryId ?? '') &&
+      !this.unavailableSources.has(trackIdentity(track))
+    );
+  }
+  reportFailure(track: Track, error: unknown): void {
+    const failure = sourceFailure(error);
+    this.failedEntries.add(track.queueEntryId!);
+    if (['private', 'deleted', 'restricted'].includes(failure.code))
+      this.unavailableSources.add(trackIdentity(track));
+    toasts.show(`${track.title}: ${failure.message}`, 'error', [
+      {
+        label: 'Retry',
+        run: async () => {
+          this.failedEntries.delete(track.queueEntryId!);
+          this.unavailableSources.delete(trackIdentity(track));
+          await this.playTrack(track);
+        },
+      },
+      {
+        label: 'Skip',
+        run: () =>
+          this.serialize(async () => {
+            const next = this.chooseNext(track, true);
+            return next ? this.loadAndCommit(next) : player.pause();
+          }),
+      },
+    ]);
+  }
   private async refreshOffline(): Promise<void> {
     if (!connectivity.online) {
       this.offlineSources = new Set(await invoke<string[]>('available_audio_ids').catch(() => []));
@@ -140,13 +174,15 @@ export class QueueStore {
   }
 
   private playableQueue(): Track[] {
-    return this.queue.filter((track) => isPlayable(track) && this.available(track));
+    return this.queue.filter((track) => isPlayable(track) && this.allowed(track));
   }
 
   /** Memulai lagu dari Collections: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
     this.generation += 1;
     this.queue = tracks.map(newEntry);
+    this.failedEntries.clear();
+    this.unavailableSources.clear();
     this.history = [];
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
@@ -323,7 +359,7 @@ export class QueueStore {
 
     // Mode Shuffle
     if (this.isShuffled) {
-      this.shufflePool = this.shufflePool.filter((track) => this.available(track));
+      this.shufflePool = this.shufflePool.filter((track) => this.allowed(track));
       if (this.shufflePool.length === 0) {
         if (automatic && this.repeatMode === 'off' && this.shuffleCycleStarted) return null;
         this.shufflePool = this.shuffledTracks(current);
@@ -339,7 +375,7 @@ export class QueueStore {
     const ordered = this.queue.filter(isPlayable);
     const index = ordered.findIndex((track) => sameEntry(track, current));
     if (index < 0) return playable[0];
-    const next = ordered.slice(index + 1).find((track) => this.available(track));
+    const next = ordered.slice(index + 1).find((track) => this.allowed(track));
     if (next) return next;
 
     // MENTOK DI UJUNG ANTREAN:
@@ -365,6 +401,8 @@ export class QueueStore {
         ? invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null)
         : Promise.resolve(null);
     const loaded = await player.loadTrack(track, startAt);
+    if (!loaded && generation === this.generation && player.error)
+      this.reportFailure(track, player.failure ?? player.error);
     if (!loaded || generation !== this.generation) return false;
 
     if (recordHistory && previous && !sameEntry(previous, track)) {
@@ -396,6 +434,8 @@ export class QueueStore {
       this.queue.find((item) =>
         track.queueEntryId ? sameEntry(item, track) : sameTrack(item, track),
       ) ?? newEntry(track);
+    this.failedEntries.delete(track.queueEntryId!);
+    this.unavailableSources.delete(trackIdentity(track));
     return this.serialize(async () => {
       const loaded = await this.loadAndCommit(track);
       if (loaded) {
@@ -427,7 +467,7 @@ export class QueueStore {
         this.queue.some((track) => isPlayable(track) && !this.available(track))
       )
         toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
-      if (automatic && this.repeatMode === 'one' && current && this.available(current)) {
+      if (automatic && this.repeatMode === 'one' && current && this.allowed(current)) {
         return this.loadAndCommit(current, false);
       }
 

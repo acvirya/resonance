@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
 import { connectivity } from './connectivity.svelte';
+import { sourceFailure, type SourceFailure } from '$lib/services/source-failure';
 
 type Provider = 'yt-dlp' | 'newpipe';
 type ResolvedStream = { url: string; provider: Provider | null };
@@ -24,6 +25,8 @@ export class PlayerStore {
   currentTime = $state(0);
   volume = $state(80);
   error = $state<string | null>(null);
+  failure = $state.raw<SourceFailure | null>(null);
+  failureTrackIdentity = $state<string | null>(null);
 
   private loadedPath: string | null = null;
   private onlineAudio: HTMLAudioElement | null = null;
@@ -113,7 +116,8 @@ export class PlayerStore {
   }
 
   private reportError(context: string, error: unknown): void {
-    this.error = `${context}: ${errorMessage(error)}`;
+    this.failure = sourceFailure(error);
+    this.error = `${context}: ${this.failure.message}`;
     console.error(this.error);
   }
 
@@ -135,9 +139,11 @@ export class PlayerStore {
     }
 
     const request = ++this.loadRevision;
+    this.failureTrackIdentity = trackIdentity(track);
     const prepared = this.claimPreparation(track);
     this.wantsPlayback = true;
     this.error = null;
+    this.failure = null;
     this.pendingLoads += 1;
     this.isLoading = true;
     return this.enqueue(async () => {
@@ -205,7 +211,7 @@ export class PlayerStore {
       const resolved =
         attempt === 0 && prepared
           ? prepared
-          : await invoke<ResolvedStream>('resolve_stream', {
+          : await this.resolveStream({
               youtubeId: track.youtubeId,
               ...(!connectivity.online ? { offlineOnly: true } : {}),
               ...(excluded ? { excludedProvider: excluded } : {}),
@@ -256,6 +262,7 @@ export class PlayerStore {
     this.isPlaying = this.wantsPlayback;
     if (!this.wantsPlayback) next.pause();
     this.error = null;
+    this.failure = null;
     let lastProgress = Date.now();
     let lastPosition = next.currentTime;
     let recovering = false;
@@ -308,7 +315,10 @@ export class PlayerStore {
         next.pause();
         this.isPlaying = false;
         this.isBuffering = false;
-        this.error = 'Kedua sumber audio gagal. Tekan Play untuk mencoba ulang.';
+        this.reportError(
+          'Kedua sumber audio gagal',
+          'Koneksi audio terputus. Coba ulang atau lewati lagu.',
+        );
         this.ended = true;
         return;
       }
@@ -360,6 +370,20 @@ export class PlayerStore {
   }
 
   /** Returns actual engine playing state. A finished track needs loadTrack(). */
+  private async resolveStream(args: Record<string, unknown>): Promise<ResolvedStream> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await invoke<ResolvedStream>('resolve_stream', args);
+      } catch (error) {
+        if (attempt >= 1 || !connectivity.online || !sourceFailure(error).retryable) throw error;
+        const revision = this.loadRevision;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (revision !== this.loadRevision || !this.wantsPlayback)
+          throw new Error('Playback dibatalkan');
+      }
+    }
+  }
+
   togglePlay(): Promise<boolean> {
     if (this.isBuffering && this.onlineAudio && this.wantsPlayback) {
       this.wantsPlayback = false;

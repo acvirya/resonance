@@ -41,6 +41,21 @@ beforeEach(() => {
   AudioFixture.instances = [];
   vi.mocked(invoke).mockReset();
 });
+it('retries a transient resolver failure once and never automatically retries private videos', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockRejectedValue(new Error('Connection timed out'));
+  const pending = store.loadTrack(track);
+  await vi.advanceTimersByTimeAsync(501);
+  expect(await pending).toBe(false);
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(store.failure?.code).toBe('network');
+  vi.mocked(invoke).mockReset().mockRejectedValue('Private video');
+  expect(await store.loadTrack(track)).toBe(false);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(store.failure?.code).toBe('private');
+  store.dispose();
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();

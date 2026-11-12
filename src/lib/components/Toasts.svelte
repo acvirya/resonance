@@ -15,11 +15,22 @@
       {#if toast.kind === 'error'}<AlertCircle
           class="mt-3 h-5 w-5 shrink-0 text-rose-400"
         />{:else}<Info class="mt-3 h-5 w-5 shrink-0 text-emerald-400" />{/if}
-      <p
-        class="max-h-36 min-w-0 flex-1 overflow-y-auto py-3 text-sm break-words whitespace-pre-line"
-      >
-        {toast.message}
-      </p>
+      <div class="min-w-0 flex-1">
+        <p
+          class="max-h-36 min-w-0 flex-1 overflow-y-auto py-3 text-sm break-words whitespace-pre-line"
+        >
+          {toast.message}
+        </p>
+        {#if toast.actions?.length}<div class="flex flex-wrap gap-2 pb-1">
+            {#each toast.actions as action}<button
+                class="button-secondary text-xs"
+                onclick={() => {
+                  toasts.dismiss(toast.id);
+                  void action.run();
+                }}>{action.label}</button
+              >{/each}
+          </div>{/if}
+      </div>
       <button
         class="icon-button"
         aria-label="Dismiss notification"

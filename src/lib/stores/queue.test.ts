@@ -38,6 +38,26 @@ beforeEach(() => {
   Reflect.set(player, 'currentTime', 0);
   Reflect.set(player, 'error', null);
 });
+it('offers retry/skip and excludes permanent failures even across repeated queue cycles', async () => {
+  const queue = new QueueStore();
+  queue.setQueue([tracks[0], tracks[1], tracks[1], tracks[2]]);
+  await queue.playTrack(queue.queue[0]);
+  Reflect.set(player, 'error', 'Private video');
+  vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
+  expect(await queue.playNext()).toBe(false);
+  expect(toasts.items.at(-1)?.actions?.map((action) => action.label)).toEqual(['Retry', 'Skip']);
+  Reflect.set(player, 'error', null);
+  await toasts.items
+    .at(-1)
+    ?.actions?.find((action) => action.label === 'Skip')
+    ?.run();
+  expect(queue.currentTrack?.id).toBe('c');
+  queue.repeatMode = 'queue';
+  await queue.playNext();
+  expect(queue.currentTrack?.id).toBe('a');
+  await queue.playNext();
+  expect(queue.currentTrack?.id).toBe('c');
+});
 it('navigates, removes and reorders duplicate occurrences by entry identity', async () => {
   const queue = new QueueStore();
   queue.setQueue([tracks[0], tracks[0], tracks[1]]);

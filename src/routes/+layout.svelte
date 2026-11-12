@@ -27,6 +27,7 @@
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
   import { connectPlaybackSession } from '$lib/services/playback-lifecycle.svelte';
   import { connectPlaybackPreparation } from '$lib/services/playback-preparation.svelte';
+  import { trackIdentity } from '$lib/services/tracks';
 
   let { children } = $props();
   let startupError = $state('');
@@ -62,7 +63,14 @@
       void invoke('set_close_behavior', { behavior }).catch((error) => toasts.show(error));
   });
   $effect(() => {
-    if (player.error) toasts.show(player.error);
+    if (
+      player.error &&
+      player.failure &&
+      queue.currentTrack &&
+      player.failureTrackIdentity === trackIdentity(queue.currentTrack)
+    )
+      queue.reportFailure(queue.currentTrack, player.failure);
+    else if (player.error && !player.failure) toasts.show(player.error);
   });
   $effect(() => {
     if (desktop.error) toasts.show(desktop.error);
