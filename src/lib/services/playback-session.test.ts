@@ -6,6 +6,8 @@ const track = {
   youtubeId: 'abcdefghijk',
   source: 'youtube' as const,
   title: 'Song',
+  rawTitle: 'Music Source Title',
+  musicMetadata: true,
   duration: 60,
   artist: 'Artist',
 };
@@ -70,4 +72,22 @@ it('retains playback settings and bounds previous-track history', () => {
     wasPlaying: true,
   });
   expect(readPlaybackCheckpoint()?.history).toHaveLength(100);
+});
+
+it('drops untrusted legacy artists and never stores uploader fields in sessions', () => {
+  const result = sessionTrack({
+    ...track,
+    rawTitle: undefined,
+    musicMetadata: undefined,
+    artist: 'Uploader Name',
+    uploader: 'Uploader Name',
+  });
+  expect(result?.artist).toBeUndefined();
+  expect(result).not.toHaveProperty('uploader');
+  expect(sessionTrack({ ...track, title: 'Edited Title' })).toMatchObject({
+    title: 'Edited Title',
+    rawTitle: 'Music Source Title',
+    musicMetadata: true,
+    artist: 'Artist',
+  });
 });

@@ -211,7 +211,9 @@
       {#if queue.currentTrack}<TrackAvailability track={queue.currentTrack} />{/if}
     </h3>
     <p class="mt-1 truncate text-xs text-zinc-500">
-      {queue.currentTrack?.artist ?? 'Select a track to play'}
+      {queue.currentTrack
+        ? queue.currentTrack.artist?.trim() || 'Unknown Artist'
+        : 'Select a track to play'}
     </p>
   </div>
 {/snippet}

@@ -14,9 +14,7 @@ export class OnlineStore {
     );
   }
   private async enrich(results: Track[], revision: number): Promise<void> {
-    const pending = results.filter(
-      (t) => t.youtubeId && (!t.artist || !t.album || !t.coverUrl || !t.duration),
-    );
+    const pending = results.filter((t) => t.youtubeId && !t.musicMetadata);
     let index = 0;
     await Promise.all(
       Array.from({ length: Math.min(3, pending.length) }, async () => {

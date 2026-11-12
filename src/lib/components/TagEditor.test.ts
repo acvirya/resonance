@@ -13,6 +13,7 @@ it('saves a typed edit over IPC and closes only after success', async () => {
   const track = {
     id: 'x',
     title: 'Old',
+    rawTitle: 'Source Music Title',
     youtubeId: 'abcdefghijk',
     source: 'youtube' as const,
     duration: 1,
@@ -25,13 +26,19 @@ it('saves a typed edit over IPC and closes only after success', async () => {
   library.recordPlay(track);
   vi.mocked(invoke).mockResolvedValue({ ...track, title: 'New' });
   render(TagEditor);
+  expect(screen.queryByLabelText(/raw|uploader/i)).toBeNull();
+  expect(screen.queryByDisplayValue('Source Music Title')).toBeNull();
   await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'New' } });
   await fireEvent.click(screen.getByText('Save metadata'));
   expect(invoke).toHaveBeenCalledWith(
     'library_action',
     expect.objectContaining({
       action: 'metadata',
-      track: expect.objectContaining({ title: 'New', youtubeId: 'abcdefghijk' }),
+      track: expect.objectContaining({
+        title: 'New',
+        rawTitle: 'Source Music Title',
+        youtubeId: 'abcdefghijk',
+      }),
     }),
   );
   await vi.waitFor(() => expect(editor.track).toBeNull());

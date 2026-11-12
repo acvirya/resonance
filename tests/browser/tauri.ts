@@ -8,6 +8,7 @@ export async function installTauriFixture(
     scanDelay?: number;
     failPrimaryStream?: boolean;
     metadataTitle?: string;
+    metadataArtist?: string;
     playbackError?: string;
     playbackDelay?: number;
     remoteCount?: number;
@@ -61,6 +62,7 @@ export async function installTauriFixture(
       scanDelay,
       failPrimaryStream,
       metadataTitle,
+      metadataArtist,
       playbackError,
       playbackDelay,
       remoteCount,
@@ -74,7 +76,9 @@ export async function installTauriFixture(
         id: 'youtube:abcdefghijk',
         youtubeId: 'abcdefghijk',
         title: 'Online Fixture',
-        artist: 'Test Artist',
+        rawTitle: 'Online Fixture',
+        musicMetadata: false,
+        artist: metadataArtist ?? 'Test Artist',
         duration: 30,
         source: 'youtube',
       };
@@ -92,7 +96,12 @@ export async function installTauriFixture(
         id: `youtube:${trackCount === 1 ? 'fixture0001' : String(i).padStart(11, '0')}`,
         youtubeId: trackCount === 1 ? 'fixture0001' : String(i).padStart(11, '0'),
         title: trackCount === 1 ? 'YouTube Fixture' : `Song ${String(i).padStart(5, '0')}`,
-        artist: i === trackCount - 1 && trackCount > 1 ? 'Needle Artist' : 'Test Artist',
+        rawTitle: trackCount === 1 ? 'YouTube Fixture' : `Song ${String(i).padStart(5, '0')}`,
+        musicMetadata: true,
+        artist:
+          i === trackCount - 1 && trackCount > 1
+            ? 'Needle Artist'
+            : (metadataArtist ?? 'Test Artist'),
         duration: 30,
         source: 'youtube',
         inLibrary: true,
@@ -311,6 +320,8 @@ export async function installTauriFixture(
                 if (args.action === 'metadata') {
                   if (!previous.inLibrary)
                     throw 'Tambahkan lagu ke Collections sebelum mengedit metadata';
+                  updated.rawTitle = previous.rawTitle;
+                  updated.musicMetadata = previous.musicMetadata;
                   updated.edited = true;
                 }
                 db.records[track.id] = updated;
@@ -342,6 +353,8 @@ export async function installTauriFixture(
                     id: `youtube:${String(i).padStart(11, '0')}`,
                     youtubeId: String(i).padStart(11, '0'),
                     title: `Song ${String(i).padStart(5, '0')}`,
+                    rawTitle: `Song ${String(i).padStart(5, '0')}`,
+                    musicMetadata: true,
                     album: 'Fixture Album',
                     coverUrl: '/cover.png',
                   }));
@@ -356,12 +369,18 @@ export async function installTauriFixture(
                 };
               case 'online_metadata': {
                 const known = all().find((t) => t.youtubeId === args.youtubeId);
-                return known?.edited
-                  ? known
-                  : {
-                      ...(known ?? remote),
-                      ...(metadataTitle ? { title: metadataTitle, album: 'Music Album' } : {}),
-                    };
+                const sourceTitle = metadataTitle ?? known?.rawTitle ?? remote.rawTitle;
+                const updated = {
+                  ...(known ?? remote),
+                  ...(!known?.edited && metadataTitle
+                    ? { title: metadataTitle, album: 'Music Album' }
+                    : {}),
+                  rawTitle: sourceTitle,
+                  musicMetadata: true,
+                };
+                db.records[updated.id] = updated;
+                persist();
+                return updated;
               }
               case 'play_audio':
                 if (playbackDelay)
@@ -432,6 +451,7 @@ export async function installTauriFixture(
       scanDelay: options.scanDelay ?? 0,
       failPrimaryStream: options.failPrimaryStream ?? false,
       metadataTitle: options.metadataTitle,
+      metadataArtist: options.metadataArtist,
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,
       remoteCount: options.remoteCount ?? 1,

@@ -81,3 +81,36 @@ it('submits both-catalog searches without a provider flag and clears empty queri
   expect(store.results).toEqual([]);
   expect(store.searched).toBe(false);
 });
+
+it('looks up Music even for complete video snapshots, and keeps missing artist empty', async () => {
+  const store = new OnlineStore();
+  const video: Track = {
+    id: 'youtube:abcdefghijk',
+    youtubeId: 'abcdefghijk',
+    source: 'youtube',
+    title: 'Video Title',
+    rawTitle: 'Video Title',
+    artist: 'Existing Artist',
+    album: 'Album',
+    coverUrl: 'cover',
+    duration: 120,
+  };
+  vi.mocked(invoke).mockImplementation((command) =>
+    Promise.resolve(
+      command === 'search_online'
+        ? [video]
+        : {
+            ...video,
+            title: 'Music Title',
+            rawTitle: 'Music Title',
+            artist: null,
+            musicMetadata: true,
+          },
+    ),
+  );
+  await store.search('song');
+  await vi.waitFor(() => expect(store.results[0].title).toBe('Music Title'));
+  expect(invoke).toHaveBeenCalledWith('online_metadata', { youtubeId: video.youtubeId });
+  expect(store.results[0].rawTitle).toBe('Music Title');
+  expect(store.results[0].artist).toBeNull();
+});

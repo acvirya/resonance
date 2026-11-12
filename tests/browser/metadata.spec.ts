@@ -32,7 +32,9 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   });
   await expect(page.getByRole('row', { name: 'Resume Edited Song', exact: true })).toBeVisible();
   await switchPlayerMode(page, 'Mini player');
-  await expect(page.getByRole('heading', { name: 'Collections', level: 2, exact: true })).not.toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Collections', level: 2, exact: true }),
+  ).not.toBeVisible();
   await switchPlayerMode(page, 'Full player');
   await page.reload();
   await expect(page.getByRole('row', { name: 'Resume Edited Song', exact: true })).toBeVisible();
@@ -42,4 +44,49 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   expect(
     calls.some((c) => ['update_track_tags', 'scan_music_folder', 'play_audio'].includes(c.command)),
   ).toBe(false);
+});
+
+test('Music titles stay separate from protected source titles across edits and reloads', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { metadataTitle: 'Music Source Title', metadataArtist: '' });
+  await page.goto('/explore');
+  await page.getByLabel('Search online').fill('song');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  const row = page.getByRole('row', { name: 'Play Music Source Title', exact: true });
+  await expect(row).toBeVisible();
+  await expect(
+    page.getByRole('listitem').filter({ has: row }).getByText('Unknown Artist', { exact: true }),
+  ).toBeVisible();
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Add to collections', exact: true }).click();
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit Metadata', exact: true }).click();
+  const editor = page.getByRole('dialog');
+  await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('Music Source Title');
+  await expect(editor.getByLabel('Artist', { exact: true })).toHaveValue('');
+  await expect(editor.getByLabel(/raw|uploader/i)).toHaveCount(0);
+  await editor.getByLabel('Title', { exact: true }).fill('My Music Title');
+  await editor.getByRole('button', { name: 'Save metadata' }).click();
+  await expect(editor).not.toBeVisible();
+  await expect(page.getByText('Music Source Title', { exact: true })).toHaveCount(0);
+  await page.getByRole('row', { name: 'Play My Music Title', exact: true }).click();
+  const player = page.getByLabel('Music player');
+  await expect(player.getByText('My Music Title', { exact: true })).toBeVisible();
+  await expect(player.getByText('Unknown Artist', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Toggle Queue' }).click();
+  await expect(page.getByRole('dialog').getByText('Unknown Artist', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.goto('/collections');
+  await page.reload();
+  await expect(page.getByRole('row', { name: /My Music Title/, exact: false })).toBeVisible();
+  const saved = await page.evaluate(
+    () => JSON.parse(localStorage.getItem('__native_fixture')!).records['youtube:abcdefghijk'],
+  );
+  expect(saved).toMatchObject({
+    title: 'My Music Title',
+    rawTitle: 'Music Source Title',
+    artist: '',
+  });
+  expect(saved).not.toHaveProperty('uploader');
 });

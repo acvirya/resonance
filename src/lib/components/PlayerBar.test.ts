@@ -139,3 +139,21 @@ it('reads managed sidecar artwork after the current stream is downloaded', async
   expect(invoke).toHaveBeenCalledWith('library_cover', { youtubeId: 'abcdefghijk' });
   expect(vi.mocked(invoke).mock.calls.some(([name]) => name === 'get_track_cover')).toBe(false);
 });
+
+it('uses Unknown Artist for absent and blank metadata and displays only the music title', async () => {
+  const track = {
+    id: 'youtube:unknown1234',
+    youtubeId: 'unknown1234',
+    source: 'youtube' as const,
+    title: 'Music Title',
+    rawTitle: 'Hidden Source Title',
+    duration: 30,
+  };
+  queue.currentTrack = track;
+  render(PlayerBar);
+  expect(screen.getByText('Unknown Artist')).toBeInTheDocument();
+  expect(screen.getByText('Music Title')).toBeInTheDocument();
+  expect(screen.queryByText('Hidden Source Title')).toBeNull();
+  queue.currentTrack = { ...track, artist: '   ' };
+  await waitFor(() => expect(screen.getByText('Unknown Artist')).toBeInTheDocument());
+});

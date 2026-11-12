@@ -262,7 +262,7 @@
                 <TrackAvailability {track} />
               </p>
               <p class="truncate text-[11px] text-zinc-400">
-                {track.artist ?? 'Unknown Artist'}
+                {track.artist?.trim() || 'Unknown Artist'}
               </p>
             </div>
 
