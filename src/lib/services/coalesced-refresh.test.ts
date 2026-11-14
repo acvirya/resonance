@@ -28,3 +28,12 @@ it('can retry failed readers and never publishes after disposal', async () => {
   await pending;
   expect(publish).toHaveBeenCalledTimes(1);
 });
+it('does not lose an invalidation in the completion microtask', async () => {
+  const read = vi.fn().mockResolvedValue(1);
+  const reader = coalescedRefresh(read, vi.fn());
+  const first = reader.refresh();
+  await Promise.resolve();
+  await reader.refresh();
+  await first;
+  expect(read).toHaveBeenCalledTimes(2);
+});

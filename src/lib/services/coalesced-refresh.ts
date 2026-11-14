@@ -9,17 +9,27 @@ export function coalescedRefresh<T>(read: () => Promise<T>, publish: (value: T) 
       dirty = true;
       if (pending) return pending;
       const run = async () => {
-        while (dirty && !disposed) {
-          dirty = false;
-          const value = await read();
-          // Do not briefly publish a value already known to be stale.
-          if (!dirty && !disposed) publish(value);
+        try {
+          while (dirty && !disposed) {
+            dirty = false;
+            const value = await read();
+            // Do not briefly publish a value already known to be stale.
+            if (!dirty && !disposed) publish(value);
+          }
+        } finally {
+          // Release before resolving: an invalidation in the next microtask must
+          // start another reader, rather than attach to an already completed one.
+          pending = null;
         }
       };
-      pending = run().finally(() => {
-        pending = null;
+      let resolve!: () => void, reject!: (error: unknown) => void;
+      const completion = new Promise<void>((yes, no) => {
+        resolve = yes;
+        reject = no;
       });
-      return pending;
+      pending = completion;
+      void run().then(resolve, reject);
+      return completion;
     },
     dispose() {
       disposed = true;
