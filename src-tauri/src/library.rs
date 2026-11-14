@@ -403,17 +403,16 @@ impl Library {
         Ok(self)
     }
     fn check_download_group(&self, db: &Connection) -> Result<()> {
-        if let Some(id) = &self.download_group {
-            if !db
+        if let Some(id) = &self.download_group
+            && !db
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM undo_events WHERE id=?1 AND created>=?2)",
                     params![id, now() - 86_400_000],
                     |r| r.get::<_, bool>(0),
                 )
                 .map_err(err)?
-            {
-                return Err("Unduhan dibatalkan: tindakan telah di-Undo atau kedaluwarsa".into());
-            }
+        {
+            return Err("Unduhan dibatalkan: tindakan telah di-Undo atau kedaluwarsa".into());
         }
         Ok(())
     }
