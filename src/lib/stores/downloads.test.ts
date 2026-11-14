@@ -16,6 +16,32 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('expires retained cancellation plans without scanning other jobs or requiring an app restart', async () => {
+  vi.useFakeTimers();
+  try {
+    const store = new DownloadStore();
+    const id = '12345678-1234-1234-1234-123456789abc';
+    store.jobs = [
+      {
+        jobId: 'cancelled',
+        track,
+        title: track.title,
+        stage: 'cancelled',
+        percent: null,
+        cancelledByChange: { id, at: Date.now() },
+      },
+      { jobId: 'other', track, title: track.title, stage: 'interrupted', percent: null },
+    ];
+    const other = store.getJob('other');
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    expect(store.getJob('cancelled').cancelledByChange).toBeUndefined();
+    expect(store.getJob('other')).toBe(other);
+    store.clearHistory();
+    expect(store.jobIds).toEqual(['other']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('cancels matching queued plans before deletion and durably restores them as interrupted with the same Undo', async () => {
   let saved: DownloadJob[] = [
     { jobId: 'waiting', track, title: track.title, stage: 'interrupted', percent: null },

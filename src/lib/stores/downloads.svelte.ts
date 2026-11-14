@@ -25,6 +25,13 @@ export class DownloadStore {
   private index = new SvelteMap<string, DownloadJob>();
   private waiting = new Set<string>();
   private history = new Set<string>();
+  private cancellationRetention = new Map<
+    string,
+    {
+      ids: Set<string>;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   private active = $state(0);
   private interrupted = $state(0);
   private dirty = new Map<string, DownloadJob>();
@@ -57,10 +64,13 @@ export class DownloadStore {
   private put(job: DownloadJob, dirty = true): void {
     const previous = this.index.get(job.jobId);
     if (previous === job) return;
+    if (previous?.cancelledByChange?.id !== job.cancelledByChange?.id)
+      this.releaseCancellation(previous);
     this.active += Number(!this.terminal(job)) - Number(!!previous && !this.terminal(previous));
     this.interrupted +=
       Number(job.stage === 'interrupted') - Number(previous?.stage === 'interrupted');
     this.index.set(job.jobId, job);
+    if (job.cancelledByChange) this.retainCancellation(job);
     if (job.stage === 'queued') this.waiting.add(job.jobId);
     else this.waiting.delete(job.jobId);
     if (this.terminal(job) && job.stage !== 'interrupted' && !job.cancelledByChange)
@@ -76,6 +86,7 @@ export class DownloadStore {
   private drop(id: string, dirty = true): void {
     const job = this.index.get(id);
     if (!job) return;
+    this.releaseCancellation(job);
     if (!this.terminal(job)) this.active--;
     if (job.stage === 'interrupted') this.interrupted--;
     this.index.delete(id);
@@ -83,6 +94,39 @@ export class DownloadStore {
     this.history.delete(id);
     this.dirty.delete(id);
     if (dirty) this.removed.add(id);
+  }
+  private releaseCancellation(job?: DownloadJob): void {
+    const id = job?.cancelledByChange?.id;
+    if (!id) return;
+    const retained = this.cancellationRetention.get(id);
+    if (!retained) return;
+    retained.ids.delete(job!.jobId);
+    if (!retained.ids.size) {
+      clearTimeout(retained.timer);
+      this.cancellationRetention.delete(id);
+    }
+  }
+  private retainCancellation(job: DownloadJob): void {
+    const change = job.cancelledByChange!;
+    const retained = this.cancellationRetention.get(change.id);
+    if (retained) {
+      retained.ids.add(job.jobId);
+      return;
+    }
+    const ids = new Set([job.jobId]);
+    const timer = setTimeout(
+      () => {
+        this.cancellationRetention.delete(change.id);
+        // Index only this action's rows; progress never scans the full queue.
+        for (const id of ids) {
+          if (this.index.get(id)?.cancelledByChange?.id === change.id)
+            this.update(id, { cancelledByChange: undefined });
+        }
+        void this.persist().catch((error) => toasts.show(error));
+      },
+      Math.max(0, Math.min(86_400_000, change.at + 86_400_000 - Date.now())),
+    );
+    this.cancellationRetention.set(change.id, { ids, timer });
   }
   readonly concurrency = 2;
   private running = new Set<string>();
