@@ -16,6 +16,47 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('retries a failed initial read once for concurrent callers and preserves unsaved session jobs', async () => {
+  const local = { jobId: 'local', title: track.title, track, stage: 'interrupted', percent: null };
+  const saved = { ...local, jobId: 'saved' };
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('IDB unavailable'))
+    .mockResolvedValue([saved]);
+  const store = new DownloadStore({ read, apply: vi.fn() });
+  store.jobs = [local];
+  const first = store.initialize();
+  expect(store.initialize()).toBe(first);
+  await expect(first).rejects.toThrow('IDB unavailable');
+  expect(store.jobs).toEqual([local]);
+  const retry = store.initialize();
+  expect(store.initialize()).toBe(retry);
+  await retry;
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(store.jobs.map((job) => job.jobId)).toEqual(['saved', 'local']);
+  await store.initialize();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+it('retries reconciliation without reloading or overwriting changes after a successful IDB read', async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValue([
+      { jobId: 'restored', title: track.title, track, stage: 'completed', percent: 100 },
+    ]);
+  const store = new DownloadStore({ read, apply: vi.fn() });
+  vi.mocked(invoke)
+    .mockRejectedValueOnce(new Error('IPC unavailable'))
+    .mockResolvedValue([{ ...track, downloaded: true }]);
+  await expect(store.initialize()).rejects.toThrow('IPC unavailable');
+  store.jobs = [
+    ...store.jobs,
+    { jobId: 'local', title: track.title, track, stage: 'interrupted', percent: null },
+  ];
+  await store.initialize();
+  expect(read).toHaveBeenCalledOnce();
+  expect(store.jobs.map((job) => job.jobId)).toEqual(['restored', 'local']);
+  expect(store.jobs[0].stage).toBe('completed');
+});
 it('reconciles restored completed jobs against actual catalogue assets and enables retry for missing audio', async () => {
   vi.mocked(invoke).mockResolvedValue([{ ...track, inLibrary: true, downloaded: false }]);
   const store = new DownloadStore({

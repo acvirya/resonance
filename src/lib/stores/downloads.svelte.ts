@@ -49,6 +49,7 @@ export class DownloadStore {
   private activeSources = new Map<string, string>();
   private completions = new Map<string, { promise: Promise<void>; done: () => void }>();
   private initialization: Promise<void> | null = null;
+  private restored = false;
   private persistence: Promise<void> = Promise.resolve();
   constructor(private repository?: DownloadRepository) {}
   private rememberChange(label: string): void {
@@ -65,16 +66,32 @@ export class DownloadStore {
     });
   }
   initialize(): Promise<void> {
-    return (this.initialization ??= (async () => {
+    if (this.initialization) return this.initialization;
+    const attempt = (async () => {
       if (!this.repository) return;
-      this.items = await this.repository.read();
+      if (!this.restored) {
+        const saved = await this.repository.read();
+        // Local edits and unsaved jobs take precedence over the durable snapshot.
+        const merged = new Map(
+          saved.filter((job) => !this.removed.has(job.jobId)).map((job) => [job.jobId, job]),
+        );
+        for (const job of this.items) merged.set(job.jobId, job);
+        this.items = [...merged.values()];
+        this.restored = true;
+      }
       await this.reconcile();
       if (this.jobs.some((job) => job.stage === 'interrupted'))
         toasts.show(
           'Antrean download dipulihkan. Pilih Resume untuk memulai ulang transfer yang terputus.',
           'info',
         );
-    })());
+    })();
+    this.initialization = attempt;
+    void attempt.catch(() => {
+      // A rejected IDB open/read or reconciliation is retryable in this session.
+      if (this.initialization === attempt) this.initialization = null;
+    });
+    return attempt;
   }
   async reconcile(): Promise<void> {
     const completed = this.jobs.filter((job) => job.stage === 'completed');
