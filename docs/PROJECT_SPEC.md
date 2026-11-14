@@ -36,7 +36,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 ### Phase 3: Integrasi online dan aset offline
 
-- [x] Search selalu YouTube Music dan YouTube tanpa API resmi/API key, fallback otomatis, deduplikasi dan hasil parsial jika satu katalog gagal.
+- [x] Search selalu YouTube Music dan YouTube tanpa API resmi/API key, fallback otomatis, deduplikasi dan hasil parsial jika satu katalog gagal. Explore tidak menampilkan tombol pintasan Downloads; antrean tersedia dari navigasi aplikasi.
 - [x] yt-dlp dan NewPipe berlomba untuk resolusi stream valid pertama; pembatalan provider lain dan retry playback melalui provider alternatif.
 - [x] Seluruh tool/runtime dibundel, tanpa konfigurasi provider atau PATH pengguna.
 - [x] Download format sumber ke penyimpanan internal: SHA-256 byte audio, manifest dan cover sidecar; tanpa konversi/tag injection.

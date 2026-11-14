@@ -67,11 +67,4 @@
       description="Satu pencarian untuk dua katalog. Mulai dengan nama artis atau lagu yang ingin Anda dengar."
     />
   {/if}
-  {#if downloads.jobs.length}
-    <a href="/downloads" aria-label="Downloads" class="button-secondary self-start"
-      >Downloads ? {downloads.activeCount} active ? {downloads.jobs.filter(
-        (job) => job.stage === 'completed',
-      ).length} completed</a
-    >
-  {/if}
 </div>
