@@ -88,6 +88,37 @@ test('deleting a selection stops active and waiting downloads before changing Co
     (c: any) => c.command === 'track_batch' && c.args.action === 'remove',
   );
   expect(calls.slice(removal + 1).some((c: any) => c.command === 'download_track')).toBe(false);
+  const persisted = await page.evaluate(async () => {
+    const request = indexedDB.open('resonance-downloads', 2);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise<any[]>((resolve, reject) => {
+        const records = db.transaction('entries').objectStore('entries').getAll();
+        records.onsuccess = () => resolve(records.result.map((record) => record.job));
+        records.onerror = () => reject(records.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+  expect(persisted).toHaveLength(5);
+  expect(
+    persisted.every(
+      (job) => job.stage === 'cancelled' && /^[a-f0-9-]{36}$/i.test(job.cancelledByChange?.id),
+    ),
+  ).toBe(true);
+  await page.getByRole('link', { name: 'Library', exact: true }).first().click();
+  await page.getByRole('link', { name: 'Downloads', exact: true }).click();
+  await expect(page).toHaveURL(/\/downloads$/);
+  await expect(page.getByRole('list', { name: 'Download jobs' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('list', { name: 'Download jobs' }).getByRole('listitem')).toHaveCount(
+    5,
+  );
+  await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('cancelled');
 });
 
 for (const width of [320, 375, 768, 1024, 1920]) {
