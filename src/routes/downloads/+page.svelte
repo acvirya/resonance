@@ -16,7 +16,7 @@
     </p>
   </header>
   <div class="flex flex-wrap gap-2">
-    {#if downloads.jobs.some((job) => job.stage === 'interrupted')}<button
+    {#if downloads.hasInterrupted}<button
         class="button-secondary"
         onclick={() => void downloads.resumeInterrupted().catch((error) => toasts.show(error))}
         >Resume interrupted downloads</button
@@ -28,19 +28,20 @@
     >
     <button
       class="button-secondary"
-      disabled={!downloads.jobs.length}
+      disabled={!downloads.jobIds.length}
       onclick={() => downloads.clearHistory()}>Clear download history</button
     >
   </div>
-  {#if downloads.jobs.length}
+  {#if downloads.jobIds.length}
     <VirtualList
-      items={downloads.jobs}
+      items={downloads.jobIds}
       rowHeight={120}
-      getKey={(job) => job.jobId}
+      getKey={(id) => id}
       label="Download jobs"
       pageScroll
     >
-      {#snippet children(job)}
+      {#snippet children(id)}
+        {@const job = downloads.getJob(id)}
         <article
           class="flex h-28 min-w-0 items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 px-3"
         >

@@ -5,6 +5,7 @@ import { library } from './library.svelte';
 import type { Track } from '$lib/types/music';
 import { downloadRepository, type DownloadRepository } from '$lib/services/download-session';
 import { undo } from './undo.svelte';
+import { SvelteMap } from 'svelte/reactivity';
 
 interface Progress {
   jobId: string;
@@ -18,27 +19,67 @@ export interface DownloadJob extends Progress {
   filePath?: string;
 }
 export class DownloadStore {
-  private items = $state.raw<DownloadJob[]>([]);
+  private order = $state.raw<string[]>([]);
+  private index = new SvelteMap<string, DownloadJob>();
+  private waiting = new Set<string>();
+  private history = new Set<string>();
+  private active = $state(0);
+  private interrupted = $state(0);
   private dirty = new Map<string, DownloadJob>();
   private removed = new Set<string>();
   private progress = new Map<string, Progress>();
   private progressTimer?: ReturnType<typeof setTimeout>;
   private saveTimer?: ReturnType<typeof setTimeout>;
+  get jobIds(): string[] {
+    return this.order;
+  }
+  get hasInterrupted(): boolean {
+    return this.interrupted > 0;
+  }
+  getJob(id: string): DownloadJob {
+    return this.index.get(id)!;
+  }
+  // Snapshots are materialized only for explicit bulk actions/Undo, never progress rendering.
   get jobs(): DownloadJob[] {
-    return this.items;
+    return this.order.map((id) => this.index.get(id)!);
   }
   set jobs(next: DownloadJob[]) {
-    const previous = new Map(this.items.map((job) => [job.jobId, job]));
-    for (const job of next) {
-      if (previous.get(job.jobId) !== job) this.dirty.set(job.jobId, job);
-      previous.delete(job.jobId);
-      this.removed.delete(job.jobId);
-    }
-    for (const id of previous.keys()) {
-      this.removed.add(id);
-      this.dirty.delete(id);
-    }
-    this.items = next;
+    this.replace(next);
+  }
+  private replace(next: DownloadJob[], durable = false): void {
+    const keep = new Set(next.map((job) => job.jobId));
+    for (const id of this.order) if (!keep.has(id)) this.drop(id, !durable);
+    for (const job of next) this.put(job, !durable);
+    this.order = next.map((job) => job.jobId);
+  }
+  private put(job: DownloadJob, dirty = true): void {
+    const previous = this.index.get(job.jobId);
+    if (previous === job) return;
+    this.active += Number(!this.terminal(job)) - Number(!!previous && !this.terminal(previous));
+    this.interrupted +=
+      Number(job.stage === 'interrupted') - Number(previous?.stage === 'interrupted');
+    this.index.set(job.jobId, job);
+    if (job.stage === 'queued') this.waiting.add(job.jobId);
+    else this.waiting.delete(job.jobId);
+    if (this.terminal(job)) this.history.add(job.jobId);
+    else this.history.delete(job.jobId);
+    if (dirty) this.dirty.set(job.jobId, job);
+    this.removed.delete(job.jobId);
+  }
+  private append(batch: DownloadJob[]): void {
+    for (const job of batch) this.put(job);
+    if (batch.length) this.order = [...this.order, ...batch.map((job) => job.jobId)];
+  }
+  private drop(id: string, dirty = true): void {
+    const job = this.index.get(id);
+    if (!job) return;
+    if (!this.terminal(job)) this.active--;
+    if (job.stage === 'interrupted') this.interrupted--;
+    this.index.delete(id);
+    this.waiting.delete(id);
+    this.history.delete(id);
+    this.dirty.delete(id);
+    if (dirty) this.removed.add(id);
   }
   readonly concurrency = 2;
   private running = new Set<string>();
@@ -75,12 +116,12 @@ export class DownloadStore {
         const merged = new Map(
           saved.filter((job) => !this.removed.has(job.jobId)).map((job) => [job.jobId, job]),
         );
-        for (const job of this.items) merged.set(job.jobId, job);
-        this.items = [...merged.values()];
+        for (const job of this.jobs) merged.set(job.jobId, job);
+        this.replace([...merged.values()], true);
         this.restored = true;
       }
       await this.reconcile();
-      if (this.jobs.some((job) => job.stage === 'interrupted'))
+      if (this.hasInterrupted)
         toasts.show(
           'Antrean download dipulihkan. Pilih Resume untuk memulai ulang transfer yang terputus.',
           'info',
@@ -139,13 +180,14 @@ export class DownloadStore {
     }
   }
   get activeCount(): number {
-    return this.jobs.filter((job) => !this.terminal(job)).length;
+    return this.active;
   }
   private terminal(job: DownloadJob): boolean {
     return ['completed', 'cancelled', 'failed', 'interrupted'].includes(job.stage);
   }
   private update(id: string, changes: Partial<DownloadJob>): void {
-    this.jobs = this.jobs.map((job) => (job.jobId === id ? { ...job, ...changes } : job));
+    const job = this.index.get(id);
+    if (job) this.put({ ...job, ...changes });
   }
   private enqueue(track: Track, batch: DownloadJob[]): Promise<void> | undefined {
     if (!track.youtubeId || library.snapshot(track).downloaded === true) return;
@@ -168,14 +210,14 @@ export class DownloadStore {
     } catch (error) {
       // No native work may start until its identity is durable. Keep failed writes dirty
       // and expose Resume instead of leaving an unstartable queued row after quota errors.
-      const ids = new Set(batch.map((job) => job.jobId));
-      this.jobs = this.jobs.map((job) => {
-        if (!ids.has(job.jobId) || this.running.has(job.jobId)) return job;
+      for (const queued of batch) {
+        const job = this.index.get(queued.jobId);
+        if (!job || this.running.has(job.jobId)) continue;
         this.activeSources.delete(job.track.youtubeId!);
         this.completions.get(job.jobId)?.done();
         this.completions.delete(job.jobId);
-        return { ...job, stage: 'interrupted', error: String(error) };
-      });
+        this.update(job.jobId, { stage: 'interrupted', error: String(error) });
+      }
       throw error;
     }
   }
@@ -185,7 +227,7 @@ export class DownloadStore {
     const completion = this.enqueue(track, batch);
     if (batch.length) {
       if (record) this.rememberChange('Add download');
-      this.jobs = [...this.jobs, ...batch];
+      this.append(batch);
     }
     if (this.repository) await this.persistQueued(batch);
     this.pump();
@@ -201,7 +243,7 @@ export class DownloadStore {
       if (batch.length) {
         if (record && !recorded) this.rememberChange('Download playlist');
         recorded = true;
-        this.jobs = [...this.jobs, ...batch];
+        this.append(batch);
       }
       if (this.repository) await this.persistQueued(batch);
       this.pump();
@@ -209,7 +251,7 @@ export class DownloadStore {
     }
   }
   retry(jobId: string): void {
-    const job = this.jobs.find((item) => item.jobId === jobId);
+    const job = this.index.get(jobId);
     if (job && ['failed', 'cancelled', 'interrupted'].includes(job.stage)) {
       this.rememberChange('Retry download');
       void this.restart(job).catch((error) => toasts.show(error));
@@ -247,7 +289,8 @@ export class DownloadStore {
   }
   private pump(): void {
     if (this.suspended) return;
-    for (const job of this.jobs) {
+    for (const id of this.waiting) {
+      const job = this.index.get(id)!;
       if (this.running.size >= this.concurrency) break;
       if (job.stage !== 'queued') continue;
       this.running.add(job.jobId);
@@ -298,13 +341,14 @@ export class DownloadStore {
       this.activeSources.delete(track.youtubeId!);
       this.completions.get(jobId)?.done();
       this.completions.delete(jobId);
-      const history = new Set(
-        this.jobs
-          .filter((item) => this.terminal(item))
-          .slice(-100)
-          .map((item) => item.jobId),
-      );
-      this.jobs = this.jobs.filter((item) => !this.terminal(item) || history.has(item.jobId));
+      // Retention is indexed too: no queue-wide scan after every completed transfer.
+      const dropped = new Set<string>();
+      while (this.history.size > 100) {
+        const id = this.history.values().next().value!;
+        this.drop(id);
+        dropped.add(id);
+      }
+      if (dropped.size) this.order = this.order.filter((id) => !dropped.has(id));
       await this.persist().catch((error) =>
         toasts.show(`Antrean download gagal disimpan: ${String(error)}`),
       );
@@ -315,12 +359,11 @@ export class DownloadStore {
     this.progressTimer = undefined;
     const updates = this.progress;
     this.progress = new Map();
-    this.jobs = this.jobs.map((job) => {
-      const progress = updates.get(job.jobId);
-      return progress && !this.terminal(job) && job.stage !== 'cancelling'
-        ? { ...job, ...progress }
-        : job;
-    });
+    for (const [id, progress] of updates) {
+      const job = this.index.get(id);
+      if (job && !this.terminal(job) && job.stage !== 'cancelling')
+        this.put({ ...job, ...progress });
+    }
     this.saveTimer ??= setTimeout(() => {
       this.saveTimer = undefined;
       void this.persist().catch((error) =>
@@ -329,7 +372,7 @@ export class DownloadStore {
     }, 1000);
   }
   async cancel(jobId: string): Promise<void> {
-    const job = this.jobs.find((item) => item.jobId === jobId);
+    const job = this.index.get(jobId);
     if (!job || (this.terminal(job) && job.stage !== 'interrupted')) return;
     this.rememberChange('Cancel download');
     this.cancelled.add(jobId);

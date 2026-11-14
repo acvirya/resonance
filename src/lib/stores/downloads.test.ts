@@ -327,3 +327,40 @@ it('retains unsaved jobs after a quota error and resumes the same row after stor
   expect(store.jobs[0].jobId).toBe(id);
   expect(apply.mock.calls[1][0].upsert).toEqual([expect.objectContaining({ jobId: id })]);
 });
+
+it('keeps the order and unrelated job references stable when progress changes in a 10k queue', async () => {
+  vi.useFakeTimers();
+  try {
+    let progress!: (event: { payload: { jobId: string; percent: number; stage: string } }) => void;
+    vi.mocked(listen).mockImplementation(async (_event, handler) => {
+      progress = handler as typeof progress;
+      return vi.fn<() => void>();
+    });
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'download_track' ? new Promise(() => {}) : Promise.resolve(),
+    );
+    const store = new DownloadStore();
+    store.jobs = Array.from({ length: 10000 }, (_, i) => ({
+      jobId: `old-${i}`,
+      title: track.title,
+      track,
+      stage: 'interrupted',
+      percent: null,
+    }));
+    void store.start(track, false);
+    await vi.advanceTimersByTimeAsync(0);
+    const ids = store.jobIds,
+      untouched = store.getJob('old-9999'),
+      active = ids.at(-1)!;
+    for (let i = 0; i < 1000; i++)
+      progress({ payload: { jobId: active, percent: i / 10, stage: 'downloading' } });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.jobIds).toBe(ids);
+    expect(store.getJob('old-9999')).toBe(untouched);
+    expect(store.getJob(active).percent).toBe(99.9);
+    expect(store.activeCount).toBe(1);
+    expect(store.hasInterrupted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
