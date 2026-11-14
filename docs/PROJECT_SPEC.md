@@ -17,6 +17,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 - [x] Playlist dengan overview, pencarian nama, detail, pin, cover otomatis/ikon/warna dan batch Queue Next/Last.
 - [x] Collections sebagai induk: Favorite, Add to playlist dan Download otomatis menambah keanggotaan; Unfavorite dan Remove from playlist mempertahankannya. Streaming, queue dan riwayat tidak menambahkan Collections.
 - [x] Submenu playlist dengan pencarian dan checkbox keanggotaan; baris track hanya menyediakan tombol Favorite dan menu aksi.
+- [x] Pilih banyak track dengan Ctrl/Meta, rentang Shift, atau tekan lama di mobile. Toolbar menyediakan download, playlist, Queue Next/Last, hapus download dan hapus dari Collections. Mutasi kelompok menjadi satu Undo; konfirmasi menjelaskan dampak penghapusan. Seleksi dibatasi halaman yang sedang dimuat agar tetap terukur.
 - [x] Satu badge pasif 10 px di kanan atas judul pada daftar, queue dan player (termasuk mini), tetap terlihat setelah elipsis: ikon Library untuk anggota, diganti centang abu-abu untuk download offline; tanpa indikator di luar Collections. Status mengikuti perubahan tanpa reload; cache playback saja tidak dianggap offline.
 - [x] Home untuk rekomendasi mendatang; Library sebagai hub Recents, Collections, Favorites, Playlists dan Downloads. Collections menggantikan nama halaman Library lama. Empat navigasi utama Home/Explore/Library/Settings memakai bottom bar mobile tanpa burger menu, serta rail/sidebar desktop.
 - [x] UI responsif, virtual list, scrollbar khusus, toast error dan spinner persiapan audio pada tombol Play.
@@ -41,9 +42,9 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 - [x] Seluruh tool/runtime dibundel, tanpa konfigurasi provider atau PATH pengguna.
 - [x] Download format sumber ke penyimpanan internal: SHA-256 byte audio, manifest dan cover sidecar; tanpa konversi/tag injection.
 - [x] Deduplikasi per video, termasuk unduhan bersamaan; promosi cache menjadi download di tempat. Aksi Download dinonaktifkan untuk lagu yang sudah tersedia offline.
-- [x] Cache bersama persisten, aktif default, batas 500 track dan 5 GB (1 GB = 1024 pangkat 3 byte). Kedua batas berlaku bersamaan, masing-masing 0 tanpa batas; LRU hanya menghapus aset cache, bukan download eksplisit. Settings menampilkan jumlah dan ukuran audio cache versus download, penampungan Undo (batas 1 GiB), staging, database/WAL, cover/manifest/aset lain, dan ruang disk tersedia. Satuan adaptif dan refresh manual; transfer menolak ruang rendah dengan cadangan 256 MiB serta menangani kegagalan I/O tanpa availability palsu.
+- [x] Cache bersama persisten, aktif default, batas 500 track dan 5 GB (1 GB = 1024 pangkat 3 byte). Kedua batas berlaku bersamaan, masing-masing 0 tanpa batas; LRU hanya menghapus aset cache, bukan download eksplisit. Settings menampilkan jumlah dan ukuran audio cache versus download, penampungan Undo (batas 1 GiB), staging, database/WAL, cover/manifest/aset lain, dan ruang disk tersedia. Pengukuran storage gabungan mengulang pembacaan jika ada perubahan selama proses. Satuan adaptif dan refresh manual; transfer menolak ruang rendah dengan cadangan 256 MiB serta menangani kegagalan I/O tanpa availability palsu.
 - [x] Delete download menghapus audio/cover/manifest serta membatalkan transfer lama, sambil mempertahankan lagu di Collections, favorit, playlist dan riwayat.
-- [x] Downloads mengelola progress, antrean, cancel/retry dan download seluruh playlist dengan maksimal dua transfer aktif, deduplikasi, penambahan bertahap serta virtualisasi. Antrean disimpan atomik di IndexedDB sebelum transfer; setelah restart job aktif menjadi interrupted dan dapat di-Resume dari awal tanpa klaim byte resume. Riwayat selesai dibatasi 100 job. Retry/Resume mempertahankan jobId/baris yang sama. Persistensi v2 menyimpan delta per job, menggabungkan progress UI 200 ms dan disk 1 detik; upgrade v1 atomik, gagal upgrade tidak menghapus snapshot lama. Quota penuh sebelum transfer membuat job interrupted yang dapat di-Resume.
+- [x] Downloads mengelola progress, antrean, cancel/retry dan download seluruh playlist dengan maksimal dua transfer aktif, deduplikasi, penambahan bertahap serta virtualisasi. Antrean disimpan atomik di IndexedDB sebelum transfer; setelah restart job aktif menjadi interrupted dan dapat di-Resume dari awal tanpa klaim byte resume. Riwayat selesai dipangkas dari lebih dari 200 menjadi 100 per batch; interrupted tetap dipertahankan oleh retensi dan Clear history. Retry/Resume mempertahankan jobId/baris yang sama. Inisialisasi gagal dapat dicoba ulang tanpa restart dan mempertahankan perubahan lokal. State memakai indeks jobId dan Resume dibagi batch 100 job. Persistensi v2 menyimpan delta per job, menggabungkan progress UI 200 ms dan disk 1 detik; upgrade v1 atomik, gagal upgrade tidak menghapus snapshot lama. Quota penuh sebelum transfer membuat job interrupted yang dapat di-Resume.
 - [x] Filter Tersedia offline pada Collections, Favorites, Recents dan detail playlist; query berpaginasi difilter di SQLite. Saat OS/browser melaporkan offline, queue melewati lagu tanpa file audio tersedia (download atau cache lengkap) dengan toast singkat; Play All memilih lagu tersedia dan queue kosong tidak berulang tanpa akhir.
 - [x] Player membedakan loading awal, buffering, playing, paused dan error. Buffering mempertahankan posisi dan menampilkan spinner Play/Pause; watchdog memulihkan satu kali pada posisi terakhir setelah 15 detik tanpa kemajuan. Retry manual mempertahankan posisi setelah error.
 - [x] Dalam 20 detik terakhir, satu lagu berikutnya di-resolve dan dibuffer maksimal 256 KiB. Kandidat mengikuti shuffle/repeat; perubahan antrean/mode, pause, offline atau seek menjauh membatalkannya. Prefix dipakai ulang saat playback, tanpa download penuh spekulatif.
@@ -72,44 +73,77 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 - Halaman yang sudah tampil dipertahankan selama query berikutnya. Respons lama diabaikan setelah query atau halaman berubah. Edit/favorit/download mempertahankan scroll di seluruh daftar; hanya pencarian, sorting dan perpindahan halaman meresetnya.
 - Breakpoint uji: 320, 375, 768, 1024 dan 1920 px. Minimum full 320 x 480, mini 320 x 260; ukuran awal mini 520 x 280.
 - Audio immutable; metadata disimpan di SQLite. Nama direktori sumber harus aman untuk ID YouTube yang berbeda kapitalisasinya di Windows.
-- Startup aplikasi terpasang < 1 detik dan RAM total < 120 MB tetap target yang belum divalidasi. Benchmark katalog native dan UI 100.000 track tersedia pada bagian 5; cakupannya terpisah dari cold start proses Tauri dan RAM seluruh aplikasi. Pengujian fungsi sendiri bukan jaminan frame time.
+- Target startup < 1 detik belum terpenuhi pada seluruh sampel: aplikasi terpasang dengan katalog 100.000 track mencatat p50 725 ms dan maksimum 1.546 ms. Private working set gabungan Tauri dan seluruh proses WebView2 p50 109,39 MiB, maksimum 117,19 MiB; metrik ini berbeda dari total commit/working set bersama dan bukan jaminan batas RAM 120 MB. Pengujian fungsi bukan jaminan frame time.
 
 ## 4. Verifikasi
 
-Validasi lokal Windows untuk audit bertahap, penggunaan storage, persistensi delta download, pemulihan crash/disk penuh dan benchmark:
+Validasi lokal Windows pada perubahan ini:
 
-| Pemeriksaan        | Hasil dan cakupan                                                                                                                                                                                                                                                 |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Svelte/TypeScript  | 0 error, 0 warning                                                                                                                                                                                                                                                |
-| Vitest             | 149 tes unit/komponen/IPC, termasuk progress terkoalesensi, delta satu job di antrean 2.000 job, quota penuh/Resume, serta regresi player, queue, Undo dan metadata                                                                                 |
-| Playwright         | 97 tes integrasi: migrasi IndexedDB v1 ke v2/abort/retry, delta antrean 5.000 job, audit progress/Cancel, storage/ruang rendah, serta regresi 100.000 track dan lima breakpoint. Benchmark tambahan opt-in, dijalankan terpisah |
-| Rust deterministik | 69 tes: Cancel hashing dengan writer bersamaan, revalidasi aset, crash child process pada publikasi/impor/Undo, SQLITE_FULL/ENOSPC, batas Undo, redownload korup, serta regresi SQLite/filesystem/proxy/extractor                                                                                           |
-| Build tools        | 4 tes checksum, archive traversal, isolasi workspace dan cleanup                                                                                                                                                                                                  |
-| Build frontend     | Build produksi adapter-static berhasil                                                                                                                                                                                                                            |
-| Format dan lint    | rustfmt dan Clippy dengan warnings sebagai error                                                                                                                                                                                                                  |
+| Pemeriksaan        | Hasil dan cakupan                                                                                                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Svelte/TypeScript  | 0 error, 0 warning                                                                                                                                                                                  |
+| Vitest             | 166 tes unit/komponen/IPC: pemulihan inisialisasi, indeks antrean, progress, storage trailing refresh, seleksi, pembatalan kelompok dan pemulihan rencananya, queue, Undo dan metadata              |
+| Playwright         | 109 tes integrasi lulus; dua benchmark opt-in dijalankan terpisah. Termasuk cold startup tanpa reload optimizer, seleksi/pembatalan kelompok, IndexedDB, storage, 100.000 track dan lima breakpoint |
+| Rust deterministik | 73 tes SQLite/filesystem/proxy/extractor, batch Undo, audit bersamaan, crash publikasi/impor/Undo, SQLITE_FULL/ENOSPC dan batas Undo                                                                |
+| Java bundled       | 1 tes bridge NewPipe, termasuk path instalasi Windows dengan spasi                                                                                                                                  |
+| YouTube live       | 3 tes pencarian/resolusi, cache lengkap dan pemulihan, download immutable dengan cover serta pemakaian offline                                                                                      |
+| Build tools        | 5 tes checksum, archive traversal, isolasi workspace, cleanup dan penolakan executable produksi oleh runner benchmark                                                                               |
+| Build produksi     | Adapter-static dan installer NSIS x64 berhasil; installer 138,86 MiB                                                                                                                                |
+| Format dan lint    | rustfmt dan Clippy dengan warnings sebagai error                                                                                                                                                    |
 
 Tes browser memakai fixture IPC dan HTMLAudioElement dengan WAV nyata. Tes native menggunakan SQLite/filesystem/subprocess dan server HTTP loopback nyata dalam direktori temporer. Tes ini tidak menyatakan coverage 100%.
 
-Satu tes Java bundled dan tiga tes live YouTube bersifat opt-in dan tidak dijalankan ulang pada perubahan ini. Hasil packaging/layanan live sebelumnya tidak dianggap verifikasi baru. Aplikasi Tauri dev pengguna tetap berjalan; tes native memakai target eksplisit `x86_64-pc-windows-msvc` agar tidak menimpa executable aktif.
+Aplikasi Tauri dev pengguna tetap berjalan; tes native memakai target eksplisit `x86_64-pc-windows-msvc` agar tidak menimpa executable aktif. Frontend pengujian diisolasi dari workspace dev. Prebundle adapter Tauri dan ikon mencegah reload optimizer saat route pertama dibuka.
 
-Instalasi di Windows bersih, perilaku tray/media keys/notifikasi OS, window manager dan Alt+F4 pada aplikasi terpasang tetap memerlukan uji manual. Build Android/Linux, release installer, cold start/RAM total aplikasi terpasang dan eksekusi CI remote belum divalidasi.
+Benchmark aplikasi terpasang dijalankan melalui native IPC nyata. Pengujian dua jam dan instalasi Windows bersih di QEMU sedang berlangsung; hasilnya belum dianggap lulus sebelum selesai. Build Android/Linux dan eksekusi CI remote belum divalidasi.
 
-## 5. Benchmark 100.000 track
+## 5. Benchmark dan pengujian ketahanan
 
-Pengukuran lokal 14 November 2026, Windows x64, Intel Core i7-13650HX (20 logical cores). Angka merupakan hasil satu sesi, bukan batas performa CI. Native memakai debug build dan OS cache hangat, 20 sampel; tidak ada audio massal/network dalam fixture. Browser memakai Chromium 158.0.8127.18, viewport 1024 x 800, Vite sudah dipanaskan dan 5 context baru. Server Tauri dev pengguna tetap berjalan; proses latar dan disk dapat menambah variasi.
+Pengukuran lokal 14 November 2026, Windows x64, Intel Core i7-13650HX (20 logical cores). Angka merupakan hasil satu sesi, bukan batas performa CI. Server dev dan proses latar tetap berjalan. Lima sampel tidak cukup untuk menjamin persentil produksi; p95 pada lima sampel di bawah adalah sampel terlama.
 
-| Pengukuran | p50 | p95 |
-| --- | --- | --- |
+### Aplikasi terpasang: native IPC dan seluruh proses WebView2
+
+Release dengan fitur pengujian `test-tools` dipaketkan dan diinstal di lokasi terpisah. Katalog SQLite berisi 100.000 track. Setiap sampel meluncurkan proses baru pada profil pengujian yang sama; sampel pertama memakai cache WebView baru, berikutnya hangat. Ini bukan cold boot Windows.
+
+| Pengukuran, lima sampel                              | p50        | p95/maksimum |
+| ---------------------------------------------------- | ---------- | ------------ |
+| Spawn proses sampai Collections terisi dan tergambar | 724,89 ms  | 1.546,49 ms  |
+| Klik favorit melalui native IPC sampai tergambar     | 35,00 ms   | 38,90 ms     |
+| Pencarian sampai tergambar, termasuk debounce        | 179,30 ms  | 246,40 ms    |
+| Query halaman melalui native IPC                     | 11,10 ms   | 22,10 ms     |
+| Private working set seluruh pohon proses             | 109,39 MiB | 117,19 MiB   |
+
+Pohon proses mencakup Tauri dan semua turunan WebView2 (7–8 proses). Tidak ditemukan error atau long task pada lima sampel. Jumlah working set mentah sekitar 365 MiB dapat menghitung halaman bersama berulang; private commit sekitar 220 MiB adalah metrik lain. Karena [WebView2 memakai beberapa proses](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/performance), angka satu proses saja tidak mewakili aplikasi. Pengukuran ini tidak membuktikan batas total RAM 120 MB atau startup selalu di bawah satu detik.
+
+Runner menolak executable produksi sebelum launch. Override profil, identitas aplikasi dan direktori WebView hanya tersedia ketika fitur `test-tools` dibangun, sehingga benchmark tidak memakai katalog pengguna. Hasil mentah: `.svelte-kit/native-app-benchmark.json`.
+
+### Browser: penelusuran long task dan antrean 10.000 download
+
+CPU profiling mereproduksi long task lama 296 ms hingga 331 ms. Hotspot terbesar berasal dari fixture pengujian: membuat collator pada setiap perbandingan sorting dan menyalin seluruh katalog. Fixture kini memakai ulang `Intl.Collator` dan hanya membuat salinan track yang berubah. Aplikasi native tetap mengambil maksimal 200 track per halaman.
+
+| Browser, lima context baru       | p50       | p95/maksimum |
+| -------------------------------- | --------- | ------------ |
+| Katalog 100.000 track siap       | 990,50 ms | 1.031,10 ms  |
+| Pencarian sampai tergambar       | 190,80 ms | 199,40 ms    |
+| Favorit sampai tergambar         | 32,70 ms  | 33,10 ms     |
+| Downloads 10.000 job siap        | 855,50 ms | 990,30 ms    |
+| Retry download sampai tergambar  | 13,30 ms  | 32,40 ms     |
+| Cancel download sampai tergambar | 30,90 ms  | 31,40 ms     |
+
+Benchmark katalog masih mencatat 10 long task, p50 85 ms dan maksimum 89 ms; ini belum merupakan bukti rendering 60 fps. Heap katalog sekitar 25,18 MiB dan DOM 1.282 node. Benchmark Downloads memakai IndexedDB nyata, 1.000 event progress per sampel, retry/cancel, Resume All dan navigasi; tidak ada long task pada lima sampel, heap 15,82–17,43 MiB. Progress pertama tampil setelah 214–242 ms, termasuk throttle UI 200 ms. Transfer native pada benchmark browser disimulasikan; hasil browser bukan pengukuran IPC end-to-end.
+
+Laporan: `.svelte-kit/browser-benchmark.json`, `.svelte-kit/downloads-benchmark.json`; profil CPU `browser-cpu-*.json` dan `downloads-cpu-*.json` di direktori yang sama.
+
+### Baseline backend terpisah
+
+Baseline debug build, cache OS hangat, 20 sampel; tidak dijumlahkan dengan angka browser atau aplikasi terpasang:
+
+| Pengukuran                                       | p50      | p95      |
+| ------------------------------------------------ | -------- | -------- |
 | Native: buka katalog dan query 200 track pertama | 85,52 ms | 91,51 ms |
-| Native: pencarian FTS | 21,09 ms | 22,48 ms |
-| Native: mutasi favorit persisten | 39,30 ms | 75,77 ms |
-| Native: halaman terakhir 200 track | 17,76 ms | 19,50 ms |
-| Browser: navigasi sampai 100.000 count dan baris pertama terlihat | 1.011,50 ms | 1.016,80 ms |
-| Browser: input pencarian sampai hasil tergambar (termasuk debounce) | 217,60 ms | 224,80 ms |
-| Browser: klik favorit sampai status tergambar | 33,40 ms | 34,50 ms |
-| Browser: heap JS setelah GC | 24,92 MiB | 24,93 MiB |
-
-Working set native saat sampel terakhir 13,23 MiB (peak terukur 13,23 MiB; private 5,97 MiB); tidak termasuk WebView, proses Tauri, shared OS cache atau audio decoder. Browser menahan 100.000 track sintetis di fixture JS, sedangkan aplikasi asli menyimpan katalog di Rust/SQLite; angka heap juga bukan RAM proses browser. DOM 1.258 node. Terdeteksi 13 long task, p50 159 ms dan maksimum/p95 296 ms saat startup/interaksi fixture; ini menunjukkan masih ada pekerjaan panjang dan bukan bukti rendering 60 fps. Tes browser memakai IPC fixture, bukan pengukuran klik melalui native IPC nyata. Angka browser/native tidak dijumlahkan sebagai latensi end-to-end.
+| Native: pencarian FTS                            | 21,09 ms | 22,48 ms |
+| Native: mutasi favorit persisten                 | 39,30 ms | 75,77 ms |
+| Native: halaman terakhir 200 track               | 17,76 ms | 19,50 ms |
 
 Baseline sebelum koneksi query dipakai ulang: buka katalog/halaman pertama p50 427,10 ms dan halaman terakhir 371,45 ms. Setelah perbaikan masing-masing 85,52 dan 17,76 ms. Mutasi favorit memiliki variasi disk yang lebih besar (maksimum 143,71 ms), sehingga tidak diklaim sebagai perbaikan setiap interaksi.
 
@@ -124,4 +158,10 @@ npx playwright test tests/browser/performance.spec.ts --workers=1
 Remove-Item Env:RESONANCE_BENCHMARK
 ```
 
-Hasil mentah ditulis ke `.svelte-kit/native-benchmark.json` dan `.svelte-kit/browser-benchmark.json`; browser juga melampirkan JSON pada hasil tes. Cold start installer, RAM gabungan proses, frame time pada perangkat lemah dan layanan YouTube nyata perlu diukur terpisah. Pengujian disk penuh memakai SQLITE_FULL asli melalui `max_page_count` dan injeksi ENOSPC/ruang tersedia; disk pengguna tidak sengaja dipenuhi.
+Perintah benchmark aplikasi terpasang dan soak tersedia di [README](../README.md). Pengujian disk penuh memakai SQLITE_FULL asli melalui `max_page_count` dan injeksi ENOSPC/ruang tersedia; disk pengguna tidak sengaja dipenuhi.
+
+### Ketahanan dan Windows bersih
+
+Soak dua jam memakai aplikasi terpasang, tiga audio WAV immutable melalui proxy native, perpindahan delapan halaman, sinyal offline–online, pengambilan RAM berkala dan penghentian paksa di tengah sesi. Satu download YouTube nyata disisipkan ketika playback tetap berjalan. WAV dan sinyal konektivitas terkontrol tidak mewakili streaming CDN dua jam atau pemutusan jaringan OS. Hasil akhir masih menunggu penyelesaian run.
+
+Windows 11 Enterprise Evaluation resmi sedang diinstal di QEMU dengan disk virtual dan perangkat audio virtual, terpisah dari katalog, jaringan dan perangkat audio host. Virtualisasi WHPX gagal saat boot; TCG dipakai sebagai pengganti. Uji installer/tray/media keys/sleep–resume/pergantian audio/restart belum dinyatakan selesai.
