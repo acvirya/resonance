@@ -44,6 +44,10 @@ export class ContextMenuStore {
     this.anchor = null;
   }
 
+  closeWithin(surface: HTMLElement): void {
+    if (this.anchor && surface.contains(this.anchor)) this.close();
+  }
+
   closeIfAnchorMoved(): void {
     if (!this.isOpen) return;
     const bounds = this.anchor?.getBoundingClientRect();

@@ -27,7 +27,7 @@
       surface.querySelector<HTMLElement>('input, button')
     )?.focus({ preventScroll: true });
     return () => {
-      contextMenu.close();
+      contextMenu.closeWithin(surface);
       void tick().then(() => {
         if (
           previous instanceof HTMLElement &&

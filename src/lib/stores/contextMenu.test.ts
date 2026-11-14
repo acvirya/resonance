@@ -25,3 +25,20 @@ it('ignores a queued scroll at opening but closes when its anchor actually moves
   expect(store.isOpen).toBe(false);
   button.remove();
 });
+it('a closing drawer only dismisses its own menu, preserving a newer title bar menu', () => {
+  const store = new ContextMenuStore();
+  const drawer = document.createElement('div'),
+    inside = document.createElement('button'),
+    title = document.createElement('button');
+  drawer.append(inside);
+  document.body.append(drawer, title);
+  for (const button of [inside, title]) button.onclick = (event) => store.open(event, []);
+  inside.click();
+  store.closeWithin(drawer);
+  expect(store.isOpen).toBe(false);
+  title.click();
+  store.closeWithin(drawer);
+  expect(store.isOpen).toBe(true);
+  drawer.remove();
+  title.remove();
+});
