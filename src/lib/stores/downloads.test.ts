@@ -83,9 +83,12 @@ it('undoes clearing history and cancelling a recovered job without silently rest
   await undo.undo();
   expect(store.jobs[0].stage).toBe('interrupted');
   store.clearHistory();
+  expect(store.jobs[0].stage).toBe('interrupted');
+  await store.cancel('recovered');
+  store.clearHistory();
   expect(store.jobs).toEqual([]);
   await undo.undo();
-  expect(store.jobs[0].stage).toBe('interrupted');
+  expect(store.jobs[0].stage).toBe('cancelled');
   expect(invoke).not.toHaveBeenCalled();
 });
 
@@ -430,4 +433,25 @@ it('resumes recovered jobs with grouped writes and yields between batches', asyn
   expect(store.activeCount).toBe(1000);
   expect(apply.mock.calls.length).toBeLessThanOrEqual(12);
   expect(apply.mock.calls.some(([changes]) => changes.upsert.length === 100)).toBe(true);
+});
+it('loads persisted download groups before undoing their plan after restart', async () => {
+  const group = '12345678-1234-1234-1234-123456789abc';
+  const apply = vi.fn().mockResolvedValue(undefined);
+  const store = new DownloadStore({
+    read: async () => [
+      {
+        jobId: 'restored',
+        track,
+        title: track.title,
+        stage: 'interrupted',
+        percent: null,
+        undoGroupId: group,
+      },
+    ],
+    apply,
+  });
+  await store.undoSelection(group);
+  expect(store.jobs).toEqual([]);
+  expect(apply).toHaveBeenCalledWith({ upsert: [], remove: ['restored'] });
+  expect(invoke).not.toHaveBeenCalled();
 });

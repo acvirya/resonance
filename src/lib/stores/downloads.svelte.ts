@@ -265,6 +265,7 @@ export class DownloadStore {
     await this.startMany(eligible, false, group);
   }
   async undoSelection(group: string): Promise<void> {
+    if (this.repository) await this.initialize();
     this.undoneGroups.add(group);
     const jobs = this.jobs.filter((job) => job.undoGroupId === group);
     if (!jobs.length) return;
@@ -336,8 +337,9 @@ export class DownloadStore {
     await promise;
   }
   clearHistory(): void {
-    if (this.jobs.some((job) => this.terminal(job))) this.rememberChange('Clear download history');
-    this.jobs = this.jobs.filter((job) => !this.terminal(job));
+    const isHistory = (job: DownloadJob) => this.terminal(job) && job.stage !== 'interrupted';
+    if (this.jobs.some(isHistory)) this.rememberChange('Clear download history');
+    this.jobs = this.jobs.filter((job) => !isHistory(job));
     void this.persist().catch((error) => toasts.show(error));
   }
   private pump(): void {
