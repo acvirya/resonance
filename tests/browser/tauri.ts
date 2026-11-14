@@ -251,6 +251,11 @@ export async function installTauriFixture(
                 return;
               case 'storage_usage':
                 return {
+                  cacheTracks: cachedTracks,
+                  cacheBytes: cachedTracks * 1024 ** 2,
+                  downloadTracks: all().filter((t) => t.downloaded).length,
+                  downloadBytes: all().filter((t) => t.downloaded).length * 1024 ** 2,
+                  consistent: true,
                   undoBytes: 1024 ** 2,
                   undoLimitBytes: 1024 ** 3,
                   stagingBytes: 2048,

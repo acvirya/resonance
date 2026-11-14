@@ -2,8 +2,17 @@
   import { onMount, untrack } from 'svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { preferences } from '$lib/stores/preferences.svelte';
+  import { coalescedRefresh } from '$lib/services/coalesced-refresh';
+  import { library } from '$lib/stores/library.svelte';
+  import { downloads } from '$lib/stores/downloads.svelte';
+  import { undo } from '$lib/stores/undo.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   type Usage = {
+    cacheBytes: number;
+    cacheTracks: number;
+    downloadBytes: number;
+    downloadTracks: number;
+    consistent: boolean;
     undoBytes: number;
     undoLimitBytes: number;
     stagingBytes: number;
@@ -16,19 +25,28 @@
   };
   let usage = $state<Usage | null>(null);
   let busy = $state(false);
-  let revision = $state(0);
-  let active = true;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const reader = coalescedRefresh(
+    () => invoke<Usage>('storage_usage'),
+    (value) => {
+      if (value.consistent === false) {
+        retry ??= setTimeout(() => {
+          retry = undefined;
+          void refresh();
+        }, 500);
+      } else usage = value;
+    },
+  );
   function size(bytes: number): string {
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     const index = bytes > 0 ? Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
     return `${(bytes / 1024 ** index).toFixed(index ? 2 : 0)} ${units[index]}`;
   }
   async function refresh() {
-    if (busy || !isTauri()) return;
+    if (!isTauri()) return;
     busy = true;
     try {
-      const value = await invoke<Usage>('storage_usage');
-      if (active) usage = value;
+      await reader.refresh();
     } catch (error) {
       toasts.show(error);
     } finally {
@@ -36,15 +54,18 @@
     }
   }
   onMount(() => {
-    void refresh();
+    const poll = setInterval(() => void refresh(), 5000);
     return () => {
-      active = false;
+      reader.dispose();
+      clearInterval(poll);
+      clearTimeout(retry);
     };
   });
   $effect(() => {
-    // Cache clearing changes this snapshot; measurement stays off the startup path.
     preferences.cacheStatus;
-    revision;
+    library.revision;
+    downloads.activeCount;
+    undo.entries;
     untrack(() => {
       void refresh();
     });
@@ -58,30 +79,26 @@
       class="button-secondary text-xs"
       aria-label="Refresh usage"
       disabled={busy}
-      onclick={() => {
-        revision++;
-        void preferences.refreshCacheStatus().catch((e) => toasts.show(e));
-      }}>{busy ? 'Menghitung...' : 'Perbarui'}</button
+      onclick={() => void refresh()}>{busy ? 'Menghitung...' : 'Perbarui'}</button
     >
   </div>
   <div class="grid min-w-0 gap-3 sm:grid-cols-2">
-    {#if preferences.cacheStatus}
+    {#if usage}
       <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
         <p class="text-xs text-zinc-500">Cache sementara</p>
         <p class="mt-1 text-sm">
-          {size(preferences.cacheStatus.bytes)} &middot; {preferences.cacheStatus.tracks} lagu
+          {size(usage.cacheBytes)} &middot; {usage.cacheTracks} lagu
         </p>
       </div>
       <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
         <p class="text-xs text-zinc-500">Download offline</p>
         <p class="mt-1 text-sm">
-          {size(preferences.cacheStatus.downloadBytes ?? 0)} &middot; {preferences.cacheStatus
-            .downloadTracks ?? 0} lagu
+          {size(usage.downloadBytes)} &middot; {usage.downloadTracks} lagu
         </p>
       </div>
     {/if}
     {#if usage}
-      {#each [['Penampungan Undo', usage.undoBytes], ['Staging download', usage.stagingBytes], ['Database dan jurnal', usage.databaseBytes], ['Cover, manifest, dan aset lain', Math.max(0, usage.assetBytes - (preferences.cacheStatus?.bytes ?? 0) - (preferences.cacheStatus?.downloadBytes ?? 0))]] as [label, bytes]}
+      {#each [['Penampungan Undo', usage.undoBytes], ['Staging download', usage.stagingBytes], ['Database dan jurnal', usage.databaseBytes], ['Cover, manifest, dan aset lain', Math.max(0, usage.assetBytes - usage.cacheBytes - usage.downloadBytes)]] as [label, bytes]}
         <div class="min-w-0 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
           <p class="text-xs text-zinc-500">{label}</p>
           <p class="mt-1 text-sm">{size(Number(bytes))}</p>

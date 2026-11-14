@@ -48,6 +48,11 @@ pub fn ensure_space(root: &Path, additional: u64) -> Result<(), String> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageUsage {
+    pub cache_tracks: u64,
+    pub cache_bytes: u64,
+    pub download_tracks: u64,
+    pub download_bytes: u64,
+    pub consistent: bool,
     pub undo_bytes: u64,
     pub undo_limit_bytes: u64,
     pub staging_bytes: u64,
@@ -60,18 +65,92 @@ pub struct StorageUsage {
 }
 impl Library {
     pub fn storage_usage(&self) -> Result<StorageUsage, String> {
+        // Keep one connection for data_version: a different connection's counter is unrelated.
+        // No transaction or asset lock is held during the directory traversal.
+        let db = self.connect()?;
+        let version: i64 = db
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let assets = db
+            .prepare("SELECT json FROM assets")
+            .map_err(|e| e.to_string())?
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut audio = std::collections::HashMap::new();
+        for json in assets {
+            let asset: crate::library::Asset =
+                serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            if asset.valid() {
+                audio.insert(
+                    self.asset_dir(&asset.youtube_id)
+                        .join(format!("{}.{}", asset.sha256, asset.extension)),
+                    asset.pinned,
+                );
+            }
+        }
+        let (mut cache_tracks, mut cache_bytes, mut download_tracks, mut download_bytes) =
+            (0, 0, 0, 0);
+        // Classify bytes from this same walk, rather than subtracting a separately timed DB sum.
+        let mut pending = vec![self.root().join("downloads")];
+        let mut asset_bytes = 0u64;
+        while let Some(path) = pending.pop() {
+            let m = match fs::symlink_metadata(&path) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            if m.is_symlink() {
+                continue;
+            }
+            if m.is_dir() {
+                for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
+                    pending.push(entry.map_err(|e| e.to_string())?.path());
+                }
+            } else if m.is_file() {
+                asset_bytes = asset_bytes.saturating_add(m.len());
+                match audio.get(&path) {
+                    Some(true) => {
+                        download_tracks += 1;
+                        download_bytes += m.len();
+                    }
+                    Some(false) => {
+                        cache_tracks += 1;
+                        cache_bytes += m.len();
+                    }
+                    None => {}
+                }
+            }
+        }
         let free = available(self.root()).ok();
-        Ok(StorageUsage {
+        let mut usage = StorageUsage {
+            cache_tracks,
+            cache_bytes,
+            download_tracks,
+            download_bytes,
+            consistent: false,
             undo_bytes: tree_bytes(&self.root().join("undo"))?,
             undo_limit_bytes: UNDO_LIMIT,
             staging_bytes: tree_bytes(&self.root().join("staging"))?,
             database_bytes: tree_bytes(&self.root().join("data"))?,
-            asset_bytes: tree_bytes(&self.root().join("downloads"))?,
+            asset_bytes,
             free_bytes: free,
             disk_bytes: fs2::total_space(self.root()).ok(),
             low_disk: free.is_some_and(|n| n < DISK_RESERVE),
             reserve_bytes: DISK_RESERVE,
-        })
+        };
+        // A busy publisher or intervening commit invalidates this sample. The UI reschedules
+        // a measurement, and never presents the mismatched categories as a fresh result.
+        usage.consistent = if let Ok(_guard) = self.assets.try_lock() {
+            version
+                == db
+                    .query_row::<i64, _, _>("PRAGMA data_version", [], |r| r.get(0))
+                    .map_err(|e| e.to_string())?
+        } else {
+            false
+        };
+        Ok(usage)
     }
 }
 #[tauri::command]

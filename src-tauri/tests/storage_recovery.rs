@@ -206,9 +206,15 @@ fn usage_accounts_for_audio_quarantine_staging_and_database_after_deletion() {
     .unwrap();
     let before = db.storage_usage().unwrap();
     assert!(before.asset_bytes > 0 && before.database_bytes > 0 && before.staging_bytes > 0);
+    assert!(before.consistent);
+    assert_eq!(before.download_tracks, 1);
+    assert!(before.download_bytes > 0 && before.download_bytes < before.asset_bytes);
+    assert_eq!(before.cache_bytes, 0);
     db.remove_download("abcdefghijk").unwrap();
     let after = db.storage_usage().unwrap();
     assert_eq!(after.asset_bytes, 0);
+    assert_eq!(after.download_bytes, 0);
+    assert_eq!(after.download_tracks, 0);
     assert_eq!(after.undo_bytes, before.asset_bytes);
     assert!(after.free_bytes.is_some() && after.disk_bytes.is_some());
 }

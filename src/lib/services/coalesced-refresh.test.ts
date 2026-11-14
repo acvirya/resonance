@@ -1,0 +1,30 @@
+import { expect, it, vi } from 'vitest';
+import { coalescedRefresh } from './coalesced-refresh';
+it('coalesces overlapping invalidations, discards stale reads and publishes the trailing measurement', async () => {
+  let resolve!: (n: number) => void;
+  const read = vi
+    .fn()
+    .mockImplementationOnce(() => new Promise<number>((r) => (resolve = r)))
+    .mockResolvedValue(2);
+  const publish = vi.fn();
+  const reader = coalescedRefresh(read, publish);
+  const first = reader.refresh();
+  expect(reader.refresh()).toBe(first);
+  reader.refresh();
+  resolve(1);
+  await first;
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(publish.mock.calls).toEqual([[2]]);
+});
+it('can retry failed readers and never publishes after disposal', async () => {
+  const read = vi.fn().mockRejectedValueOnce(new Error('IO')).mockResolvedValue(3);
+  const publish = vi.fn();
+  const reader = coalescedRefresh(read, publish);
+  await expect(reader.refresh()).rejects.toThrow('IO');
+  await reader.refresh();
+  expect(publish).toHaveBeenCalledWith(3);
+  const pending = reader.refresh();
+  reader.dispose();
+  await pending;
+  expect(publish).toHaveBeenCalledTimes(1);
+});
