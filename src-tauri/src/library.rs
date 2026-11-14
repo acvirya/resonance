@@ -63,6 +63,7 @@ fn legacy_metadata(mut track: Track) -> Track {
 #[derive(Clone)]
 pub struct Library {
     root: Arc<PathBuf>,
+    download_group: Option<String>,
     // Serializes asset publication, deletion and generation checks across cache/downloads.
     pub(crate) assets: Arc<Mutex<()>>,
     pub(crate) audit: Arc<Mutex<Option<crate::storage_audit::AuditJob>>>,
@@ -138,6 +139,7 @@ impl Library {
         fs::create_dir_all(root.join("staging")).map_err(err)?;
         let library = Self {
             root: Arc::new(root.to_path_buf()),
+            download_group: None,
             assets: Arc::default(),
             audit: Arc::default(),
         };
@@ -390,6 +392,31 @@ impl Library {
     pub fn remember(&self, track: Track, action: &str) -> Result<Track> {
         self.remember_checked(track, action, None)
     }
+    pub fn with_download_group(mut self, group: Option<String>) -> Result<Self> {
+        if group
+            .as_ref()
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_err())
+        {
+            return Err("Invalid download group".into());
+        }
+        self.download_group = group;
+        Ok(self)
+    }
+    fn check_download_group(&self, db: &Connection) -> Result<()> {
+        if let Some(id) = &self.download_group {
+            if !db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM undo_events WHERE id=?1 AND created>=?2)",
+                    params![id, now() - 86_400_000],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(err)?
+            {
+                return Err("Unduhan dibatalkan: tindakan telah di-Undo atau kedaluwarsa".into());
+            }
+        }
+        Ok(())
+    }
     pub fn prepare_download(
         &self,
         track: Track,
@@ -399,6 +426,14 @@ impl Library {
             .youtube_id
             .clone()
             .ok_or("ID YouTube tidak tersedia")?;
+        if self.download_group.is_some() {
+            let _guard = self.assets.lock().map_err(err)?;
+            self.check_download_group(&self.connect()?)?;
+            if *cancel.borrow() {
+                return Err("Unduhan dibatalkan".into());
+            }
+            return self.generation(&id)?.ok_or("Track telah dihapus".into());
+        }
         self.remember_checked(track, "add", Some(cancel))?;
         self.generation(&id)?.ok_or("Track telah dihapus".into())
     }
@@ -822,6 +857,7 @@ impl Library {
         }
         let digest = format!("{:x}", hash.finalize());
         let _guard = self.assets.lock().map_err(err)?;
+        self.check_download_group(&self.connect()?)?;
         if self.generation(id)? != Some(generation) {
             return Err("Unduhan dibatalkan: track telah dihapus".into());
         }
@@ -925,7 +961,16 @@ impl Library {
         let mut writer = self.connect()?;
         let tx = writer.transaction().map_err(err)?;
         if pinned && existing.as_ref().is_none_or(|a| !a.pinned) {
-            crate::history::begin(&tx, "Download track")?;
+            if let Some(group) = &self.download_group {
+                self.check_download_group(&tx)?;
+                tx.execute(
+                    "UPDATE undo_context SET event_id=?1 WHERE singleton=1",
+                    [group],
+                )
+                .map_err(err)?;
+            } else {
+                crate::history::begin(&tx, "Download track")?;
+            }
         }
         tx.execute("INSERT INTO assets(youtube_id,json,accessed,pinned) VALUES(?1,?2,?3,?4) ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,accessed=excluded.accessed,pinned=excluded.pinned",params![id,json,now(),asset.pinned]).map_err(err)?;
         crate::history::finish(&tx)?;

@@ -1,0 +1,217 @@
+//! A selection is one writer transaction and one inverse journal event.
+use crate::{
+    history,
+    library::{Library, canonical, now},
+    models::Track,
+};
+use rusqlite::params;
+
+impl Library {
+    pub fn playlist_memberships_many(
+        &self,
+        ids: Vec<String>,
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
+        if ids.len() > 200 {
+            return Err("Batch membership terlalu besar".into());
+        }
+        let db = self.connect()?;
+        let mut query = db
+            .prepare_cached("SELECT playlist_id FROM playlist_tracks WHERE youtube_id=?1")
+            .map_err(|e| e.to_string())?;
+        let mut result = std::collections::HashMap::new();
+        for id in ids {
+            let playlists = query
+                .query_map([&id], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            result.insert(id, playlists);
+        }
+        Ok(result)
+    }
+    pub fn track_batch(
+        &self,
+        tracks: Vec<Track>,
+        action: &str,
+        playlist: Option<&str>,
+    ) -> Result<String, String> {
+        self.track_batch_inner(tracks, action, playlist, None)
+    }
+    pub fn track_batch_new_playlist(
+        &self,
+        tracks: Vec<Track>,
+        name: &str,
+    ) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 200 {
+            return Err("Nama playlist harus berisi 1 sampai 200 karakter.".into());
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        self.track_batch_inner(tracks, "playlist-add", Some(&id), Some(name))
+    }
+    fn track_batch_inner(
+        &self,
+        tracks: Vec<Track>,
+        action: &str,
+        playlist: Option<&str>,
+        new_playlist: Option<&str>,
+    ) -> Result<String, String> {
+        if tracks.is_empty() || tracks.len() > 10_000 {
+            return Err("Pilih 1 sampai 10000 lagu per tindakan.".into());
+        }
+        if ![
+            "add",
+            "remove",
+            "delete-download",
+            "playlist-add",
+            "playlist-remove",
+            "download",
+        ]
+        .contains(&action)
+        {
+            return Err("Aksi pilihan tidak valid".into());
+        }
+        // Validate the entire selection before making any change.
+        let tracks = tracks
+            .into_iter()
+            .map(canonical)
+            .collect::<Result<Vec<_>, _>>()?;
+        let _guard = self.assets.lock().map_err(|e| e.to_string())?;
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        if new_playlist.is_none()
+            && action.starts_with("playlist-")
+            && !tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM playlists WHERE id=?1)",
+                    [playlist],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| e.to_string())?
+        {
+            return Err("Playlist tidak ditemukan".into());
+        }
+        history::begin(
+            &tx,
+            &format!(
+                "{} ({} tracks)",
+                match action {
+                    "add" => "Add to Collections",
+                    "remove" => "Remove from Collections",
+                    "delete-download" => "Delete downloads",
+                    "download" => "Download selection",
+                    "playlist-add" => "Add selection to playlist",
+                    _ => "Remove selection from playlist",
+                },
+                tracks
+                    .iter()
+                    .filter_map(|t| t.youtube_id.as_ref())
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+            ),
+        )?;
+        let event: String = tx
+            .query_row("SELECT event_id FROM undo_context", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if let Some(name) = new_playlist {
+            tx.execute(
+                "INSERT INTO playlists VALUES(?1,?2,0,NULL)",
+                params![playlist, name],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if action == "download" {
+            // Keep the intent even if all tracks already belong to Collections. Publications
+            // join this event later, and cannot join once it has been undone or expired.
+            tx.execute(
+                "INSERT INTO undo_changes(event_id,sql) VALUES(?1,'SELECT 1;')",
+                [&event],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let mut seen = std::collections::HashSet::new();
+        for track in tracks {
+            let id = track.youtube_id.clone().unwrap();
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if ["add", "download", "playlist-add"].contains(&action) {
+                Self::upsert(&tx, track, false)?;
+            }
+            match action {
+                "add" | "download" => {
+                    tx.execute("UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END WHERE youtube_id=?1", params![id, now()]).map_err(|e| e.to_string())?;
+                }
+                "playlist-add" => {
+                    tx.execute("INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,(SELECT COALESCE(MAX(position),-1)+1 FROM playlist_tracks WHERE playlist_id=?1))",params![playlist,id]).map_err(|e| e.to_string())?;
+                }
+                "playlist-remove" => {
+                    tx.execute(
+                        "DELETE FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2",
+                        params![playlist, id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                "remove" | "delete-download" => {
+                    if action == "remove" {
+                        tx.execute("UPDATE tracks SET in_library=0,favorite=0,removed=1,generation=generation+1 WHERE youtube_id=?1",[&id]).map_err(|e| e.to_string())?;
+                        tx.execute("DELETE FROM playlist_tracks WHERE youtube_id=?1", [&id])
+                            .map_err(|e| e.to_string())?;
+                    } else {
+                        tx.execute(
+                            "UPDATE tracks SET generation=generation+1 WHERE youtube_id=?1",
+                            [&id],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
+                    tx.execute("DELETE FROM assets WHERE youtube_id=?1", [&id])
+                        .map_err(|e| e.to_string())?;
+                    tx.execute(
+                        "INSERT OR IGNORE INTO cleanup(path) VALUES(?1)",
+                        [self.asset_dir(&id).to_string_lossy().as_ref()],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                _ => unreachable!(),
+            }
+        }
+        history::finish(&tx)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        if ["remove", "delete-download"].contains(&action) {
+            self.retry_cleanup()?;
+        }
+        Ok(event)
+    }
+}
+#[tauri::command]
+pub async fn playlist_memberships_many(
+    state: tauri::State<'_, crate::online::OnlineState>,
+    youtube_ids: Vec<String>,
+) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
+    state
+        .library()?
+        .run(move |db| db.playlist_memberships_many(youtube_ids))
+        .await
+}
+#[tauri::command]
+pub async fn track_batch(
+    state: tauri::State<'_, crate::online::OnlineState>,
+    tracks: Vec<Track>,
+    action: String,
+    playlist_id: Option<String>,
+    new_playlist_name: Option<String>,
+) -> Result<String, String> {
+    state
+        .library()?
+        .run(move |db| {
+            if let Some(name) = new_playlist_name {
+                if action != "playlist-add" {
+                    return Err("Aksi playlist tidak valid".into());
+                }
+                db.track_batch_new_playlist(tracks, &name)
+            } else {
+                db.track_batch(tracks, &action, playlist_id.as_deref())
+            }
+        })
+        .await
+}

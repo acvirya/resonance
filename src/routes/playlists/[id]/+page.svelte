@@ -193,6 +193,7 @@
     {/if}
     <OfflineFilter bind:value={offlineOnly} />
     {#if tracks.length}<TrackTable
+        playlistId={playlist.id}
         resetKey={resultKey}
         {tracks}
         indexOffset={offset}

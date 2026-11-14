@@ -1,15 +1,25 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { Plus, ArrowLeft, Check, Search } from 'lucide-svelte';
+  import { trackBatch } from '$lib/services/track-batch';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import type { Track } from '$lib/types/music';
   let {
     track,
+    tracks: batch,
     anchor,
     autofocus = true,
     onback,
-  }: { track: Track; anchor: HTMLElement; autofocus?: boolean; onback: () => void } = $props();
+  }: {
+    track?: Track;
+    tracks?: Track[];
+    anchor: HTMLElement;
+    autofocus?: boolean;
+    onback: () => void;
+  } = $props();
+  const tracks = $derived(batch ?? (track ? [track] : []));
+  let saving = $state(false);
   let search = $state(''),
     name = $state(''),
     creating = $state(false);
@@ -24,7 +34,7 @@
     ),
   );
   onMount(() => {
-    void playlists.loadMembership(track).catch((error) => toasts.show(error));
+    void playlists.loadMembershipMany(tracks).catch((error) => toasts.show(error));
     const rect = anchor.getBoundingClientRect();
     width = Math.min(300, window.innerWidth - 16);
     height = Math.min(440, window.innerHeight - 16);
@@ -39,9 +49,13 @@
     if (autofocus) panel.querySelector('input')?.focus({ preventScroll: true });
   });
   async function create() {
+    if (saving) return;
+    saving = true;
     try {
-      const id = playlists.create(name);
-      playlists.add(id, track);
+      if (batch) {
+        await trackBatch(tracks, 'playlist-add', undefined, name);
+        await playlists.loadMembershipMany(tracks);
+      } else if (track) playlists.add(playlists.create(name), track);
       creating = false;
       name = '';
       search = '';
@@ -49,6 +63,8 @@
       panel.querySelector('input')?.focus({ preventScroll: true });
     } catch (error) {
       toasts.show(error);
+    } finally {
+      saving = false;
     }
   }
   function keydown(e: KeyboardEvent) {
@@ -127,22 +143,31 @@
         required
         maxlength="200"
         bind:value={name}
-      /><button class="icon-button shrink-0" aria-label="Create playlist and add track"
-        ><Check class="h-4 w-4" /></button
+      /><button
+        class="icon-button shrink-0"
+        disabled={saving}
+        aria-label="Create playlist and add track"><Check class="h-4 w-4" /></button
       >
     </form>{/if}
   <div class="min-h-0 overflow-y-auto border-t border-zinc-800 pt-1">
     {#each filtered as playlist (playlist.id)}
-      {@const checked = playlists.contains(playlist.id, track)}
+      {@const checked = tracks.every((t) => playlists.contains(playlist.id, t))}
       <button
         role="menuitemcheckbox"
         aria-checked={checked}
         class="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm hover:bg-zinc-800"
-        onclick={() => {
+        disabled={saving}
+        onclick={async () => {
+          saving = true;
           try {
-            playlists.toggleTrack(playlist.id, track);
+            if (batch) {
+              await trackBatch(tracks, checked ? 'playlist-remove' : 'playlist-add', playlist.id);
+              await playlists.loadMembershipMany(tracks);
+            } else if (track) playlists.toggleTrack(playlist.id, track);
           } catch (error) {
             toasts.show(error);
+          } finally {
+            saving = false;
           }
         }}
         ><span

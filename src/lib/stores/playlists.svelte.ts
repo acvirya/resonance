@@ -119,8 +119,21 @@ export class PlaylistStore {
     const ids = new Set(
       await invoke<string[]>('playlist_memberships', { youtubeId: track.youtubeId }),
     );
-    this.membership.clear();
     for (const p of this.items) this.membership.set(`${p.id}\0${track.youtubeId}`, ids.has(p.id));
+  }
+  async loadMembershipMany(tracks: Track[]): Promise<void> {
+    if (!isTauri()) return;
+    await this.tail;
+    const ids = [...new Set(tracks.flatMap((t) => (t.youtubeId ? [t.youtubeId] : [])))];
+    for (let offset = 0; offset < ids.length; offset += 200) {
+      const memberships = await invoke<Record<string, string[]>>('playlist_memberships_many', {
+        youtubeIds: ids.slice(offset, offset + 200),
+      });
+      for (const [source, values] of Object.entries(memberships)) {
+        const found = new Set(values);
+        for (const p of this.items) this.membership.set(`${p.id}\0${source}`, found.has(p.id));
+      }
+    }
   }
   async allTracks(id: string): Promise<Track[]> {
     if (!isTauri()) return this.items.find((p) => p.id === id)?.tracks ?? [];
@@ -150,7 +163,7 @@ export class PlaylistStore {
     try {
       const tracks = await this.allTracks(id);
       const { downloads } = await import('./downloads.svelte');
-      await downloads.startMany(tracks);
+      await downloads.startSelection(tracks);
     } catch (error) {
       toasts.show(error);
     }

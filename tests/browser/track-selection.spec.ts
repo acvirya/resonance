@@ -1,0 +1,129 @@
+import { test, expect } from '@playwright/test';
+import { installTauriFixture } from './tauri';
+
+test('Ctrl and Shift select a bounded page, queue the selection once and undo it once', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 12 });
+  await page.goto('/collections');
+  const row = (n: number) =>
+    page.getByRole('row', { name: `Play Song ${String(n).padStart(5, '0')}`, exact: true });
+  await row(1).click({ modifiers: ['Control'] });
+  await row(4).click({ modifiers: ['Shift'] });
+  await expect(page.getByText('4 selected', { exact: true })).toBeVisible();
+  await expect(row(2)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByLabel('Pause')).toHaveCount(0);
+  await page.getByLabel('Actions for selected tracks').click();
+  await page.getByRole('menuitem', { name: 'Queue selected last', exact: true }).click();
+  await page.getByLabel('Toggle Queue').click();
+  await expect(page.getByRole('list', { name: 'Playing queue' }).getByRole('listitem')).toHaveCount(
+    4,
+  );
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Resonance menu' }).click();
+  await page.getByRole('menuitem', { name: /Undo Add playlist to queue/ }).click();
+  await page.getByLabel('Toggle Queue').click();
+  await expect(page.getByText('Antrean kosong.', { exact: false })).toBeVisible();
+});
+
+test('batch deletion explains impact, cancels safely and uses one native command', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 5 });
+  await page.goto('/collections');
+  await page.getByRole('button', { name: 'Select tracks', exact: true }).click();
+  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByLabel('Actions for selected tracks').click();
+  await page
+    .getByRole('menuitem', { name: 'Remove selected from Collections', exact: true })
+    .click();
+  const confirmation = page.getByRole('alertdialog', { name: 'Remove selected tracks' });
+  await expect(confirmation).toContainText('Favorites');
+  await expect(confirmation).toContainText('Satu Undo');
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText('5 selected', { exact: true })).toBeVisible();
+  await page.getByLabel('Actions for selected tracks').click();
+  await page
+    .getByRole('menuitem', { name: 'Remove selected from Collections', exact: true })
+    .click();
+  await confirmation.getByRole('button', { name: 'Remove selected tracks', exact: true }).click();
+  await expect(page.getByText('0 tracks found in collection')).toBeVisible();
+  const calls = await page.evaluate(() =>
+    (window as any).__calls.filter((c: any) => c.command === 'track_batch'),
+  );
+  expect(calls).toHaveLength(1);
+  expect(calls[0].args.tracks).toHaveLength(5);
+});
+
+for (const width of [320, 375, 768, 1024, 1920]) {
+  test(`long press selects without playback or overflow at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await installTauriFixture(page, { trackCount: 5 });
+    await page.goto('/collections');
+    const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+    await row.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 300 });
+    await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+    await row.dispatchEvent('pointerup', { pointerType: 'touch' });
+    await row.dispatchEvent('click', { detail: 1 });
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('row', { name: 'Play Song 00001', exact: true }).click();
+    await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+    const calls = await page.evaluate(() =>
+      (window as any).__calls.filter((c: any) => c.command === 'resolve_stream'),
+    );
+    expect(calls).toHaveLength(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.getByLabel('Clear track selection').click();
+    await expect(page.getByRole('button', { name: 'Select tracks', exact: true })).toBeVisible();
+  });
+}
+
+test('a scrolling touch cancels long press instead of selecting', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 5 });
+  await page.goto('/collections');
+  const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+  await row.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 300 });
+  await row.dispatchEvent('pointermove', { pointerType: 'touch', clientX: 100, clientY: 350 });
+  await page.waitForTimeout(600);
+  await expect(page.getByRole('button', { name: 'Select tracks', exact: true })).toBeVisible();
+});
+test('creates a playlist containing the selection with one native transaction', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 4 });
+  await page.goto('/collections');
+  await page.getByRole('button', { name: 'Select tracks', exact: true }).click();
+  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByLabel('Actions for selected tracks').click();
+  await page.getByRole('menuitem', { name: 'Add selected to playlist', exact: true }).click();
+  const picker = page.getByRole('menu', { name: 'Add to playlist', exact: true });
+  await picker.getByRole('button', { name: 'New playlist', exact: true }).click();
+  await picker.getByRole('textbox', { name: 'New playlist name' }).fill('Selection mix');
+  await picker.getByRole('button', { name: 'Create playlist and add track' }).click();
+  await expect(picker.getByRole('menuitemcheckbox', { name: 'Selection mix' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  const calls = await page.evaluate(() =>
+    (window as any).__calls.filter((c: any) => c.command === 'track_batch'),
+  );
+  expect(calls).toHaveLength(1);
+  expect(calls[0].args.newPlaylistName).toBe('Selection mix');
+  expect(calls[0].args.tracks).toHaveLength(4);
+});
+test('a native touch hold selects a track without opening its context menu or starting audio',async({page})=>{
+  await page.setViewportSize({width:375,height:800});
+  await installTauriFixture(page,{trackCount:5});await page.goto('/collections');
+  const row=page.getByRole('row',{name:'Play Song 00000',exact:true});
+  const box=(await row.boundingBox())!;
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+80,y:box.y+25}]});
+  await expect(page.getByText('1 selected',{exact:true})).toBeVisible();
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await expect(row).toHaveAttribute('aria-selected','true');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.command==='resolve_stream'))).toHaveLength(0);
+});

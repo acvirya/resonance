@@ -40,7 +40,11 @@ export class UndoStore {
     this.busy = true;
     try {
       if (change.undo) await change.undo();
-      else await invoke('undo_change', { id: change.id });
+      else {
+        const { downloads } = await import('./downloads.svelte');
+        await downloads.undoSelection(change.id);
+        await invoke('undo_change', { id: change.id });
+      }
       this.entries = this.entries.filter((entry) => entry.id !== change.id);
       await this.refresh();
       if (!change.undo) {

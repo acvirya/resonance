@@ -295,6 +295,8 @@ export async function installTauriFixture(
                 return db.playlists
                   .filter((p: any) => p.tracks.some((t: Song) => t.youtubeId === args.youtubeId))
                   .map((p: any) => p.id);
+              case 'playlist_memberships_many':
+                return Object.fromEntries((args.youtubeIds as string[]).map(id=>[id,db.playlists.filter((p:any)=>p.tracks.some((t:Song)=>t.youtubeId===id)).map((p:any)=>p.id)]));
               case 'playlist_mutate': {
                 const p = db.playlists.find((p: any) => p.id === args.id);
                 const track = args.track as Song;
@@ -327,6 +329,48 @@ export async function installTauriFixture(
                 }
                 persist();
                 return catalogue();
+              }
+              case 'track_batch': {
+                const tracks = args.tracks as Song[];
+                const action = args.action as string;
+                if (args.newPlaylistName) {
+                  args.playlistId = crypto.randomUUID();
+                  db.playlists.push({
+                    id: args.playlistId,
+                    name: args.newPlaylistName,
+                    tracks: [],
+                  });
+                }
+                const p = db.playlists.find((p: any) => p.id === args.playlistId);
+                for (const track of tracks) {
+                  let updated = get(track);
+                  if (['add', 'download', 'playlist-add'].includes(action))
+                    updated = { ...updated, inLibrary: true };
+                  if (action === 'remove') {
+                    updated = {
+                      ...updated,
+                      inLibrary: false,
+                      isFavorite: false,
+                      downloaded: false,
+                      filePath: undefined,
+                    };
+                    for (const playlist of db.playlists)
+                      playlist.tracks = playlist.tracks.filter((t: Song) => t.id !== track.id);
+                  }
+                  if (action === 'delete-download')
+                    updated = { ...updated, downloaded: false, filePath: undefined };
+                  if (
+                    action === 'playlist-add' &&
+                    p &&
+                    !p.tracks.some((t: Song) => t.id === track.id)
+                  )
+                    p.tracks.push(track);
+                  if (action === 'playlist-remove' && p)
+                    p.tracks = p.tracks.filter((t: Song) => t.id !== track.id);
+                  db.records[track.id] = updated;
+                }
+                persist();
+                return crypto.randomUUID();
               }
               case 'library_query': {
                 if (scanDelay) await new Promise((resolve) => setTimeout(resolve, scanDelay));

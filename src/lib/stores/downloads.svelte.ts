@@ -13,6 +13,7 @@ interface Progress {
   stage: string;
 }
 export interface DownloadJob extends Progress {
+  undoGroupId?: string;
   title: string;
   track: Track;
   error?: string;
@@ -61,7 +62,7 @@ export class DownloadStore {
     this.index.set(job.jobId, job);
     if (job.stage === 'queued') this.waiting.add(job.jobId);
     else this.waiting.delete(job.jobId);
-    if (this.terminal(job)) this.history.add(job.jobId);
+    if (this.terminal(job) && job.stage !== 'interrupted') this.history.add(job.jobId);
     else this.history.delete(job.jobId);
     if (dirty) this.dirty.set(job.jobId, job);
     this.removed.delete(job.jobId);
@@ -87,6 +88,7 @@ export class DownloadStore {
   private cancelled = new Set<string>();
   private suspended = false;
   private batchRevision = 0;
+  private undoneGroups = new Set<string>();
   private activeSources = new Map<string, string>();
   private completions = new Map<string, { promise: Promise<void>; done: () => void }>();
   private initialization: Promise<void> | null = null;
@@ -172,11 +174,21 @@ export class DownloadStore {
     return write;
   }
   async resumeInterrupted(): Promise<void> {
+    if (this.repository) await this.initialize();
     const jobs = this.jobs.filter((job) => job.stage === 'interrupted');
     if (jobs.length) this.rememberChange('Resume downloads');
-    for (let i = 0; i < jobs.length; i++) {
-      void this.restart(jobs[i]).catch((error) => toasts.show(error));
-      if (i % 100 === 99) await new Promise((resolve) => setTimeout(resolve, 0));
+    const revision = this.batchRevision;
+    for (let offset = 0; offset < jobs.length && revision === this.batchRevision; offset += 100) {
+      const batch: DownloadJob[] = [];
+      for (const previous of jobs.slice(offset, offset + 100)) {
+        const job = this.index.get(previous.jobId);
+        if (!job || job.stage !== 'interrupted') continue;
+        this.queueRetry(job, true);
+        batch.push(this.index.get(job.jobId)!);
+      }
+      await this.persistQueued(batch);
+      this.pump();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
   get activeCount(): number {
@@ -189,7 +201,11 @@ export class DownloadStore {
     const job = this.index.get(id);
     if (job) this.put({ ...job, ...changes });
   }
-  private enqueue(track: Track, batch: DownloadJob[]): Promise<void> | undefined {
+  private enqueue(
+    track: Track,
+    batch: DownloadJob[],
+    undoGroupId?: string,
+  ): Promise<void> | undefined {
     if (!track.youtubeId || library.snapshot(track).downloaded === true) return;
     const duplicate = this.activeSources.get(track.youtubeId);
     if (duplicate) return this.completions.get(duplicate)?.promise;
@@ -200,7 +216,7 @@ export class DownloadStore {
     });
     this.completions.set(jobId, { promise, done });
     this.activeSources.set(track.youtubeId, jobId);
-    batch.push({ jobId, title: track.title, track, percent: null, stage: 'queued' });
+    batch.push({ jobId, title: track.title, track, percent: null, stage: 'queued', undoGroupId });
     return promise;
   }
   private async persistQueued(batch: DownloadJob[]): Promise<void> {
@@ -233,13 +249,46 @@ export class DownloadStore {
     this.pump();
     return completion;
   }
-  async startMany(tracks: Track[], record = true): Promise<void> {
+  async startSelection(tracks: Track[]): Promise<void> {
+    if (this.repository) await this.initialize();
+    const eligible = tracks.filter(
+      (track) =>
+        track.youtubeId &&
+        !library.snapshot(track).downloaded &&
+        !this.activeSources.has(track.youtubeId),
+    );
+    if (!eligible.length) return;
+    const revision = this.batchRevision;
+    const group = await invoke<string>('track_batch', { tracks: eligible, action: 'download' });
+    await undo.refresh();
+    if (revision !== this.batchRevision || this.undoneGroups.has(group)) return;
+    await this.startMany(eligible, false, group);
+  }
+  async undoSelection(group: string): Promise<void> {
+    this.undoneGroups.add(group);
+    const jobs = this.jobs.filter((job) => job.undoGroupId === group);
+    if (!jobs.length) return;
+    this.batchRevision++;
+    const pending = jobs.flatMap((job) => this.completions.get(job.jobId)?.promise ?? []);
+    await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
+    await Promise.all(pending);
+    this.jobs = this.jobs.filter((job) => job.undoGroupId !== group);
+    await this.persist();
+  }
+  async startMany(tracks: Track[], record = true, undoGroupId?: string): Promise<void> {
     if (this.repository) await this.initialize();
     let recorded = false;
     const revision = this.batchRevision;
-    for (let offset = 0; offset < tracks.length && revision === this.batchRevision; offset += 100) {
+    for (
+      let offset = 0;
+      offset < tracks.length &&
+      revision === this.batchRevision &&
+      (!undoGroupId || !this.undoneGroups.has(undoGroupId));
+      offset += 100
+    ) {
       const batch: DownloadJob[] = [];
-      for (const track of tracks.slice(offset, offset + 100)) this.enqueue(track, batch);
+      for (const track of tracks.slice(offset, offset + 100))
+        this.enqueue(track, batch, undoGroupId);
       if (batch.length) {
         if (record && !recorded) this.rememberChange('Download playlist');
         recorded = true;
@@ -257,13 +306,11 @@ export class DownloadStore {
       void this.restart(job).catch((error) => toasts.show(error));
     }
   }
-  private async restart(job: DownloadJob): Promise<void> {
-    if (this.repository) await this.initialize();
+  private queueRetry(job: DownloadJob, preserveGroup = false): Promise<void> | undefined {
     const source = job.track.youtubeId;
     if (!source || this.running.has(job.jobId) || this.activeSources.has(source)) return;
     if (library.snapshot(job.track).downloaded) {
       this.update(job.jobId, { stage: 'completed', percent: 100, error: undefined });
-      await this.persist();
       return;
     }
     let done!: () => void;
@@ -277,7 +324,13 @@ export class DownloadStore {
       percent: null,
       error: undefined,
       filePath: undefined,
+      undoGroupId: preserveGroup ? job.undoGroupId : undefined,
     });
+    return promise;
+  }
+  private async restart(job: DownloadJob): Promise<void> {
+    if (this.repository) await this.initialize();
+    const promise = this.queueRetry(job);
     if (this.repository) await this.persistQueued([job]);
     this.pump();
     await promise;
@@ -321,6 +374,7 @@ export class DownloadStore {
         jobId,
         youtubeId: track.youtubeId,
         metadataSnapshot: track,
+        undoGroupId: job.undoGroupId,
       });
       library.applyTrack(downloaded);
       await undo.refresh();
@@ -343,7 +397,7 @@ export class DownloadStore {
       this.completions.delete(jobId);
       // Retention is indexed too: no queue-wide scan after every completed transfer.
       const dropped = new Set<string>();
-      while (this.history.size > 100) {
+      while (this.history.size > 200 || (dropped.size > 0 && this.history.size > 100)) {
         const id = this.history.values().next().value!;
         this.drop(id);
         dropped.add(id);
@@ -371,10 +425,10 @@ export class DownloadStore {
       );
     }, 1000);
   }
-  async cancel(jobId: string): Promise<void> {
+  async cancel(jobId: string, record = true): Promise<void> {
     const job = this.index.get(jobId);
     if (!job || (this.terminal(job) && job.stage !== 'interrupted')) return;
-    this.rememberChange('Cancel download');
+    if (record) this.rememberChange('Cancel download');
     this.cancelled.add(jobId);
     if (!this.running.has(jobId)) {
       this.update(jobId, { stage: 'cancelled' });

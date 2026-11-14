@@ -855,10 +855,18 @@ pub async fn download_track(
     job_id: String,
     youtube_id: String,
     metadata_snapshot: Track,
+    undo_group_id: Option<String>,
 ) -> Result<Track, String> {
-    download_managed(&state, job_id, youtube_id, metadata_snapshot, |event| {
-        let _ = app.emit("download-progress", event);
-    })
+    download_managed_grouped(
+        &state,
+        job_id,
+        youtube_id,
+        metadata_snapshot,
+        undo_group_id,
+        |event| {
+            let _ = app.emit("download-progress", event);
+        },
+    )
     .await
 }
 
@@ -868,6 +876,16 @@ pub async fn download_managed(
     job_id: String,
     youtube_id: String,
     metadata_snapshot: Track,
+    progress: impl Fn(DownloadProgress),
+) -> Result<Track, String> {
+    download_managed_grouped(state, job_id, youtube_id, metadata_snapshot, None, progress).await
+}
+async fn download_managed_grouped(
+    state: &OnlineState,
+    job_id: String,
+    youtube_id: String,
+    metadata_snapshot: Track,
+    undo_group_id: Option<String>,
     progress: impl Fn(DownloadProgress),
 ) -> Result<Track, String> {
     video_url(&youtube_id)?;
@@ -891,7 +909,7 @@ pub async fn download_managed(
         percent: None,
     });
     let result=async {
-        let library=state.library()?.clone();
+        let library=state.library()?.clone().with_download_group(undo_group_id)?;
         let snapshot=metadata_snapshot.clone();
         let preparation_cancel=receiver.clone();
         let generation=library.run(move|db|db.prepare_download(snapshot,&preparation_cancel)).await?;

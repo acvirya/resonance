@@ -364,3 +364,70 @@ it('keeps the order and unrelated job references stable when progress changes in
     vi.useRealTimers();
   }
 });
+it('never prunes recovered work when a new transfer completes', async () => {
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'download_track' ? { ...track, downloaded: true } : undefined,
+  );
+  const store = new DownloadStore();
+  store.jobs = Array.from({ length: 10000 }, (_, i) => ({
+    jobId: `recovered-${i}`,
+    title: track.title,
+    track,
+    stage: 'interrupted',
+    percent: null,
+  }));
+  const ids = store.jobIds;
+  await store.start(track, false);
+  expect(store.jobIds).toHaveLength(10001);
+  expect(store.jobIds.slice(0, 10000)).toEqual(ids);
+  expect(store.hasInterrupted).toBe(true);
+  expect(store.getJob(store.jobIds.at(-1)!).stage).toBe('completed');
+});
+it('starts a selection under one durable Undo group and removes its completed rows on Undo', async () => {
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'track_batch') return '12345678-1234-1234-1234-123456789abc';
+    if (command === 'download_track')
+      return { ...(args as any).metadataSnapshot, downloaded: true };
+    return [];
+  });
+  const store = new DownloadStore();
+  const other = { ...track, id: 'youtube:abcdefghij0', youtubeId: 'abcdefghij0' };
+  library.remember({ ...other, downloaded: false });
+  await store.startSelection([track, other]);
+  await vi.waitFor(() => expect(store.activeCount).toBe(0));
+  expect(store.jobs).toHaveLength(2);
+  expect(vi.mocked(invoke).mock.calls.filter(([c]) => c === 'track_batch')).toHaveLength(1);
+  const transfers = vi.mocked(invoke).mock.calls.filter(([c]) => c === 'download_track');
+  expect(transfers).toHaveLength(2);
+  expect(
+    transfers.every(
+      ([, args]) => (args as any).undoGroupId === '12345678-1234-1234-1234-123456789abc',
+    ),
+  ).toBe(true);
+  await store.undoSelection('12345678-1234-1234-1234-123456789abc');
+  expect(store.jobs).toHaveLength(0);
+});
+it('resumes recovered jobs with grouped writes and yields between batches', async () => {
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(() => new Promise(() => {}));
+  const saved = Array.from({ length: 1000 }, (_, i) => ({
+    jobId: `old-${i}`,
+    track: {
+      ...track,
+      id: `youtube:${String(i).padStart(11, '0')}`,
+      youtubeId: String(i).padStart(11, '0'),
+    },
+    title: track.title,
+    stage: 'interrupted',
+    percent: null,
+  }));
+  const apply = vi.fn().mockResolvedValue(undefined);
+  const store = new DownloadStore({ read: async () => saved, apply });
+  await store.resumeInterrupted();
+  expect(store.jobs).toHaveLength(1000);
+  expect(store.activeCount).toBe(1000);
+  expect(apply.mock.calls.length).toBeLessThanOrEqual(12);
+  expect(apply.mock.calls.some(([changes]) => changes.upsert.length === 100)).toBe(true);
+});

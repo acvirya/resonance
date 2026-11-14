@@ -11,6 +11,7 @@ mod recovery_test;
 pub mod storage_audit;
 pub mod storage_usage;
 pub mod stream_proxy;
+pub mod track_batch;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -50,6 +51,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            track_batch::track_batch,
+            track_batch::playlist_memberships_many,
             catalogue::catalogue_export,
             catalogue::catalogue_import,
             storage_audit::catalogue_audit,

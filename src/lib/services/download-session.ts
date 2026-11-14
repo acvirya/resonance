@@ -79,6 +79,7 @@ export function openDownloads(): Promise<IDBDatabase> {
 function portableJob(job: DownloadJob) {
   return {
     jobId: job.jobId,
+    undoGroupId: job.undoGroupId,
     track: sessionTrack(job.track),
     stage: job.stage,
     error: job.error,
@@ -112,6 +113,9 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
     return [
       {
         jobId: job.jobId,
+        ...(typeof job.undoGroupId === 'string' && /^[a-f0-9-]{36}$/i.test(job.undoGroupId)
+          ? { undoGroupId: job.undoGroupId }
+          : {}),
         track,
         title: track.title,
         stage: job.stage === 'cancelling' ? 'cancelled' : terminal ? job.stage : 'interrupted',

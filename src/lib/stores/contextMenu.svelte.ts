@@ -8,6 +8,7 @@ export interface ContextMenuItem {
   danger?: boolean;
   disabled?: boolean;
   playlistTrack?: Track;
+  playlistTracks?: Track[];
 }
 
 export class ContextMenuStore {

@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { MoreHorizontal, Heart, Music2, Pause } from 'lucide-svelte';
+  import { onDestroy } from 'svelte';
+  import { TrackSelection } from '$lib/stores/track-selection.svelte';
+  import TrackSelectionBar from './TrackSelectionBar.svelte';
+  import { MoreHorizontal, Heart, Music2, Pause, Check } from 'lucide-svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { trackMenu } from '$lib/services/track-actions';
@@ -19,7 +22,9 @@
     onDownload = (track: Track) => void downloads.start(track).catch((error) => toasts.show(error)),
     indexOffset = 0,
     resetKey,
+    playlistId,
   }: {
+    playlistId?: string;
     indexOffset?: number;
     resetKey?: string | number;
     tracks?: Track[];
@@ -27,6 +32,61 @@
     onDownload?: (track: Track) => void;
   } = $props();
 
+  const selection = new TrackSelection();
+  let longPress: ReturnType<typeof setTimeout> | undefined;
+  let suppressClick = false;
+  let startX = 0,
+    startY = 0;
+  $effect(() => {
+    resetKey;
+    selection.clear();
+  });
+  $effect(() => {
+    selection.retain(tracks.map((t) => t.id));
+  });
+  onDestroy(() => clearTimeout(longPress));
+  function clickTrack(event: MouseEvent, track: Track) {
+    if (suppressClick) {
+      suppressClick = false;
+      event.preventDefault();
+      return;
+    }
+    if (selection.active || event.ctrlKey || event.metaKey || event.shiftKey) {
+      selection.select(
+        track.id,
+        tracks.map((t) => t.id),
+        event.shiftKey,
+        event.ctrlKey || event.metaKey,
+      );
+    } else handlePlay(track);
+  }
+  function press(event: PointerEvent, track: Track) {
+    clearTimeout(longPress);
+    suppressClick = false;
+    if (event.pointerType === 'mouse') return;
+    startX = event.clientX;
+    startY = event.clientY;
+    longPress = setTimeout(() => {
+      selection.select(
+        track.id,
+        tracks.map((t) => t.id),
+      );
+      suppressClick = true;
+    }, 500);
+  }
+  function move(event: PointerEvent) {
+    if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) clearTimeout(longPress);
+  }
+  function selectionKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && selection.active) {
+      event.stopPropagation();
+      selection.clear();
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && selection.active) {
+      event.preventDefault();
+      selection.all(tracks.map((t) => t.id));
+    }
+  }
   // Identitas tetap sama setelah audio online tersedia secara offline.
   function isCurrentTrack(track: Track): boolean {
     const current = queue.currentTrack;
@@ -54,6 +114,11 @@
   }
 
   function handleContextMenu(event: MouseEvent, track: Track, index: number): void {
+    if (suppressClick) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     trackMenu(event, track, {
       onDownload,
       onRemove: onRemove ? () => onRemove?.(index) : undefined,
@@ -61,7 +126,9 @@
   }
 </script>
 
-<div class="w-full min-w-0 select-none">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="w-full min-w-0 select-none" onkeydown={selectionKey}>
+  <TrackSelectionBar {selection} {tracks} {playlistId} />
   <div
     class="track-grid items-center border-b border-zinc-800 px-2 py-3 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
   >
@@ -90,17 +157,29 @@
             : `Resume ${name}`
           : `Play ${name}`}
         <div
-          class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {current
-            ? 'bg-emerald-400/5'
-            : 'hover:bg-zinc-900/70'}"
+          class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selection.ids.has(
+            track.id,
+          )
+            ? 'bg-emerald-400/10 ring-1 ring-emerald-400/30 ring-inset'
+            : current
+              ? 'bg-emerald-400/5'
+              : 'hover:bg-zinc-900/70'}"
         >
           <button
             role="row"
             data-row-focus
             type="button"
-            onclick={() => handlePlay(track)}
-            oncontextmenu={(e) => handleContextMenu(e, track, index)}
-            disabled={player.isLoading || queue.isNavigating || !playable}
+            onclick={(e) => clickTrack(e, track)}
+            onpointerdown={(e) => press(e, track)}
+            onpointermove={move}
+            onpointerup={() => clearTimeout(longPress)}
+            onpointercancel={() => clearTimeout(longPress)}
+            oncontextmenu={(e) => {
+              if (selection.active || suppressClick) e.preventDefault();
+              else handleContextMenu(e, track, index);
+            }}
+            disabled={!selection.active && (player.isLoading || queue.isNavigating || !playable)}
+            aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
             aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
             title={playLabel}
             class="absolute inset-0 z-0 rounded-xl"
@@ -109,9 +188,12 @@
             class="pointer-events-none relative z-10 hidden items-center justify-center font-mono text-xs text-zinc-500 sm:flex"
             aria-hidden="true"
           >
-            {#if playing}<Pause class="h-4 w-4 text-emerald-400" />{:else}<span
-                >{indexOffset + index + 1}</span
-              >{/if}
+            {#if selection.active}{#if selection.ids.has(track.id)}<Check
+                  class="h-4 w-4 text-emerald-400"
+                />{:else}<span class="h-4 w-4 rounded border border-zinc-600"
+                ></span>{/if}{:else if playing}<Pause
+                class="h-4 w-4 text-emerald-400"
+              />{:else}<span>{indexOffset + index + 1}</span>{/if}
           </div>
           <div class="pointer-events-none relative z-10 flex min-w-0 items-center gap-2.5 sm:gap-3">
             <TrackCover {track} size="sm" />
