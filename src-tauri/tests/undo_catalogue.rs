@@ -185,3 +185,30 @@ fn undo_removal_restores_audio_cover_favorite_and_playlist_without_rewriting_aud
     undo(&db);
     assert!(db.get("abcdefghijk").unwrap().unwrap().downloaded);
 }
+
+#[test]
+fn undo_after_audio_eviction_restores_catalogue_without_claiming_offline_availability() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    db.remember(track("abcdefghijk"), "favorite").unwrap();
+    let source = dir.path().join("staging/audio");
+    std::fs::write(&source, b"data").unwrap();
+    db.publish(
+        "abcdefghijk",
+        &source,
+        "m4a",
+        "audio/mp4",
+        true,
+        db.generation("abcdefghijk").unwrap().unwrap(),
+        None,
+    )
+    .unwrap();
+    db.remove("abcdefghijk").unwrap();
+    let undo_root = dir.path().join("undo");
+    assert!(undo_root.starts_with(dir.path()));
+    std::fs::remove_dir_all(undo_root).unwrap();
+    undo(&db);
+    let restored = db.get("abcdefghijk").unwrap().unwrap();
+    assert!(restored.in_library && restored.is_favorite == Some(true));
+    assert!(!restored.downloaded && db.asset("abcdefghijk").unwrap().is_none());
+}

@@ -923,6 +923,7 @@ pub async fn download_managed(
             for (name,value) in stream.headers{request=request.header(name,value);}
             let response=request.send().await.map_err(|e|e.to_string())?.error_for_status().map_err(|e|e.to_string())?;
             let expected=response.content_length();
+            crate::storage_usage::ensure_space(library.root(), expected.unwrap_or(8 * 1024 * 1024).saturating_mul(2))?;
             let mime=response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("audio/webm").to_string();
             let extension=crate::audio_cache::audio_extension(&mime).ok_or("Format audio tidak didukung")?.to_string();
             let root=library.root().join("staging");
@@ -934,6 +935,7 @@ pub async fn download_managed(
             let mut last_progress=std::time::Instant::now()-Duration::from_secs(1);
             while let Some(chunk)=tokio::time::timeout(Duration::from_secs(30),chunks.next()).await.map_err(|_|"Koneksi download tidak merespons")? {
                 let chunk=chunk.map_err(|e|e.to_string())?;
+                if written / (8*1024*1024) != (written + chunk.len() as u64) / (8*1024*1024) { crate::storage_usage::ensure_space(library.root(), chunk.len() as u64)?; }
                 file.write_all(&chunk).await.map_err(|e|e.to_string())?;written+=chunk.len() as u64;
                 if last_progress.elapsed()>=Duration::from_millis(200) { progress(DownloadProgress{job_id:job_id.clone(),stage:"downloading".into(),percent:expected.filter(|n|*n>0).map(|n|(written as f64/n as f64*100.).min(99.))});last_progress=std::time::Instant::now(); }
             }

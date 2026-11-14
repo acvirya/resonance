@@ -212,6 +212,7 @@ impl Library {
               COMMIT;").map_err(err)?;
         }
         crate::history::install(&db)?;
+        library.recover_pending_undo()?;
         library.retry_cleanup()?;
         // Abandoned incomplete transfers are never library assets.
         for entry in fs::read_dir(root.join("staging")).map_err(err)?.flatten() {
@@ -739,6 +740,7 @@ impl Library {
         self.retry_cleanup()
     }
     pub fn retry_cleanup(&self) -> Result<()> {
+        self.recover_pending_undo()?;
         let db = self.connect()?;
         let paths = db
             .prepare("SELECT path FROM cleanup")
@@ -747,6 +749,10 @@ impl Library {
             .map_err(err)?
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(err)?;
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut quarantine = crate::storage_usage::Quarantine::load(self)?;
         for path in paths {
             let path = PathBuf::from(path);
             // Only previously generated app-owned source directories may be removed.
@@ -758,7 +764,7 @@ impl Library {
             {
                 continue;
             }
-            let removed = match self.quarantine(&path) {
+            let removed = match quarantine.move_asset(&path) {
                 Ok(true) => true,
                 Ok(false) => fs::remove_dir_all(&path).is_ok() || !path.exists(),
                 Err(_) => false,
@@ -861,12 +867,23 @@ impl Library {
         if fs::metadata(&target).is_ok_and(|m| m.len() != asset.bytes) {
             fs::remove_file(&target).map_err(err)?;
         }
+        crate::storage_usage::ensure_space(
+            self.root(),
+            if target.exists() {
+                65536
+            } else {
+                bytes.saturating_add(65536)
+            }
+            .saturating_add(cover.map_or(0, |c| c.len() as u64)),
+        )?;
         if !target.exists() {
             let mut temp = tempfile::NamedTempFile::new_in(&directory).map_err(err)?;
+            crate::recovery_test::disk_failure("publish-write")?;
             std::io::copy(&mut fs::File::open(path).map_err(err)?, &mut temp).map_err(err)?;
             temp.as_file().sync_all().map_err(err)?;
             temp.persist_noclobber(&target).map_err(err)?;
         }
+        crate::recovery_test::checkpoint("publish-audio");
         if let Some(cover) = cover {
             let ext = if cover.starts_with(b"\x89PNG") {
                 "png"
@@ -887,6 +904,7 @@ impl Library {
         manifest
             .persist(directory.join("manifest.json"))
             .map_err(err)?;
+        crate::recovery_test::checkpoint("publish-manifest");
         let mut writer = self.connect()?;
         let tx = writer.transaction().map_err(err)?;
         if pinned && existing.as_ref().is_none_or(|a| !a.pinned) {

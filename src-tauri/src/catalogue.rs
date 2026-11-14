@@ -92,6 +92,7 @@ fn valid_cover(cover: &Option<serde_json::Value>) -> bool {
 impl Library {
     pub fn export_catalogue(&self, path: &Path) -> Result<Summary> {
         let mut db = self.connect()?;
+        crate::recovery_test::limit_database(&db)?;
         let tx = db.transaction().map_err(err)?;
         let mut statement = tx.prepare("SELECT json,favorite,edited,added FROM tracks WHERE in_library=1 ORDER BY youtube_id").map_err(err)?;
         let tracks = statement
@@ -190,14 +191,17 @@ impl Library {
         }
         let _guard = self.assets.lock().map_err(err)?;
         let mut db = self.connect()?;
+        crate::recovery_test::limit_database(&db)?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(err)?;
         history::begin(&tx, "Import catalogue")?;
+        crate::recovery_test::disk_failure("import-write")?;
         for item in &backup.tracks {
             let t = &item.track;
             tx.execute("INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library,favorite,added,edited) VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8,?9) ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,in_library=1,removed=0,favorite=excluded.favorite,added=excluded.added,edited=excluded.edited,generation=generation+1",params![t.youtube_id,serde_json::to_string(t).map_err(err)?,t.title,t.artist.as_deref().unwrap_or(""),t.album.as_deref().unwrap_or(""),t.duration,item.favorite,item.added,item.edited]).map_err(err)?;
         }
+        crate::recovery_test::checkpoint("import-written");
         for p in &backup.playlists {
             tx.execute("INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,cover=excluded.cover",params![p.id,p.name,p.pinned,p.cover.as_ref().map(|v|v.to_string())]).map_err(err)?;
             tx.execute("DELETE FROM playlist_tracks WHERE playlist_id=?1", [&p.id])

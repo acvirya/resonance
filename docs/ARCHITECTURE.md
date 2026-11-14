@@ -148,3 +148,12 @@ Audit memakai keyset pagination 32 aset dan melepaskan koneksi pembacaan sebelum
 
 
 Persistensi download v2 menyimpan satu record IndexedDB per job dan urutan stabil. Upgrade dari v1 memigrasikan hanya snapshot yang sudah dipublikasikan dalam satu transaksi versionchange; chunk hilang membatalkan upgrade dan mempertahankan database lama. Perubahan stage/antrean ditulis segera, progress digabungkan setiap 200 ms untuk UI dan maksimal sekali per detik ke disk. Transaksi delta memakai durability strict; perubahan yang gagal disimpan tetap ditandai untuk dicoba ulang. Retry dan Resume menggunakan jobId semula.
+
+
+Storage usage dihitung pada worker, tanpa mutex writer: ukuran audio cache/download berdasarkan katalog, ukuran filesystem untuk Undo, staging, database/WAL dan total aset (selisih mencakup sidecar serta orphan). UI menyediakan refresh manual; angka adalah ukuran file logis, bukan alokasi blok disk, dan dapat berubah selama transfer. fs2 membaca ruang tersedia/total volume; kegagalan pembacaan ditampilkan sebagai tidak tersedia.
+
+Download/cache melakukan preflight dengan cadangan 256 MiB serta kebutuhan staging+salinan publikasi, memeriksa ulang tiap 8 MiB transfer dan sebelum publikasi. Penolakan ruang rendah atau error I/O tidak memublikasikan availability. Ini headroom, bukan reservasi eksklusif terhadap proses lain di OS; kegagalan disk tetap ditangani sebagai kegagalan job yang dapat di-Retry.
+
+Quarantine audio Undo dibatasi 1 GiB global, 50 langkah, dan 24 jam. Indeks pemilik direktori dimuat sekali per cleanup pass; audio tertua dilepas sebelum aset baru dipindahkan. Aset yang melebihi batas tidak ditahan. Journal katalog tetap tersedia, sehingga Undo memulihkan relasi/metadata tetapi tidak mengklaim offline jika audio sudah dilepas. File terkunci tetap dihitung; penghapusan dicoba ulang pada maintenance.
+
+Undo merekam intent beserta rencana file yang sebelumnya tidak ada di direktori aktif dalam transaksi terpisah sebelum pemindahan. Startup memulihkan intent yang belum commit sebelum cleanup; file yang sejak awal sudah ada tidak dipindahkan kembali. Commit invers katalog sekaligus menghapus intent. Kegagalan runtime juga mencoba mengembalikan file agar Undo bisa diulang. Hook crash dan disk fault hanya aktif pada feature test-tools; tes menggunakan child process miliknya sendiri. Pengujian forced termination mencakup sesudah audio/manifest publikasi, sebelum commit impor, serta sebelum/sesudah commit Undo. SQLITE_FULL diuji melalui max_page_count; ENOSPC/ruang rendah diinjeksikan tanpa memenuhi disk pengguna.

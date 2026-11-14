@@ -24,6 +24,7 @@ pub fn install(db: &Connection) -> Result<()> {
       CREATE TABLE IF NOT EXISTS undo_changes(seq INTEGER PRIMARY KEY,event_id TEXT NOT NULL REFERENCES undo_events(id) ON DELETE CASCADE,sql TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS undo_event_changes ON undo_changes(event_id,seq);
       CREATE TABLE IF NOT EXISTS undo_media(event_id TEXT NOT NULL REFERENCES undo_events(id) ON DELETE CASCADE,youtube_id TEXT NOT NULL,json TEXT NOT NULL,PRIMARY KEY(event_id,youtube_id));
+      CREATE TABLE IF NOT EXISTS undo_attempts(id TEXT PRIMARY KEY REFERENCES undo_events(id) ON DELETE CASCADE,moves TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS undo_sources(event_id TEXT NOT NULL REFERENCES undo_events(id) ON DELETE CASCADE,youtube_id TEXT NOT NULL,PRIMARY KEY(event_id,youtube_id));").map_err(err)?;
     // New mutable tables must opt into this registry. Inverse SQL is generated from trusted schema names,
     // Text uses hex literals so Unicode, quotes and embedded NUL round-trip exactly.
@@ -185,133 +186,230 @@ impl Library {
     }
     pub fn undo_change(&self, id: &str) -> Result<()> {
         let _guard = self.assets.lock().map_err(err)?;
+        self.recover_pending_undo()?;
         let mut db = self.connect()?;
-        let tx = db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(err)?;
-        let latest: Option<String> = tx
-            .query_row(
-                "SELECT id FROM undo_events WHERE created>=?1 ORDER BY rowid DESC LIMIT 1",
-                [now() - 86_400_000],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(err)?;
-        if latest.as_deref() != Some(id) {
-            return Err(
-                "Undo harus mengikuti urutan perubahan terbaru. Muat ulang riwayat.".into(),
-            );
-        }
-        tx.execute_batch("PRAGMA defer_foreign_keys=ON;")
-            .map_err(err)?;
-        let media = tx
-            .prepare("SELECT youtube_id FROM undo_media WHERE event_id=?1")
-            .map_err(err)?
-            .query_map([id], |r| r.get::<_, String>(0))
-            .map_err(err)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(err)?;
-        // Restore files before publishing rows. A failed move leaves the journal retryable.
-        for source in &media {
-            crate::online::video_url(source)?;
-            let from = self.root().join("undo").join(id).join(source_key(source));
-            let target = self.asset_dir(source);
-            if from.exists() {
-                fs::create_dir_all(&target).map_err(err)?;
-                for item in fs::read_dir(&from).map_err(err)? {
-                    let item = item.map_err(err)?;
-                    if !item.file_type().map_err(err)?.is_file() {
-                        continue;
-                    }
-                    let dest = target.join(item.file_name());
-                    if !dest.exists() {
-                        fs::rename(item.path(), dest).map_err(err)?;
-                    }
-                }
-            }
-            tx.execute(
-                "DELETE FROM cleanup WHERE path=?1",
-                [target.to_string_lossy().as_ref()],
-            )
-            .map_err(err)?;
-        }
-        let sql = tx
-            .prepare("SELECT sql FROM undo_changes WHERE event_id=?1 ORDER BY seq DESC")
-            .map_err(err)?
-            .query_map([id], |r| r.get::<_, String>(0))
-            .map_err(err)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(err)?;
-        for command in sql {
-            tx.execute_batch(&command).map_err(err)?;
-        }
-        // Any newly downloaded asset removed by Undo is physically cleaned up as well.
-        let sources = tx
-            .prepare("SELECT youtube_id FROM undo_sources WHERE event_id=?1")
-            .map_err(err)?
-            .query_map([id], |r| r.get::<_, String>(0))
-            .map_err(err)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(err)?;
-        for source in sources {
-            let asset: Option<String> = tx
+        let result = (|| {
+            // Commit intent independently. A killed process cannot strand files halfway through Undo.
+            let plan = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(err)?;
+            let latest: Option<String> = plan
                 .query_row(
-                    "SELECT json FROM assets WHERE youtube_id=?1",
-                    [&source],
+                    "SELECT id FROM undo_events WHERE created>=?1 ORDER BY rowid DESC LIMIT 1",
+                    [now() - 86_400_000],
                     |r| r.get(0),
                 )
                 .optional()
                 .map_err(err)?;
-            if let Some(json) = asset {
-                if let Ok(asset) = serde_json::from_str::<crate::library::Asset>(&json)
-                    && asset.valid()
-                    && asset.youtube_id == source
-                    && self.asset_dir(&source).is_dir()
-                {
-                    crate::library::write_manifest(&self.asset_dir(&source), &asset)?;
+            if latest.as_deref() != Some(id) {
+                return Err(
+                    "Undo harus mengikuti urutan perubahan terbaru. Muat ulang riwayat.".into(),
+                );
+            }
+            let media = plan
+                .prepare("SELECT youtube_id,json FROM undo_media WHERE event_id=?1")
+                .map_err(err)?
+                .query_map([id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(err)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(err)?;
+            let mut moves: Vec<(String, String)> = Vec::new();
+            for (source, json) in media {
+                let asset: crate::library::Asset = serde_json::from_str(&json).map_err(err)?;
+                if !asset.valid() || asset.youtube_id != source {
+                    return Err("Invalid Undo asset".into());
                 }
-            } else if self.asset_dir(&source).exists() {
+                let from = self.root().join("undo").join(id).join(source_key(&source));
+                let mut names = vec![
+                    format!("{}.{}", asset.sha256, asset.extension),
+                    "manifest.json".into(),
+                ];
+                if let Some(cover) = asset.cover {
+                    names.push(cover);
+                }
+                for name in names {
+                    if from.join(&name).is_file() && !self.asset_dir(&source).join(&name).exists() {
+                        moves.push((source.clone(), name));
+                    }
+                }
+            }
+            plan.execute(
+                "INSERT INTO undo_attempts(id,moves) VALUES(?1,?2)",
+                params![id, serde_json::to_string(&moves).map_err(err)?],
+            )
+            .map_err(err)?;
+            plan.commit().map_err(err)?;
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(err)?;
+            let latest: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM undo_events WHERE created>=?1 ORDER BY rowid DESC LIMIT 1",
+                    [now() - 86_400_000],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(err)?;
+            if latest.as_deref() != Some(id) {
+                return Err(
+                    "Undo harus mengikuti urutan perubahan terbaru. Muat ulang riwayat.".into(),
+                );
+            }
+            tx.execute_batch("PRAGMA defer_foreign_keys=ON;")
+                .map_err(err)?;
+            let media = tx
+                .prepare("SELECT youtube_id FROM undo_media WHERE event_id=?1")
+                .map_err(err)?
+                .query_map([id], |r| r.get::<_, String>(0))
+                .map_err(err)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(err)?;
+            // Restore files before publishing rows. A failed move leaves the journal retryable.
+            for source in &media {
+                crate::online::video_url(source)?;
+                let from = self.root().join("undo").join(id).join(source_key(source));
+                let target = self.asset_dir(source);
+                if from.exists() {
+                    fs::create_dir_all(&target).map_err(err)?;
+                    for item in fs::read_dir(&from).map_err(err)? {
+                        let item = item.map_err(err)?;
+                        if !item.file_type().map_err(err)?.is_file() {
+                            continue;
+                        }
+                        let dest = target.join(item.file_name());
+                        if !dest.exists() {
+                            fs::rename(item.path(), dest).map_err(err)?;
+                        }
+                    }
+                }
                 tx.execute(
-                    "INSERT OR IGNORE INTO cleanup VALUES(?1)",
-                    [self.asset_dir(&source).to_string_lossy().as_ref()],
+                    "DELETE FROM cleanup WHERE path=?1",
+                    [target.to_string_lossy().as_ref()],
                 )
                 .map_err(err)?;
             }
+            crate::recovery_test::checkpoint("undo-files");
+            let sql = tx
+                .prepare("SELECT sql FROM undo_changes WHERE event_id=?1 ORDER BY seq DESC")
+                .map_err(err)?
+                .query_map([id], |r| r.get::<_, String>(0))
+                .map_err(err)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(err)?;
+            for command in sql {
+                tx.execute_batch(&command).map_err(err)?;
+            }
+            // Any newly downloaded asset removed by Undo is physically cleaned up as well.
+            let sources = tx
+                .prepare("SELECT youtube_id FROM undo_sources WHERE event_id=?1")
+                .map_err(err)?
+                .query_map([id], |r| r.get::<_, String>(0))
+                .map_err(err)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(err)?;
+            for source in sources {
+                let asset: Option<String> = tx
+                    .query_row(
+                        "SELECT json FROM assets WHERE youtube_id=?1",
+                        [&source],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(err)?;
+                if let Some(json) = asset {
+                    if let Ok(asset) = serde_json::from_str::<crate::library::Asset>(&json)
+                        && asset.valid()
+                        && asset.youtube_id == source
+                    {
+                        let audio = self
+                            .asset_dir(&source)
+                            .join(format!("{}.{}", asset.sha256, asset.extension));
+                        if fs::metadata(audio).is_ok_and(|m| m.is_file() && m.len() == asset.bytes)
+                        {
+                            crate::recovery_test::disk_failure("undo-manifest")?;
+                            crate::library::write_manifest(&self.asset_dir(&source), &asset)?;
+                        } else {
+                            // Quarantine is bounded: catalogue Undo survives audio eviction.
+                            tx.execute("DELETE FROM assets WHERE youtube_id=?1", [&source])
+                                .map_err(err)?;
+                            tx.execute(
+                                "UPDATE tracks SET generation=generation+1 WHERE youtube_id=?1",
+                                [&source],
+                            )
+                            .map_err(err)?;
+                        }
+                    }
+                } else if self.asset_dir(&source).exists() {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO cleanup VALUES(?1)",
+                        [self.asset_dir(&source).to_string_lossy().as_ref()],
+                    )
+                    .map_err(err)?;
+                }
+            }
+            tx.execute("DELETE FROM undo_events WHERE id=?1", [id])
+                .map_err(err)?;
+            tx.commit().map_err(err)?;
+            crate::recovery_test::checkpoint("undo-committed");
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = self.recover_pending_undo();
+            return Err(error);
         }
-        tx.execute("DELETE FROM undo_events WHERE id=?1", [id])
-            .map_err(err)?;
-        tx.commit().map_err(err)?;
         self.retry_cleanup()
     }
-    pub(crate) fn quarantine(&self, path: &std::path::Path) -> Result<bool> {
+    pub(crate) fn recover_pending_undo(&self) -> Result<()> {
         let db = self.connect()?;
-        // Resolve by the canonical source directory, never by an arbitrary user-provided path.
-        let mut statement = db.prepare("SELECT m.event_id,m.youtube_id FROM undo_media m JOIN undo_events e ON e.id=m.event_id WHERE e.created>=?1 ORDER BY e.rowid DESC").map_err(err)?;
-        for row in statement
-            .query_map([now() - 86_400_000], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })
+        let intents = db
+            .prepare("SELECT id,moves FROM undo_attempts")
             .map_err(err)?
-        {
-            let (event, source) = row.map_err(err)?;
-            if self.asset_dir(&source) != path {
-                continue;
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(err)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(err)?;
+        for (id, json) in intents {
+            if uuid::Uuid::parse_str(&id).is_err() {
+                return Err("Invalid Undo recovery ID".into());
             }
-            let target = self
-                .root()
-                .join("undo")
-                .join(event)
-                .join(source_key(&source));
-            if target.exists() {
-                return Ok(false);
+            let moves: Vec<(String, String)> = serde_json::from_str(&json).map_err(err)?;
+            for (source, name) in moves {
+                crate::online::video_url(&source)?;
+                let asset_json: String = db
+                    .query_row(
+                        "SELECT json FROM undo_media WHERE event_id=?1 AND youtube_id=?2",
+                        params![id, source],
+                        |r| r.get(0),
+                    )
+                    .map_err(err)?;
+                let asset: crate::library::Asset =
+                    serde_json::from_str(&asset_json).map_err(err)?;
+                if !asset.valid()
+                    || asset.youtube_id != source
+                    || !(name == format!("{}.{}", asset.sha256, asset.extension)
+                        || name == "manifest.json"
+                        || asset.cover.as_deref() == Some(&name))
+                {
+                    return Err("Invalid Undo recovery asset".into());
+                }
+                let target = self.asset_dir(&source);
+                let from = self.root().join("undo").join(&id).join(source_key(&source));
+                let path = target.join(&name);
+                if path.is_file() && !from.join(&name).exists() {
+                    fs::create_dir_all(&from).map_err(err)?;
+                    fs::rename(path, from.join(name)).map_err(err)?;
+                }
+                if let Some(current) = self.asset(&source)? {
+                    fs::create_dir_all(&target).map_err(err)?;
+                    crate::library::write_manifest(&target, &current)?;
+                }
             }
-            fs::create_dir_all(target.parent().unwrap()).map_err(err)?;
-            if path.exists() {
-                fs::rename(path, target).map_err(err)?;
-            }
-            return Ok(true);
+            db.execute("DELETE FROM undo_attempts WHERE id=?1", [&id])
+                .map_err(err)?;
         }
-        Ok(false)
+        Ok(())
     }
     pub(crate) fn prune_undo_files(&self) -> Result<()> {
         let db = self.connect()?;
@@ -344,6 +442,7 @@ impl Library {
                 let _ = fs::remove_dir_all(item.path());
             }
         }
+        crate::storage_usage::Quarantine::load(self)?;
         Ok(())
     }
 }

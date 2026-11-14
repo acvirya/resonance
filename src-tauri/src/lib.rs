@@ -7,7 +7,9 @@ pub mod library;
 pub mod models;
 pub mod music_metadata;
 pub mod online;
+mod recovery_test;
 pub mod storage_audit;
+pub mod storage_usage;
 pub mod stream_proxy;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -52,6 +54,7 @@ pub fn run() {
             catalogue::catalogue_import,
             storage_audit::catalogue_audit,
             storage_audit::cancel_catalogue_audit,
+            storage_usage::storage_usage,
             history::undo_history,
             history::undo_change,
             library::playlist_catalogue,

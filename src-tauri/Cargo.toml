@@ -37,6 +37,7 @@ axum = "0.8"
 uuid = { version = "1", features = ["v4"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
 sha2 = "0.10"
+fs2 = "0.4"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -56,4 +57,9 @@ test-tools = []
 [[bin]]
 name = "resonance-test-tool"
 path = "tests/support/tool.rs"
+required-features = ["test-tools"]
+
+[[bin]]
+name = "resonance-recovery-fixture"
+path = "tests/support/recovery.rs"
 required-features = ["test-tools"]

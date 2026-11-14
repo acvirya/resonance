@@ -252,6 +252,7 @@ impl AudioCache {
         }
         let source = id.to_string();
         let setup=self.library.run(move|library|{
+    crate::storage_usage::ensure_space(library.root(), bytes.saturating_mul(2))?;
     let options=Self::options(&library.connect()?)?;
     if !options.enabled || (options.max_bytes>0 && bytes>options.max_bytes){return Err("Cache nonaktif atau audio melebihi batas ukuran".into())}
     if library.get(&source)?.is_none(){library.remember(serde_json::from_value(serde_json::json!({"id":format!("youtube:{source}"),"youtubeId":source,"source":"youtube","title":source,"duration":0})).map_err(|e|e.to_string())?,"remember")?;}
@@ -288,6 +289,11 @@ impl CacheWriter {
     pub async fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.written + bytes.len() as u64 > self.expected {
             return Err("Audio melebihi ukuran cache".into());
+        }
+        if self.written / (8 * 1024 * 1024)
+            != (self.written + bytes.len() as u64) / (8 * 1024 * 1024)
+        {
+            crate::storage_usage::ensure_space(self.cache.library.root(), bytes.len() as u64)?;
         }
         self.file
             .as_mut()
