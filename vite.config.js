@@ -9,6 +9,19 @@ export default defineConfig(() => ({
   plugins: [tailwindcss(), sveltekit()],
   // Verification workspaces share packages, but never Vite's mutable optimizer cache.
   cacheDir: process.env.RESONANCE_VERIFY ? '.vite-cache' : 'node_modules/.vite',
+  // These imports are reached through Svelte routes and dynamic native adapters.
+  // Discover them before serving the first page to avoid an optimizer-triggered reload.
+  optimizeDeps: {
+    include: [
+      '@tauri-apps/api/core',
+      '@tauri-apps/api/event',
+      '@tauri-apps/api/path',
+      '@tauri-apps/api/window',
+      '@tauri-apps/plugin-dialog',
+      '@tauri-apps/plugin-opener',
+      'lucide-svelte',
+    ],
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
