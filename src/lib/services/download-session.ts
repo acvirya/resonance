@@ -22,15 +22,26 @@ export function openDownloads(): Promise<IDBDatabase> {
       const header = tx.objectStore('state').get('snapshot');
       header.onsuccess = () => {
         const value = header.result;
-        if (!value) { db.deleteObjectStore('jobs'); return; }
-        if (typeof value.id !== 'string' || !Number.isSafeInteger(value.chunks) || value.chunks < 0 || value.chunks > 100_000) {
-          tx.abort(); return;
+        if (!value) {
+          db.deleteObjectStore('jobs');
+          return;
+        }
+        if (
+          typeof value.id !== 'string' ||
+          !Number.isSafeInteger(value.chunks) ||
+          value.chunks < 0 ||
+          value.chunks > 100_000
+        ) {
+          tx.abort();
+          return;
         }
         const chunks: unknown[][] = [];
         let left = value.chunks;
         const migrate = () => {
           const jobs = recoverJobs(chunks.flat());
-          jobs.forEach((job, order) => entries.put({ jobId: job.jobId, order, job: portableJob(job) }));
+          jobs.forEach((job, order) =>
+            entries.put({ jobId: job.jobId, order, job: portableJob(job) }),
+          );
           tx.objectStore('state').put(jobs.length, 'nextOrder');
           tx.objectStore('state').delete('snapshot');
           db.deleteObjectStore('jobs');
@@ -39,7 +50,10 @@ export function openDownloads(): Promise<IDBDatabase> {
         for (let i = 0; i < value.chunks; i++) {
           const chunk = tx.objectStore('jobs').get(`${value.id}:${i}`);
           chunk.onsuccess = () => {
-            if (!Array.isArray(chunk.result)) { tx.abort(); return; }
+            if (!Array.isArray(chunk.result)) {
+              tx.abort();
+              return;
+            }
             chunks[i] = chunk.result;
             if (--left === 0) migrate();
           };
@@ -48,17 +62,28 @@ export function openDownloads(): Promise<IDBDatabase> {
     };
     let blocked = false;
     request.onsuccess = () => {
-      if (blocked) { request.result.close(); return; }
+      if (blocked) {
+        request.result.close();
+        return;
+      }
       request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };
     request.onerror = () => reject(request.error);
-    request.onblocked = () => { blocked = true; reject(new Error('Tutup jendela Resonance lain untuk memperbarui antrean download.')); };
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('Tutup jendela Resonance lain untuk memperbarui antrean download.'));
+    };
   });
 }
 function portableJob(job: DownloadJob) {
-  return { jobId: job.jobId, track: sessionTrack(job.track), stage: job.stage, error: job.error,
-    percent: Number.isFinite(job.percent) ? job.percent : null };
+  return {
+    jobId: job.jobId,
+    track: sessionTrack(job.track),
+    stage: job.stage,
+    error: job.error,
+    percent: Number.isFinite(job.percent) ? job.percent : null,
+  };
 }
 function complete(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -128,8 +153,16 @@ export const downloadRepository: DownloadRepository = {
         for (const job of upsert) {
           const existing = entries.get(job.jobId);
           existing.onsuccess = () => {
-            entries.put({ jobId: job.jobId, order: existing.result?.order ?? next++, job: portableJob(job) });
-            try { tx.objectStore('state').put(next, 'nextOrder'); } catch { /* complete(tx) reports an aborted transaction. */ }
+            entries.put({
+              jobId: job.jobId,
+              order: existing.result?.order ?? next++,
+              job: portableJob(job),
+            });
+            try {
+              tx.objectStore('state').put(next, 'nextOrder');
+            } catch {
+              /* complete(tx) reports an aborted transaction. */
+            }
           };
         }
       };

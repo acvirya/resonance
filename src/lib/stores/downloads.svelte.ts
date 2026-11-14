@@ -24,7 +24,9 @@ export class DownloadStore {
   private progress = new Map<string, Progress>();
   private progressTimer?: ReturnType<typeof setTimeout>;
   private saveTimer?: ReturnType<typeof setTimeout>;
-  get jobs(): DownloadJob[] { return this.items; }
+  get jobs(): DownloadJob[] {
+    return this.items;
+  }
   set jobs(next: DownloadJob[]) {
     const previous = new Map(this.items.map((job) => [job.jobId, job]));
     for (const job of next) {
@@ -32,7 +34,10 @@ export class DownloadStore {
       previous.delete(job.jobId);
       this.removed.delete(job.jobId);
     }
-    for (const id of previous.keys()) { this.removed.add(id); this.dirty.delete(id); }
+    for (const id of previous.keys()) {
+      this.removed.add(id);
+      this.dirty.delete(id);
+    }
     this.items = next;
   }
   readonly concurrency = 2;
@@ -94,14 +99,17 @@ export class DownloadStore {
   }
   private persist(): Promise<void> {
     if (!this.repository) return Promise.resolve();
-    const write = this.persistence.catch(() => {}).then(async () => {
-      const upsert = [...this.dirty.values()];
-      const remove = [...this.removed];
-      if (!upsert.length && !remove.length) return;
-      await this.repository!.apply({ upsert, remove });
-      for (const job of upsert) if (this.dirty.get(job.jobId) === job) this.dirty.delete(job.jobId);
-      for (const id of remove) this.removed.delete(id);
-    });
+    const write = this.persistence
+      .catch(() => {})
+      .then(async () => {
+        const upsert = [...this.dirty.values()];
+        const remove = [...this.removed];
+        if (!upsert.length && !remove.length) return;
+        await this.repository!.apply({ upsert, remove });
+        for (const job of upsert)
+          if (this.dirty.get(job.jobId) === job) this.dirty.delete(job.jobId);
+        for (const id of remove) this.removed.delete(id);
+      });
     this.persistence = write;
     return write;
   }
@@ -136,6 +144,24 @@ export class DownloadStore {
     batch.push({ jobId, title: track.title, track, percent: null, stage: 'queued' });
     return promise;
   }
+  private async persistQueued(batch: DownloadJob[]): Promise<void> {
+    if (!this.repository) return;
+    try {
+      await this.persist();
+    } catch (error) {
+      // No native work may start until its identity is durable. Keep failed writes dirty
+      // and expose Resume instead of leaving an unstartable queued row after quota errors.
+      const ids = new Set(batch.map((job) => job.jobId));
+      this.jobs = this.jobs.map((job) => {
+        if (!ids.has(job.jobId) || this.running.has(job.jobId)) return job;
+        this.activeSources.delete(job.track.youtubeId!);
+        this.completions.get(job.jobId)?.done();
+        this.completions.delete(job.jobId);
+        return { ...job, stage: 'interrupted', error: String(error) };
+      });
+      throw error;
+    }
+  }
   async start(track: Track, record = true): Promise<void> {
     if (this.repository) await this.initialize();
     const batch: DownloadJob[] = [];
@@ -144,7 +170,7 @@ export class DownloadStore {
       if (record) this.rememberChange('Add download');
       this.jobs = [...this.jobs, ...batch];
     }
-    if (this.repository) await this.persist();
+    if (this.repository) await this.persistQueued(batch);
     this.pump();
     return completion;
   }
@@ -160,7 +186,7 @@ export class DownloadStore {
         recorded = true;
         this.jobs = [...this.jobs, ...batch];
       }
-      if (this.repository) await this.persist();
+      if (this.repository) await this.persistQueued(batch);
       this.pump();
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
@@ -182,11 +208,18 @@ export class DownloadStore {
       return;
     }
     let done!: () => void;
-    const promise = new Promise<void>((resolve) => { done = resolve; });
+    const promise = new Promise<void>((resolve) => {
+      done = resolve;
+    });
     this.completions.set(job.jobId, { promise, done });
     this.activeSources.set(source, job.jobId);
-    this.update(job.jobId, { stage: 'queued', percent: null, error: undefined, filePath: undefined });
-    if (this.repository) await this.persist();
+    this.update(job.jobId, {
+      stage: 'queued',
+      percent: null,
+      error: undefined,
+      filePath: undefined,
+    });
+    if (this.repository) await this.persistQueued([job]);
     this.pump();
     await promise;
   }
@@ -267,11 +300,15 @@ export class DownloadStore {
     this.progress = new Map();
     this.jobs = this.jobs.map((job) => {
       const progress = updates.get(job.jobId);
-      return progress && !this.terminal(job) && job.stage !== 'cancelling' ? { ...job, ...progress } : job;
+      return progress && !this.terminal(job) && job.stage !== 'cancelling'
+        ? { ...job, ...progress }
+        : job;
     });
     this.saveTimer ??= setTimeout(() => {
       this.saveTimer = undefined;
-      void this.persist().catch((error) => toasts.show(`Antrean download gagal disimpan: ${String(error)}`));
+      void this.persist().catch((error) =>
+        toasts.show(`Antrean download gagal disimpan: ${String(error)}`),
+      );
     }, 1000);
   }
   async cancel(jobId: string): Promise<void> {

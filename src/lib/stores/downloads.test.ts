@@ -186,7 +186,9 @@ it('retries failed transfers and clears history without removing active jobs', a
   expect(store.jobs).toHaveLength(1);
   expect(store.jobs[0].jobId).toBe(jobId);
   expect(store.jobs[0].error).toBeUndefined();
-  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'download_track')).toHaveLength(2);
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'download_track')).toHaveLength(
+    2,
+  );
   store.clearHistory();
   expect(store.jobs).toHaveLength(0);
 });
@@ -214,4 +216,73 @@ it('cancels a large batch while yielding and prevents later chunks from being en
   expect(store.activeCount).toBe(1);
   listeners.at(-1)!(vi.fn());
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+});
+
+it('coalesces progress and persists only the changed job without replacing terminal state', async () => {
+  vi.useFakeTimers();
+  try {
+    let progress!: (event: { payload: { jobId: string; percent: number; stage: string } }) => void;
+    vi.mocked(listen).mockImplementation(async (_event, handler) => {
+      progress = handler as typeof progress;
+      return vi.fn<() => void>();
+    });
+    let finish!: (value: unknown) => void;
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'download_track'
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : Promise.resolve(),
+    );
+    const saved = Array.from({ length: 2000 }, (_, i) => ({
+      jobId: `failed-${i}`,
+      title: track.title,
+      track,
+      stage: 'failed',
+      percent: null,
+    }));
+    const apply = vi.fn().mockResolvedValue(undefined);
+    const store = new DownloadStore({ read: async () => saved, apply });
+    const pending = store.start(track);
+    await vi.advanceTimersByTimeAsync(0);
+    const id = store.jobs.at(-1)!.jobId;
+    apply.mockClear();
+    for (let percent = 0; percent < 100; percent++)
+      progress({ payload: { jobId: id, percent, stage: 'downloading' } });
+    expect(store.jobs.at(-1)!.percent).toBeNull();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.jobs.at(-1)!.percent).toBe(99);
+    expect(apply).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(apply).toHaveBeenCalledOnce();
+    expect(apply.mock.calls[0][0].upsert).toHaveLength(1);
+    expect(apply.mock.calls[0][0].upsert[0]).toMatchObject({ jobId: id, percent: 99 });
+    // A final queued native event must not overwrite completion on the next UI tick.
+    progress({ payload: { jobId: id, percent: 99, stage: 'downloading' } });
+    finish({ ...track, downloaded: true });
+    await pending;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(store.jobs.at(-1)!.stage).toBe('completed');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('retains unsaved jobs after a quota error and resumes the same row after storage recovers', async () => {
+  const apply = vi
+    .fn()
+    .mockRejectedValueOnce(new DOMException('Disk quota full', 'QuotaExceededError'))
+    .mockResolvedValue(undefined);
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockResolvedValue({ ...track, downloaded: true });
+  const store = new DownloadStore({ read: async () => [], apply });
+  await expect(store.start(track)).rejects.toThrow('Disk quota full');
+  expect(invoke).not.toHaveBeenCalled();
+  expect(store.jobs[0].stage).toBe('interrupted');
+  const id = store.jobs[0].jobId;
+  await store.resumeInterrupted();
+  await vi.waitFor(() => expect(store.jobs[0].stage).toBe('completed'));
+  expect(store.jobs).toHaveLength(1);
+  expect(store.jobs[0].jobId).toBe(id);
+  expect(apply.mock.calls[1][0].upsert).toEqual([expect.objectContaining({ jobId: id })]);
 });

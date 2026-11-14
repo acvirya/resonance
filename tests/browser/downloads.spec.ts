@@ -8,7 +8,7 @@ test('restores interrupted downloads after reload and waits for an explicit resu
   await page.goto('/collections');
   await page.getByRole('button', { name: 'Actions for YouTube Fixture', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
-  await page.goto('/downloads');
+  await page.getByRole('link', { name: 'Open Downloads', exact: true }).click();
   await expect(page.getByLabel('Cancel download YouTube Fixture')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Resume interrupted downloads' })).toBeVisible();
