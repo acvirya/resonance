@@ -40,7 +40,7 @@ const report = {
     'sleep/resume, hardware audio switching and physical media keys require a disposable Windows environment',
   ],
 };
-let owned, browser, page, cdp;
+let owned, browser, page;
 async function launch() {
   owned = spawn(executable, [], {
     windowsHide: true,
@@ -68,8 +68,6 @@ async function launch() {
   page.on('pageerror', (e) =>
     report.errors.push({ at: new Date().toISOString(), message: e.message }),
   );
-  cdp = await page.context().newCDPSession(page);
-  await cdp.send('Network.enable');
   await page.evaluate(installAudioProbe);
 }
 async function navigate(path) {
