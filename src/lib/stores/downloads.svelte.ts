@@ -14,6 +14,7 @@ interface Progress {
 }
 export interface DownloadJob extends Progress {
   undoGroupId?: string;
+  cancelledByChange?: { id: string; at: number };
   title: string;
   track: Track;
   error?: string;
@@ -62,7 +63,8 @@ export class DownloadStore {
     this.index.set(job.jobId, job);
     if (job.stage === 'queued') this.waiting.add(job.jobId);
     else this.waiting.delete(job.jobId);
-    if (this.terminal(job) && job.stage !== 'interrupted') this.history.add(job.jobId);
+    if (this.terminal(job) && job.stage !== 'interrupted' && !job.cancelledByChange)
+      this.history.add(job.jobId);
     else this.history.delete(job.jobId);
     if (dirty) this.dirty.set(job.jobId, job);
     this.removed.delete(job.jobId);
@@ -90,6 +92,7 @@ export class DownloadStore {
   private batchRevision = 0;
   private undoneGroups = new Set<string>();
   private activeSources = new Map<string, string>();
+  private blockedSources = new Map<string, number>();
   private completions = new Map<string, { promise: Promise<void>; done: () => void }>();
   private initialization: Promise<void> | null = null;
   private restored = false;
@@ -206,7 +209,12 @@ export class DownloadStore {
     batch: DownloadJob[],
     undoGroupId?: string,
   ): Promise<void> | undefined {
-    if (!track.youtubeId || library.snapshot(track).downloaded === true) return;
+    if (
+      !track.youtubeId ||
+      this.blockedSources.has(track.youtubeId) ||
+      library.snapshot(track).downloaded === true
+    )
+      return;
     const duplicate = this.activeSources.get(track.youtubeId);
     if (duplicate) return this.completions.get(duplicate)?.promise;
     const jobId = crypto.randomUUID();
@@ -276,6 +284,55 @@ export class DownloadStore {
     this.jobs = this.jobs.filter((job) => job.undoGroupId !== group);
     await this.persist();
   }
+  /** Stop matching queued/native work before deletion; unrelated sources keep transferring. */
+  async withCancelledSources(tracks: Track[], mutation: () => Promise<string>): Promise<string> {
+    if (this.repository) await this.initialize();
+    const sources = new Set(tracks.flatMap((track) => track.youtubeId ?? []));
+    for (const source of sources)
+      this.blockedSources.set(source, (this.blockedSources.get(source) ?? 0) + 1);
+    const jobs = this.jobs.filter(
+      (job) =>
+        sources.has(job.track.youtubeId!) && (!this.terminal(job) || job.stage === 'interrupted'),
+    );
+    const pending = jobs.flatMap((job) => this.completions.get(job.jobId)?.promise ?? []);
+    try {
+      await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
+      await Promise.all(pending);
+      const id = await mutation();
+      for (const job of jobs) {
+        if (this.index.get(job.jobId)?.stage === 'cancelled')
+          this.update(job.jobId, { cancelledByChange: { id, at: Date.now() } });
+      }
+      await this.persist().catch((error) => toasts.show(error));
+      return id;
+    } catch (error) {
+      // A failed catalogue mutation must leave a recoverable plan, never restart it silently.
+      for (const job of jobs)
+        if (this.index.get(job.jobId)?.stage === 'cancelled')
+          this.update(job.jobId, { stage: 'interrupted', percent: null });
+      await this.persist().catch((failure) => toasts.show(failure));
+      throw error;
+    } finally {
+      for (const source of sources) {
+        const left = this.blockedSources.get(source)! - 1;
+        if (left) this.blockedSources.set(source, left);
+        else this.blockedSources.delete(source);
+      }
+      this.pump();
+    }
+  }
+  async restoreCancelledSelection(id: string): Promise<void> {
+    for (const job of this.jobs) {
+      if (job.stage === 'cancelled' && job.cancelledByChange?.id === id)
+        this.update(job.jobId, {
+          stage: 'interrupted',
+          percent: null,
+          error: undefined,
+          cancelledByChange: undefined,
+        });
+    }
+    await this.persist().catch((error) => toasts.show(error));
+  }
   async startMany(tracks: Track[], record = true, undoGroupId?: string): Promise<void> {
     if (this.repository) await this.initialize();
     let recorded = false;
@@ -309,7 +366,13 @@ export class DownloadStore {
   }
   private queueRetry(job: DownloadJob, preserveGroup = false): Promise<void> | undefined {
     const source = job.track.youtubeId;
-    if (!source || this.running.has(job.jobId) || this.activeSources.has(source)) return;
+    if (
+      !source ||
+      this.blockedSources.has(source) ||
+      this.running.has(job.jobId) ||
+      this.activeSources.has(source)
+    )
+      return;
     if (library.snapshot(job.track).downloaded) {
       this.update(job.jobId, { stage: 'completed', percent: 100, error: undefined });
       return;
@@ -326,6 +389,7 @@ export class DownloadStore {
       error: undefined,
       filePath: undefined,
       undoGroupId: preserveGroup ? job.undoGroupId : undefined,
+      cancelledByChange: undefined,
     });
     return promise;
   }
@@ -348,6 +412,7 @@ export class DownloadStore {
       const job = this.index.get(id)!;
       if (this.running.size >= this.concurrency) break;
       if (job.stage !== 'queued') continue;
+      if (this.blockedSources.has(job.track.youtubeId!)) continue;
       this.running.add(job.jobId);
       this.update(job.jobId, { stage: 'preparing' });
       void this.transfer(job);

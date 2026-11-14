@@ -80,6 +80,7 @@ function portableJob(job: DownloadJob) {
   return {
     jobId: job.jobId,
     undoGroupId: job.undoGroupId,
+    cancelledByChange: job.cancelledByChange,
     track: sessionTrack(job.track),
     stage: job.stage,
     error: job.error,
@@ -118,6 +119,12 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
           : {}),
         track,
         title: track.title,
+        ...(job.cancelledByChange &&
+        /^[a-f0-9-]{36}$/i.test(job.cancelledByChange.id) &&
+        Number.isFinite(job.cancelledByChange.at) &&
+        job.cancelledByChange.at > Date.now() - 86_400_000
+          ? { cancelledByChange: job.cancelledByChange }
+          : {}),
         stage: job.stage === 'cancelling' ? 'cancelled' : terminal ? job.stage : 'interrupted',
         percent: null,
         ...(typeof job.error === 'string' ? { error: job.error.slice(0, 1000) } : {}),

@@ -16,6 +16,55 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('cancels matching queued plans before deletion and durably restores them as interrupted with the same Undo', async () => {
+  let saved: DownloadJob[] = [
+    { jobId: 'waiting', track, title: track.title, stage: 'interrupted', percent: null },
+  ];
+  const repo = {
+    read: async () => recoverJobs(saved),
+    apply: async ({ upsert, remove }: { upsert: DownloadJob[]; remove: string[] }) => {
+      const index = new Map(saved.map((job) => [job.jobId, job]));
+      for (const id of remove) index.delete(id);
+      for (const job of upsert) index.set(job.jobId, structuredClone(job));
+      saved = [...index.values()];
+    },
+  };
+  const store = new DownloadStore(repo);
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const mutation = vi.fn(async () => {
+    expect(store.getJob('waiting').stage).toBe('cancelled');
+    await store.start(track, false); // A stale enqueue cannot revive a deleted source.
+    expect(store.jobIds).toEqual(['waiting']);
+    return id;
+  });
+  await store.withCancelledSources([track], mutation);
+  expect(saved[0].cancelledByChange?.id).toBe(id);
+  const restarted = new DownloadStore(repo);
+  await restarted.initialize();
+  await restarted.restoreCancelledSelection(id);
+  expect(restarted.getJob('waiting')).toMatchObject({
+    stage: 'interrupted',
+    cancelledByChange: undefined,
+  });
+  expect(invoke).not.toHaveBeenCalled();
+  expect(mutation).toHaveBeenCalledOnce();
+});
+it('keeps deletion failure recoverable and releases the source guard', async () => {
+  const store = new DownloadStore();
+  store.jobs = [
+    { jobId: 'waiting', track, title: track.title, stage: 'interrupted', percent: null },
+  ];
+  await expect(
+    store.withCancelledSources([track], async () => {
+      throw new Error('database busy');
+    }),
+  ).rejects.toThrow('database busy');
+  expect(store.getJob('waiting').stage).toBe('interrupted');
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockResolvedValue({ ...track, downloaded: true });
+  await store.start(track, false);
+  expect(store.jobs.at(-1)?.stage).toBe('completed');
+});
 it('retries a failed initial read once for concurrent callers and preserves unsaved session jobs', async () => {
   const local = { jobId: 'local', title: track.title, track, stage: 'interrupted', percent: null };
   const saved = { ...local, jobId: 'saved' };

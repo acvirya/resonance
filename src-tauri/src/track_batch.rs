@@ -201,6 +201,18 @@ pub async fn track_batch(
     playlist_id: Option<String>,
     new_playlist_name: Option<String>,
 ) -> Result<String, String> {
+    if action == "remove" || action == "delete-download" {
+        if tracks.is_empty() || tracks.len() > 10_000 || new_playlist_name.is_some() {
+            return Err("Pilihan atau aksi tidak valid".into());
+        }
+        // Validate the complete request before cancelling any native transfer.
+        for track in &tracks {
+            canonical(track.clone())?;
+        }
+        for track in &tracks {
+            state.cancel_source(track.youtube_id.as_deref().ok_or("ID YouTube tidak ada")?)?;
+        }
+    }
     state
         .library()?
         .run(move |db| {

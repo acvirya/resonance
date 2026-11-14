@@ -55,6 +55,41 @@ test('batch deletion explains impact, cancels safely and uses one native command
   expect(calls[0].args.tracks).toHaveLength(5);
 });
 
+test('deleting a selection stops active and waiting downloads before changing Collections', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 5, downloadDelay: 60_000 });
+  await page.goto('/collections');
+  await page.getByRole('button', { name: 'Select tracks', exact: true }).click();
+  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByLabel('Actions for selected tracks').click();
+  await page.getByRole('menuitem', { name: 'Download selected', exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).__calls.filter((c: any) => c.command === 'download_track').length,
+      ),
+    )
+    .toBe(2);
+  await page.getByLabel('Actions for selected tracks').click();
+  await page
+    .getByRole('menuitem', { name: 'Remove selected from Collections', exact: true })
+    .click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Remove selected tracks', exact: true })
+    .click();
+  await expect(page.getByText('0 tracks found in collection')).toBeVisible();
+  await page.waitForTimeout(300);
+  const calls = await page.evaluate(() => (window as any).__calls);
+  expect(calls.filter((c: any) => c.command === 'cancel_download')).toHaveLength(2);
+  expect(calls.filter((c: any) => c.command === 'download_track')).toHaveLength(2);
+  const removal = calls.findIndex(
+    (c: any) => c.command === 'track_batch' && c.args.action === 'remove',
+  );
+  expect(calls.slice(removal + 1).some((c: any) => c.command === 'download_track')).toBe(false);
+});
+
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`long press selects without playback or overflow at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -113,17 +148,27 @@ test('creates a playlist containing the selection with one native transaction', 
   expect(calls[0].args.newPlaylistName).toBe('Selection mix');
   expect(calls[0].args.tracks).toHaveLength(4);
 });
-test('a native touch hold selects a track without opening its context menu or starting audio',async({page})=>{
-  await page.setViewportSize({width:375,height:800});
-  await installTauriFixture(page,{trackCount:5});await page.goto('/collections');
-  const row=page.getByRole('row',{name:'Play Song 00000',exact:true});
-  const box=(await row.boundingBox())!;
-  const cdp=await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+80,y:box.y+25}]});
-  await expect(page.getByText('1 selected',{exact:true})).toBeVisible();
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await expect(row).toHaveAttribute('aria-selected','true');
+test('a native touch hold selects a track without opening its context menu or starting audio', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await installTauriFixture(page, { trackCount: 5 });
+  await page.goto('/collections');
+  const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+  const box = (await row.boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: box.x + 80, y: box.y + 25 }],
+  });
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(row).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('menu')).toHaveCount(0);
-  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.command==='resolve_stream'))).toHaveLength(0);
+  expect(
+    await page.evaluate(() =>
+      (window as any).__calls.filter((c: any) => c.command === 'resolve_stream'),
+    ),
+  ).toHaveLength(0);
 });
