@@ -31,13 +31,16 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   });
 }
 
-
-test('audit exposes progress and cancellation while the settings page remains usable', async ({ page }) => {
+test('audit exposes progress and cancellation while the settings page remains usable', async ({
+  page,
+}) => {
   await installTauriFixture(page, { auditDelay: 60_000 });
   await page.goto('/settings');
   const storage = page.getByRole('region', { name: 'Storage consistency' });
   await storage.getByRole('button', { name: 'Check storage', exact: true }).click();
-  await expect(storage.getByRole('status', { name: 'Storage audit progress' })).toContainText('3 / 100');
+  await expect(storage.getByRole('status', { name: 'Storage audit progress' })).toContainText(
+    '3 / 100',
+  );
   await storage.getByRole('button', { name: 'Cancel storage audit' }).click();
   await expect(storage.getByText('Pemeriksaan dibatalkan', { exact: false })).toBeVisible();
   await expect(storage.getByRole('button', { name: 'Check storage', exact: true })).toBeEnabled();

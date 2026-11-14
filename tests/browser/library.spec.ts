@@ -53,7 +53,12 @@ test('list and player switch a single status icon as a track is saved, downloade
   await checkQueue('In Collections');
   await row.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
-  await expect(page.getByLabel('Downloads', { exact: true })).toContainText('completed');
+  await expect(
+    page
+      .getByRole('row', { name: /Online Fixture/ })
+      .locator('..')
+      .getByRole('img', { name: 'Available offline', exact: true }),
+  ).toBeVisible();
   for (const region of [row, footer]) {
     const indicator = region.getByRole('img', { name: 'Available offline', exact: true });
     await expect(indicator).toBeInViewport();
@@ -116,7 +121,7 @@ test('adds without favorite or download, then removes the managed download and r
   await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
   await expect(
-    page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }),
+    row.locator('..').getByRole('img', { name: 'Available offline', exact: true }),
   ).toBeVisible();
   await page.reload();
   await expect(row).toHaveCount(1);
@@ -155,7 +160,12 @@ for (const action of ['favorite', 'playlist', 'download']) {
       await page.keyboard.press('Escape');
     } else if (action === 'download') {
       await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
-      await expect(page.getByLabel('Downloads', { exact: true })).toContainText('completed');
+      await expect(
+        page
+          .getByRole('row', { name: /Online Fixture/ })
+          .locator('..')
+          .getByRole('img', { name: 'Available offline', exact: true }),
+      ).toBeVisible();
     } else {
       await page.keyboard.press('Escape');
       await page
@@ -215,7 +225,12 @@ test('confirms removal of favorites, all playlist memberships and offline audio 
   await page.getByRole('button', { name: 'Add Online Fixture to favorites', exact: true }).click();
   await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
-  await expect(page.getByLabel('Downloads', { exact: true })).toContainText('completed');
+  await expect(
+    page
+      .getByRole('row', { name: /Online Fixture/ })
+      .locator('..')
+      .getByRole('img', { name: 'Available offline', exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Add to playlist', exact: true }).click();
   for (const name of ['A', 'B']) {

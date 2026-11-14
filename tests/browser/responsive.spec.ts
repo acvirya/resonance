@@ -152,7 +152,12 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await track.getByRole('button', { name: 'Actions for Online Fixture' }).click();
     await fitsViewport(page);
     await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
-    await expect(page.getByLabel('Downloads', { exact: true })).toContainText('completed');
+    await expect(
+      page
+        .getByRole('row', { name: /Online Fixture/ })
+        .locator('..')
+        .getByRole('img', { name: 'Available offline', exact: true }),
+    ).toBeVisible();
     await expect(
       track.getByRole('img', { name: 'Available offline', exact: true }),
     ).toBeInViewport();
