@@ -7,6 +7,7 @@ export async function installTauriFixture(
     trackCount?: number;
     scanDelay?: number;
     auditDelay?: number;
+    lowDisk?: boolean;
     failPrimaryStream?: boolean;
     metadataTitle?: string;
     metadataArtist?: string;
@@ -65,6 +66,7 @@ export async function installTauriFixture(
       trackCount,
       scanDelay,
       auditDelay,
+      lowDisk,
       failPrimaryStream,
       metadataTitle,
       metadataArtist,
@@ -245,11 +247,33 @@ export async function installTauriFixture(
               case 'undo_history':
                 return [];
               case 'cancel_catalogue_audit':
-                cancelAudit?.(); return;
+                cancelAudit?.();
+                return;
+              case 'storage_usage':
+                return {
+                  undoBytes: 1024 ** 2,
+                  undoLimitBytes: 1024 ** 3,
+                  stagingBytes: 2048,
+                  databaseBytes: 4096,
+                  assetBytes: 64 * 1024 ** 2,
+                  freeBytes: lowDisk ? 1024 ** 2 : 100 * 1024 ** 3,
+                  diskBytes: 200 * 1024 ** 3,
+                  lowDisk,
+                  reserveBytes: 256 * 1024 ** 2,
+                };
               case 'catalogue_audit':
                 if (auditDelay) {
-                  (window as any).__emitNative('catalogue-audit-progress', { jobId: args.jobId, progress: { checked: 3, total: 100, bytes: 1024 ** 2, phase: 'hashing' } });
-                  await new Promise<void>(resolve => { const timer = setTimeout(resolve, auditDelay); cancelAudit = () => { clearTimeout(timer); resolve(); }; });
+                  (window as any).__emitNative('catalogue-audit-progress', {
+                    jobId: args.jobId,
+                    progress: { checked: 3, total: 100, bytes: 1024 ** 2, phase: 'hashing' },
+                  });
+                  await new Promise<void>((resolve) => {
+                    const timer = setTimeout(resolve, auditDelay);
+                    cancelAudit = () => {
+                      clearTimeout(timer);
+                      resolve();
+                    };
+                  });
                 }
                 return {
                   cancelled: !!auditDelay,
@@ -525,6 +549,7 @@ export async function installTauriFixture(
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,
       auditDelay: options.auditDelay ?? 0,
+      lowDisk: options.lowDisk ?? false,
       failPrimaryStream: options.failPrimaryStream ?? false,
       metadataTitle: options.metadataTitle,
       metadataArtist: options.metadataArtist,

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import { toasts } from '$lib/stores/toasts.svelte';
+  import StorageUsage from '$lib/components/StorageUsage.svelte';
   import SelectField from '$lib/components/SelectField.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import type { SortField, SortOrder } from '$lib/services/track-query';
@@ -13,7 +14,12 @@
   import { refreshCatalogue } from '$lib/services/catalogue';
   import { listen } from '@tauri-apps/api/event';
   let auditId = $state<string | null>(null);
-  let auditProgress = $state<{ checked: number; total: number; bytes: number; phase: string } | null>(null);
+  let auditProgress = $state<{
+    checked: number;
+    total: number;
+    bytes: number;
+    phase: string;
+  } | null>(null);
   let cancellingAudit = $state(false);
   let catalogueBusy = $state(false);
   let audit = $state<{
@@ -63,9 +69,12 @@
     auditProgress = { checked: 0, total: 0, bytes: 0, phase: 'scanning' };
     let unlisten: (() => void) | undefined;
     try {
-      unlisten = await listen<{ jobId: string; progress: NonNullable<typeof auditProgress> }>('catalogue-audit-progress', ({ payload }) => {
-        if (payload.jobId === auditId) auditProgress = payload.progress;
-      });
+      unlisten = await listen<{ jobId: string; progress: NonNullable<typeof auditProgress> }>(
+        'catalogue-audit-progress',
+        ({ payload }) => {
+          if (payload.jobId === auditId) auditProgress = payload.progress;
+        },
+      );
       audit = await invoke('catalogue_audit', { repair, jobId });
       if (repair) {
         await undo.refresh();
@@ -83,8 +92,12 @@
   async function cancelAudit() {
     if (!auditId || cancellingAudit) return;
     cancellingAudit = true;
-    try { await invoke('cancel_catalogue_audit', { jobId: auditId }); }
-    catch (error) { cancellingAudit = false; toasts.show(error); }
+    try {
+      await invoke('cancel_catalogue_audit', { jobId: auditId });
+    } catch (error) {
+      cancellingAudit = false;
+      toasts.show(error);
+    }
   }
   type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
   let tools = $state<{ ytDlp: Version; ffmpeg: Version; newpipe: Version } | null>(null);
@@ -221,12 +234,26 @@
         disabled={catalogueBusy || !audit || (audit.repaired && !audit.cancelled)}
         onclick={() => void checkStorage(true)}>Repair storage</button
       >
-      {#if auditId}<button class="button-secondary" disabled={cancellingAudit} onclick={() => void cancelAudit()} aria-label="Cancel storage audit">{cancellingAudit ? 'Membatalkan...' : 'Cancel'}</button>{/if}
+      {#if auditId}<button
+          class="button-secondary"
+          disabled={cancellingAudit}
+          onclick={() => void cancelAudit()}
+          aria-label="Cancel storage audit">{cancellingAudit ? 'Membatalkan...' : 'Cancel'}</button
+        >{/if}
     </div>
     {#if auditId && auditProgress}
       <div class="space-y-2" role="status" aria-label="Storage audit progress">
-        <progress class="w-full accent-emerald-400" max={Math.max(1, auditProgress.total)} value={auditProgress.checked}></progress>
-        <p class="text-xs text-emerald-400">{auditProgress.checked} / {auditProgress.total} aset · {(auditProgress.bytes / 1024 ** 2).toFixed(1)} MB diperiksa</p>
+        <progress
+          class="w-full accent-emerald-400"
+          max={Math.max(1, auditProgress.total)}
+          value={auditProgress.checked}
+        ></progress>
+        <p class="text-xs text-emerald-400">
+          {auditProgress.checked} / {auditProgress.total} aset · {(
+            auditProgress.bytes /
+            1024 ** 2
+          ).toFixed(1)} MB diperiksa
+        </p>
       </div>
     {:else if catalogueBusy}<p role="status" class="text-xs text-emerald-400">
         Memproses katalog dan penyimpanan…
@@ -237,7 +264,11 @@
         class="space-y-2 rounded-xl border border-zinc-800 p-3 text-sm text-zinc-400"
       >
         <p class="font-medium text-zinc-200">
-          {audit.cancelled ? 'Pemeriksaan dibatalkan' : audit.repaired ? 'Perbaikan selesai' : 'Pemeriksaan selesai'} · {audit.checked} aset diperiksa
+          {audit.cancelled
+            ? 'Pemeriksaan dibatalkan'
+            : audit.repaired
+              ? 'Perbaikan selesai'
+              : 'Pemeriksaan selesai'} · {audit.checked} aset diperiksa
         </p>
         <p>
           {audit.missing} hilang · {audit.corrupt} rusak · {audit.manifests} manifest perlu diperbaiki
@@ -246,11 +277,13 @@
           {audit.covers} cover hilang · {audit.recovered} aset dapat dipulihkan · {audit.incomplete} file/folder
           belum lengkap
         </p>
-        {#if audit.skipped}<p>{audit.skipped} aset berubah atau sedang digunakan; periksa ulang untuk memvalidasinya.</p>{/if}
+        {#if audit.skipped}<p>
+            {audit.skipped} aset berubah atau sedang digunakan; periksa ulang untuk memvalidasinya.
+          </p>{/if}
         <p class="text-xs">
-          Perbaikan disimpan per batch kecil dan dapat di-Undo per batch. Cancel mempertahankan batch yang sudah selesai.
-          Transfer parsial tidak diteruskan berdasarkan byte. Job terputus dapat dimulai ulang di
-          Downloads.
+          Perbaikan disimpan per batch kecil dan dapat di-Undo per batch. Cancel mempertahankan
+          batch yang sudah selesai. Transfer parsial tidak diteruskan berdasarkan byte. Job terputus
+          dapat dimulai ulang di Downloads.
         </p>
       </div>
     {/if}
@@ -323,22 +356,7 @@
           1024
         ).toFixed(1)} MB
       </p>{/if}
-    {#if preferences.cacheStatus}<div class="grid gap-3 sm:grid-cols-2" aria-label="Storage usage">
-        <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-          <p class="text-xs text-zinc-500">Cache sementara</p>
-          <p class="mt-1 text-sm">
-            {(preferences.cacheStatus.bytes / 1024 ** 3).toFixed(2)} GB · {preferences.cacheStatus
-              .tracks} lagu
-          </p>
-        </div>
-        <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-          <p class="text-xs text-zinc-500">Download offline</p>
-          <p class="mt-1 text-sm">
-            {((preferences.cacheStatus.downloadBytes ?? 0) / 1024 ** 3).toFixed(2)} GB · {preferences
-              .cacheStatus.downloadTracks ?? 0} lagu
-          </p>
-        </div>
-      </div>{/if}
+    <StorageUsage />
     <button
       class="button-secondary inline-flex items-center gap-2"
       aria-label="Clear audio cache"

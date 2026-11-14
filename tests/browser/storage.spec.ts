@@ -31,3 +31,20 @@ test('size budget persists and deleting a download retains Collections and favor
     page.getByRole('button', { name: 'Remove Online Fixture from favorites' }),
   ).toBeVisible();
 });
+
+test('storage accounts for Undo, staging and disk headroom without overflowing mobile', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await installTauriFixture(page, { lowDisk: true });
+  await page.goto('/settings');
+  const usage = page.getByLabel('Storage usage');
+  await expect(usage).toContainText('Penampungan Undo');
+  await expect(usage).toContainText('Staging download');
+  await expect(usage).toContainText('1.00 MB');
+  await expect(usage).toContainText('2.00 KB');
+  await expect(usage).toContainText('Ruang disk tersedia');
+  await expect(usage.getByRole('alert')).toContainText('Ruang disk hampir penuh');
+  await usage.getByRole('button', { name: 'Refresh usage' }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
