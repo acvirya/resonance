@@ -32,6 +32,9 @@ test('measure 100k catalogue UI readiness, input-to-paint, long tasks and memory
         (window as any).__longTasks.push(...list.getEntries().map((e) => e.duration));
       }).observe({ type: 'longtask', buffered: true });
     });
+    const profile = await page.context().newCDPSession(page);
+    await profile.send('Profiler.enable');
+    await profile.send('Profiler.start');
     await page.goto('/collections');
     await expect(page.getByText('100000 tracks found in collection')).toBeVisible();
     await page.getByRole('row', { name: 'Play Song 00000', exact: true }).waitFor();
@@ -72,7 +75,13 @@ test('measure 100k catalogue UI readiness, input-to-paint, long tasks and memory
     });
     search.push(times.search);
     click.push(times.click);
-    const cdp = await page.context().newCDPSession(page);
+    const { profile: cpuProfile } = await profile.send('Profiler.stop');
+    await writeFile(`.svelte-kit/browser-cpu-${i}.json`, JSON.stringify(cpuProfile));
+    await testInfo.attach(`cpu-sample-${i}`, {
+      body: JSON.stringify(cpuProfile),
+      contentType: 'application/json',
+    });
+    const cdp = profile;
     await cdp.send('HeapProfiler.collectGarbage');
     // Runtime heap provides the actual JS heap; IPC fixture data is included in this figure.
     const heap = await cdp.send('Runtime.getHeapUsage');

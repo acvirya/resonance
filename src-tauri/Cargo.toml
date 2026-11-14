@@ -60,6 +60,11 @@ path = "tests/support/tool.rs"
 required-features = ["test-tools"]
 
 [[bin]]
+name = "resonance-benchmark-fixture"
+path = "tests/support/benchmark.rs"
+required-features = ["test-tools"]
+
+[[bin]]
 name = "resonance-recovery-fixture"
 path = "tests/support/recovery.rs"
 required-features = ["test-tools"]

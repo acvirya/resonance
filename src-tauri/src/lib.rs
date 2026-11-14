@@ -15,6 +15,23 @@ pub mod track_batch;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(feature = "test-tools")]
+    let context = {
+        let mut context = context;
+        if let Some(profile) = std::env::var_os("RESONANCE_TEST_PROFILE") {
+            let root = std::path::PathBuf::from(profile);
+            assert!(root.is_absolute(), "Test profile must be absolute");
+            context.config_mut().identifier = format!(
+                "com.virya.resonance-test-{}",
+                &crate::library::source_key(&root.to_string_lossy())[..12]
+            );
+            for window in &mut context.config_mut().app.windows {
+                window.data_directory = Some(root.join("webview"));
+            }
+        }
+        context
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -29,10 +46,12 @@ pub fn run() {
             } else {
                 online::Tools::bundled(&installed)
             };
-            let cache = audio_cache::AudioCache::new(
-                &app.path().app_local_data_dir()?.join("music-library"),
-            )
-            .map_err(std::io::Error::other)?;
+            let root = app.path().app_local_data_dir()?.join("music-library");
+            #[cfg(feature = "test-tools")]
+            let root = std::env::var_os("RESONANCE_TEST_PROFILE")
+                .map(|p| std::path::PathBuf::from(p).join("music-library"))
+                .unwrap_or(root);
+            let cache = audio_cache::AudioCache::new(&root).map_err(std::io::Error::other)?;
             cache.library.start_maintenance();
             app.manage(
                 online::OnlineState::with_cache(tools, cache).map_err(std::io::Error::other)?,
@@ -92,6 +111,6 @@ pub fn run() {
             online::audio_cache_status,
             online::clear_audio_cache,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
