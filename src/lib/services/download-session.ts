@@ -3,20 +3,62 @@ import type { DownloadJob } from '$lib/stores/downloads.svelte';
 
 export interface DownloadRepository {
   read(): Promise<DownloadJob[]>;
-  write(jobs: DownloadJob[]): Promise<void>;
+  apply(changes: { upsert: DownloadJob[]; remove: string[] }): Promise<void>;
 }
 
-/** Only complete snapshots are published. Chunking yields between large batches. */
-function open(): Promise<IDBDatabase> {
+/** Version 2 atomically migrates the last published v1 snapshot into ordered per-job records. */
+export function openDownloads(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('resonance-downloads', 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore('jobs');
-      request.result.createObjectStore('state');
+    const request = indexedDB.open('resonance-downloads', 2);
+    request.onupgradeneeded = (event) => {
+      const db = request.result;
+      const tx = request.transaction!;
+      const entries = db.createObjectStore('entries', { keyPath: 'jobId' });
+      entries.createIndex('order', 'order', { unique: true });
+      if (event.oldVersion === 0) {
+        db.createObjectStore('state');
+        return;
+      }
+      const header = tx.objectStore('state').get('snapshot');
+      header.onsuccess = () => {
+        const value = header.result;
+        if (!value) { db.deleteObjectStore('jobs'); return; }
+        if (typeof value.id !== 'string' || !Number.isSafeInteger(value.chunks) || value.chunks < 0 || value.chunks > 100_000) {
+          tx.abort(); return;
+        }
+        const chunks: unknown[][] = [];
+        let left = value.chunks;
+        const migrate = () => {
+          const jobs = recoverJobs(chunks.flat());
+          jobs.forEach((job, order) => entries.put({ jobId: job.jobId, order, job: portableJob(job) }));
+          tx.objectStore('state').put(jobs.length, 'nextOrder');
+          tx.objectStore('state').delete('snapshot');
+          db.deleteObjectStore('jobs');
+        };
+        if (!left) migrate();
+        for (let i = 0; i < value.chunks; i++) {
+          const chunk = tx.objectStore('jobs').get(`${value.id}:${i}`);
+          chunk.onsuccess = () => {
+            if (!Array.isArray(chunk.result)) { tx.abort(); return; }
+            chunks[i] = chunk.result;
+            if (--left === 0) migrate();
+          };
+        }
+      };
     };
-    request.onsuccess = () => resolve(request.result);
+    let blocked = false;
+    request.onsuccess = () => {
+      if (blocked) { request.result.close(); return; }
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () => reject(request.error);
+    request.onblocked = () => { blocked = true; reject(new Error('Tutup jendela Resonance lain untuk memperbarui antrean download.')); };
   });
+}
+function portableJob(job: DownloadJob) {
+  return { jobId: job.jobId, track: sessionTrack(job.track), stage: job.stage, error: job.error,
+    percent: Number.isFinite(job.percent) ? job.percent : null };
 }
 function complete(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -56,65 +98,40 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
 }
 export const downloadRepository: DownloadRepository = {
   async read() {
-    const db = await open();
+    const db = await openDownloads();
     try {
-      const tx = db.transaction(['jobs', 'state'], 'readonly');
-      const chunks: unknown[][] = [];
-      let expected = 0;
-      const request = tx.objectStore('state').get('snapshot');
+      const tx = db.transaction('entries', 'readonly');
+      const values: unknown[] = [];
+      const request = tx.objectStore('entries').index('order').openCursor();
       request.onsuccess = () => {
-        const header = request.result;
-        if (
-          !header ||
-          typeof header.id !== 'string' ||
-          !Number.isSafeInteger(header.chunks) ||
-          header.chunks < 0 ||
-          header.chunks > 100_000
-        )
-          return;
-        expected = header.chunks;
-        for (let i = 0; i < header.chunks; i++) {
-          const chunk = tx.objectStore('jobs').get(`${header.id}:${i}`);
-          chunk.onsuccess = () => {
-            if (Array.isArray(chunk.result)) chunks[i] = chunk.result;
-          };
-        }
+        const cursor = request.result;
+        if (!cursor) return;
+        values.push(cursor.value.job);
+        cursor.continue();
       };
       await complete(tx);
-      if (Array.from({ length: expected }, (_, i) => chunks[i]).some((chunk) => !chunk))
-        throw new Error('Snapshot antrean download tidak lengkap. Data tersimpan tidak ditimpa.');
-      return recoverJobs(chunks.flat());
+      return recoverJobs(values);
     } finally {
       db.close();
     }
   },
-  async write(jobs) {
-    const db = await open();
-    const id = crypto.randomUUID();
-    const chunks = Math.ceil(jobs.length / 200);
+  async apply({ upsert, remove }) {
+    if (!upsert.length && !remove.length) return;
+    const db = await openDownloads();
     try {
-      for (let i = 0; i < chunks; i++) {
-        const tx = db.transaction('jobs', 'readwrite');
-        tx.objectStore('jobs').put(
-          jobs.slice(i * 200, (i + 1) * 200).map((job) => ({
-            jobId: job.jobId,
-            track: sessionTrack(job.track),
-            stage: job.stage,
-            error: job.error,
-          })),
-          `${id}:${i}`,
-        );
-        await complete(tx);
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-      const tx = db.transaction(['jobs', 'state'], 'readwrite');
-      tx.objectStore('state').put({ id, chunks }, 'snapshot');
-      const request = tx.objectStore('jobs').openCursor();
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor) return;
-        if (!String(cursor.key).startsWith(`${id}:`)) cursor.delete();
-        cursor.continue();
+      const tx = db.transaction(['entries', 'state'], 'readwrite', { durability: 'strict' });
+      const entries = tx.objectStore('entries');
+      for (const id of remove) entries.delete(id);
+      const counter = tx.objectStore('state').get('nextOrder');
+      counter.onsuccess = () => {
+        let next = Number.isSafeInteger(counter.result) ? counter.result : 0;
+        for (const job of upsert) {
+          const existing = entries.get(job.jobId);
+          existing.onsuccess = () => {
+            entries.put({ jobId: job.jobId, order: existing.result?.order ?? next++, job: portableJob(job) });
+            try { tx.objectStore('state').put(next, 'nextOrder'); } catch { /* complete(tx) reports an aborted transaction. */ }
+          };
+        }
       };
       await complete(tx);
     } finally {

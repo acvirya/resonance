@@ -22,7 +22,7 @@ it('reconciles restored completed jobs against actual catalogue assets and enabl
     read: async () => [
       { jobId: 'old', title: track.title, track, stage: 'completed', percent: 100 },
     ],
-    write: vi.fn(),
+    apply: vi.fn(),
   });
   await store.initialize();
   expect(store.jobs[0]).toMatchObject({
@@ -52,8 +52,11 @@ it('durably queues work before native transfer and restores interrupted jobs wit
   let saved: DownloadJob[] = [];
   const repo = {
     read: async () => recoverJobs(saved),
-    write: async (jobs: DownloadJob[]) => {
-      saved = structuredClone(jobs);
+    apply: async ({ upsert, remove }: { upsert: DownloadJob[]; remove: string[] }) => {
+      const records = new Map(saved.map((job) => [job.jobId, job]));
+      remove.forEach((id) => records.delete(id));
+      upsert.forEach((job) => records.set(job.jobId, structuredClone(job)));
+      saved = [...records.values()];
     },
   };
   vi.mocked(listen).mockResolvedValue(vi.fn());

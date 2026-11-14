@@ -18,7 +18,23 @@ export interface DownloadJob extends Progress {
   filePath?: string;
 }
 export class DownloadStore {
-  jobs = $state.raw<DownloadJob[]>([]);
+  private items = $state.raw<DownloadJob[]>([]);
+  private dirty = new Map<string, DownloadJob>();
+  private removed = new Set<string>();
+  private progress = new Map<string, Progress>();
+  private progressTimer?: ReturnType<typeof setTimeout>;
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  get jobs(): DownloadJob[] { return this.items; }
+  set jobs(next: DownloadJob[]) {
+    const previous = new Map(this.items.map((job) => [job.jobId, job]));
+    for (const job of next) {
+      if (previous.get(job.jobId) !== job) this.dirty.set(job.jobId, job);
+      previous.delete(job.jobId);
+      this.removed.delete(job.jobId);
+    }
+    for (const id of previous.keys()) { this.removed.add(id); this.dirty.delete(id); }
+    this.items = next;
+  }
   readonly concurrency = 2;
   private running = new Set<string>();
   private started = new Set<string>();
@@ -46,7 +62,7 @@ export class DownloadStore {
   initialize(): Promise<void> {
     return (this.initialization ??= (async () => {
       if (!this.repository) return;
-      this.jobs = await this.repository.read();
+      this.items = await this.repository.read();
       await this.reconcile();
       if (this.jobs.some((job) => job.stage === 'interrupted'))
         toasts.show(
@@ -78,8 +94,14 @@ export class DownloadStore {
   }
   private persist(): Promise<void> {
     if (!this.repository) return Promise.resolve();
-    const jobs = this.jobs;
-    const write = this.persistence.catch(() => {}).then(() => this.repository!.write(jobs));
+    const write = this.persistence.catch(() => {}).then(async () => {
+      const upsert = [...this.dirty.values()];
+      const remove = [...this.removed];
+      if (!upsert.length && !remove.length) return;
+      await this.repository!.apply({ upsert, remove });
+      for (const job of upsert) if (this.dirty.get(job.jobId) === job) this.dirty.delete(job.jobId);
+      for (const id of remove) this.removed.delete(id);
+    });
     this.persistence = write;
     return write;
   }
@@ -192,7 +214,10 @@ export class DownloadStore {
       unlisten = await listen<Progress>('download-progress', ({ payload }) => {
         if (payload.jobId !== jobId) return;
         if (this.cancelled.has(jobId)) void this.sendCancel(jobId);
-        else this.update(jobId, payload);
+        else {
+          this.progress.set(jobId, payload);
+          this.progressTimer ??= setTimeout(() => this.flushProgress(), 200);
+        }
       });
       if (this.cancelled.has(jobId)) {
         this.update(jobId, { stage: 'cancelled' });
@@ -215,6 +240,7 @@ export class DownloadStore {
         error: String(e),
       });
     } finally {
+      this.progress.delete(jobId);
       unlisten?.();
       this.started.delete(jobId);
       this.cancelled.delete(jobId);
@@ -234,6 +260,19 @@ export class DownloadStore {
       );
       this.pump();
     }
+  }
+  private flushProgress(): void {
+    this.progressTimer = undefined;
+    const updates = this.progress;
+    this.progress = new Map();
+    this.jobs = this.jobs.map((job) => {
+      const progress = updates.get(job.jobId);
+      return progress && !this.terminal(job) && job.stage !== 'cancelling' ? { ...job, ...progress } : job;
+    });
+    this.saveTimer ??= setTimeout(() => {
+      this.saveTimer = undefined;
+      void this.persist().catch((error) => toasts.show(`Antrean download gagal disimpan: ${String(error)}`));
+    }, 1000);
   }
   async cancel(jobId: string): Promise<void> {
     const job = this.jobs.find((item) => item.jobId === jobId);
