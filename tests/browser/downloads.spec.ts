@@ -55,6 +55,7 @@ test('playlist downloads share a bounded queue with cancellation, retry, and off
   await page.getByRole('button', { name: 'Cancel all downloads' }).click();
   await expect(page.getByRole('button', { name: 'Cancel all downloads' })).toBeDisabled();
   await page.getByLabel('Retry download Song 0').click();
+  await expect(page.getByText('Song 0', { exact: true })).toHaveCount(1);
   await expect(page.getByLabel('Download progress for Song 0')).toHaveAttribute('value', '50');
   await expect(page.getByLabel('Delete download Song 0')).toBeEnabled({ timeout: 10000 });
   expect(

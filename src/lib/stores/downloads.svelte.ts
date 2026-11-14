@@ -86,11 +86,10 @@ export class DownloadStore {
   async resumeInterrupted(): Promise<void> {
     const jobs = this.jobs.filter((job) => job.stage === 'interrupted');
     if (jobs.length) this.rememberChange('Resume downloads');
-    for (const job of jobs) this.update(job.jobId, { stage: 'cancelled' });
-    await this.startMany(
-      jobs.map((job) => job.track),
-      false,
-    );
+    for (let i = 0; i < jobs.length; i++) {
+      void this.restart(jobs[i]).catch((error) => toasts.show(error));
+      if (i % 100 === 99) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
   get activeCount(): number {
     return this.jobs.filter((job) => !this.terminal(job)).length;
@@ -148,9 +147,26 @@ export class DownloadStore {
     const job = this.jobs.find((item) => item.jobId === jobId);
     if (job && ['failed', 'cancelled', 'interrupted'].includes(job.stage)) {
       this.rememberChange('Retry download');
-      if (job.stage === 'interrupted') this.update(jobId, { stage: 'cancelled' });
-      void this.start(job.track, false).catch((error) => toasts.show(error));
+      void this.restart(job).catch((error) => toasts.show(error));
     }
+  }
+  private async restart(job: DownloadJob): Promise<void> {
+    if (this.repository) await this.initialize();
+    const source = job.track.youtubeId;
+    if (!source || this.running.has(job.jobId) || this.activeSources.has(source)) return;
+    if (library.snapshot(job.track).downloaded) {
+      this.update(job.jobId, { stage: 'completed', percent: 100, error: undefined });
+      await this.persist();
+      return;
+    }
+    let done!: () => void;
+    const promise = new Promise<void>((resolve) => { done = resolve; });
+    this.completions.set(job.jobId, { promise, done });
+    this.activeSources.set(source, job.jobId);
+    this.update(job.jobId, { stage: 'queued', percent: null, error: undefined, filePath: undefined });
+    if (this.repository) await this.persist();
+    this.pump();
+    await promise;
   }
   clearHistory(): void {
     if (this.jobs.some((job) => this.terminal(job))) this.rememberChange('Clear download history');

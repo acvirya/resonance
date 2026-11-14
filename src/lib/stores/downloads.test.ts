@@ -176,8 +176,14 @@ it('retries failed transfers and clears history without removing active jobs', a
   const store = new DownloadStore();
   await store.start(track);
   expect(store.jobs[0].stage).toBe('failed');
-  store.retry(store.jobs[0].jobId);
+  const jobId = store.jobs[0].jobId;
+  store.retry(jobId);
+  store.retry(jobId);
   await vi.waitFor(() => expect(store.jobs.at(-1)?.stage).toBe('completed'));
+  expect(store.jobs).toHaveLength(1);
+  expect(store.jobs[0].jobId).toBe(jobId);
+  expect(store.jobs[0].error).toBeUndefined();
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'download_track')).toHaveLength(2);
   store.clearHistory();
   expect(store.jobs).toHaveLength(0);
 });
