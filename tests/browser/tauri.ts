@@ -135,10 +135,13 @@ export async function installTauriFixture(
         ...track,
         ...db.records[track.id],
       });
+      // Native queries use SQLite pagination. Avoid making the test boundary itself
+      // dominate a 100k benchmark by cloning every unchanged row or creating a
+      // new Intl.Collator on every comparison.
+      const collator = new Intl.Collator('en', { numeric: true });
       const all = (): Song[] => [
-        ...new Map(
-          [...base, ...(Object.values(db.records) as Song[])].map((t) => [t.id, get(t)]),
-        ).values(),
+        ...base.map((t) => (db.records[t.id] ? get(t) : t)),
+        ...(Object.values(db.records) as Song[]).filter((t) => !baseById.has(t.id)),
       ];
       const catalogue = () =>
         db.playlists.map((p: any) => ({
@@ -296,7 +299,14 @@ export async function installTauriFixture(
                   .filter((p: any) => p.tracks.some((t: Song) => t.youtubeId === args.youtubeId))
                   .map((p: any) => p.id);
               case 'playlist_memberships_many':
-                return Object.fromEntries((args.youtubeIds as string[]).map(id=>[id,db.playlists.filter((p:any)=>p.tracks.some((t:Song)=>t.youtubeId===id)).map((p:any)=>p.id)]));
+                return Object.fromEntries(
+                  (args.youtubeIds as string[]).map((id) => [
+                    id,
+                    db.playlists
+                      .filter((p: any) => p.tracks.some((t: Song) => t.youtubeId === id))
+                      .map((p: any) => p.id),
+                  ]),
+                );
               case 'playlist_mutate': {
                 const p = db.playlists.find((p: any) => p.id === args.id);
                 const track = args.track as Song;
@@ -398,10 +408,9 @@ export async function installTauriFixture(
                   tracks.sort((a: any, b: any) =>
                     q.scope === 'recent'
                       ? (b.recent ?? 0) - (a.recent ?? 0)
-                      : String(a[q.sort ?? 'title'] ?? '').localeCompare(
+                      : collator.compare(
+                          String(a[q.sort ?? 'title'] ?? ''),
                           String(b[q.sort ?? 'title'] ?? ''),
-                          'en',
-                          { numeric: true },
                         ) * (q.descending ? -1 : 1),
                   );
                 const offset = q.offset ?? 0;
