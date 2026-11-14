@@ -315,6 +315,11 @@ impl Library {
             }
             match c.change {
                 Change::Remove => {
+                    // A rejected manifest must not be adopted again by the next publication.
+                    let file = c.snapshot.folder.join("manifest.json");
+                    if file.exists() {
+                        fs::remove_file(file).map_err(err)?;
+                    }
                     tx.execute("DELETE FROM assets WHERE youtube_id=?1", [&c.snapshot.id])
                         .map_err(err)?;
                     tx.execute(

@@ -847,6 +847,7 @@ impl Library {
                 .filter(|m| m.len() == recovered.bytes)
                 .map(|_| recovered)
         });
+        let fresh_digest = digest.clone();
         let mut asset = existing
             .clone()
             .filter(|a| {
@@ -867,21 +868,28 @@ impl Library {
         if fs::metadata(&target).is_ok_and(|m| m.len() != asset.bytes) {
             fs::remove_file(&target).map_err(err)?;
         }
+        if path == target && fresh_digest != asset.sha256 {
+            return Err(
+                "Audio tersimpan rusak. Jalankan Repair storage lalu download ulang.".into(),
+            );
+        }
+        // A newly verified transfer may replace stale bytes under the same hash filename.
+        let copy_audio = !target.exists() || (path != target && fresh_digest == asset.sha256);
         crate::storage_usage::ensure_space(
             self.root(),
-            if target.exists() {
+            if !copy_audio {
                 65536
             } else {
                 bytes.saturating_add(65536)
             }
             .saturating_add(cover.map_or(0, |c| c.len() as u64)),
         )?;
-        if !target.exists() {
+        if copy_audio {
             let mut temp = tempfile::NamedTempFile::new_in(&directory).map_err(err)?;
             crate::recovery_test::disk_failure("publish-write")?;
             std::io::copy(&mut fs::File::open(path).map_err(err)?, &mut temp).map_err(err)?;
             temp.as_file().sync_all().map_err(err)?;
-            temp.persist_noclobber(&target).map_err(err)?;
+            temp.persist(&target).map_err(err)?;
         }
         crate::recovery_test::checkpoint("publish-audio");
         if let Some(cover) = cover {

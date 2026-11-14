@@ -285,3 +285,31 @@ fn audit_revalidates_file_stamps_before_writing_manifest() {
     assert!(!dir.join("manifest.json").exists());
     assert!(db.audit_catalogue(false).unwrap().corrupt > 0);
 }
+
+#[test]
+fn repair_allows_redownload_to_replace_same_size_corruption_under_the_original_hash() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    asset(&db, "abcdefghijk");
+    let original = db.asset("abcdefghijk").unwrap().unwrap();
+    let path = db
+        .asset_dir("abcdefghijk")
+        .join(format!("{}.{}", original.sha256, original.extension));
+    std::fs::write(&path, b"corrupted bytes").unwrap();
+    assert_eq!(db.audit_catalogue(true).unwrap().corrupt, 1);
+    let source = root.path().join("staging/redownload");
+    std::fs::write(&source, b"immutable bytes").unwrap();
+    db.publish(
+        "abcdefghijk",
+        &source,
+        "m4a",
+        "audio/mp4",
+        true,
+        db.generation("abcdefghijk").unwrap().unwrap(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"immutable bytes");
+    let report = db.audit_catalogue(false).unwrap();
+    assert_eq!((report.corrupt, report.manifests), (0, 0));
+}
