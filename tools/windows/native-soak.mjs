@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { chromium, expect } from '@playwright/test';
 import { assertIsolatedTestExecutable } from './native-profile.mjs';
+import { installAudioProbe } from './audio-probe.mjs';
 
 // Real installed WebView2 + SQLite + HTTP audio, with an isolated catalogue/profile.
 // Connectivity events are controlled signals; this does not suspend Windows or
@@ -69,26 +70,7 @@ async function launch() {
   );
   cdp = await page.context().newCDPSession(page);
   await cdp.send('Network.enable');
-  await page.evaluate(() => {
-    window.__audioEvents = [];
-    window.__soakAudio = new Set();
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function (...args) {
-      if (!window.__soakAudio.has(this)) {
-        window.__soakAudio.add(this);
-        for (const name of ['ended', 'error', 'waiting', 'stalled', 'playing'])
-          this.addEventListener(name, () =>
-            window.__audioEvents.push({
-              name,
-              at: Date.now(),
-              position: this.currentTime,
-              error: this.error?.code,
-            }),
-          );
-      }
-      return play.apply(this, args);
-    };
-  });
+  await page.evaluate(installAudioProbe);
 }
 async function navigate(path) {
   await page.evaluate((path) => {
@@ -108,19 +90,22 @@ async function sample() {
       timeout: 10000,
     })
     .toBe(true);
-  const audio = await page.evaluate(() => ({
-    events: window.__audioEvents.splice(0),
-    tracks: [...window.__soakAudio]
-      .filter((a) => a.src)
-      .map((a) => ({
-        position: a.currentTime,
-        paused: a.paused,
-        ended: a.ended,
-        readyState: a.readyState,
-        error: a.error?.code,
-      })),
-    title: document.querySelector('[aria-label="Music player"]')?.textContent,
-  }));
+  const audio = await page.evaluate(() => {
+    window.__pruneSoakAudio();
+    return {
+      events: window.__audioEvents.splice(0),
+      tracks: [...window.__soakAudio]
+        .filter((a) => a.src)
+        .map((a) => ({
+          position: a.currentTime,
+          paused: a.paused,
+          ended: a.ended,
+          readyState: a.readyState,
+          error: a.error?.code,
+        })),
+      title: document.querySelector('[aria-label="Music player"]')?.textContent,
+    };
+  });
   report.audioEvents.push(...audio.events);
   report.samples.push({
     at: new Date().toISOString(),
