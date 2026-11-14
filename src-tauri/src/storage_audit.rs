@@ -519,7 +519,16 @@ pub async fn catalogue_audit(
     }
     let result = library
         .run(move |db| {
+            let mut emitted = Instant::now() - Duration::from_millis(100);
             db.audit_catalogue_controlled(repair, &cancel, |progress| {
+                // Small files can complete faster than a WebView can consume per-file events.
+                // Keep cancellation/completion immediate and coalesce intermediate IPC progress.
+                if emitted.elapsed() < Duration::from_millis(100)
+                    && !matches!(progress.phase, "complete" | "cancelled")
+                {
+                    return;
+                }
+                emitted = Instant::now();
                 let _ = app.emit(
                     "catalogue-audit-progress",
                     serde_json::json!({"jobId":job_id,"progress":progress}),
