@@ -215,3 +215,73 @@ fn repair_rejects_manifest_path_traversal_and_does_not_touch_external_files() {
     assert_eq!(std::fs::read(external).unwrap(), b"protected");
     assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
 }
+
+#[test]
+fn audit_can_cancel_during_hashing_without_blocking_writers_or_publishing_repairs() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    asset(&db, "abcdefghijk");
+    std::fs::remove_file(db.asset_dir("abcdefghijk").join("manifest.json")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let report = db
+        .audit_catalogue_controlled(true, &cancel, |p| {
+            if p.bytes > 0 {
+                // A writer must complete even inside the hash progress callback.
+                db.remember(track("12345678901", "Concurrent writer"), "add")
+                    .unwrap();
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+    assert!(report.cancelled);
+    assert!(db.get("12345678901").unwrap().unwrap().in_library);
+    assert!(!db.asset_dir("abcdefghijk").join("manifest.json").exists());
+    assert!(db.audit_catalogue(true).unwrap().repaired);
+}
+#[test]
+fn audit_revalidates_generation_before_repair_and_never_resurrects_removed_download() {
+    use std::sync::atomic::AtomicBool;
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    asset(&db, "abcdefghijk");
+    std::fs::remove_file(db.asset_dir("abcdefghijk").join("manifest.json")).unwrap();
+    let mut changed = false;
+    let report = db
+        .audit_catalogue_controlled(true, &AtomicBool::new(false), |p| {
+            if p.phase == "validating" && !changed {
+                changed = true;
+                db.remove_download("abcdefghijk").unwrap();
+            }
+        })
+        .unwrap();
+    assert!(changed && report.skipped > 0);
+    assert!(db.asset("abcdefghijk").unwrap().is_none());
+    assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
+}
+#[test]
+fn audit_revalidates_file_stamps_before_writing_manifest() {
+    use std::sync::atomic::AtomicBool;
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    asset(&db, "abcdefghijk");
+    let a = db.asset("abcdefghijk").unwrap().unwrap();
+    let dir = db.asset_dir("abcdefghijk");
+    std::fs::remove_file(dir.join("manifest.json")).unwrap();
+    let mut changed = false;
+    let report = db
+        .audit_catalogue_controlled(true, &AtomicBool::new(false), |p| {
+            if p.phase == "validating" && !changed {
+                changed = true;
+                std::fs::write(
+                    dir.join(format!("{}.{}", a.sha256, a.extension)),
+                    b"changed after hashing",
+                )
+                .unwrap();
+            }
+        })
+        .unwrap();
+    assert!(changed && report.skipped > 0);
+    assert!(!dir.join("manifest.json").exists());
+    assert!(db.audit_catalogue(false).unwrap().corrupt > 0);
+}

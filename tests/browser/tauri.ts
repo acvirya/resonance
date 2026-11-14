@@ -6,6 +6,7 @@ export async function installTauriFixture(
   options: {
     trackCount?: number;
     scanDelay?: number;
+    auditDelay?: number;
     failPrimaryStream?: boolean;
     metadataTitle?: string;
     metadataArtist?: string;
@@ -63,6 +64,7 @@ export async function installTauriFixture(
     ({
       trackCount,
       scanDelay,
+      auditDelay,
       failPrimaryStream,
       metadataTitle,
       metadataArtist,
@@ -76,6 +78,7 @@ export async function installTauriFixture(
       downloadDelay,
       downloadFailures,
     }) => {
+      let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
       const transfers = new Map<string, () => void>();
       let activeDownloads = 0;
@@ -241,8 +244,15 @@ export async function installTauriFixture(
                 return catalogue();
               case 'undo_history':
                 return [];
+              case 'cancel_catalogue_audit':
+                cancelAudit?.(); return;
               case 'catalogue_audit':
+                if (auditDelay) {
+                  (window as any).__emitNative('catalogue-audit-progress', { jobId: args.jobId, progress: { checked: 3, total: 100, bytes: 1024 ** 2, phase: 'hashing' } });
+                  await new Promise<void>(resolve => { const timer = setTimeout(resolve, auditDelay); cancelAudit = () => { clearTimeout(timer); resolve(); }; });
+                }
                 return {
+                  cancelled: !!auditDelay,
                   checked: 1,
                   missing: 1,
                   corrupt: 0,
@@ -514,6 +524,7 @@ export async function installTauriFixture(
       downloadFailures: options.downloadFailures ?? 0,
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,
+      auditDelay: options.auditDelay ?? 0,
       failPrimaryStream: options.failPrimaryStream ?? false,
       metadataTitle: options.metadataTitle,
       metadataArtist: options.metadataArtist,

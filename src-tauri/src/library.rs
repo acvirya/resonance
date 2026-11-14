@@ -65,6 +65,7 @@ pub struct Library {
     root: Arc<PathBuf>,
     // Serializes asset publication, deletion and generation checks across cache/downloads.
     pub(crate) assets: Arc<Mutex<()>>,
+    pub(crate) audit: Arc<Mutex<Option<crate::storage_audit::AuditJob>>>,
 }
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -138,6 +139,7 @@ impl Library {
         let library = Self {
             root: Arc::new(root.to_path_buf()),
             assets: Arc::default(),
+            audit: Arc::default(),
         };
         let db = library.connect()?;
         db.execute_batch("PRAGMA journal_mode=WAL;

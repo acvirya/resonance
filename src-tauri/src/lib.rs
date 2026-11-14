@@ -7,6 +7,7 @@ pub mod library;
 pub mod models;
 pub mod music_metadata;
 pub mod online;
+pub mod storage_audit;
 pub mod stream_proxy;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -49,7 +50,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             catalogue::catalogue_export,
             catalogue::catalogue_import,
-            catalogue::catalogue_audit,
+            storage_audit::catalogue_audit,
+            storage_audit::cancel_catalogue_audit,
             history::undo_history,
             history::undo_change,
             library::playlist_catalogue,

@@ -11,6 +11,10 @@
   import { open, save } from '@tauri-apps/plugin-dialog';
   import { undo } from '$lib/stores/undo.svelte';
   import { refreshCatalogue } from '$lib/services/catalogue';
+  import { listen } from '@tauri-apps/api/event';
+  let auditId = $state<string | null>(null);
+  let auditProgress = $state<{ checked: number; total: number; bytes: number; phase: string } | null>(null);
+  let cancellingAudit = $state(false);
   let catalogueBusy = $state(false);
   let audit = $state<{
     checked: number;
@@ -21,6 +25,8 @@
     recovered: number;
     incomplete: number;
     repaired: boolean;
+    cancelled?: boolean;
+    skipped?: number;
   } | null>(null);
   async function backup(action: 'export' | 'import') {
     if (catalogueBusy) return;
@@ -52,8 +58,15 @@
   async function checkStorage(repair: boolean) {
     if (catalogueBusy) return;
     catalogueBusy = true;
+    const jobId = crypto.randomUUID();
+    auditId = jobId;
+    auditProgress = { checked: 0, total: 0, bytes: 0, phase: 'scanning' };
+    let unlisten: (() => void) | undefined;
     try {
-      audit = await invoke('catalogue_audit', { repair });
+      unlisten = await listen<{ jobId: string; progress: NonNullable<typeof auditProgress> }>('catalogue-audit-progress', ({ payload }) => {
+        if (payload.jobId === auditId) auditProgress = payload.progress;
+      });
+      audit = await invoke('catalogue_audit', { repair, jobId });
       if (repair) {
         await undo.refresh();
         await refreshCatalogue();
@@ -61,8 +74,17 @@
     } catch (error) {
       toasts.show(error);
     } finally {
+      unlisten?.();
+      auditId = null;
+      cancellingAudit = false;
       catalogueBusy = false;
     }
+  }
+  async function cancelAudit() {
+    if (!auditId || cancellingAudit) return;
+    cancellingAudit = true;
+    try { await invoke('cancel_catalogue_audit', { jobId: auditId }); }
+    catch (error) { cancellingAudit = false; toasts.show(error); }
   }
   type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
   let tools = $state<{ ytDlp: Version; ffmpeg: Version; newpipe: Version } | null>(null);
@@ -196,11 +218,17 @@
       >
       <button
         class="button-secondary"
-        disabled={catalogueBusy || !audit || audit.repaired}
+        disabled={catalogueBusy || !audit || (audit.repaired && !audit.cancelled)}
         onclick={() => void checkStorage(true)}>Repair storage</button
       >
+      {#if auditId}<button class="button-secondary" disabled={cancellingAudit} onclick={() => void cancelAudit()} aria-label="Cancel storage audit">{cancellingAudit ? 'Membatalkan...' : 'Cancel'}</button>{/if}
     </div>
-    {#if catalogueBusy}<p role="status" class="text-xs text-emerald-400">
+    {#if auditId && auditProgress}
+      <div class="space-y-2" role="status" aria-label="Storage audit progress">
+        <progress class="w-full accent-emerald-400" max={Math.max(1, auditProgress.total)} value={auditProgress.checked}></progress>
+        <p class="text-xs text-emerald-400">{auditProgress.checked} / {auditProgress.total} aset · {(auditProgress.bytes / 1024 ** 2).toFixed(1)} MB diperiksa</p>
+      </div>
+    {:else if catalogueBusy}<p role="status" class="text-xs text-emerald-400">
         Memproses katalog dan penyimpanan…
       </p>{/if}
     {#if audit}
@@ -209,7 +237,7 @@
         class="space-y-2 rounded-xl border border-zinc-800 p-3 text-sm text-zinc-400"
       >
         <p class="font-medium text-zinc-200">
-          {audit.repaired ? 'Perbaikan selesai' : 'Pemeriksaan selesai'} · {audit.checked} aset diperiksa
+          {audit.cancelled ? 'Pemeriksaan dibatalkan' : audit.repaired ? 'Perbaikan selesai' : 'Pemeriksaan selesai'} · {audit.checked} aset diperiksa
         </p>
         <p>
           {audit.missing} hilang · {audit.corrupt} rusak · {audit.manifests} manifest perlu diperbaiki
@@ -218,7 +246,9 @@
           {audit.covers} cover hilang · {audit.recovered} aset dapat dipulihkan · {audit.incomplete} file/folder
           belum lengkap
         </p>
+        {#if audit.skipped}<p>{audit.skipped} aset berubah atau sedang digunakan; periksa ulang untuk memvalidasinya.</p>{/if}
         <p class="text-xs">
+          Perbaikan disimpan per batch kecil dan dapat di-Undo per batch. Cancel mempertahankan batch yang sudah selesai.
           Transfer parsial tidak diteruskan berdasarkan byte. Job terputus dapat dimulai ulang di
           Downloads.
         </p>
