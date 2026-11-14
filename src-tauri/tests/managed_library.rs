@@ -417,6 +417,9 @@ fn migration_is_idempotent_and_queries_are_bounded_and_indexed() {
         0
     );
     assert!(db.remember(track("../escape", "Bad"), "add").is_err());
+    if let Some(path) = std::env::var_os("RESONANCE_NATIVE_BENCHMARK") {
+        mod_result_benchmark(&db, root.path(), std::path::Path::new(&path));
+    }
 }
 #[tokio::test]
 async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences() {
@@ -915,4 +918,57 @@ fn migrates_legacy_source_titles_and_untrusted_artists_once_with_fts_updates() {
             .as_deref(),
         Some("New Artist")
     );
+}
+
+// Opt-in measurement reuses the 100k regression fixture instead of reseeding it for each metric.
+fn mod_result_benchmark(db: &Library, root: &std::path::Path, destination: &std::path::Path) {
+    use std::time::Instant;
+    fn distribution(mut values: Vec<f64>) -> serde_json::Value {
+        values.sort_by(f64::total_cmp);
+        serde_json::json!({"samples":values.len(),"p50Ms":values[values.len()/2],"p95Ms":values[((values.len() as f64*0.95).ceil() as usize-1).min(values.len()-1)],"minMs":values[0],"maxMs":values[values.len()-1]})
+    }
+    let mut startup = Vec::new();
+    let mut search = Vec::new();
+    let mut click = Vec::new();
+    let mut page = Vec::new();
+    for _ in 0..20 {
+        let began = Instant::now();
+        let reopened = Library::new(root).unwrap();
+        reopened
+            .query(Query {
+                limit: Some(200),
+                ..Default::default()
+            })
+            .unwrap();
+        startup.push(began.elapsed().as_secs_f64() * 1000.);
+        let began = Instant::now();
+        db.query(Query {
+            search: Some("04999".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        search.push(began.elapsed().as_secs_f64() * 1000.);
+        let t = db.get("00000004999").unwrap().unwrap();
+        let began = Instant::now();
+        db.remember(t, "favorite").unwrap();
+        click.push(began.elapsed().as_secs_f64() * 1000.);
+        let began = Instant::now();
+        db.query(Query {
+            offset: Some(99800),
+            ..Default::default()
+        })
+        .unwrap();
+        page.push(began.elapsed().as_secs_f64() * 1000.);
+    }
+    #[cfg(windows)]
+    let memory = {
+        use std::os::windows::process::CommandExt;
+        let result=std::process::Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",&format!("Get-Process -Id {} | Select-Object WorkingSet64,PeakWorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress",std::process::id())]).creation_flags(0x08000000).output().unwrap();
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+    };
+    #[cfg(not(windows))]
+    let memory = serde_json::Value::Null;
+    let output = serde_json::json!({"tracks":100000,"build":"debug; native Library calls; warmed OS cache; no Tauri process/webview startup", "startupOpenAndFirstPage":distribution(startup),"search":distribution(search),"favoriteMutation":distribution(click),"lastPage":distribution(page),"nativeProcessMemoryBytes":memory});
+    std::fs::write(destination, serde_json::to_vec_pretty(&output).unwrap()).unwrap();
+    println!("Native benchmark: {output}");
 }

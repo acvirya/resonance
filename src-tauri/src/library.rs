@@ -528,15 +528,22 @@ impl Library {
         )
         .optional()
         .map_err(err)?
-        .map(|(json, member, favorite, added)| self.decorate(&json, member, favorite, added))
+        .map(|(json, member, favorite, added)| self.decorate(&db, &json, member, favorite, added))
         .transpose()
     }
-    fn decorate(&self, json: &str, member: bool, favorite: bool, added: i64) -> Result<Track> {
+    fn decorate(
+        &self,
+        db: &Connection,
+        json: &str,
+        member: bool,
+        favorite: bool,
+        added: i64,
+    ) -> Result<Track> {
         let mut track: Track = serde_json::from_str(json).map_err(err)?;
         track.in_library = member;
         track.is_favorite = Some(favorite);
         track.date_added = Some(added);
-        if let Some(asset) = self.asset(track.youtube_id.as_deref().unwrap_or(""))? {
+        if let Some(asset) = Self::asset_on(db, track.youtube_id.as_deref().unwrap_or(""))? {
             let path = self
                 .asset_dir(&asset.youtube_id)
                 .join(format!("{}.{}", asset.sha256, asset.extension));
@@ -653,7 +660,7 @@ impl Library {
         let mut tracks = Vec::new();
         for row in rows {
             let (json, member, favorite, added) = row.map_err(err)?;
-            tracks.push(self.decorate(&json, member, favorite, added)?);
+            tracks.push(self.decorate(&db, &json, member, favorite, added)?);
         }
         Ok(Page {
             tracks,
@@ -669,11 +676,13 @@ impl Library {
             .join(key)
     }
     pub fn asset(&self, id: &str) -> Result<Option<Asset>> {
-        let json = self
-            .connect()?
-            .query_row("SELECT json FROM assets WHERE youtube_id=?1", [id], |r| {
-                r.get::<_, String>(0)
-            })
+        Self::asset_on(&self.connect()?, id)
+    }
+    fn asset_on(db: &Connection, id: &str) -> Result<Option<Asset>> {
+        let json = db
+            .prepare_cached("SELECT json FROM assets WHERE youtube_id=?1")
+            .map_err(err)?
+            .query_row([id], |r| r.get::<_, String>(0))
             .optional()
             .map_err(err)?;
         Ok(json
@@ -1387,7 +1396,7 @@ impl Library {
                 .map_err(err)?
             {
                 let (json, member, favorite, added) = row.map_err(err)?;
-                tracks.push(self.decorate(&json, member, favorite, added)?);
+                tracks.push(self.decorate(&db, &json, member, favorite, added)?);
             }
             result.push(Playlist {
                 id,
