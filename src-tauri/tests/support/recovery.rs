@@ -4,6 +4,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let db = Library::new(std::path::Path::new(&args[2])).unwrap();
     let result = match args[1].as_str() {
+        "open" => db.query(Default::default()).map(|_| ()),
         "publish" => db
             .publish(
                 "abcdefghijk",

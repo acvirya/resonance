@@ -79,17 +79,17 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 Validasi lokal Windows pada perubahan ini:
 
-| Pemeriksaan        | Hasil dan cakupan                                                                                                                                                                                   |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Svelte/TypeScript  | 0 error, 0 warning                                                                                                                                                                                  |
-| Vitest             | 170 tes unit/komponen/IPC: pemulihan inisialisasi, indeks antrean, progress, storage trailing refresh, seleksi, pembatalan tunggal/kelompok, pemulihan/retensi rencana, queue, Undo dan metadata              |
+| Pemeriksaan        | Hasil dan cakupan                                                                                                                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Svelte/TypeScript  | 0 error, 0 warning                                                                                                                                                                                                       |
+| Vitest             | 170 tes unit/komponen/IPC: pemulihan inisialisasi, indeks antrean, progress, storage trailing refresh, seleksi, pembatalan tunggal/kelompok, pemulihan/retensi rencana, queue, Undo dan metadata                         |
 | Playwright         | 111 tes integrasi lulus; dua benchmark opt-in dijalankan terpisah. Termasuk cold startup tanpa reload optimizer, seleksi/pembatalan tunggal/kelompok, IndexedDB, storage, probe audio, 100.000 track dan lima breakpoint |
-| Rust deterministik | 73 tes SQLite/filesystem/proxy/extractor, batch Undo, audit bersamaan, crash publikasi/impor/Undo, SQLITE_FULL/ENOSPC dan batas Undo                                                                |
-| Java bundled       | 1 tes bridge NewPipe, termasuk path instalasi Windows dengan spasi                                                                                                                                  |
-| YouTube live       | 3 tes pencarian/resolusi, cache lengkap dan pemulihan, download immutable dengan cover serta pemakaian offline                                                                                      |
-| Build tools        | 6 tes checksum, archive traversal, isolasi workspace, cleanup, penolakan executable produksi oleh runner benchmark dan pelepasan referensi audio probe                                                |
-| Build produksi     | Adapter-static dan installer NSIS x64 berhasil; installer terbaru 138,86 MiB                                                                                                                        |
-| Format dan lint    | rustfmt dan Clippy dengan warnings sebagai error                                                                                                                                                    |
+| Rust deterministik | 78 tes SQLite/filesystem/proxy/extractor, migrasi startup/Undo, batch Undo, audit bersamaan, crash publikasi/impor/Undo, SQLITE_FULL/ENOSPC dan batas Undo                                                               |
+| Java bundled       | 1 tes bridge NewPipe, termasuk path instalasi Windows dengan spasi                                                                                                                                                       |
+| YouTube live       | 3 tes pencarian/resolusi, cache lengkap dan pemulihan, download immutable dengan cover serta pemakaian offline                                                                                                           |
+| Build tools        | 6 tes checksum, archive traversal, isolasi workspace, cleanup, penolakan executable produksi oleh runner benchmark dan pelepasan referensi audio probe                                                                   |
+| Build produksi     | Adapter-static dan installer NSIS x64 berhasil; installer terbaru 138,86 MiB                                                                                                                                             |
+| Format dan lint    | rustfmt dan Clippy dengan warnings sebagai error                                                                                                                                                                         |
 
 Tes browser memakai fixture IPC dan HTMLAudioElement dengan WAV nyata. Tes native menggunakan SQLite/filesystem/subprocess dan server HTTP loopback nyata dalam direktori temporer. Tes ini tidak menyatakan coverage 100%.
 

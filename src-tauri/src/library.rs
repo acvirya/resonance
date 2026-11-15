@@ -143,7 +143,7 @@ impl Library {
             assets: Arc::default(),
             audit: Arc::default(),
         };
-        let db = library.connect()?;
+        let mut db = library.connect()?;
         db.execute_batch("PRAGMA journal_mode=WAL;
           CREATE TABLE IF NOT EXISTS tracks (
             youtube_id TEXT PRIMARY KEY COLLATE BINARY, json TEXT NOT NULL,
@@ -213,7 +213,7 @@ impl Library {
               PRAGMA user_version=3;
               COMMIT;").map_err(err)?;
         }
-        crate::history::install(&db)?;
+        crate::history::install(&mut db)?;
         library.recover_pending_undo()?;
         library.retry_cleanup()?;
         // Abandoned incomplete transfers are never library assets.

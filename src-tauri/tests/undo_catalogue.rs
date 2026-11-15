@@ -212,3 +212,177 @@ fn undo_after_audio_eviction_restores_catalogue_without_claiming_offline_availab
     assert!(restored.in_library && restored.is_favorite == Some(true));
     assert!(!restored.downloaded && db.asset("abcdefghijk").unwrap().is_none());
 }
+
+fn downgrade_attempts(root: &std::path::Path) -> rusqlite::Connection {
+    let sql = rusqlite::Connection::open(root.join("data/local.db")).unwrap();
+    sql.execute_batch(
+        "DROP TABLE undo_attempts;
+         CREATE TABLE undo_attempts(id TEXT PRIMARY KEY REFERENCES undo_events(id) ON DELETE CASCADE);
+         PRAGMA user_version=3;",
+    )
+    .unwrap();
+    sql
+}
+
+#[test]
+fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Library::new(dir.path()).unwrap();
+    db.remember(track("abcdefghijk"), "favorite").unwrap();
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+        .unwrap();
+    db.playlist_mutate("mix", "add", None, None, Some(track("abcdefghijk")))
+        .unwrap();
+    let source = dir.path().join("staging/source");
+    std::fs::write(&source, b"immutable audio").unwrap();
+    let asset = db
+        .publish(
+            "abcdefghijk",
+            &source,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.generation("abcdefghijk").unwrap().unwrap(),
+            Some(b"cover"),
+        )
+        .unwrap();
+    let mut edited = db.get("abcdefghijk").unwrap().unwrap();
+    edited.title = "Personal title".into();
+    db.remember(edited, "metadata").unwrap();
+    let before = serde_json::to_value(db.get("abcdefghijk").unwrap()).unwrap();
+    let playlists = serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap();
+    let history = serde_json::to_value(db.undo_history().unwrap()).unwrap();
+    let asset_dir = db.asset_dir("abcdefghijk");
+    let manifest = std::fs::read(asset_dir.join("manifest.json")).unwrap();
+    drop(db);
+    drop(downgrade_attempts(dir.path()));
+
+    for _ in 0..2 {
+        let db = Library::new(dir.path()).unwrap();
+        assert_eq!(
+            serde_json::to_value(db.get("abcdefghijk").unwrap()).unwrap(),
+            before
+        );
+        assert_eq!(
+            serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap(),
+            playlists
+        );
+        assert_eq!(
+            serde_json::to_value(db.undo_history().unwrap()).unwrap(),
+            history
+        );
+        let sql = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
+        assert_eq!(
+            sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            4
+        );
+        assert!(sql.prepare("SELECT id,moves FROM undo_attempts").is_ok());
+        assert!(
+            sql.prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .query([])
+                .unwrap()
+                .next()
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            std::fs::read(asset_dir.join(format!("{}.m4a", asset.sha256))).unwrap(),
+            b"immutable audio"
+        );
+        assert_eq!(
+            std::fs::read(asset_dir.join(asset.cover.as_ref().unwrap())).unwrap(),
+            b"cover"
+        );
+        assert_eq!(
+            std::fs::read(asset_dir.join("manifest.json")).unwrap(),
+            manifest
+        );
+    }
+    let db = Library::new(dir.path()).unwrap();
+    undo(&db);
+    let restored = db.get("abcdefghijk").unwrap().unwrap();
+    assert_eq!(restored.title, "Original");
+    assert!(restored.in_library && restored.downloaded && restored.is_favorite == Some(true));
+    db.playlist_mutate("mix", "rename", Some("Changed".into()), None, None)
+        .unwrap();
+    undo(&db);
+    assert_eq!(
+        serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap(),
+        playlists
+    );
+}
+
+#[test]
+fn legacy_pending_undo_can_be_retried_without_losing_quarantined_or_partly_restored_audio() {
+    use tauri_app_lib::library::source_key;
+    for already_moved in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Library::new(dir.path()).unwrap();
+        db.remember(track("abcdefghijk"), "favorite").unwrap();
+        let source = dir.path().join("staging/source");
+        std::fs::write(&source, b"immutable audio").unwrap();
+        let asset = db
+            .publish(
+                "abcdefghijk",
+                &source,
+                "m4a",
+                "audio/mp4",
+                true,
+                db.generation("abcdefghijk").unwrap().unwrap(),
+                Some(b"cover"),
+            )
+            .unwrap();
+        let active = db.asset_dir("abcdefghijk");
+        db.remove("abcdefghijk").unwrap();
+        let history = db.undo_history().unwrap();
+        let event = history[0].id.clone();
+        let quarantine = dir
+            .path()
+            .join("undo")
+            .join(&event)
+            .join(source_key("abcdefghijk"));
+        let audio_name = format!("{}.m4a", asset.sha256);
+        if already_moved {
+            // An old build may have moved some files before its SQL transaction rolled back.
+            std::fs::create_dir_all(&active).unwrap();
+            std::fs::rename(quarantine.join(&audio_name), active.join(&audio_name)).unwrap();
+        }
+        drop(db);
+        let sql = downgrade_attempts(dir.path());
+        sql.execute("INSERT INTO undo_attempts(id) VALUES(?1)", [&event])
+            .unwrap();
+        drop(sql);
+
+        let db = Library::new(dir.path()).unwrap();
+        assert_eq!(
+            serde_json::to_value(db.undo_history().unwrap()).unwrap(),
+            serde_json::to_value(history).unwrap()
+        );
+        assert!(!db.get("abcdefghijk").unwrap().unwrap().in_library);
+        assert_eq!(
+            std::fs::read(if already_moved {
+                active.join(&audio_name)
+            } else {
+                quarantine.join(&audio_name)
+            })
+            .unwrap(),
+            b"immutable audio"
+        );
+        undo(&db);
+        let restored = db.get("abcdefghijk").unwrap().unwrap();
+        assert!(restored.in_library && restored.downloaded && restored.is_favorite == Some(true));
+        assert_eq!(
+            std::fs::read(active.join(&audio_name)).unwrap(),
+            b"immutable audio"
+        );
+        assert_eq!(
+            std::fs::read(active.join(asset.cover.unwrap())).unwrap(),
+            b"cover"
+        );
+        assert_eq!(db.audit_catalogue(false).unwrap().corrupt, 0);
+        let db = Library::new(dir.path()).unwrap();
+        assert!(db.get("abcdefghijk").unwrap().unwrap().downloaded);
+    }
+}

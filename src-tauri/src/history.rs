@@ -17,7 +17,40 @@ pub struct Change {
     pub created: i64,
 }
 
-pub fn install(db: &Connection) -> Result<()> {
+pub fn install(db: &mut Connection) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    install_schema(&tx)?;
+    let version: i64 = tx
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(err)?;
+    if version < 4 {
+        tx.pragma_update(None, "user_version", 4).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
+fn migrate_attempts(db: &Connection) -> Result<()> {
+    let has_moves = db
+        .prepare("PRAGMA table_info(undo_attempts)")
+        .map_err(err)?
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(err)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(err)?
+        .iter()
+        .any(|column| column == "moves");
+    if !has_moves {
+        // Legacy intents did not record individual moves. Preserve their event/media
+        // journal for a retry, without guessing which files should be moved back.
+        db.execute_batch("ALTER TABLE undo_attempts ADD COLUMN moves TEXT NOT NULL DEFAULT '[]';")
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
+fn install_schema(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS undo_events(id TEXT PRIMARY KEY,label TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS undo_context(singleton INTEGER PRIMARY KEY CHECK(singleton=1),event_id TEXT);
       INSERT OR IGNORE INTO undo_context VALUES(1,NULL);
@@ -26,6 +59,7 @@ pub fn install(db: &Connection) -> Result<()> {
       CREATE TABLE IF NOT EXISTS undo_media(event_id TEXT NOT NULL REFERENCES undo_events(id) ON DELETE CASCADE,youtube_id TEXT NOT NULL,json TEXT NOT NULL,PRIMARY KEY(event_id,youtube_id));
       CREATE TABLE IF NOT EXISTS undo_attempts(id TEXT PRIMARY KEY REFERENCES undo_events(id) ON DELETE CASCADE,moves TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS undo_sources(event_id TEXT NOT NULL REFERENCES undo_events(id) ON DELETE CASCADE,youtube_id TEXT NOT NULL,PRIMARY KEY(event_id,youtube_id));").map_err(err)?;
+    migrate_attempts(db)?;
     // New mutable tables must opt into this registry. Inverse SQL is generated from trusted schema names,
     // Text uses hex literals so Unicode, quotes and embedded NUL round-trip exactly.
     for (table, keys, columns) in [
@@ -458,4 +492,97 @@ pub async fn undo_change(
     id: String,
 ) -> Result<()> {
     state.library()?.run(move |db| db.undo_change(&id)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legacy_schema(db: &Connection) {
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             PRAGMA user_version=3;
+             CREATE TABLE undo_events(id TEXT PRIMARY KEY,label TEXT NOT NULL,created INTEGER NOT NULL);
+             CREATE TABLE undo_attempts(id TEXT PRIMARY KEY REFERENCES undo_events(id) ON DELETE CASCADE);
+             INSERT INTO undo_events VALUES('pending','Remove track',1);
+             INSERT INTO undo_attempts VALUES('pending');",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn legacy_attempt_migration_preserves_pending_intents_and_foreign_keys() {
+        let db = Connection::open_in_memory().unwrap();
+        legacy_schema(&db);
+        migrate_attempts(&db).unwrap();
+        migrate_attempts(&db).unwrap();
+        let moves: String = db
+            .query_row(
+                "SELECT moves FROM undo_attempts WHERE id='pending'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(moves, "[]");
+        assert!(
+            db.execute("INSERT INTO undo_attempts(id) VALUES('missing-event')", [])
+                .is_err()
+        );
+        db.execute("DELETE FROM undo_events WHERE id='pending'", [])
+            .unwrap();
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM undo_attempts", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn current_attempt_migration_preserves_recorded_file_moves() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE undo_attempts(id TEXT PRIMARY KEY,moves TEXT NOT NULL);")
+            .unwrap();
+        let plan = r#"[["abcdefghijk","manifest.json"],["abcdefghijk","cover.jpg"]]"#;
+        db.execute("INSERT INTO undo_attempts VALUES('pending',?1)", [plan])
+            .unwrap();
+        migrate_attempts(&db).unwrap();
+        migrate_attempts(&db).unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT moves FROM undo_attempts WHERE id='pending'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            plan
+        );
+    }
+
+    #[test]
+    fn failed_schema_install_rolls_back_migration_and_version_together() {
+        let mut db = Connection::open_in_memory().unwrap();
+        legacy_schema(&db);
+        // Missing catalogue tables make trigger installation fail after ALTER TABLE.
+        assert!(install(&mut db).unwrap_err().contains("tracks"));
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        assert!(db.prepare("SELECT moves FROM undo_attempts").is_err());
+        assert_eq!(
+            db.query_row("SELECT id FROM undo_attempts", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "pending"
+        );
+        assert_eq!(
+            db.query_row("SELECT label FROM undo_events", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "Remove track"
+        );
+        assert!(db.prepare("SELECT * FROM undo_context").is_err());
+    }
 }
