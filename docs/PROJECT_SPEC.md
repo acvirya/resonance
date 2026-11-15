@@ -95,7 +95,7 @@ Tes browser memakai fixture IPC dan HTMLAudioElement dengan WAV nyata. Tes nativ
 
 Aplikasi Tauri dev pengguna tetap berjalan; tes native memakai target eksplisit `x86_64-pc-windows-msvc` agar tidak menimpa executable aktif. Frontend pengujian diisolasi dari workspace dev. Prebundle adapter Tauri dan ikon mencegah reload optimizer saat route pertama dibuka.
 
-Benchmark aplikasi terpasang dijalankan melalui native IPC nyata. Pengujian dua jam dan instalasi Windows bersih di QEMU sedang berlangsung; hasilnya belum dianggap lulus sebelum selesai. Build Android/Linux dan eksekusi CI remote belum divalidasi.
+Benchmark aplikasi terpasang dijalankan melalui native IPC nyata. Pengujian playback dua jam selesai tanpa error; verifikasi integrasi installer pada Windows bersih di QEMU masih berlangsung. Build Android/Linux dan eksekusi CI remote belum divalidasi.
 
 ## 5. Benchmark dan pengujian ketahanan
 
@@ -162,7 +162,7 @@ Perintah benchmark aplikasi terpasang dan soak tersedia di [README](../README.md
 
 ### Ketahanan dan Windows bersih
 
-Soak dua jam memakai aplikasi terpasang, tiga audio WAV immutable melalui proxy native, perpindahan delapan halaman, sinyal offline–online, pengambilan RAM berkala dan penghentian paksa di tengah sesi. Satu download YouTube nyata disisipkan ketika playback tetap berjalan. WAV dan sinyal konektivitas terkontrol tidak mewakili streaming CDN dua jam atau pemutusan jaringan OS. Hasil akhir masih menunggu penyelesaian run.
+Soak aplikasi terpasang selesai selama 120,37 menit: 239 perpindahan halaman melalui delapan halaman, 723 event audio dan tanpa error. Pengujian memakai tiga audio WAV immutable melalui proxy native, sinyal offline–online, pengambilan RAM berkala dan penghentian paksa di menit ke-60; antrean pulih dalam keadaan paused dan dapat dilanjutkan melalui Play. Satu download YouTube nyata selesai dalam 21,16 detik ketika playback tetap berjalan. WAV dan sinyal konektivitas terkontrol tidak mewakili streaming CDN dua jam atau pemutusan jaringan OS. Laporan: `.svelte-kit/native-soak.json` dan `.svelte-kit/native-soak-download.json`.
 
 Pengukuran RAM pada run tersebut terkontaminasi probe yang menahan referensi audio lama dan buffering CDP Network; angka pertumbuhannya tidak dipakai sebagai bukti kebocoran memori aplikasi. Probe kini memakai `WeakSet` untuk audio yang pernah diamati, melepas audio yang sudah tidak mempunyai sumber, dan tidak mengaktifkan perekaman Network. Perbaikannya diuji dengan 2.000 pergantian audio dan audio browser nyata.
 
