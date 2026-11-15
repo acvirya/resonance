@@ -1,22 +1,25 @@
 /** Self-contained so Playwright can serialize this into the WebView. */
 export function installAudioProbe() {
-  window.__audioEvents = [];
-  const active = new Set();
+  const active = /** @type {Set<HTMLMediaElement>} */ (new Set());
   const observed = new WeakSet();
-  window.__soakAudio = active;
   const prune = () => {
     for (const audio of active) if (!audio.getAttribute('src')) active.delete(audio);
   };
-  window.__pruneSoakAudio = prune;
+  const probe = Object.assign(window, {
+    __audioEvents:
+      /** @type {{name: string, at: number, position: number, error?: number}[]} */ ([]),
+    __soakAudio: active,
+    __pruneSoakAudio: prune,
+  });
   const play = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function (...args) {
+  HTMLMediaElement.prototype.play = function () {
     prune();
     active.add(this);
     if (!observed.has(this)) {
       observed.add(this);
       for (const name of ['ended', 'error', 'waiting', 'stalled', 'playing'])
         this.addEventListener(name, () =>
-          window.__audioEvents.push({
+          probe.__audioEvents.push({
             name,
             at: Date.now(),
             position: this.currentTime,
@@ -24,6 +27,6 @@ export function installAudioProbe() {
           }),
         );
     }
-    return play.apply(this, args);
+    return play.call(this);
   };
 }

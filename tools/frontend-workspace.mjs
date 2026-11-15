@@ -5,6 +5,7 @@ const inputs = [
   'src',
   'static',
   'tests',
+  'tools',
   'package.json',
   'package-lock.json',
   'svelte.config.js',

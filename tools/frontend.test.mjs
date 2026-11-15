@@ -8,7 +8,7 @@ import { createFrontendWorkspace } from './frontend-workspace.mjs';
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'resonance-verification-'));
-  for (const name of ['src', 'static', 'tests', 'node_modules']) {
+  for (const name of ['src', 'static', 'tests', 'tools', 'node_modules']) {
     await mkdir(join(root, name));
     await writeFile(join(root, name, 'fixture.txt'), name);
   }
@@ -28,9 +28,11 @@ test('verification writes cannot change source, generated files or shared packag
   try {
     const workspace = await createFrontendWorkspace(root);
     await writeFile(join(workspace.path, 'src', 'fixture.txt'), 'changed');
+    await writeFile(join(workspace.path, 'tools', 'fixture.txt'), 'changed helper');
     await mkdir(join(workspace.path, '.svelte-kit'));
     await writeFile(join(workspace.path, '.svelte-kit', 'tsconfig.json'), '{}');
     assert.equal(await readFile(join(root, 'src', 'fixture.txt'), 'utf8'), 'src');
+    assert.equal(await readFile(join(root, 'tools', 'fixture.txt'), 'utf8'), 'tools');
     assert.equal(
       await readFile(join(workspace.path, 'node_modules', 'fixture.txt'), 'utf8'),
       'node_modules',
