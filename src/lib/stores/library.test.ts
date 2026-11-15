@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { LibraryStore } from './library.svelte';
 import { playlists } from './playlists.svelte';
 import { toasts } from './toasts.svelte';
+import { DownloadStore } from './downloads.svelte';
 const track = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',
@@ -16,7 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => toasts.clear());
 it('uses the authoritative favorite result including automatic library membership', async () => {
-  const store = new LibraryStore();
+  const store = new LibraryStore(new DownloadStore());
   vi.mocked(invoke).mockResolvedValue({ ...track, isFavorite: true, inLibrary: true });
   await store.action(track, 'favorite');
   expect(store.isFavorite(track.id)).toBe(true);
@@ -27,7 +28,7 @@ it('uses the authoritative favorite result including automatic library membershi
   expect(store.isInLibrary(track)).toBe(true);
 });
 it('removes the managed download and clears favorites and playlist references', async () => {
-  const store = new LibraryStore();
+  const store = new LibraryStore(new DownloadStore());
   const downloaded = {
     ...track,
     isFavorite: true,
@@ -40,7 +41,7 @@ it('removes the managed download and clears favorites and playlist references', 
   playlists.items = [{ id: 'mix', name: 'Mix', tracks: [downloaded] }];
   vi.mocked(invoke).mockResolvedValue(undefined);
   await store.remove(downloaded);
-  expect(invoke).toHaveBeenCalledWith('library_remove', { youtubeId: 'abcdefghijk' });
+  expect(invoke).toHaveBeenCalledWith('track_batch', { tracks: [downloaded], action: 'remove' });
   expect(store.isInLibrary(downloaded)).toBe(false);
   expect(store.isFavorite(track.id)).toBe(false);
   expect(store.tracks[0].filePath).toBeUndefined();
@@ -48,7 +49,7 @@ it('removes the managed download and clears favorites and playlist references', 
   expect(playlists.items[0].tracks).toEqual([]);
 });
 it('preserves membership and favorite state when removal fails', async () => {
-  const store = new LibraryStore();
+  const store = new LibraryStore(new DownloadStore());
   const saved = { ...track, inLibrary: true, isFavorite: true };
   store.setTracks([saved]);
   vi.mocked(invoke).mockRejectedValue('locked');
@@ -57,7 +58,7 @@ it('preserves membership and favorite state when removal fails', async () => {
   expect(store.isFavorite(track.id)).toBe(true);
 });
 it('waits for a pending favorite before removing so it cannot restore deleted membership', async () => {
-  const store = new LibraryStore();
+  const store = new LibraryStore(new DownloadStore());
   let finish!: (value: typeof track & { inLibrary: boolean; isFavorite: boolean }) => void;
   vi.mocked(invoke).mockImplementation((command) =>
     command === 'library_action'
@@ -69,7 +70,7 @@ it('waits for a pending favorite before removing so it cannot restore deleted me
   const favorite = store.action(track, 'favorite');
   await vi.waitFor(() => expect(finish).toBeDefined());
   const removal = store.remove(track);
-  expect(invoke).not.toHaveBeenCalledWith('library_remove', expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith('track_batch', expect.anything());
   finish({ ...track, inLibrary: true, isFavorite: true });
   await favorite;
   expect(await removal).toBe(true);
@@ -97,4 +98,83 @@ it('serializes toggles and recovers after a failed database write', async () => 
   await expect(store.action(track, 'favorite')).rejects.toBe('locked');
   await store.action(track, 'favorite');
   expect(store.isFavorite(track.id)).toBe(true);
+});
+it.each(['remove', 'delete-download'] as const)(
+  'cancels a single track download plan and restores it with the same %s Undo',
+  async (action) => {
+    const downloads = new DownloadStore();
+    const saved = {
+      ...track,
+      inLibrary: true,
+      isFavorite: true,
+      downloaded: true,
+      filePath: '/private/hash.opus',
+    };
+    const store = new LibraryStore(downloads);
+    store.setTracks([saved]);
+    downloads.jobs = [
+      { jobId: 'matching', track, title: track.title, stage: 'interrupted', percent: null },
+      {
+        jobId: 'other',
+        track: { ...track, youtubeId: 'other______', id: 'youtube:other______' },
+        title: 'Other',
+        stage: 'interrupted',
+        percent: null,
+      },
+    ];
+    const other = downloads.getJob('other');
+    const id = '12345678-1234-1234-1234-123456789abc';
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'track_batch') {
+        expect(downloads.getJob('matching').stage).toBe('cancelled');
+        await downloads.start(track, false);
+        expect(downloads.jobIds).toEqual(['matching', 'other']);
+        return id;
+      }
+    });
+    if (action === 'remove') expect(await store.remove(saved)).toBe(true);
+    else await store.deleteDownload(saved);
+    expect(downloads.getJob('matching').cancelledByChange?.id).toBe(id);
+    expect(downloads.getJob('other')).toBe(other);
+    expect(store.tracks[0]).toMatchObject({
+      downloaded: false,
+      inLibrary: action !== 'remove',
+      isFavorite: action !== 'remove',
+    });
+    expect(store.tracks[0].filePath).toBeUndefined();
+    expect(
+      vi.mocked(invoke).mock.calls.filter(([command]) => command === 'track_batch'),
+    ).toHaveLength(1);
+    await downloads.restoreCancelledSelection(id);
+    expect(downloads.getJob('matching')).toMatchObject({
+      stage: 'interrupted',
+      cancelledByChange: undefined,
+    });
+  },
+);
+it('retries deletion after download repository initialization fails without losing the plan', async () => {
+  const plan = {
+    jobId: 'saved',
+    track,
+    title: track.title,
+    stage: 'interrupted' as const,
+    percent: null,
+  };
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('IDB unavailable'))
+    .mockResolvedValue([plan]);
+  const downloads = new DownloadStore({ read, apply: vi.fn().mockResolvedValue(undefined) });
+  const store = new LibraryStore(downloads);
+  store.setTracks([{ ...track, inLibrary: true }]);
+  vi.mocked(invoke).mockResolvedValue('12345678-1234-1234-1234-123456789abc');
+  expect(await store.remove(track)).toBe(false);
+  expect(store.isInLibrary(track)).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(await store.remove(track)).toBe(true);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(downloads.getJob('saved')).toMatchObject({
+    stage: 'cancelled',
+    cancelledByChange: { id: '12345678-1234-1234-1234-123456789abc' },
+  });
 });

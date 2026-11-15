@@ -3,6 +3,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { Track } from '$lib/types/music';
 import { toasts } from './toasts.svelte';
 import { undo } from './undo.svelte';
+import type { DownloadStore } from './downloads.svelte';
 
 /** A bounded view of the native catalogue. SQLite owns membership and metadata. */
 export class LibraryStore {
@@ -15,6 +16,19 @@ export class LibraryStore {
   pendingRemoval = $state<Track | null>(null);
   private known = new SvelteMap<string, Track>();
   private tail: Promise<unknown> = Promise.resolve();
+  constructor(private readonly downloadStore?: DownloadStore) {}
+  private deleteAssets(track: Track, action: 'remove' | 'delete-download'): Promise<string> {
+    const result = this.tail
+      .catch(() => {})
+      .then(async () => {
+        const downloads = this.downloadStore ?? (await import('./downloads.svelte')).downloads;
+        return downloads.withCancelledSources([track], () =>
+          invoke<string>('track_batch', { tracks: [track], action }),
+        );
+      });
+    this.tail = result;
+    return result;
+  }
   restore(): void {
     /* Legacy data is consumed only by the migration service. */
   }
@@ -61,11 +75,7 @@ export class LibraryStore {
   }
   async remove(track: Track): Promise<boolean> {
     try {
-      const result = this.tail
-        .catch(() => {})
-        .then(() => invoke('library_remove', { youtubeId: track.youtubeId }));
-      this.tail = result;
-      await result;
+      await this.deleteAssets(track, 'remove');
       this.applyTrack({
         ...this.snapshot(track),
         inLibrary: false,
@@ -85,11 +95,8 @@ export class LibraryStore {
   }
   async deleteDownload(track: Track): Promise<void> {
     try {
-      const result = this.tail
-        .catch(() => {})
-        .then(() => invoke<Track>('delete_download', { youtubeId: track.youtubeId }));
-      this.tail = result;
-      this.applyTrack(await result);
+      await this.deleteAssets(track, 'delete-download');
+      this.applyTrack({ ...this.snapshot(track), downloaded: false, filePath: undefined });
       await undo.refresh();
     } catch (error) {
       toasts.show(error);

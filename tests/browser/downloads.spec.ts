@@ -1,6 +1,51 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('removing one waiting track cancels its download plan without stopping other downloads', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 5, downloadDelay: 60_000 });
+  await page.goto('/collections');
+  await page.getByRole('button', { name: 'Select tracks', exact: true }).click();
+  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByLabel('Actions for selected tracks').click();
+  await page.getByRole('menuitem', { name: 'Download selected', exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).__calls.filter((c: any) => c.command === 'download_track').length,
+      ),
+    )
+    .toBe(2);
+  await page.getByLabel('Clear track selection').click();
+  await page.getByRole('button', { name: 'Actions for Song 00004', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', {
+      name: 'Remove from Collections',
+      exact: true,
+    })
+    .click();
+  await expect(page.getByText('4 tracks found in collection')).toBeVisible();
+  await page.getByRole('link', { name: 'Open Downloads', exact: true }).click();
+  const jobs = page.getByRole('list', { name: 'Download jobs' });
+  await expect(jobs.getByRole('listitem')).toHaveCount(5);
+  await expect(page.getByLabel('Cancel download Song 00000')).toBeVisible();
+  await expect(page.getByLabel('Cancel download Song 00001')).toBeVisible();
+  await expect(page.getByLabel('Retry download Song 00004')).toBeVisible();
+  const calls = await page.evaluate(() => (window as any).__calls);
+  expect(calls.filter((c: any) => c.command === 'download_track')).toHaveLength(2);
+  const removal = calls.filter(
+    (c: any) => c.command === 'track_batch' && c.args.action === 'remove',
+  );
+  expect(removal).toHaveLength(1);
+  expect(removal[0].args.tracks.map((t: any) => t.title)).toEqual(['Song 00004']);
+  await page.reload();
+  await expect(page.getByLabel('Retry download Song 00004')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume interrupted downloads' })).toBeVisible();
+});
+
 test('restores interrupted downloads after reload and waits for an explicit resume', async ({
   page,
 }) => {
