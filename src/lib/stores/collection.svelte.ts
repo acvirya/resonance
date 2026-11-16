@@ -27,13 +27,13 @@ export class CollectionStore {
         'library_query',
         {
           query: {
-            scope,
+            scope: scope === 'downloaded' ? 'library' : scope,
             search,
             sort,
             descending: order === 'desc',
             offset,
             limit: this.pageSize,
-            offlineOnly,
+            offlineOnly: offlineOnly || scope === 'downloaded',
           },
         },
       );

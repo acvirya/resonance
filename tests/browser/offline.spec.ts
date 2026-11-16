@@ -1,21 +1,26 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
-test('offline filter reflects downloads and queue skips online tracks while disconnected', async ({
+test('Downloaded replaces the Collections offline filter and queue skips unavailable tracks', async ({
   page,
   context,
 }) => {
   await installTauriFixture(page, { trackCount: 3 });
   await page.goto('/collections');
-  await page.getByRole('button', { name: 'Tersedia offline' }).click();
+  await expect(page.getByRole('button', { name: 'Tersedia offline' })).toHaveCount(0);
+  await page.goto('/downloads');
+  await expect(page.getByRole('tab', { name: 'Downloaded', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await expect(page.getByRole('row', { name: /^Play / })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Tersedia offline' }).click();
+  await page.goto('/collections');
   await page.getByRole('button', { name: 'Actions for Song 00000', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download Song 00000', exact: true }).click();
   await expect(page.getByRole('img', { name: 'Available offline' })).toBeVisible();
-  await page.getByRole('button', { name: 'Tersedia offline' }).click();
+  await page.goto('/downloads');
   await expect(page.getByRole('row', { name: /^Play / })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Tersedia offline' }).click();
+  await page.goto('/collections');
   await expect(page.getByRole('row', { name: /^Play / })).toHaveCount(3);
   await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
   await page.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();

@@ -56,7 +56,7 @@ test('measure 10k recovered jobs, batched progress and input responsiveness', as
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Profiler.enable');
     await cdp.send('Profiler.start');
-    await page.goto('/downloads');
+    await page.goto('/downloads?tab=history');
     await expect(page.getByLabel('Retry download Job 00000')).toBeVisible();
     const readiness = await page.evaluate(() => performance.now());
     const retry = await page.evaluate(async () => {

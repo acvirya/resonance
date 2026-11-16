@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 
 export async function navigate(page: Page, name: string) {
-  const category = ['Recents', 'Collections', 'Favorites', 'Playlists'].includes(name);
+  const category = ['Recents', 'Collections', 'Favorites', 'Playlists', 'Downloads'].includes(name);
   if (category) await page.getByRole('link', { name: 'Library', exact: true }).click();
   await page.getByRole('link', { name, exact: true }).click();
   const navigation = page.getByRole('navigation', {

@@ -1,5 +1,65 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
+import { navigate } from './navigation';
+
+for (const width of [320, 375, 768, 1024, 1920]) {
+  test(`Downloads chips separate offline music from history at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await installTauriFixture(page);
+    await page.goto('/collections');
+    await expect(page.getByRole('button', { name: 'Tersedia offline' })).toHaveCount(0);
+    await page.getByLabel('Actions for YouTube Fixture', { exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
+    await expect(page.getByRole('img', { name: 'Available offline' })).toBeVisible();
+    await navigate(page, 'Downloads');
+    await expect(page.locator('aside[aria-label="Navigation"] a[href="/downloads"]')).toHaveCount(
+      0,
+    );
+    const downloaded = page.getByRole('tab', { name: 'Downloaded', exact: true });
+    const history = page.getByRole('tab', { name: 'Download History', exact: true });
+    async function expectNoOverflow() {
+      const dimensions = await page.evaluate(() => ({
+        width: innerWidth,
+        scroll: document.documentElement.scrollWidth,
+        main: document.querySelector('main')!.clientWidth,
+        content: document.querySelector('main')!.scrollWidth,
+      }));
+      expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width);
+      expect(dimensions.content).toBeLessThanOrEqual(dimensions.main);
+    }
+    await expect(downloaded).toHaveAttribute('aria-selected', 'true');
+    await expect(
+      page.getByRole('tabpanel').getByRole('row', { name: 'Play YouTube Fixture', exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Download jobs' })).toHaveCount(0);
+    await expectNoOverflow();
+    await downloaded.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(history).toBeFocused();
+    await expect(history).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('completed');
+    await expectNoOverflow();
+    await page.reload();
+    await expect(history).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: 'Clear download history' }).click();
+    await expect(page.getByRole('list', { name: 'Download jobs' })).toHaveCount(0);
+    await downloaded.click();
+    await expect(
+      page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }),
+    ).toBeVisible();
+    await page.getByLabel('Search downloaded tracks', { exact: true }).fill('missing');
+    await expect(page.getByRole('row', { name: /^Play / })).toHaveCount(0);
+    await page.getByLabel('Clear search').click();
+    await page.getByLabel('Actions for YouTube Fixture', { exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete download', exact: true }).click();
+    await expect(page.getByText('Belum ada lagu tersedia offline', { exact: true })).toBeVisible();
+    await expectNoOverflow();
+    await navigate(page, 'Collections');
+    await expect(
+      page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }),
+    ).toBeVisible();
+  });
+}
 
 test('removing one waiting track cancels its download plan without stopping other downloads', async ({
   page,
@@ -28,7 +88,8 @@ test('removing one waiting track cancels its download plan without stopping othe
     })
     .click();
   await expect(page.getByText('4 tracks found in collection')).toBeVisible();
-  await page.getByRole('link', { name: 'Open Downloads', exact: true }).click();
+  await navigate(page, 'Downloads');
+  await page.getByRole('tab', { name: 'Download History', exact: true }).click();
   const jobs = page.getByRole('list', { name: 'Download jobs' });
   await expect(jobs.getByRole('listitem')).toHaveCount(5);
   await expect(page.getByLabel('Cancel download Song 00000')).toBeVisible();
@@ -53,7 +114,8 @@ test('restores interrupted downloads after reload and waits for an explicit resu
   await page.goto('/collections');
   await page.getByRole('button', { name: 'Actions for YouTube Fixture', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
-  await page.getByRole('link', { name: 'Open Downloads', exact: true }).click();
+  await navigate(page, 'Downloads');
+  await page.getByRole('tab', { name: 'Download History', exact: true }).click();
   await expect(page.getByLabel('Cancel download YouTube Fixture')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Resume interrupted downloads' })).toBeVisible();
@@ -93,6 +155,7 @@ test('playlist downloads share a bounded queue with cancellation, retry, and off
     .getByRole('link', { name: 'Library', exact: true })
     .click();
   await page.getByRole('link', { name: 'Downloads', exact: true }).click();
+  await page.getByRole('tab', { name: 'Download History', exact: true }).click();
   await expect(page.getByLabel('Retry download Song 0')).toBeVisible();
   await expect(page.getByLabel('Cancel download Song 4')).toBeVisible();
   await page.getByLabel('Cancel download Song 4').click();

@@ -19,6 +19,7 @@ test('searches Music, plays real browser audio, favorites and downloads into the
   await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
   await page.getByRole('link', { name: 'Library', exact: true }).click();
   await page.getByRole('link', { name: 'Downloads', exact: true }).click();
+  await page.getByRole('tab', { name: 'Download History', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Download jobs', exact: true })).toContainText(
     'completed',
   );

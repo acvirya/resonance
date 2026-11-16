@@ -9,12 +9,17 @@
   import { preferences } from '$lib/stores/preferences.svelte';
   import { CollectionStore } from '$lib/stores/collection.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
-  let { scope = 'library' }: { scope?: 'library' | 'favorites' } = $props();
+  let {
+    scope = 'library',
+    embedded = false,
+  }: { scope?: 'library' | 'favorites' | 'downloaded'; embedded?: boolean } = $props();
   const collection = new CollectionStore();
   let search = $state('');
   let offlineOnly = $state(false);
   let offset = $state(0);
-  let title = $derived(scope === 'library' ? 'Collections' : 'Favorites');
+  let title = $derived(
+    scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
+  );
   $effect(() => {
     search;
     offlineOnly;
@@ -48,23 +53,33 @@
   }
 </script>
 
-<div class="page-content">
-  <header>
-    <p class="mb-2 text-xs font-medium tracking-widest text-emerald-400 uppercase">
-      Your collection
-    </p>
-    <h2 class="page-heading">{title}</h2>
-    <p class="page-description">
-      {collection.total}
-      {scope === 'favorites' ? 'lagu favorit' : 'tracks found in collection'}
-    </p>
-  </header>
+<div class={embedded ? 'min-w-0 space-y-6' : 'page-content'}>
+  {#if !embedded}<header>
+      <p class="mb-2 text-xs font-medium tracking-widest text-emerald-400 uppercase">
+        Your collection
+      </p>
+      <h2 class="page-heading">{title}</h2>
+      <p class="page-description">
+        {collection.total}
+        {scope === 'downloaded'
+          ? 'lagu tersedia offline'
+          : scope === 'favorites'
+            ? 'lagu favorit'
+            : 'tracks found in collection'}
+      </p>
+    </header>{:else}<p class="text-sm text-zinc-400">
+      {collection.total} lagu tersedia offline
+    </p>{/if}
   <SearchField
     bind:value={search}
-    label={scope === 'favorites' ? 'Cari favorit' : 'Search tracks'}
+    label={scope === 'downloaded'
+      ? 'Search downloaded tracks'
+      : scope === 'favorites'
+        ? 'Cari favorit'
+        : 'Search tracks'}
     placeholder="Cari judul, artis, atau album..."
   />
-  <OfflineFilter bind:value={offlineOnly} />
+  {#if scope === 'favorites'}<OfflineFilter bind:value={offlineOnly} />{/if}
   {#if !library.ready}<p role="status" class="text-sm text-zinc-400">
       Menyiapkan collections...
     </p>{/if}
@@ -79,19 +94,23 @@
     <EmptyState
       title={search
         ? 'Tidak ada lagu yang cocok'
+        : scope === 'downloaded'
+          ? 'Belum ada lagu tersedia offline'
+          : scope === 'favorites'
+            ? 'Belum ada lagu favorit'
+            : 'Collections Anda masih kosong'}
+      description={scope === 'downloaded'
+        ? 'Download lagu melalui menu ⋯ untuk mendengarkannya secara offline. Menghapus riwayat download tidak menghapus audio yang tersimpan.'
         : scope === 'favorites'
-          ? 'Belum ada lagu favorit'
-          : 'Collections Anda masih kosong'}
-      description={scope === 'favorites'
-        ? 'Ketuk ikon hati pada lagu yang Anda sukai.'
-        : 'Cari musik di Explore lalu pilih Add to collections. Download tersedia untuk mendengarkan secara offline.'}
+          ? 'Ketuk ikon hati pada lagu yang Anda sukai.'
+          : 'Cari musik di Explore lalu pilih Add to collections. Download tersedia untuk mendengarkan secara offline.'}
     >
       <a class="button-secondary" href="/explore">Temukan musik</a>
     </EmptyState>
   {/if}
   {#if collection.total > collection.pageSize}
     <nav
-      aria-label="Collection pages"
+      aria-label={scope === 'downloaded' ? 'Downloaded pages' : 'Collection pages'}
       class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 pt-4 text-xs text-zinc-400"
     >
       <span

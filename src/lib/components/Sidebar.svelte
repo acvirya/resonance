@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { Disc3, Download } from 'lucide-svelte';
-  import { downloads } from '$lib/stores/downloads.svelte';
+  import { Disc3 } from 'lucide-svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { page } from '$app/state';
   import { primaryNavigation, isNavigationActive } from '$lib/navigation';
@@ -37,16 +36,6 @@
       </a>
     {/each}
   </nav>
-  <a
-    href="/downloads"
-    aria-label="Open Downloads"
-    title="Downloads"
-    class="mt-2 flex min-h-12 shrink-0 items-center gap-3 rounded-xl px-4 text-sm text-zinc-400 hover:bg-zinc-900 hover:text-white"
-  >
-    <Download class="h-5 w-5 shrink-0" /><span class="hidden lg:inline">Downloads</span>
-    {#if downloads.activeCount}<span class="text-xs text-emerald-400">{downloads.activeCount}</span
-      >{/if}
-  </a>
   <div class="mt-6 hidden min-h-0 flex-1 overflow-y-auto border-t border-zinc-800 pt-5 lg:block">
     <a
       href="/playlists"

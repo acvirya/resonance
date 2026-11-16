@@ -4,95 +4,161 @@
   import { library } from '$lib/stores/library.svelte';
   import TrackCover from '$lib/components/TrackCover.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
+  import CollectionPage from '$lib/components/CollectionPage.svelte';
   import { X, RotateCcw, Trash2 } from 'lucide-svelte';
+  import { page } from '$app/state';
+  import { goto } from '$app/navigation';
+
+  const tabs = [
+    { id: 'downloaded', label: 'Downloaded' },
+    { id: 'history', label: 'Download History' },
+  ] as const;
+  let tab = $derived(page.url.searchParams.get('tab') === 'history' ? 'history' : 'downloaded');
+  function selectTab(id: string) {
+    const url = new URL(page.url);
+    if (id === 'history') url.searchParams.set('tab', 'history');
+    else url.searchParams.delete('tab');
+    void goto(url, { keepFocus: true, noScroll: true, replaceState: true });
+  }
+  function tabKey(event: KeyboardEvent) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next =
+      event.key === 'Home'
+        ? 'downloaded'
+        : event.key === 'End'
+          ? 'history'
+          : tab === 'history'
+            ? 'downloaded'
+            : 'history';
+    selectTab(next);
+    document.getElementById(`downloads-tab-${next}`)?.focus();
+  }
 </script>
 
 <div class="page-content">
   <header>
     <h2 class="page-heading">Downloads</h2>
     <p class="page-description">
-      {downloads.activeCount} aktif · Maksimal {downloads.concurrency} transfer bersamaan. Antrean tersimpan
-      setelah aplikasi ditutup; transfer terputus dimulai ulang saat dilanjutkan.
+      {#if tab === 'history'}
+        {downloads.activeCount} aktif · Maksimal {downloads.concurrency} transfer bersamaan. Antrean tersimpan
+        setelah aplikasi ditutup; transfer terputus dimulai ulang saat dilanjutkan.
+      {:else}Musik yang tersimpan di perangkat dan dapat diputar tanpa koneksi.{/if}
     </p>
   </header>
-  <div class="flex flex-wrap gap-2">
-    {#if downloads.hasInterrupted}<button
-        class="button-secondary"
-        onclick={() => void downloads.resumeInterrupted().catch((error) => toasts.show(error))}
-        >Resume interrupted downloads</button
-      >{/if}
-    <button
-      class="button-secondary"
-      disabled={!downloads.activeCount}
-      onclick={() => void downloads.cancelAll()}>Cancel all downloads</button
-    >
-    <button
-      class="button-secondary"
-      disabled={!downloads.jobIds.length}
-      onclick={() => downloads.clearHistory()}>Clear download history</button
-    >
+  <div role="tablist" aria-label="Downloads views" class="flex flex-wrap gap-2">
+    {#each tabs as item}
+      <button
+        role="tab"
+        id={`downloads-tab-${item.id}`}
+        aria-controls="downloads-panel"
+        aria-selected={tab === item.id}
+        tabindex={tab === item.id ? 0 : -1}
+        onkeydown={tabKey}
+        onclick={() => selectTab(item.id)}
+        class="flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors {tab ===
+        item.id
+          ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+          : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-600 hover:text-white'}"
+        >{item.label}{#if item.id === 'history' && downloads.activeCount}<span
+            aria-hidden="true"
+            class="rounded-full bg-emerald-400/10 px-2 text-xs text-emerald-300"
+            >{downloads.activeCount}</span
+          >{/if}</button
+      >
+    {/each}
   </div>
-  {#if downloads.jobIds.length}
-    <VirtualList
-      items={downloads.jobIds}
-      rowHeight={120}
-      getKey={(id) => id}
-      label="Download jobs"
-      pageScroll
-    >
-      {#snippet children(id)}
-        {@const job = downloads.getJob(id)}
-        <article
-          class="flex h-28 min-w-0 items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 px-3"
+  <div
+    id="downloads-panel"
+    role="tabpanel"
+    aria-labelledby={`downloads-tab-${tab}`}
+    tabindex="0"
+    class="min-w-0 space-y-6"
+  >
+    {#if tab === 'downloaded'}
+      <CollectionPage scope="downloaded" embedded />
+    {:else}
+      <div class="flex flex-wrap gap-2">
+        {#if downloads.hasInterrupted}<button
+            class="button-secondary"
+            onclick={() => void downloads.resumeInterrupted().catch((error) => toasts.show(error))}
+            >Resume interrupted downloads</button
+          >{/if}
+        <button
+          class="button-secondary"
+          disabled={!downloads.activeCount}
+          onclick={() => void downloads.cancelAll()}>Cancel all downloads</button
         >
-          <TrackCover track={job.track} size="md" />
-          <div class="min-w-0 flex-1 space-y-2">
-            <p class="truncate text-sm font-medium">{job.title}</p>
-            <p class="truncate text-xs text-zinc-400" title={job.error}>
-              {job.stage}{job.percent === null ? '' : ` · ${job.percent.toFixed(0)}%`}{job.stage ===
-              'failed'
-                ? ` · ${job.error}`
-                : ''}
-            </p>
-            {#if job.percent !== null}<progress
-                aria-label={`Download progress for ${job.title}`}
-                max="100"
-                value={job.percent}
-                class="h-1.5 w-full accent-emerald-400"
-              ></progress>{/if}
-          </div>
-          {#if ['failed', 'cancelled', 'interrupted'].includes(job.stage)}
-            <button
-              class="icon-button"
-              aria-label={`Retry download ${job.title}`}
-              onclick={() => downloads.retry(job.jobId)}><RotateCcw class="h-5 w-5" /></button
+        <button
+          class="button-secondary"
+          disabled={!downloads.jobIds.length}
+          onclick={() => downloads.clearHistory()}>Clear download history</button
+        >
+      </div>
+      {#if downloads.jobIds.length}
+        <VirtualList
+          items={downloads.jobIds}
+          rowHeight={120}
+          getKey={(id) => id}
+          label="Download jobs"
+          pageScroll
+        >
+          {#snippet children(id)}
+            {@const job = downloads.getJob(id)}
+            <article
+              class="flex h-28 min-w-0 items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 px-3"
             >
-          {:else if job.stage === 'completed'}
-            <button
-              class="icon-button text-rose-400"
-              aria-label={`Delete download ${job.title}`}
-              disabled={!library.snapshot(job.track).downloaded}
-              onclick={() => void library.deleteDownload(job.track)}
-              ><Trash2 class="h-5 w-5" /></button
-            >
-          {:else}
-            <button
-              class="icon-button"
-              aria-label={`Cancel download ${job.title}`}
-              disabled={job.stage === 'cancelling'}
-              onclick={() => void downloads.cancel(job.jobId)}><X class="h-5 w-5" /></button
-            >
-          {/if}
-        </article>
-      {/snippet}
-    </VirtualList>
-  {:else}
-    <div class="panel space-y-3 text-sm text-zinc-400">
-      <p>
-        Belum ada antrean download. Download satu lagu melalui menu ⋯, atau seluruh playlist dari
-        halaman playlist.
-      </p>
-      <a class="button-secondary inline-flex" href="/collections">Open Collections</a>
-    </div>
-  {/if}
+              <TrackCover track={job.track} size="md" />
+              <div class="min-w-0 flex-1 space-y-2">
+                <p class="truncate text-sm font-medium">{job.title}</p>
+                <p class="truncate text-xs text-zinc-400" title={job.error}>
+                  {job.stage}{job.percent === null
+                    ? ''
+                    : ` · ${job.percent.toFixed(0)}%`}{job.stage === 'failed'
+                    ? ` · ${job.error}`
+                    : ''}
+                </p>
+                {#if job.percent !== null}<progress
+                    aria-label={`Download progress for ${job.title}`}
+                    max="100"
+                    value={job.percent}
+                    class="h-1.5 w-full accent-emerald-400"
+                  ></progress>{/if}
+              </div>
+              {#if ['failed', 'cancelled', 'interrupted'].includes(job.stage)}
+                <button
+                  class="icon-button"
+                  aria-label={`Retry download ${job.title}`}
+                  onclick={() => downloads.retry(job.jobId)}><RotateCcw class="h-5 w-5" /></button
+                >
+              {:else if job.stage === 'completed'}
+                <button
+                  class="icon-button text-rose-400"
+                  aria-label={`Delete download ${job.title}`}
+                  disabled={!library.snapshot(job.track).downloaded}
+                  onclick={() => void library.deleteDownload(job.track)}
+                  ><Trash2 class="h-5 w-5" /></button
+                >
+              {:else}
+                <button
+                  class="icon-button"
+                  aria-label={`Cancel download ${job.title}`}
+                  disabled={job.stage === 'cancelling'}
+                  onclick={() => void downloads.cancel(job.jobId)}><X class="h-5 w-5" /></button
+                >
+              {/if}
+            </article>
+          {/snippet}
+        </VirtualList>
+      {:else}
+        <div class="panel space-y-3 text-sm text-zinc-400">
+          <p>
+            Belum ada antrean download. Download satu lagu melalui menu ⋯, atau seluruh playlist
+            dari halaman playlist.
+          </p>
+          <a class="button-secondary inline-flex" href="/collections">Open Collections</a>
+        </div>
+      {/if}
+    {/if}
+  </div>
 </div>

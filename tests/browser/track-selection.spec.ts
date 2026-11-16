@@ -113,6 +113,7 @@ test('deleting a selection stops active and waiting downloads before changing Co
   await page.getByRole('link', { name: 'Library', exact: true }).first().click();
   await page.getByRole('link', { name: 'Downloads', exact: true }).click();
   await expect(page).toHaveURL(/\/downloads$/);
+  await page.getByRole('tab', { name: 'Download History', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Download jobs' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('list', { name: 'Download jobs' }).getByRole('listitem')).toHaveCount(
