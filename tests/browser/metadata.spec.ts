@@ -15,6 +15,10 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('input')).toHaveCount(3);
+  await expect(dialog.getByLabel(/album artist|genre|year|track number|disc number/i)).toHaveCount(
+    0,
+  );
   await dialog.getByLabel('Title', { exact: true }).fill('Edited Song');
   await dialog.getByRole('button', { name: 'Save metadata' }).click();
   await expect(dialog).not.toBeVisible();

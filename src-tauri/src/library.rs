@@ -25,6 +25,47 @@ pub fn now() -> i64 {
 pub fn source_key(id: &str) -> String {
     format!("{:x}", Sha256::digest(id.as_bytes()))
 }
+
+fn migrate_track_metadata(db: &mut Connection) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let fields = ["albumArtist", "genre", "year", "trackNumber", "discNumber"];
+    let paths = fields.map(|field| format!("'$.{field}'")).join(",");
+    // Old Undo commands contain historical JSON. Enforce the current metadata shape
+    // at the storage boundary too, without discarding the inverse journal.
+    for (name, action) in [("insert", "INSERT"), ("update", "UPDATE OF json")] {
+        let condition = fields
+            .iter()
+            .map(|field| format!("json_type(NEW.json,'$.{field}') IS NOT NULL"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        tx.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS tracks_metadata_{name} AFTER {action} ON tracks
+             WHEN {condition} BEGIN
+             UPDATE tracks SET json=json_remove(NEW.json,{paths}) WHERE youtube_id=NEW.youtube_id;
+             END;"
+        ))
+        .map_err(err)?;
+    }
+    let version: i64 = tx
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(err)?;
+    if version < 5 {
+        let condition = fields
+            .iter()
+            .map(|field| format!("json_type(json,'$.{field}') IS NOT NULL"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        tx.execute_batch(&format!(
+            "UPDATE tracks SET json=json_remove(json,{paths}) WHERE {condition};"
+        ))
+        .map_err(err)?;
+        tx.pragma_update(None, "user_version", 5).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
 pub fn canonical(mut track: Track) -> Result<Track> {
     let id = track
         .youtube_id
@@ -214,6 +255,7 @@ impl Library {
               COMMIT;").map_err(err)?;
         }
         crate::history::install(&mut db)?;
+        migrate_track_metadata(&mut db)?;
         library.recover_pending_undo()?;
         library.retry_cleanup()?;
         // Abandoned incomplete transfers are never library assets.
@@ -365,11 +407,6 @@ impl Library {
                 track.title = saved.title;
                 track.artist = saved.artist;
                 track.album = saved.album;
-                track.album_artist = saved.album_artist;
-                track.year = saved.year;
-                track.genre = saved.genre;
-                track.track_number = saved.track_number;
-                track.disc_number = saved.disc_number;
             }
             // Only a Music lookup may upgrade the source title. Stale UI snapshots
             // and personal edits must never overwrite it (including after an edit).
@@ -495,11 +532,6 @@ impl Library {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty());
             track.album = requested.album;
-            track.album_artist = requested.album_artist;
-            track.genre = requested.genre;
-            track.year = requested.year;
-            track.track_number = requested.track_number;
-            track.disc_number = requested.disc_number;
         }
         let id = track.youtube_id.as_deref().unwrap();
         match action {

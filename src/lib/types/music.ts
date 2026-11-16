@@ -22,13 +22,6 @@ export interface Track {
   filePath?: string; // Path aset audio yang dikelola aplikasi
   youtubeId?: string; // ID video YouTube (untuk online stream)
 
-  // 3. Metadata Tambahan
-  albumArtist?: string;
-  year?: number;
-  genre?: string;
-  trackNumber?: number;
-  discNumber?: number;
-
   // 4. Spesifikasi Audio Teknis
   format?: string; // 'mp3' | 'flac' | 'wav' | 'opus'
   bitrate?: number; // kbps (misal: 320)

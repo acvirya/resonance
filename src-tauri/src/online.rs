@@ -525,14 +525,6 @@ pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
             duration: entry["duration"].as_f64().unwrap_or(0.).max(0.),
             file_path: None,
             youtube_id: Some(id.into()),
-            album_artist: text("album_artist"),
-            year: entry["release_year"]
-                .as_u64()
-                .or_else(|| entry["year"].as_u64())
-                .and_then(|y| u32::try_from(y).ok()),
-            genre: None,
-            track_number: None,
-            disc_number: None,
             format: None,
             bitrate: None,
             file_size: None,

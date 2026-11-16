@@ -118,7 +118,6 @@ pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
     let item = selected(&value, id).ok_or("Lagu tidak tersedia pada YouTube Music")?;
     let mut artists = Vec::new();
     let mut album = None;
-    let mut year = None;
     for byline in ["longBylineText", "shortBylineText"] {
         if let Some(runs) = item[byline]["runs"].as_array() {
             for run in runs {
@@ -138,11 +137,6 @@ pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
                         .is_some_and(|s| s.starts_with("MPRE"))
                 {
                     album = Some(name.to_owned());
-                } else if name.len() == 4 {
-                    year = name
-                        .parse::<u32>()
-                        .ok()
-                        .filter(|y| (1000..=9999).contains(y));
                 }
             }
         }
@@ -154,7 +148,7 @@ pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
         })
         .unwrap_or(0.);
     let artist = artists.join(", ");
-    let entry = json!({"id":id,"title":text(&item["title"]),"artist":artist,"album":album,"duration":duration,"year":year,"thumbnails":item["thumbnail"]["thumbnails"]});
+    let entry = json!({"id":id,"title":text(&item["title"]),"artist":artist,"album":album,"duration":duration,"thumbnails":item["thumbnail"]["thumbnails"]});
     let mut track = parse_search(&json!({"entries":[entry]}).to_string())?
         .pop()
         .ok_or("Metadata YouTube Music tidak lengkap")?;

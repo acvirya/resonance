@@ -10,11 +10,6 @@
   let title = $state(track.title);
   let artist = $state(track.artist ?? '');
   let album = $state(track.album ?? '');
-  let albumArtist = $state(track.albumArtist ?? '');
-  let genre = $state(track.genre ?? '');
-  let year = $state(track.year);
-  let trackNumber = $state(track.trackNumber);
-  let discNumber = $state(track.discNumber);
   let saving = $state(false);
   let error = $state('');
   $effect(() => {
@@ -52,10 +47,7 @@
     saving = true;
     error = '';
     try {
-      const updated = await library.action(
-        { ...track, title, artist, album, albumArtist, genre, year, trackNumber, discNumber },
-        'metadata',
-      );
+      const updated = await library.action({ ...track, title, artist, album }, 'metadata');
       library.replaceTrack(updated);
       online.replaceTrack(updated);
       playlists.replaceTrack(updated);
@@ -91,45 +83,13 @@
         e.preventDefault();
         void submit();
       }}
-      class="grid min-w-0 grid-cols-2 gap-3 [&_input]:min-h-11 [&_input]:text-sm [&_input]:text-white [&>label]:min-w-0 [&>label]:space-y-1.5 [&>label]:text-xs [&>label]:text-zinc-400"
+      class="grid min-w-0 grid-cols-2 gap-3 [&_input]:min-h-11 [&_input]:text-sm [&_input]:text-white [&>label]:col-span-2 [&>label]:min-w-0 [&>label]:space-y-1.5 [&>label]:text-xs [&>label]:text-zinc-400"
     >
       <label
         >Title<input required bind:value={title} class="w-full rounded bg-zinc-800 p-2" /></label
       >
       <label>Artist<input bind:value={artist} class="w-full rounded bg-zinc-800 p-2" /></label>
       <label>Album<input bind:value={album} class="w-full rounded bg-zinc-800 p-2" /></label>
-      <label
-        >Album artist<input
-          bind:value={albumArtist}
-          class="w-full rounded bg-zinc-800 p-2"
-        /></label
-      >
-      <label>Genre<input bind:value={genre} class="w-full rounded bg-zinc-800 p-2" /></label>
-      <label
-        >Year<input
-          type="number"
-          min="1"
-          max="9999"
-          bind:value={year}
-          class="w-full rounded bg-zinc-800 p-2"
-        /></label
-      >
-      <label
-        >Track number<input
-          type="number"
-          min="1"
-          bind:value={trackNumber}
-          class="w-full rounded bg-zinc-800 p-2"
-        /></label
-      >
-      <label
-        >Disc number<input
-          type="number"
-          min="1"
-          bind:value={discNumber}
-          class="w-full rounded bg-zinc-800 p-2"
-        /></label
-      >
       <button disabled={saving} class="button-primary mt-2"
         >{saving ? 'Saving...' : 'Save metadata'}</button
       >

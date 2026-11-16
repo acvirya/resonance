@@ -32,13 +32,6 @@ pub struct Track {
     pub file_path: Option<String>,
     pub youtube_id: Option<String>,
 
-    // 3. Metadata Tambahan
-    pub album_artist: Option<String>,
-    pub year: Option<u32>,
-    pub genre: Option<String>,
-    pub track_number: Option<u32>,
-    pub disc_number: Option<u32>,
-
     // 4. Spesifikasi Audio Teknis
     pub format: Option<String>,
     pub bitrate: Option<u32>,
@@ -52,4 +45,26 @@ pub struct Track {
     pub is_favorite: Option<bool>,
     pub play_count: Option<u32>,
     pub date_added: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_metadata_is_ignored_and_never_serialized() {
+        let track: Track = serde_json::from_value(serde_json::json!({
+            "id":"youtube:abcdefghijk", "youtubeId":"abcdefghijk", "source":"youtube",
+            "title":"Music title", "rawTitle":"Source title", "artist":"Artist", "album":"Album", "duration":60,
+            "albumArtist":"Legacy", "genre":"Rock", "year":"unknown", "trackNumber":1, "discNumber":2
+        })).unwrap();
+        let value = serde_json::to_value(track).unwrap();
+        for key in ["albumArtist", "genre", "year", "trackNumber", "discNumber"] {
+            assert!(value.get(key).is_none(), "unexpected field {key}");
+        }
+        assert_eq!(value["title"], "Music title");
+        assert_eq!(value["rawTitle"], "Source title");
+        assert_eq!(value["artist"], "Artist");
+        assert_eq!(value["album"], "Album");
+    }
 }

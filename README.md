@@ -65,6 +65,8 @@ Saat pertama menjalankan versi ini, data YouTube lama di favorit, riwayat, playl
 
 Upgrade Collections memasukkan favorit, isi playlist, dan download lama ke koleksi utama secara otomatis. Riwayat serta cache playback biasa tetap dapat berada di luar Collections.
 
+Metadata musik yang dapat diedit hanya judul, artist dan album; judul sumber tetap tersimpan terpisah dan tidak dapat diedit. Album Artist, Genre, Year, Track Number dan Disc Number tidak lagi disimpan. Upgrade membersihkan field lama dari katalog secara otomatis, tetap mempertahankan koleksi, relasi, audio dan Undo. Impor backup lama tetap didukung.
+
 ## Pengujian
 
 ```powershell

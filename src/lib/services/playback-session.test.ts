@@ -29,6 +29,11 @@ it('stores canonical display metadata without paths, proxy URLs or foreign audio
     filePath: 'C:/private/hash.opus',
     coverUrl: 'http://127.0.0.1:1234/private-token',
     url: 'https://signed.googlevideo.com/token',
+    albumArtist: 'Legacy artist',
+    genre: 'Rock',
+    year: 2020,
+    trackNumber: 3,
+    discNumber: 1,
   });
   expect(sanitized).toEqual({ ...track, id: 'youtube:abcdefghijk' });
   expect(sessionTrack({ ...track, source: 'local' })).toBeNull();
