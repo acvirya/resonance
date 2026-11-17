@@ -20,6 +20,17 @@ fn daily_snapshots_are_bounded_and_skip_until_next_day() {
         assert_eq!(document["format"], "resonance-catalogue");
     }
     assert!(db.automatic_backup("../escape", true).is_err());
+    for _ in 0..5 {
+        db.automatic_backup("before-update", true).unwrap();
+    }
+    assert_eq!(
+        db.local_backups()
+            .unwrap()
+            .iter()
+            .filter(|b| b.kind == "before-update")
+            .count(),
+        3
+    );
 }
 
 #[test]

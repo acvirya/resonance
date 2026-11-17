@@ -1,0 +1,4 @@
+{
+  "endpoint": "https://github.com/acvirya/resonance/releases/latest/download/latest.json",
+  "rollbackEndpoint": "https://github.com/acvirya/resonance/releases/latest/download/previous.json"
+}

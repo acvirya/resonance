@@ -14,6 +14,7 @@ pub mod storage_audit;
 pub mod storage_usage;
 pub mod stream_proxy;
 pub mod track_batch;
+pub mod updates;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -39,6 +40,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(desktop::DesktopState::default())
+        .manage(updates::Updates::default())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             desktop::setup(app)?;
             use tauri::Manager;
@@ -58,6 +61,7 @@ pub fn run() {
             app.manage(
                 online::OnlineState::with_cache(tools, cache).map_err(std::io::Error::other)?,
             );
+            updates::start_checks(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -73,6 +77,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             diagnostics::diagnostics_export,
+            updates::update_status,
+            updates::update_check,
+            updates::update_install,
             track_batch::track_batch,
             track_batch::playlist_memberships_many,
             catalogue::catalogue_export,

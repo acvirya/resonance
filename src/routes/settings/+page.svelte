@@ -14,6 +14,7 @@
   import { refreshCatalogue } from '$lib/services/catalogue';
   import { listen } from '@tauri-apps/api/event';
   import Drawer from '$lib/components/Drawer.svelte';
+  import AppUpdates from '$lib/components/AppUpdates.svelte';
   type RestorePreview = {
     tracks: number;
     playlists: number;
@@ -280,8 +281,8 @@
     </div>
     <p class="text-xs leading-relaxed text-zinc-500">
       Backup otomatis dibuat setiap 24 jam saat aplikasi berjalan (7 salinan), sebelum restore (3
-      salinan), dan database sebelum migrasi (3 salinan). Backup berada di perangkat ini; ekspor
-      manual untuk menyimpan salinan di tempat lain.
+      salinan), sebelum update (3 salinan), dan database sebelum migrasi (3 salinan). Backup berada
+      di perangkat ini; ekspor manual untuk menyimpan salinan di tempat lain.
     </p>
     {#if localBackups.length}
       <SelectField
@@ -540,6 +541,7 @@
     </div>
   </section>
 
+  <AppUpdates />
   <!-- Section 3: About -->
   <section class="panel space-y-3">
     <div class="flex items-center gap-3">

@@ -21,6 +21,8 @@ export async function installTauriFixture(
     downloadDelay?: number;
     downloadFailures?: number;
     downloadFailureMessage?: string;
+    updateConfigured?: boolean;
+    updateInstallFailure?: boolean;
   } = {},
 ) {
   const audio = Buffer.alloc(44 + 8000 * 2 * 30);
@@ -81,6 +83,8 @@ export async function installTauriFixture(
       downloadDelay,
       downloadFailures,
       downloadFailureMessage,
+      updateConfigured,
+      updateInstallFailure,
     }) => {
       let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
@@ -261,6 +265,19 @@ export async function installTauriFixture(
                     created: 1,
                   },
                 ];
+              case 'update_status':
+                return { configured: updateConfigured, currentVersion: '0.1.0', offer: null };
+              case 'update_check':
+                return {
+                  id: 'reviewed-release',
+                  version: args.rollback ? '0.0.9' : '0.2.0',
+                  notes: 'Release notes',
+                  rollback: args.rollback,
+                };
+              case 'update_install':
+                (window as any).__installedOffer = args.offerId;
+                if (updateInstallFailure) throw new Error('Signature verification failed');
+                return;
               case 'plugin:dialog|save':
                 return '/backup/diagnostics.json';
               case 'diagnostics_export':
@@ -636,6 +653,8 @@ export async function installTauriFixture(
       downloadDelay: options.downloadDelay ?? 0,
       downloadFailures: options.downloadFailures ?? 0,
       downloadFailureMessage: options.downloadFailureMessage ?? 'Private video',
+      updateConfigured: options.updateConfigured ?? false,
+      updateInstallFailure: options.updateInstallFailure ?? false,
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,
       auditDelay: options.auditDelay ?? 0,

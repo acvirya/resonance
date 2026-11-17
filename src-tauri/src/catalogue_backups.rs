@@ -44,7 +44,7 @@ fn list(root: &Path) -> Result<Vec<LocalBackup>> {
         {
             continue;
         }
-        let Some(kind) = ["daily", "before-restore", "pre-migration"]
+        let Some(kind) = ["daily", "before-restore", "pre-migration", "before-update"]
             .into_iter()
             .find(|kind| name.starts_with(&format!("{kind}-")))
         else {
@@ -120,7 +120,7 @@ impl Library {
         list(self.root())
     }
     pub fn automatic_backup(&self, kind: &str, force: bool) -> Result<bool> {
-        if !["daily", "before-restore"].contains(&kind) {
+        if !["daily", "before-restore", "before-update"].contains(&kind) {
             return Err("Jenis backup tidak valid".into());
         }
         let dir = directory(self.root());
