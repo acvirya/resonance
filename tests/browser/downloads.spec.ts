@@ -2,6 +2,21 @@ import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 import { navigate } from './navigation';
 
+test('transient source failures wait and recover on the same durable download job', async ({ page }) => {
+  await installTauriFixture(page, { downloadFailures: 1, downloadFailureMessage: 'Connection timed out' });
+  await page.goto('/collections');
+  await page.getByLabel('Actions for YouTube Fixture', { exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
+  await navigate(page, 'Downloads');
+  await page.getByRole('tab', { name: 'Download History', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('Menunggu koneksi');
+  await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('completed', { timeout: 10_000 });
+  const calls = await page.evaluate(() => (window as any).__calls.filter((c: any) => c.command === 'download_track'));
+  expect(calls).toHaveLength(2);
+  expect(calls[0].args.jobId).toBe(calls[1].args.jobId);
+  await expect(page.getByRole('list', { name: 'Download jobs' }).getByRole('listitem')).toHaveCount(1);
+});
+
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`Downloads chips separate offline music from history at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

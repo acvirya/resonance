@@ -20,6 +20,7 @@ export async function installTauriFixture(
     cacheClearDelay?: number;
     downloadDelay?: number;
     downloadFailures?: number;
+    downloadFailureMessage?: string;
   } = {},
 ) {
   const audio = Buffer.alloc(44 + 8000 * 2 * 30);
@@ -79,6 +80,7 @@ export async function installTauriFixture(
       cacheClearDelay,
       downloadDelay,
       downloadFailures,
+      downloadFailureMessage,
     }) => {
       let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
@@ -564,7 +566,7 @@ export async function installTauriFixture(
                 transfers.get(args.jobId as string)?.();
                 return;
               case 'download_track':
-                if (downloadErrors-- > 0) throw new Error('Download connection failed');
+                if (downloadErrors-- > 0) throw new Error(downloadFailureMessage);
                 activeDownloads++;
                 maxDownloads = Math.max(maxDownloads, activeDownloads);
                 Object.assign(window, { __maxDownloads: maxDownloads });
@@ -604,6 +606,7 @@ export async function installTauriFixture(
     {
       downloadDelay: options.downloadDelay ?? 0,
       downloadFailures: options.downloadFailures ?? 0,
+      downloadFailureMessage: options.downloadFailureMessage ?? 'Private video',
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,
       auditDelay: options.auditDelay ?? 0,

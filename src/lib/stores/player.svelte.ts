@@ -373,8 +373,11 @@ export class PlayerStore {
   private async resolveStream(args: Record<string, unknown>): Promise<ResolvedStream> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await invoke<ResolvedStream>('resolve_stream', args);
+        const stream = await invoke<ResolvedStream>('resolve_stream', args);
+        if (stream.provider) connectivity.succeeded();
+        return stream;
       } catch (error) {
+        if (!args.offlineOnly) connectivity.failed(error);
         if (attempt >= 1 || !connectivity.online || !sourceFailure(error).retryable) throw error;
         const revision = this.loadRevision;
         await new Promise((resolve) => setTimeout(resolve, 500));

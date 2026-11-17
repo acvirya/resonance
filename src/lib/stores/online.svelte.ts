@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
+import { connectivity } from './connectivity.svelte';
 
 export class OnlineStore {
   results = $state.raw<Track[]>([]);
@@ -49,12 +50,14 @@ export class OnlineStore {
     this.searched = true;
     try {
       const results = await invoke<Track[]>('search_online', { query: query.trim() });
+      connectivity.succeeded();
       if (revision === this.revision) {
         this.resultVersion = revision;
         this.results = results;
         void this.enrich(results, revision);
       }
     } catch (e) {
+      connectivity.failed(e);
       if (revision === this.revision) {
         this.error = String(e);
         this.results = [];

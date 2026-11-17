@@ -7,6 +7,7 @@ import { library } from './library.svelte';
 import { recoverJobs } from '$lib/services/download-session';
 import type { DownloadJob } from './downloads.svelte';
 import { undo } from './undo.svelte';
+import { connectivity } from './connectivity.svelte';
 const track = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',
@@ -16,6 +17,64 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('backs off transient failures on the same job and caps automatic retries', async () => {
+  vi.useFakeTimers();
+  connectivity.online = true;
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockRejectedValue(new Error('Connection timed out'));
+  const store = new DownloadStore();
+  const release = store.connectConnectivity();
+  try {
+    const done = store.start(track, false);
+    await vi.advanceTimersByTimeAsync(1);
+    const id = store.jobIds[0];
+    expect(store.getJob(id)).toMatchObject({ stage: 'waiting', networkRetries: 1 });
+    const duplicate = store.start(track, false);
+    await vi.advanceTimersByTimeAsync(45_000);
+    await Promise.all([done, duplicate]);
+    expect(store.jobIds).toEqual([id]);
+    expect(store.getJob(id).stage).toBe('failed');
+    expect(invoke).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(invoke).toHaveBeenCalledTimes(4);
+  } finally {
+    release();
+    vi.useRealTimers();
+  }
+});
+it('waits without spending retries while offline and cancels pending recovery', async () => {
+  vi.useFakeTimers();
+  connectivity.online = false;
+  vi.mocked(invoke).mockClear();
+  const store = new DownloadStore();
+  const release = store.connectConnectivity();
+  try {
+    const done = store.start(track, false);
+    const id = store.jobIds[0];
+    expect(store.getJob(id)).toMatchObject({ stage: 'waiting' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(invoke).not.toHaveBeenCalled();
+    await store.cancel(id, false);
+    await done;
+    connectivity.online = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(store.getJob(id).stage).toBe('cancelled');
+    expect(invoke).not.toHaveBeenCalled();
+  } finally {
+    connectivity.online = true;
+    release();
+    vi.useRealTimers();
+  }
+});
+it('never retries a permanent video failure automatically', async () => {
+  connectivity.online = true;
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockRejectedValue(new Error('Private video'));
+  const store = new DownloadStore();
+  await store.start(track, false);
+  expect(store.jobs[0].stage).toBe('failed');
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
 it('expires retained cancellation plans without scanning other jobs or requiring an app restart', async () => {
   vi.useFakeTimers();
   try {
@@ -293,7 +352,7 @@ it('bounds transfers, deduplicates sources, and cancels queued jobs without nati
 it('retries failed transfers and clears history without removing active jobs', async () => {
   vi.mocked(listen).mockResolvedValue(vi.fn());
   vi.mocked(invoke)
-    .mockRejectedValueOnce('Network failed')
+    .mockRejectedValueOnce('Private video')
     .mockResolvedValueOnce({ ...track, downloaded: true });
   const store = new DownloadStore();
   await store.start(track);

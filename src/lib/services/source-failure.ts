@@ -41,7 +41,7 @@ export function sourceFailure(error: unknown): SourceFailure {
       retryable: false,
     };
   if (
-    /timed? ?out|timeout|connection|network|koneksi|tidak merespons|dns|resolve host|http[^\n]*\b(?:429|50[234])\b/.test(
+    /timed? ?out|timeout|batas waktu|connection|network|koneksi|tidak merespons|dns|resolve host|error sending request|http[^\n]*\b(?:429|50[234])\b/.test(
       value,
     )
   )

@@ -6,6 +6,8 @@ import type { Track } from '$lib/types/music';
 import { downloadRepository, type DownloadRepository } from '$lib/services/download-session';
 import { undo } from './undo.svelte';
 import { SvelteMap } from 'svelte/reactivity';
+import { connectivity } from './connectivity.svelte';
+import { sourceFailure } from '$lib/services/source-failure';
 
 interface Progress {
   jobId: string;
@@ -19,11 +21,51 @@ export interface DownloadJob extends Progress {
   track: Track;
   error?: string;
   filePath?: string;
+  networkRetries?: number;
+  retryAt?: number;
 }
 export class DownloadStore {
   private order = $state.raw<string[]>([]);
   private index = new SvelteMap<string, DownloadJob>();
   private waiting = new Set<string>();
+  private connectionWaiting = new Set<string>();
+  private wakeTimer?: ReturnType<typeof setTimeout>;
+  connectConnectivity(): () => void {
+    const release = connectivity.subscribe(() => {
+      this.scheduleWake();
+      this.pump();
+    });
+    this.scheduleWake();
+    return () => {
+      release();
+      clearTimeout(this.wakeTimer);
+      this.wakeTimer = undefined;
+    };
+  }
+  private scheduleWake(): void {
+    if (!connectivity.online || !this.connectionWaiting.size || this.wakeTimer) return;
+    this.wakeTimer = setTimeout(() => {
+      this.wakeTimer = undefined;
+      void this.wake().catch((error) => toasts.show(error));
+    }, 1000);
+  }
+  private async wake(): Promise<void> {
+    if (!connectivity.online) return;
+    const batch: DownloadJob[] = [];
+    for (const id of this.connectionWaiting) {
+      const job = this.index.get(id)!;
+      if ((job.retryAt ?? 0) > Date.now()) continue;
+      this.update(id, { stage: 'queued', retryAt: undefined });
+      batch.push(this.index.get(id)!);
+      if (batch.length >= 200) break;
+    }
+    try {
+      await this.persistQueued(batch);
+    } finally {
+      this.pump();
+      this.scheduleWake();
+    }
+  }
   private history = new Set<string>();
   private cancellationRetention = new Map<
     string,
@@ -73,6 +115,10 @@ export class DownloadStore {
     if (job.cancelledByChange) this.retainCancellation(job);
     if (job.stage === 'queued') this.waiting.add(job.jobId);
     else this.waiting.delete(job.jobId);
+    if (job.stage === 'waiting') {
+      this.connectionWaiting.add(job.jobId);
+      this.scheduleWake();
+    } else this.connectionWaiting.delete(job.jobId);
     if (this.terminal(job) && job.stage !== 'interrupted' && !job.cancelledByChange)
       this.history.add(job.jobId);
     else this.history.delete(job.jobId);
@@ -91,6 +137,7 @@ export class DownloadStore {
     if (job.stage === 'interrupted') this.interrupted--;
     this.index.delete(id);
     this.waiting.delete(id);
+    this.connectionWaiting.delete(id);
     this.history.delete(id);
     this.dirty.delete(id);
     if (dirty) this.removed.add(id);
@@ -434,6 +481,8 @@ export class DownloadStore {
       filePath: undefined,
       undoGroupId: preserveGroup ? job.undoGroupId : undefined,
       cancelledByChange: undefined,
+      networkRetries: 0,
+      retryAt: undefined,
     });
     return promise;
   }
@@ -452,11 +501,20 @@ export class DownloadStore {
   }
   private pump(): void {
     if (this.suspended) return;
+    let moved = 0;
     for (const id of this.waiting) {
       const job = this.index.get(id)!;
       if (this.running.size >= this.concurrency) break;
       if (job.stage !== 'queued') continue;
       if (this.blockedSources.has(job.track.youtubeId!)) continue;
+      if (!connectivity.online) {
+        this.update(id, { stage: 'waiting', error: 'Perangkat offline.', retryAt: undefined });
+        if (++moved >= 200) {
+          setTimeout(() => this.pump(), 0);
+          break;
+        }
+        continue;
+      }
       this.running.add(job.jobId);
       this.update(job.jobId, { stage: 'preparing' });
       void this.transfer(job);
@@ -487,25 +545,40 @@ export class DownloadStore {
         metadataSnapshot: track,
         undoGroupId: job.undoGroupId,
       });
+      connectivity.succeeded();
       library.applyTrack(downloaded);
       await undo.refresh();
       this.update(jobId, { stage: 'completed', percent: 100, filePath: downloaded.filePath });
     } catch (e) {
       const cancelled = this.cancelled.has(jobId) || String(e).includes('dibatalkan');
-      if (!cancelled) toasts.show(e);
-      this.update(jobId, {
-        stage: cancelled ? 'cancelled' : 'failed',
-        error: String(e),
-      });
+      if (!cancelled) connectivity.failed(e);
+      const retries = this.index.get(jobId)?.networkRetries ?? 0;
+      if (!cancelled && sourceFailure(e).retryable && retries < 3) {
+        this.update(jobId, {
+          stage: 'waiting',
+          error: sourceFailure(e).message,
+          networkRetries: retries + 1,
+          retryAt: Date.now() + [2000, 8000, 30_000][retries],
+        });
+      } else {
+        if (!cancelled) toasts.show(sourceFailure(e).message);
+        this.update(jobId, {
+          stage: cancelled ? 'cancelled' : 'failed',
+          error: sourceFailure(e).message,
+          retryAt: undefined,
+        });
+      }
     } finally {
       this.progress.delete(jobId);
       unlisten?.();
       this.started.delete(jobId);
       this.cancelled.delete(jobId);
       this.running.delete(jobId);
-      this.activeSources.delete(track.youtubeId!);
-      this.completions.get(jobId)?.done();
-      this.completions.delete(jobId);
+      if (this.index.get(jobId)?.stage !== 'waiting') {
+        this.activeSources.delete(track.youtubeId!);
+        this.completions.get(jobId)?.done();
+        this.completions.delete(jobId);
+      }
       // Retention is indexed too: no queue-wide scan after every completed transfer.
       const dropped = new Set<string>();
       while (this.history.size > 200 || (dropped.size > 0 && this.history.size > 100)) {

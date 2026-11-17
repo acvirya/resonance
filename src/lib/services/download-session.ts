@@ -85,6 +85,7 @@ function portableJob(job: DownloadJob) {
     stage: job.stage,
     error: job.error,
     percent: Number.isFinite(job.percent) ? job.percent : null,
+    networkRetries: job.networkRetries,
   };
 }
 function complete(tx: IDBTransaction): Promise<void> {
@@ -127,6 +128,11 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
           : {}),
         stage: job.stage === 'cancelling' ? 'cancelled' : terminal ? job.stage : 'interrupted',
         percent: null,
+        ...(Number.isInteger(job.networkRetries) &&
+        job.networkRetries! >= 0 &&
+        job.networkRetries! <= 3
+          ? { networkRetries: job.networkRetries }
+          : {}),
         ...(typeof job.error === 'string' ? { error: job.error.slice(0, 1000) } : {}),
       },
     ];

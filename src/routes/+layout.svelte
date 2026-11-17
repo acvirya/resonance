@@ -87,6 +87,7 @@
   });
   onMount(() => {
     const releaseConnectivity = connectivity.connect();
+    const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releasePlayback = connectPlaybackSession();
     const releasePreparation = connectPlaybackPreparation();
     preferences.restore();
@@ -119,6 +120,7 @@
       releasePlayback();
       releasePreparation();
       releaseConnectivity();
+      releaseDownloadsConnectivity();
       disposed = true;
       release();
     };

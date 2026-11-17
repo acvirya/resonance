@@ -1,6 +1,7 @@
 <script lang="ts">
   import { toasts } from '$lib/stores/toasts.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { library } from '$lib/stores/library.svelte';
   import TrackCover from '$lib/components/TrackCover.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
@@ -78,6 +79,15 @@
     {#if tab === 'downloaded'}
       <CollectionPage scope="downloaded" embedded />
     {:else}
+      {#if !connectivity.online}<p role="status" class="text-sm text-zinc-400">
+          Perangkat offline. Download menunggu koneksi.
+        </p>
+      {:else if connectivity.source === 'unreachable'}<p
+          role="status"
+          class="text-sm text-zinc-400"
+        >
+          YouTube belum dapat dijangkau. Download mencoba kembali dengan jeda, maksimal 3 kali.
+        </p>{/if}
       <div class="flex flex-wrap gap-2">
         {#if downloads.hasInterrupted}<button
             class="button-secondary"
@@ -112,7 +122,7 @@
               <div class="min-w-0 flex-1 space-y-2">
                 <p class="truncate text-sm font-medium">{job.title}</p>
                 <p class="truncate text-xs text-zinc-400" title={job.error}>
-                  {job.stage}{job.percent === null
+                  {job.stage === 'waiting' ? 'Menunggu koneksi' : job.stage}{job.percent === null
                     ? ''
                     : ` · ${job.percent.toFixed(0)}%`}{job.stage === 'failed'
                     ? ` · ${job.error}`
