@@ -10,10 +10,15 @@
   import TrackTable from '$lib/components/TrackTable.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import OfflineFilter from '$lib/components/OfflineFilter.svelte';
-  let offlineOnly = $state(false);
+  import { pageMemory } from '$lib/stores/page-memory.svelte';
+  const view = $derived(pageMemory.get(`/playlists/${page.params.id}`));
+  $effect(() => pageMemory.save(view));
+  const previousFilters = new Map<string, boolean>();
   $effect(() => {
-    offlineOnly;
-    offset = 0;
+    const id = page.params.id!;
+    const old = previousFilters.get(id);
+    if (old !== undefined && old !== view.offlineOnly) view.offset = 0;
+    previousFilters.set(id, view.offlineOnly);
   });
   import {
     ArrowLeft,
@@ -33,14 +38,13 @@
   } from 'lucide-svelte';
   const playlist = $derived(playlists.items.find((p) => p.id === page.params.id));
   let tracks = $state.raw<Track[]>([]),
-    offset = $state(0),
     total = $state(0);
   let resultKey = $state('');
   let request = 0;
   $effect(() => {
     const id = playlist?.id;
-    const start = offset;
-    const offline = offlineOnly;
+    const start = view.offset;
+    const offline = view.offlineOnly;
     playlists.revision;
     library.revision;
     const revision = ++request;
@@ -65,7 +69,8 @@
         tracks = page.tracks;
         total = page.total;
         tracks.forEach((track) => library.remember(track));
-        if (start > 0 && start >= total) offset = Math.max(0, Math.floor((total - 1) / 200) * 200);
+        if (start > 0 && start >= total)
+          view.offset = Math.max(0, Math.floor((total - 1) / 200) * 200);
       })
       .catch((error) => toasts.show(error));
     return () => {
@@ -191,12 +196,12 @@
         >
       </section>
     {/if}
-    <OfflineFilter bind:value={offlineOnly} />
+    <OfflineFilter bind:value={view.offlineOnly} />
     {#if tracks.length}<TrackTable
         playlistId={playlist.id}
         resetKey={resultKey}
         {tracks}
-        indexOffset={offset}
+        indexOffset={view.offset}
         onRemove={(index) => playlists.removeTrack(playlist.id, index, tracks[index])}
       />{:else}<EmptyState
         title="Playlist masih kosong"
@@ -206,17 +211,17 @@
         aria-label="Playlist pages"
         class="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400"
       >
-        <span>{offset + 1}–{Math.min(offset + tracks.length, total)} / {total}</span>
+        <span>{view.offset + 1}–{Math.min(view.offset + tracks.length, total)} / {total}</span>
         <div class="flex gap-2">
           <button
             class="button-secondary"
-            disabled={offset === 0}
-            onclick={() => (offset = Math.max(0, offset - 200))}>Previous page</button
+            disabled={view.offset === 0}
+            onclick={() => (view.offset = Math.max(0, view.offset - 200))}>Previous page</button
           >
           <button
             class="button-secondary"
-            disabled={offset + 200 >= total}
-            onclick={() => (offset += 200)}>Next page</button
+            disabled={view.offset + 200 >= total}
+            onclick={() => (view.offset += 200)}>Next page</button
           >
         </div>
       </nav>{/if}

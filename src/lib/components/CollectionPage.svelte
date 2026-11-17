@@ -13,26 +13,30 @@
     scope = 'library',
     embedded = false,
   }: { scope?: 'library' | 'favorites' | 'downloaded'; embedded?: boolean } = $props();
+  import { pageMemory } from '$lib/stores/page-memory.svelte';
   const collection = new CollectionStore();
-  let search = $state('');
-  let offlineOnly = $state(false);
-  let offset = $state(0);
+  const view = pageMemory.get(untrack(() => `collection:${scope}`));
+  $effect(() => pageMemory.save(view));
+  let previousFilter = JSON.stringify([view.search, view.offlineOnly]);
+  $effect(() => {
+    const filter = JSON.stringify([view.search, view.offlineOnly]);
+    if (filter !== previousFilter) view.offset = 0;
+    previousFilter = filter;
+  });
   let title = $derived(
     scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
   );
   $effect(() => {
-    search;
-    offlineOnly;
-    preferences.value.sortField;
-    preferences.value.sortOrder;
-    offset = 0;
+    const sort = `${preferences.value.sortField}:${preferences.value.sortOrder}`;
+    if (view.sortKey && view.sortKey !== sort) view.offset = 0;
+    view.sortKey = sort;
   });
   $effect(() => {
     const ready = library.ready;
     library.revision;
-    const query = search;
-    const offline = offlineOnly;
-    const start = offset;
+    const query = view.search;
+    const offline = view.offlineOnly;
+    const start = view.offset;
     const { sortField, sortOrder } = preferences.value;
     const timer = setTimeout(() => {
       if (ready)
@@ -48,7 +52,7 @@
   });
   onDestroy(() => collection.cancel());
   function page(start: number) {
-    offset = start;
+    view.offset = start;
     document.querySelector('main')?.scrollTo({ top: 0 });
   }
 </script>
@@ -71,7 +75,7 @@
       {collection.total} lagu tersedia offline
     </p>{/if}
   <SearchField
-    bind:value={search}
+    bind:value={view.search}
     label={scope === 'downloaded'
       ? 'Search downloaded tracks'
       : scope === 'favorites'
@@ -79,7 +83,7 @@
         : 'Search tracks'}
     placeholder="Cari judul, artis, atau album..."
   />
-  {#if scope === 'favorites'}<OfflineFilter bind:value={offlineOnly} />{/if}
+  {#if scope === 'favorites'}<OfflineFilter bind:value={view.offlineOnly} />{/if}
   {#if !library.ready}<p role="status" class="text-sm text-zinc-400">
       Menyiapkan collections...
     </p>{/if}
@@ -92,7 +96,7 @@
     />
   {:else if library.ready && !collection.busy}
     <EmptyState
-      title={search
+      title={view.search
         ? 'Tidak ada lagu yang cocok'
         : scope === 'downloaded'
           ? 'Belum ada lagu tersedia offline'

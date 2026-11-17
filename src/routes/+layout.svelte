@@ -31,6 +31,8 @@
   import { downloads } from '$lib/stores/downloads.svelte';
   import { undo } from '$lib/stores/undo.svelte';
 
+  import { connectNavigationMemory } from '$lib/services/navigation-memory';
+  connectNavigationMemory();
   let { children } = $props();
   let startupError = $state('');
   const playerExpanded = $derived(page.state.playerExpanded === true);

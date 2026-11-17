@@ -6,11 +6,13 @@
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
   import SearchField from '$lib/components/SearchField.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
-  let name = $state(''),
-    search = $state('');
+  import { pageMemory } from '$lib/stores/page-memory.svelte';
+  const view = pageMemory.get('/playlists');
+  $effect(() => pageMemory.save(view));
+  let name = $state('');
   const filtered = $derived(
     playlists.items.filter((p) =>
-      p.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+      p.name.toLocaleLowerCase().includes(view.search.trim().toLocaleLowerCase()),
     ),
   );
   function create() {
@@ -28,7 +30,11 @@
     <h2 class="page-heading">Playlists</h2>
     <p class="page-description">{playlists.items.length} playlist untuk setiap suasana.</p>
   </header>
-  <SearchField bind:value={search} label="Search playlists" placeholder="Cari nama playlist..." />
+  <SearchField
+    bind:value={view.search}
+    label="Search playlists"
+    placeholder="Cari nama playlist..."
+  />
   <form
     class="flex flex-col gap-3 sm:flex-row"
     onsubmit={(e) => {
@@ -83,7 +89,7 @@
         >
       </div>
     {:else}<EmptyState
-        title={search ? 'Playlist tidak ditemukan' : 'Belum ada playlist'}
+        title={view.search ? 'Playlist tidak ditemukan' : 'Belum ada playlist'}
         description="Buat playlist dan tambahkan lagu melalui menu aksi pada track."
       />{/each}
   </div>

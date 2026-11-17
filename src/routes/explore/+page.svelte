@@ -7,7 +7,9 @@
   import { Search } from 'lucide-svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import type { Track } from '$lib/types/music';
-  let query = $state('');
+  import { pageMemory } from '$lib/stores/page-memory.svelte';
+  const view = pageMemory.get('/explore');
+  $effect(() => pageMemory.save(view));
   async function download(track: Track) {
     try {
       await downloads.start(track);
@@ -31,16 +33,16 @@
     class="flex flex-col gap-3 sm:flex-row"
     onsubmit={(e) => {
       e.preventDefault();
-      void online.search(query);
+      void online.search(view.search);
     }}
   >
     <SearchField
-      bind:value={query}
+      bind:value={view.search}
       label="Search online"
       placeholder="Cari lagu atau artis…"
       maxlength={500}
     />
-    <button class="button-primary min-h-12" disabled={online.loading || !query.trim()}
+    <button class="button-primary min-h-12" disabled={online.loading || !view.search.trim()}
       ><Search class="h-4 w-4" />{online.loading ? 'Searching...' : 'Search'}</button
     >
   </form>
