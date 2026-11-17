@@ -261,6 +261,11 @@ export async function installTauriFixture(
                     created: 1,
                   },
                 ];
+              case 'plugin:dialog|save':
+                return '/backup/diagnostics.json';
+              case 'diagnostics_export':
+                (window as any).__exportedDiagnostics = args.path;
+                return;
               case 'catalogue_preview':
                 return {
                   tracks: 12,

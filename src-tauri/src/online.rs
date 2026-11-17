@@ -132,14 +132,25 @@ impl Tools {
             return Err("Pencarian harus berisi 1–500 karakter".into());
         }
         fallback(None, |provider| async move {
-            match provider {
-                Provider::YtDlp => self.search_primary(query, music).await,
-                Provider::Newpipe => parse_search(
-                    &self
-                        .bridge("search", &[query, if music { "music" } else { "videos" }])
-                        .await?,
-                ),
-            }
+            crate::diagnostics::measured(
+                provider.name(),
+                if music {
+                    "search-music"
+                } else {
+                    "search-video"
+                },
+                async {
+                    match provider {
+                        Provider::YtDlp => self.search_primary(query, music).await,
+                        Provider::Newpipe => parse_search(
+                            &self
+                                .bridge("search", &[query, if music { "music" } else { "videos" }])
+                                .await?,
+                        ),
+                    }
+                },
+            )
+            .await
         })
         .await
         .map(|(_, tracks)| tracks)
@@ -185,14 +196,17 @@ impl Tools {
     ) -> Result<(Provider, StreamInfo), String> {
         video_url(id)?;
         race_providers(excluded, |provider| async move {
-            let mut stream = match provider {
-                Provider::YtDlp => self.resolve_primary(id).await?,
-                Provider::Newpipe => parse_stream(&self.bridge("resolve", &[id]).await?)?,
-            };
-            if probe {
-                probe_stream(&mut stream).await?;
-            }
-            Ok(stream)
+            crate::diagnostics::measured(provider.name(), "resolve", async {
+                let mut stream = match provider {
+                    Provider::YtDlp => self.resolve_primary(id).await?,
+                    Provider::Newpipe => parse_stream(&self.bridge("resolve", &[id]).await?)?,
+                };
+                if probe {
+                    probe_stream(&mut stream).await?;
+                }
+                Ok(stream)
+            })
+            .await
         })
         .await
     }
@@ -239,25 +253,28 @@ impl Tools {
     }
 
     pub async fn music_details(&self, id: &str) -> Result<Track, String> {
-        video_url(id)?;
-        let mut args = base_args();
-        args.extend(strings(&[
-            "--no-playlist",
-            "--skip-download",
-            "--dump-single-json",
-            "--",
-            &format!("https://music.youtube.com/watch?v={id}"),
-        ]));
-        let value: Value = serde_json::from_str(&self.capture(&self.yt_dlp, &args).await?)
-            .map_err(|e| e.to_string())?;
-        if value["id"] != id {
-            return Err("Identitas metadata Music tidak cocok".into());
-        }
-        let mut track = parse_search(&serde_json::json!({"entries":[value]}).to_string())?
-            .pop()
-            .ok_or("Metadata Music tidak lengkap")?;
-        track.music_metadata = true;
-        Ok(track)
+        crate::diagnostics::measured("yt-dlp", "metadata-music", async {
+            video_url(id)?;
+            let mut args = base_args();
+            args.extend(strings(&[
+                "--no-playlist",
+                "--skip-download",
+                "--dump-single-json",
+                "--",
+                &format!("https://music.youtube.com/watch?v={id}"),
+            ]));
+            let value: Value = serde_json::from_str(&self.capture(&self.yt_dlp, &args).await?)
+                .map_err(|e| e.to_string())?;
+            if value["id"] != id {
+                return Err("Identitas metadata Music tidak cocok".into());
+            }
+            let mut track = parse_search(&serde_json::json!({"entries":[value]}).to_string())?
+                .pop()
+                .ok_or("Metadata Music tidak lengkap")?;
+            track.music_metadata = true;
+            Ok(track)
+        })
+        .await
     }
 
     pub async fn diagnostics(&self) -> ToolStatus {
@@ -318,6 +335,14 @@ pub fn parse_stream(json: &str) -> Result<StreamInfo, String> {
 pub enum Provider {
     YtDlp,
     Newpipe,
+}
+impl Provider {
+    fn name(self) -> &'static str {
+        match self {
+            Self::YtDlp => "yt-dlp",
+            Self::Newpipe => "newpipe",
+        }
+    }
 }
 
 /// Each operation tries both independent extractors; cancellation is handled by the caller.

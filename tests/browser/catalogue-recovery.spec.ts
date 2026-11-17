@@ -1,6 +1,16 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('diagnostics can be exported from settings', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Export diagnostics', exact: true }).click();
+  await expect(page.getByText('Diagnostik disimpan.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__exportedDiagnostics)).toBe(
+    '/backup/diagnostics.json',
+  );
+});
+
 test('automatic backup restore requires a preview and explicit confirmation', async ({ page }) => {
   await installTauriFixture(page);
   await page.goto('/settings');

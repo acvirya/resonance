@@ -2,6 +2,7 @@ pub mod audio_cache;
 pub mod catalogue;
 pub mod catalogue_backups;
 pub mod desktop;
+pub mod diagnostics;
 pub mod downloads;
 pub mod history;
 pub mod library;
@@ -71,6 +72,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            diagnostics::diagnostics_export,
             track_batch::track_batch,
             track_batch::playlist_memberships_many,
             catalogue::catalogue_export,

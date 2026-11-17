@@ -44,6 +44,15 @@ async fn combined_search_uses_extractor_processes_and_automatic_backup() {
         "NewPipe Song"
     );
     assert!(tools.search_all("bothfail").await.is_err());
+    let evidence = tauri_app_lib::diagnostics::events();
+    assert!(evidence.iter().any(|e| e.provider == "newpipe"
+        && e.operation == "search-music"
+        && e.outcome == "success"));
+    assert!(evidence.iter().any(|e| e.provider == "yt-dlp"
+        && e.operation == "search-video"
+        && e.outcome != "success"));
+    let report = serde_json::to_string(&evidence).unwrap();
+    assert!(!report.contains("bothfail") && !report.contains("fixture"));
 }
 
 fn bundled_tools() -> (tempfile::TempDir, Tools) {

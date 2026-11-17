@@ -153,6 +153,23 @@
   type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
   let tools = $state<{ ytDlp: Version; ffmpeg: Version; newpipe: Version } | null>(null);
   let checking = $state(false);
+  let exportingDiagnostics = $state(false);
+  async function exportDiagnostics() {
+    exportingDiagnostics = true;
+    try {
+      const path = await save({
+        defaultPath: 'resonance-diagnostics.json',
+        filters: [{ name: 'Diagnostics', extensions: ['json'] }],
+      });
+      if (!path) return;
+      await invoke('diagnostics_export', { path });
+      toasts.show('Diagnostik disimpan.', 'info');
+    } catch (error) {
+      toasts.show(error);
+    } finally {
+      exportingDiagnostics = false;
+    }
+  }
   let error = $state('');
   onMount(() => {
     if (isTauri()) void preferences.refreshCacheStatus().catch((error) => toasts.show(error));
@@ -460,6 +477,16 @@
     <button onclick={() => void checkTools()} disabled={checking} class="button-secondary"
       >{checking ? 'Checking...' : 'Check online tools'}</button
     >
+    <button
+      class="button-secondary"
+      disabled={exportingDiagnostics}
+      onclick={() => void exportDiagnostics()}
+      >{exportingDiagnostics ? 'Menyiapkan diagnostik…' : 'Export diagnostics'}</button
+    >
+    <p class="text-xs text-zinc-500">
+      Diagnostik berisi versi komponen, durasi operasi dan kategori kegagalan provider (maksimal 256
+      operasi sesi ini). Judul lagu, pencarian dan URL stream tidak dicatat.
+    </p>
     {#if tools}
       {#each [['yt-dlp', tools.ytDlp], ['NewPipe', tools.newpipe], ['FFmpeg', tools.ffmpeg]] as [name, status]}
         <p
