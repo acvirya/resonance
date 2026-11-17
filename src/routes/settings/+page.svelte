@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version as appVersion } from '../../../package.json';
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -549,7 +550,7 @@
       <h3 class="text-sm font-semibold text-white">About Resonance</h3>
     </div>
     <p class="text-xs text-zinc-400">
-      Resonance Music Player v0.1.0 • Built with Tauri v2, Rust, Svelte 5 & Tailwind CSS.
+      Resonance Music Player v{appVersion} • Built with Tauri v2, Rust, Svelte 5 & Tailwind CSS.
     </p>
   </section>
 </div>
