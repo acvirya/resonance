@@ -4,8 +4,9 @@ use crate::{
     library::{Library, canonical},
     models::Track,
 };
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, path::Path};
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
@@ -91,6 +92,9 @@ fn valid_cover(cover: &Option<serde_json::Value>) -> bool {
 }
 impl Library {
     pub fn export_catalogue(&self, path: &Path) -> Result<Summary> {
+        self.export_catalogue_to(path, false)
+    }
+    pub(crate) fn export_catalogue_to(&self, path: &Path, internal: bool) -> Result<Summary> {
         let mut db = self.connect()?;
         crate::recovery_test::limit_database(&db)?;
         let tx = db.transaction().map_err(err)?;
@@ -132,10 +136,11 @@ impl Library {
             .parent()
             .filter(|p| p.is_dir())
             .ok_or("Folder backup tidak tersedia")?;
-        if parent
-            .canonicalize()
-            .map_err(err)?
-            .starts_with(self.root().canonicalize().map_err(err)?)
+        if !internal
+            && parent
+                .canonicalize()
+                .map_err(err)?
+                .starts_with(self.root().canonicalize().map_err(err)?)
         {
             return Err("Simpan backup di luar penyimpanan internal Resonance".into());
         }
@@ -146,49 +151,48 @@ impl Library {
         Ok(summary)
     }
     pub fn import_catalogue(&self, path: &Path) -> Result<Summary> {
-        if fs::metadata(path).map_err(err)?.len() > 512 * 1024 * 1024 {
-            return Err("Backup terlalu besar (maksimal 512 MB)".into());
-        }
-        let file = fs::File::open(path).map_err(err)?;
-        let mut backup: Backup =
-            serde_json::from_reader(std::io::BufReader::new(file)).map_err(err)?;
-        if backup.format != "resonance-catalogue" || backup.version != 1 {
-            return Err("Format atau versi backup tidak didukung".into());
-        }
-        let mut ids = HashSet::new();
-        for item in &mut backup.tracks {
-            if item.track.file_path.is_some()
-                || item.track.title.len() > 100_000
-                || item.added < 0
-                || !item.track.duration.is_finite()
-                || item.track.duration < 0.
+        self.import_catalogue_confirmed(path, None)
+    }
+    pub fn preview_catalogue(&self, path: &Path) -> Result<RestorePreview> {
+        let (backup, digest) = read_backup(path)?;
+        let db = self.connect()?;
+        let mut existing = db
+            .prepare("SELECT in_library FROM tracks WHERE youtube_id=?1")
+            .map_err(err)?;
+        let mut added = 0;
+        for item in &backup.tracks {
+            if !existing
+                .query_row([&item.track.youtube_id], |r| r.get::<_, bool>(0))
+                .optional()
+                .map_err(err)?
+                .unwrap_or(false)
             {
-                return Err("Metadata backup tidak valid".into());
-            }
-            item.track = portable(item.track.clone())?;
-            if !ids.insert(item.track.youtube_id.clone().unwrap()) {
-                return Err("ID track ganda dalam backup".into());
+                added += 1;
             }
         }
-        let mut playlist_ids = HashSet::new();
-        for p in &backup.playlists {
-            if p.id.is_empty()
-                || p.id.len() > 200
-                || !playlist_ids.insert(&p.id)
-                || p.name.trim().is_empty()
-                || p.name.len() > 800
-                || !valid_cover(&p.cover)
-            {
-                return Err("Playlist backup tidak valid".into());
-            }
-            let mut seen = HashSet::new();
-            if p.tracks
-                .iter()
-                .any(|id| !ids.contains(id) || !seen.insert(id))
-            {
-                return Err("Referensi track playlist backup tidak valid".into());
-            }
+        Ok(RestorePreview {
+            tracks: backup.tracks.len(),
+            playlists: backup.playlists.len(),
+            favorites: backup.tracks.iter().filter(|t| t.favorite).count(),
+            metadata_edits: backup.tracks.iter().filter(|t| t.edited).count(),
+            added,
+            updated: backup.tracks.len() - added,
+            digest,
+        })
+    }
+    pub fn import_catalogue_confirmed(
+        &self,
+        path: &Path,
+        expected_digest: Option<&str>,
+    ) -> Result<Summary> {
+        let (backup, digest) = read_backup(path)?;
+        if expected_digest.is_some_and(|expected| expected != digest) {
+            return Err("File backup berubah. Buka pratinjau lagi sebelum memulihkan.".into());
         }
+        self.automatic_backup("before-restore", true)?;
+        self.apply_backup(backup)
+    }
+    fn apply_backup(&self, backup: Backup) -> Result<Summary> {
         let _guard = self.assets.lock().map_err(err)?;
         let mut db = self.connect()?;
         crate::recovery_test::limit_database(&db)?;
@@ -223,6 +227,73 @@ impl Library {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestorePreview {
+    pub tracks: usize,
+    pub playlists: usize,
+    pub favorites: usize,
+    pub metadata_edits: usize,
+    pub added: usize,
+    pub updated: usize,
+    pub digest: String,
+}
+fn read_backup(path: &Path) -> Result<(Backup, String)> {
+    if fs::metadata(path).map_err(err)?.len() > 512 * 1024 * 1024 {
+        return Err("Backup terlalu besar (maksimal 512 MB)".into());
+    }
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(err)?
+        .take(512 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    if bytes.len() > 512 * 1024 * 1024 {
+        return Err("Backup terlalu besar".into());
+    }
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let mut backup: Backup = serde_json::from_slice(&bytes).map_err(err)?;
+    if backup.format != "resonance-catalogue" || backup.version != 1 {
+        return Err("Format atau versi backup tidak didukung".into());
+    }
+    let mut ids = HashSet::new();
+    for item in &mut backup.tracks {
+        if item.track.file_path.is_some()
+            || item.track.title.len() > 100_000
+            || item.added < 0
+            || !item.track.duration.is_finite()
+            || item.track.duration < 0.
+        {
+            return Err("Metadata backup tidak valid".into());
+        }
+        item.track = portable(item.track.clone())?;
+        if !ids.insert(item.track.youtube_id.clone().unwrap()) {
+            return Err("ID track ganda dalam backup".into());
+        }
+    }
+    let mut playlist_ids = HashSet::new();
+    for p in &backup.playlists {
+        if p.id.is_empty()
+            || p.id.len() > 200
+            || !playlist_ids.insert(&p.id)
+            || p.name.trim().is_empty()
+            || p.name.len() > 800
+            || !valid_cover(&p.cover)
+        {
+            return Err("Playlist backup tidak valid".into());
+        }
+        let mut seen = HashSet::new();
+        if p.tracks
+            .iter()
+            .any(|id| !ids.contains(id) || !seen.insert(id))
+        {
+            return Err("Referensi track playlist backup tidak valid".into());
+        }
+    }
+    Ok((backup, digest))
+}
+
 #[tauri::command]
 pub async fn catalogue_export(
     state: tauri::State<'_, crate::online::OnlineState>,
@@ -237,9 +308,21 @@ pub async fn catalogue_export(
 pub async fn catalogue_import(
     state: tauri::State<'_, crate::online::OnlineState>,
     path: String,
+    expected_digest: String,
 ) -> Result<Summary> {
     state
         .library()?
-        .run(move |db| db.import_catalogue(Path::new(&path)))
+        .run(move |db| db.import_catalogue_confirmed(Path::new(&path), Some(&expected_digest)))
+        .await
+}
+
+#[tauri::command]
+pub async fn catalogue_preview(
+    state: tauri::State<'_, crate::online::OnlineState>,
+    path: String,
+) -> Result<RestorePreview> {
+    state
+        .library()?
+        .run(move |db| db.preview_catalogue(Path::new(&path)))
         .await
 }

@@ -1,6 +1,25 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('automatic backup restore requires a preview and explicit confirmation', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/settings');
+  const section = page.getByRole('region', { name: 'Catalogue backup and recovery' });
+  await section.getByRole('button', { name: 'Backup otomatis' }).click();
+  await page.getByRole('option', { name: /daily/ }).click();
+  await section.getByRole('button', { name: 'Preview restore' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Restore catalogue' });
+  await expect(drawer).toContainText('Edit metadata');
+  expect(await page.evaluate(() => (window as any).__restoredCatalogue)).toBeUndefined();
+  await drawer.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(drawer).not.toBeVisible();
+  expect(await page.evaluate(() => (window as any).__restoredCatalogue)).toBeUndefined();
+  await section.getByRole('button', { name: 'Preview restore' }).click();
+  await drawer.getByRole('button', { name: 'Confirm restore', exact: true }).click();
+  await expect(drawer).not.toBeVisible();
+  expect(await page.evaluate(() => (window as any).__restoredCatalogue)).toBe(true);
+});
+
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`catalogue recovery settings fit ${width}px and retain collections after repair`, async ({
     page,

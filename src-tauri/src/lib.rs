@@ -1,5 +1,6 @@
 pub mod audio_cache;
 pub mod catalogue;
+pub mod catalogue_backups;
 pub mod desktop;
 pub mod downloads;
 pub mod history;
@@ -74,6 +75,8 @@ pub fn run() {
             track_batch::playlist_memberships_many,
             catalogue::catalogue_export,
             catalogue::catalogue_import,
+            catalogue::catalogue_preview,
+            catalogue_backups::catalogue_backups,
             storage_audit::catalogue_audit,
             storage_audit::cancel_catalogue_audit,
             storage_usage::storage_usage,

@@ -1,0 +1,108 @@
+use tauri_app_lib::{
+    catalogue_backups,
+    library::{Library, Query},
+};
+
+#[test]
+fn daily_snapshots_are_bounded_and_skip_until_next_day() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    assert!(db.automatic_backup("daily", false).unwrap());
+    assert!(!db.automatic_backup("daily", false).unwrap());
+    for _ in 0..9 {
+        db.automatic_backup("daily", true).unwrap();
+    }
+    let backups = db.local_backups().unwrap();
+    assert_eq!(backups.len(), 7);
+    for backup in backups {
+        let document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(backup.path).unwrap()).unwrap();
+        assert_eq!(document["format"], "resonance-catalogue");
+    }
+    assert!(db.automatic_backup("../escape", true).is_err());
+}
+
+#[test]
+fn pre_migration_snapshot_includes_committed_wal_and_leaves_original_untouched() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("data")).unwrap();
+    let original = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    original.execute_batch("PRAGMA journal_mode=WAL; PRAGMA user_version=2; CREATE TABLE old_schema(value TEXT); INSERT INTO old_schema VALUES('committed WAL');").unwrap();
+    for _ in 0..5 {
+        catalogue_backups::before_migration(root.path(), 5).unwrap();
+    }
+    let dir = root.path().join("data/backups");
+    let snapshots: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "sqlite"))
+        .collect();
+    assert_eq!(snapshots.len(), 3);
+    for path in snapshots {
+        let saved = rusqlite::Connection::open(path).unwrap();
+        assert_eq!(
+            saved
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            saved
+                .query_row("SELECT value FROM old_schema", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            "committed WAL"
+        );
+    }
+    assert_eq!(
+        original
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    original.execute_batch("PRAGMA user_version=5").unwrap();
+    catalogue_backups::before_migration(root.path(), 5).unwrap();
+}
+
+#[test]
+fn restore_preview_is_read_only_and_digest_pins_the_confirmed_contents() {
+    let root = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let path = files.path().join("backup.json");
+    let document = serde_json::json!({"format":"resonance-catalogue","version":1,
+        "tracks":[{"track":{"id":"youtube:abcdefghijk","youtubeId":"abcdefghijk","source":"youtube","title":"Title","duration":30},"favorite":true,"edited":true,"added":1}],
+        "playlists":[{"id":"mix","name":"Mix","pinned":false,"cover":null,"tracks":["abcdefghijk"]}]});
+    std::fs::write(&path, document.to_string()).unwrap();
+    let preview = db.preview_catalogue(&path).unwrap();
+    assert_eq!(
+        (
+            preview.tracks,
+            preview.playlists,
+            preview.favorites,
+            preview.metadata_edits,
+            preview.added,
+            preview.updated
+        ),
+        (1, 1, 1, 1, 1, 0)
+    );
+    assert_eq!(db.query(Query::default()).unwrap().total, 0);
+    std::fs::write(&path, format!("{} ", document)).unwrap();
+    assert!(
+        db.import_catalogue_confirmed(&path, Some(&preview.digest))
+            .err()
+            .unwrap()
+            .contains("berubah")
+    );
+    assert_eq!(db.query(Query::default()).unwrap().total, 0);
+    let preview = db.preview_catalogue(&path).unwrap();
+    db.import_catalogue_confirmed(&path, Some(&preview.digest))
+        .unwrap();
+    assert_eq!(db.preview_catalogue(&path).unwrap().updated, 1);
+    assert_eq!(db.local_backups().unwrap().len(), 1);
+    for _ in 0..4 {
+        db.import_catalogue_confirmed(&path, Some(&preview.digest))
+            .unwrap();
+    }
+    assert_eq!(db.local_backups().unwrap().len(), 3);
+}

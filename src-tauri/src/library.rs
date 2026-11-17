@@ -178,6 +178,7 @@ impl Library {
         fs::create_dir_all(root.join("data")).map_err(err)?;
         fs::create_dir_all(root.join("downloads/youtube")).map_err(err)?;
         fs::create_dir_all(root.join("staging")).map_err(err)?;
+        crate::catalogue_backups::before_migration(root, 5)?;
         let library = Self {
             root: Arc::new(root.to_path_buf()),
             download_group: None,
@@ -276,6 +277,9 @@ impl Library {
     pub fn start_maintenance(&self) {
         let library = self.clone();
         tauri::async_runtime::spawn(async move {
+            // Startup backup is asynchronous; large exports must not delay the first frame.
+            let _ = library.run(|db| db.automatic_backup("daily", false)).await;
+            let mut next_backup_check = std::time::Instant::now();
             loop {
                 tokio::time::sleep(Duration::from_secs(15)).await;
                 let _ = library
@@ -285,6 +289,10 @@ impl Library {
                         db.retry_cleanup()
                     })
                     .await;
+                if next_backup_check.elapsed() >= Duration::from_secs(3600) {
+                    let _ = library.run(|db| db.automatic_backup("daily", false)).await;
+                    next_backup_check = std::time::Instant::now();
+                }
             }
         });
     }

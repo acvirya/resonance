@@ -13,6 +13,57 @@
   import { undo } from '$lib/stores/undo.svelte';
   import { refreshCatalogue } from '$lib/services/catalogue';
   import { listen } from '@tauri-apps/api/event';
+  import Drawer from '$lib/components/Drawer.svelte';
+  type RestorePreview = {
+    tracks: number;
+    playlists: number;
+    favorites: number;
+    metadataEdits: number;
+    added: number;
+    updated: number;
+    digest: string;
+  };
+  let restore = $state<{ path: string; preview: RestorePreview } | null>(null);
+  let localBackups = $state<
+    { name: string; path: string; created: number; bytes: number; kind: string }[]
+  >([]);
+  let selectedBackup = $state('');
+  async function loadBackups() {
+    try {
+      localBackups = await invoke('catalogue_backups');
+    } catch (error) {
+      toasts.show(error);
+    }
+  }
+  onMount(() => {
+    if (isTauri()) void loadBackups();
+  });
+  async function previewRestore(path: string) {
+    const preview = await invoke<RestorePreview>('catalogue_preview', { path });
+    restore = { path, preview };
+  }
+  async function confirmRestore() {
+    if (!restore || catalogueBusy) return;
+    catalogueBusy = true;
+    try {
+      const summary = await invoke<{ tracks: number; playlists: number }>('catalogue_import', {
+        path: restore.path,
+        expectedDigest: restore.preview.digest,
+      });
+      restore = null;
+      await undo.refresh();
+      await refreshCatalogue();
+      await loadBackups();
+      toasts.show(
+        `Katalog dipulihkan: ${summary.tracks} lagu, ${summary.playlists} playlist.`,
+        'info',
+      );
+    } catch (error) {
+      toasts.show(error);
+    } finally {
+      catalogueBusy = false;
+    }
+  }
   let auditId = $state<string | null>(null);
   let auditProgress = $state<{
     checked: number;
@@ -44,15 +95,15 @@
           ? await save({ defaultPath: 'resonance-catalogue.json', filters })
           : await open({ multiple: false, directory: false, filters });
       if (!path || Array.isArray(path)) return;
+      if (action === 'import') {
+        await previewRestore(path);
+        return;
+      }
       const summary = await invoke<{ tracks: number; playlists: number }>(`catalogue_${action}`, {
         path,
       });
-      if (action === 'import') {
-        await undo.refresh();
-        await refreshCatalogue();
-      }
       toasts.show(
-        `${action === 'export' ? 'Backup disimpan' : 'Katalog dipulihkan'}: ${summary.tracks} lagu, ${summary.playlists} playlist.`,
+        `Backup disimpan: ${summary.tracks} lagu, ${summary.playlists} playlist.`,
         'info',
       );
     } catch (error) {
@@ -210,6 +261,33 @@
         onclick={() => void backup('import')}>Import catalogue</button
       >
     </div>
+    <p class="text-xs leading-relaxed text-zinc-500">
+      Backup otomatis dibuat setiap 24 jam saat aplikasi berjalan (7 salinan), sebelum restore (3
+      salinan), dan database sebelum migrasi (3 salinan). Backup berada di perangkat ini; ekspor
+      manual untuk menyimpan salinan di tempat lain.
+    </p>
+    {#if localBackups.length}
+      <SelectField
+        label="Backup otomatis"
+        value={selectedBackup}
+        onchange={(value) => (selectedBackup = value)}
+        options={[
+          { value: '', label: 'Pilih backup' },
+          ...localBackups
+            .filter((b) => b.name.endsWith('.json'))
+            .map((b) => ({
+              value: b.path,
+              label: `${new Date(b.created * 1000).toLocaleString()} · ${b.kind}`,
+            })),
+        ]}
+      />
+      <button
+        class="button-secondary"
+        disabled={!selectedBackup || catalogueBusy}
+        onclick={() => void previewRestore(selectedBackup).catch((error) => toasts.show(error))}
+        >Preview restore</button
+      >
+    {/if}
     <p class="text-xs leading-relaxed text-zinc-500">
       Undo melalui menu Resonance: maksimal 50 perubahan dalam 24 jam. Riwayat katalog bertahan
       setelah restart; riwayat queue dan pengaturan berlaku selama sesi. Audio yang dihapus
@@ -446,6 +524,43 @@
     </p>
   </section>
 </div>
+
+{#if restore}
+  <Drawer
+    label="Restore catalogue"
+    onclose={() => {
+      if (!catalogueBusy) restore = null;
+    }}
+  >
+    <div class="space-y-5 p-5">
+      <h2 class="text-xl font-semibold">Pratinjau pemulihan</h2>
+      <p class="text-sm text-zinc-400">
+        Audio tidak disertakan. Isi backup digabungkan dengan katalog saat ini. Metadata, favorit,
+        dan playlist dengan ID yang sama akan mengikuti backup. Perubahan ini dapat di-Undo.
+      </p>
+      <dl class="grid grid-cols-2 gap-4 text-sm">
+        {#each [['Collections', restore.preview.tracks], ['Playlist', restore.preview.playlists], ['Favorit', restore.preview.favorites], ['Edit metadata', restore.preview.metadataEdits], ['Lagu baru', restore.preview.added], ['Lagu diperbarui', restore.preview.updated]] as [label, count]}
+          <div class="rounded-xl border border-zinc-800 p-3">
+            <dt class="text-zinc-400">{label}</dt>
+            <dd class="mt-1 text-lg font-semibold">{count}</dd>
+          </div>
+        {/each}
+      </dl>
+      <p class="text-xs text-zinc-400">Backup katalog saat ini dibuat sebelum pemulihan.</p>
+      <div class="flex flex-wrap gap-3">
+        <button class="button-secondary" disabled={catalogueBusy} onclick={() => (restore = null)}
+          >Cancel</button
+        >
+        <button
+          class="button-primary"
+          disabled={catalogueBusy}
+          onclick={() => void confirmRestore()}
+          >{catalogueBusy ? 'Memulihkan…' : 'Confirm restore'}</button
+        >
+      </div>
+    </div>
+  </Drawer>
+{/if}
 
 <style>
   .settings-volume {

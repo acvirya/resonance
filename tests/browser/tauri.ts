@@ -251,6 +251,30 @@ export async function installTauriFixture(
                 return catalogue();
               case 'undo_history':
                 return [];
+              case 'catalogue_backups':
+                return [
+                  {
+                    name: 'daily-fixture.json',
+                    path: '/backup/fixture.json',
+                    kind: 'daily',
+                    bytes: 1024,
+                    created: 1,
+                  },
+                ];
+              case 'catalogue_preview':
+                return {
+                  tracks: 12,
+                  playlists: 3,
+                  favorites: 5,
+                  metadataEdits: 2,
+                  added: 10,
+                  updated: 2,
+                  digest: 'fixture-digest',
+                };
+              case 'catalogue_import':
+                if (args.expectedDigest !== 'fixture-digest') throw new Error('Preview required');
+                (window as any).__restoredCatalogue = true;
+                return { tracks: 12, playlists: 3 };
               case 'cancel_catalogue_audit':
                 cancelAudit?.();
                 return;

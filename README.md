@@ -116,3 +116,5 @@ Remove-Item Env:RESONANCE_BENCHMARK
 ```
 
 Soak default berjalan 120 menit, memakai tiga audio WAV immutable melalui server HTTP native, navigasi halaman, sinyal offline/online terkontrol dan pemulihan setelah proses dihentikan paksa. Ini tidak menggantikan tes koneksi OS, sleep dan perangkat audio pada Windows terpisah. Benchmark menulis JSON dan CPU profile ke `.svelte-kit/`.
+
+Backup katalog otomatis: setiap 24 jam selama aplikasi berjalan (7 salinan), sebelum restore (3), dan snapshot database sebelum migrasi (3). Settings menyediakan pilihan backup portable dan pratinjau sebelum konfirmasi restore. Lokasi: `music-library/data/backups` dalam app data; tidak menyertakan audio. Ekspor manual untuk salinan di tempat lain. Snapshot `.sqlite` pra-migrasi untuk pemulihan administratif ketika aplikasi ditutup, bukan impor JSON.
