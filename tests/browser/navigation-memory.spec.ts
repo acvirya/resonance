@@ -34,3 +34,62 @@ test('restores collection pagination, query and virtual scroll after navigation 
   await expect.poll(() => page.locator('main').evaluate((m) => m.scrollTop)).toBe(2400);
 });
 
+for (const width of [375, 1024]) {
+  test(`playlist detail and Explore keep independent search and scroll through Back at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await installTauriFixture(page, { remoteCount: 30 });
+    await page.addInitScript(() => {
+      if (localStorage.getItem('resonance.v1.playlists')) return;
+      localStorage.setItem(
+        'resonance.v1.playlists',
+        JSON.stringify(
+          Array.from({ length: 100 }, (_, i) => ({
+            id: `mix-${i}`,
+            name: `Mix ${String(i).padStart(3, '0')}`,
+            tracks: Array.from({ length: 20 }, (_, j) => ({
+              id: `youtube:${String(j).padStart(11, '0')}`,
+              youtubeId: String(j).padStart(11, '0'),
+              source: 'youtube',
+              title: `Playlist Song ${j}`,
+              duration: 30,
+            })),
+          })),
+        ),
+      );
+    });
+    await page.goto('/playlists');
+    await page.getByRole('searchbox', { name: 'Search playlists' }).fill('Mix 0');
+    const destination = page.getByRole('link', { name: 'Open Mix 020', exact: true });
+    await destination.scrollIntoViewIfNeeded();
+    const listScroll = await page.locator('main').evaluate((main) => main.scrollTop);
+    expect(listScroll).toBeGreaterThan(0);
+    await destination.click();
+    await expect(page.getByRole('heading', { name: 'Mix 020', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('row', { name: 'Play Playlist Song 0', exact: true }),
+    ).toBeVisible();
+    await page.locator('main').evaluate((main) => {
+      main.scrollTop = 420;
+    });
+    await expect.poll(() => page.locator('main').evaluate((main) => main.scrollTop)).toBe(420);
+    await page.getByRole('link', { name: 'Explore', exact: true }).first().click();
+    await page.getByRole('searchbox', { name: 'Search online' }).fill('Different artist');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await expect(page.getByRole('row', { name: 'Play Song 00000', exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Mix 020', exact: true })).toBeVisible();
+    await expect.poll(() => page.locator('main').evaluate((main) => main.scrollTop)).toBe(420);
+    await page.goBack();
+    await expect(page.getByRole('searchbox', { name: 'Search playlists' })).toHaveValue('Mix 0');
+    await expect
+      .poll(() => page.locator('main').evaluate((main) => main.scrollTop))
+      .toBe(listScroll);
+    await page.getByRole('link', { name: 'Explore', exact: true }).first().click();
+    await expect(page.getByRole('searchbox', { name: 'Search online' })).toHaveValue(
+      'Different artist',
+    );
+    await expect(page.getByRole('row', { name: 'Play Song 00000', exact: true })).toBeVisible();
+  });
+}
