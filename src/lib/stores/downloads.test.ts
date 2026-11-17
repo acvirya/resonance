@@ -17,6 +17,32 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('only actual network transfer progress can clear a source outage, not cache promotion', async () => {
+  connectivity.online = true;
+  connectivity.source = 'unreachable';
+  let progress!: (event: { payload: { jobId: string; percent: number; stage: string } }) => void;
+  vi.mocked(listen).mockImplementation(async (_event, handler) => {
+    progress = handler as typeof progress;
+    return vi.fn<() => void>();
+  });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'download_track') return { ...track, downloaded: true };
+    return [];
+  });
+  const cached = new DownloadStore();
+  await cached.start(track, false);
+  expect(connectivity.source).toBe('unreachable');
+  library.remember({ ...track, downloaded: false });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'download_track') {
+      progress({ payload: { jobId: (args as any).jobId, percent: 10, stage: 'downloading' } });
+      return { ...track, downloaded: true };
+    }
+    return [];
+  });
+  await new DownloadStore().start(track, false);
+  expect(connectivity.source).toBe('reachable');
+});
 it('backs off transient failures on the same job and caps automatic retries', async () => {
   vi.useFakeTimers();
   connectivity.online = true;

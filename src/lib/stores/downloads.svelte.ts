@@ -530,6 +530,7 @@ export class DownloadStore {
         if (payload.jobId !== jobId) return;
         if (this.cancelled.has(jobId)) void this.sendCancel(jobId);
         else {
+          if (payload.stage === 'downloading') connectivity.succeeded();
           this.progress.set(jobId, payload);
           this.progressTimer ??= setTimeout(() => this.flushProgress(), 200);
         }
@@ -545,7 +546,6 @@ export class DownloadStore {
         metadataSnapshot: track,
         undoGroupId: job.undoGroupId,
       });
-      connectivity.succeeded();
       library.applyTrack(downloaded);
       await undo.refresh();
       this.update(jobId, { stage: 'completed', percent: 100, filePath: downloaded.filePath });
