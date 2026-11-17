@@ -77,7 +77,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 ## 4. Verifikasi
 
-Validasi lokal Windows pada 17 November 2026:
+Validasi lokal Windows pada 17–18 November 2026:
 
 | Pemeriksaan        | Hasil dan cakupan                                                                                                                                                                                                        |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -97,7 +97,7 @@ Pemeriksaan frontend memakai salinan `src`, `tests`, dan `tools` agar helper bro
 
 Paket terbaru: `src-tauri/target/installer/x86_64-pc-windows-msvc/release/bundle/nsis/Resonance_0.1.1_x64-setup.exe`, SHA-256 `800DBAE4D29A95BCCA2E1A3329FBF9AF7F104A19ED038F057B2D52BFEB30D152`. Log build: `.svelte-kit/production-installer-0.1.1.log`. Target installer terpisah menjaga executable soak yang sedang berjalan tetap utuh.
 
-Aplikasi Tauri dev pengguna tetap berjalan; tes native memakai target eksplisit `x86_64-pc-windows-msvc` agar tidak menimpa executable aktif. Frontend pengujian diisolasi dari workspace dev. Prebundle adapter Tauri dan ikon mencegah reload optimizer saat route pertama dibuka.
+Tes native memakai target eksplisit `x86_64-pc-windows-msvc` agar tidak menimpa executable dev pengguna. Frontend pengujian diisolasi dari workspace dev. Prebundle adapter Tauri dan ikon mencegah reload optimizer saat route pertama dibuka.
 
 Benchmark aplikasi terpasang dijalankan melalui native IPC nyata. Pengujian playback dua jam selesai tanpa error. Installer produksi berhasil dipasang pada akun biasa di Windows bersih; cakupan dan batas pengujian VM dijelaskan di bawah. Build Android/Linux dan eksekusi CI remote belum divalidasi.
 
@@ -173,6 +173,19 @@ Pengukuran RAM pada run tersebut terkontaminasi probe yang menahan referensi aud
 Skrip soak tidak mengaktifkan perekaman Network tambahan, tetapi pemeriksaan dependensi Playwright 1.65.0 menemukan bahwa koneksi CDP-nya tetap mengirim `Network.enable`. Perilaku ini juga terlihat pada [sumber Playwright](https://github.com/microsoft/playwright/blob/main/packages/playwright-core/src/server/chromium/crNetworkManager.ts). [CDP menyediakan buffer payload untuk pelacakan Network](https://chromedevtools.github.io/devtools-protocol/tot/Network/#method-enable), sehingga hasil commit memori masih mencakup overhead instrumen ini. Perbaikan referensi audio tidak membuat pengukuran RAM bebas instrumen; kenaikan commit saja belum membuktikan kebocoran aplikasi. Heap, DOM dan jumlah audio aktif dicatat terpisah tanpa memaksa garbage collection.
 
 Run terpisah dengan probe yang diperbaiki selesai selama 20,20 menit: 40 perpindahan halaman, 124 event audio, tanpa error, termasuk penghentian paksa dan pemulihan paused di menit ke-10. Empat sampel pohon proses mencatat private working set 135,45–174,13 MiB dan private commit 225,18–267,80 MiB. Sampel baca-saja menjelang akhir mencatat heap JavaScript 5,32 MiB, 1.487 DOM node dan satu referensi audio aktif, tanpa memaksa garbage collection. Restart di tengah run dan durasi pendek membuat hasil ini belum cukup untuk membuktikan kestabilan RAM jangka panjang; proses dev dan instalasi VM berjalan bersamaan. Laporan: `.svelte-kit/native-soak-clean.json` dan `.svelte-kit/native-soak-clean-memory.json`.
+
+Pengulangan panjang dengan probe audio yang diperbaiki selesai pada 18 November 2026 pukul 00.24 waktu lokal: **120,15 menit, 237 perpindahan halaman, 717 event audio, 30 pemeriksaan sinyal offline dan nol error**. Penghentian paksa di pertengahan run memulihkan queue, track aktif, volume dan repeat; Play melanjutkan playback yang dipulihkan paused. Katalog awal berisi 1.000 track. Satu download YouTube nyata melalui IPC native selesai dalam 53,38 detik sambil playback tetap berjalan dengan readyState 4; audio, cover dan manifest tersimpan, sehingga katalog menjadi 1.001 track. Pemeriksaan ini bukan uji daftar job melalui UI atau streaming CDN dua jam.
+
+Run tersebut memakai executable release native dengan fitur `test-tools`, versi 0.1.0, SHA-256 `7D600CBB363D7CDAC1F2AAD8FD49A2BEC1D859D8F3DF85AB49F71E227332E601`, pada profil temporer terisolasi. Executable dibangun sebelum perubahan backup, diagnostik dan updater terbaru; hasil ini tidak dianggap soak seluruh fitur pada installer produksi 0.1.1. Installer terbaru diuji terpisah di VM. Laporan: `.svelte-kit/native-soak-20261117-long.json`, `-long-download.json`, `-long-memory.json` dan `-long-analysis.json` pada direktori yang sama.
+
+Dua belas sampel memori diambil untuk setiap proses aplikasi sebelum dan setelah restart. Angka berikut menjumlahkan `tauri-app.exe` dan seluruh proses `msedgewebview2.exe`; subprocess extractor dihitung terpisah.
+
+| Proses selama soak | Private working set min–maks | Private commit awal → akhir |
+| ------------------ | ---------------------------- | --------------------------- |
+| Sebelum restart    | 80,98–124,88 MiB             | 224,26 → 318,13 MiB         |
+| Sesudah restart    | 99,27–143,09 MiB             | 214,51 → 321,93 MiB         |
+
+Total commit pohon proses termasuk Java/yt-dlp/conhost sempat mencapai 529,73 MiB. Tujuh sampel heap setelah restart mencatat 5,04–6,86 MiB, DOM 1.574–1.987 node dan satu audio bersumber aktif. Sampel terakhir, 75 detik sebelum selesai, mencatat heap 6,29 MiB, DOM 1.609 node dan 91 listener; dua elemen audio teramati, salah satunya sudah tidak mempunyai sumber. Dua sampel terakhir memakai WebSocket CDP baca-saja tanpa mengaktifkan Network tambahan dan tanpa memaksa garbage collection, tetapi koneksi Playwright utama tetap mempunyai overhead Network yang dijelaskan sebelumnya. Kenaikan private commit belum terisolasi dari overhead ini, restart membatasi setiap masa hidup proses sekitar satu jam, dan VM berjalan bersamaan. Hasil ini memvalidasi ketahanan fungsi pada skenario tersebut, bukan bukti tidak ada kebocoran memori atau batas RAM 120 MB.
 
 Windows 11 Enterprise Evaluation resmi, build 26300.9457, dipasang di QEMU dengan disk virtual dan dua perangkat audio virtual. Profil dan perangkat guest terpisah dari katalog serta perangkat audio host. Virtualisasi WHPX gagal saat boot; pengujian memakai TCG dan tidak dipakai sebagai benchmark performa. QEMU beserta disk pengujian berada di `../resonance-test-vm`, di luar repository.
 
