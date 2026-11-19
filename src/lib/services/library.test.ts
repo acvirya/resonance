@@ -37,13 +37,18 @@ it('preserves favorites and playlists, keeps v1 backup, and commits migration ma
   };
   localStorage.setItem('resonance.v1.online-favorites', JSON.stringify([remote]));
   localStorage.setItem('resonance.v1.favorites', JSON.stringify([remote.id]));
-  playlists.items = [
-    { id: 'mix', name: 'Mix', tracks: [{ ...remote, source: 'youtube' as const }, track] },
-  ];
+  localStorage.setItem(
+    'resonance.v1.playlists',
+    JSON.stringify([{ id: 'mix', name: 'Mix', tracks: [remote, track] }]),
+  );
   vi.mocked(invoke).mockResolvedValue(undefined);
   await migrateLibrary();
   expect(invoke).toHaveBeenCalledWith('library_import', {
     tracks: [expect.objectContaining({ library: true, favorite: true })],
+  });
+  expect(invoke).toHaveBeenCalledWith('library_migrate_playlist', {
+    playlist: expect.objectContaining({ id: 'mix', tracks: expect.any(Array) }),
+    offset: 0,
   });
   expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['library_migration', { complete: true }]);
   expect(localStorage.getItem('resonance.v1.favorites')).not.toBeNull();

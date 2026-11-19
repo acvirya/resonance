@@ -5,7 +5,7 @@ import { readSaved, isStringList } from './storage';
 import { queryCatalogue } from './catalogue-query';
 import { readFolderSnapshots } from './library-snapshots';
 import { library } from '$lib/stores/library.svelte';
-import { playlists, isTrack } from '$lib/stores/playlists.svelte';
+import { playlists, isTrack, readStoredPlaylists } from '$lib/stores/playlists.svelte';
 
 /** Only an explicit source ID or the exact old downloader filename identifies a legacy download. */
 export function migrateTrack(value: Track, downloadRoots: string[] = []): Track | null {
@@ -47,7 +47,7 @@ export async function migrateLibrary(): Promise<void> {
   const online = tracks('online-favorites');
   const onlineIds = new Set(online.map((t) => t.youtubeId));
   const recent = tracks('recent');
-  const oldPlaylists = playlists.items;
+  const oldPlaylists = readStoredPlaylists();
   const snapshots = await readFolderSnapshots(readSaved('folders', [], isStringList));
   type Entry = { track: Track; library: boolean; favorite: boolean; recent: number | null };
   const batch = new Map<string, Entry>();
@@ -102,15 +102,27 @@ export async function migrateLibrary(): Promise<void> {
   await invoke('library_migration', { complete: true });
   // v1 localStorage and IndexedDB are retained as a recovery backup.
 }
-export async function initializeLibrary(): Promise<void> {
-  let migrationError: unknown;
+export async function initializeLibrary(report: (message: string) => void): Promise<void> {
   try {
     await migrateLibrary();
   } catch (error) {
-    migrationError = error;
+    report(`Migrasi Collections belum selesai: ${String(error)}`);
+  } finally {
+    // Page reads can begin even if a separate startup view failed to load.
+    library.ready = true;
   }
-  await playlists.hydrate();
-  library.recentTracks = (await queryCatalogue({ scope: 'recent', limit: 100 }))?.tracks ?? [];
-  library.ready = true;
-  if (migrationError) throw migrationError;
+  await Promise.all([
+    playlists.hydrate().catch((error) => report(`Playlist gagal dimuat: ${String(error)}`)),
+    queryCatalogue({ scope: 'recent', limit: 100 })
+      .then((page) => {
+        const startedPlaying = library.recentTracks;
+        const ids = new Set(startedPlaying.map((track) => track.id));
+        // Keep playback that started while the first native read was in flight.
+        library.recentTracks = [
+          ...startedPlaying,
+          ...(page?.tracks ?? []).filter((track) => !ids.has(track.id)),
+        ].slice(0, 100);
+      })
+      .catch((error) => report(`Riwayat pemutaran gagal dimuat: ${String(error)}`)),
+  ]);
 }

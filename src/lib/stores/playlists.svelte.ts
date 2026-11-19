@@ -47,25 +47,28 @@ export function isTrack(value: unknown): value is Track {
     Number.isFinite(t.duration)
   );
 }
+export function readStoredPlaylists(): Playlist[] {
+  return readSaved(
+    'playlists',
+    [],
+    (v): v is Playlist[] =>
+      Array.isArray(v) &&
+      v.every(
+        (p) =>
+          p &&
+          typeof p.id === 'string' &&
+          typeof p.name === 'string' &&
+          Array.isArray(p.tracks) &&
+          p.tracks.every(isTrack),
+      ),
+  );
+}
 export class PlaylistStore {
   items = $state.raw<Playlist[]>([]);
   revision = $state(0);
   private membership = new SvelteMap<string, boolean>();
   restore(): void {
-    this.items = readSaved(
-      'playlists',
-      [],
-      (v): v is Playlist[] =>
-        Array.isArray(v) &&
-        v.every(
-          (p) =>
-            p &&
-            typeof p.id === 'string' &&
-            typeof p.name === 'string' &&
-            Array.isArray(p.tracks) &&
-            p.tracks.every(isTrack),
-        ),
-    );
+    this.items = readStoredPlaylists();
   }
   private tail: Promise<unknown> = Promise.resolve();
   async hydrate(): Promise<void> {

@@ -1,0 +1,23 @@
+import { isTauri } from '@tauri-apps/api/core';
+import { downloads } from '$lib/stores/downloads.svelte';
+import { library } from '$lib/stores/library.svelte';
+import { playlists } from '$lib/stores/playlists.svelte';
+import { toasts } from '$lib/stores/toasts.svelte';
+import { undo } from '$lib/stores/undo.svelte';
+import { initializeLibrary } from './library';
+
+/** Native catalogue migration precedes reconciliation of persisted download jobs. */
+export async function restoreApplicationData(): Promise<void> {
+  if (isTauri()) {
+    await initializeLibrary((message) => toasts.show(message));
+  } else {
+    playlists.restore();
+    library.ready = true;
+  }
+  await Promise.all([
+    undo.refresh(),
+    downloads
+      .initialize()
+      .catch((error) => toasts.show(`Antrean download gagal dipulihkan: ${String(error)}`)),
+  ]);
+}

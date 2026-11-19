@@ -5,8 +5,7 @@
   import { page } from '$app/state';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { library } from '$lib/stores/library.svelte';
-  import { playlists } from '$lib/stores/playlists.svelte';
-  import { initializeLibrary } from '$lib/services/library';
+  import { restoreApplicationData } from '$lib/services/app-startup';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import TitleBar from '$lib/components/TitleBar.svelte';
   import PlayerBar from '$lib/components/PlayerBar.svelte';
@@ -29,12 +28,11 @@
   import { connectPlaybackPreparation } from '$lib/services/playback-preparation.svelte';
   import { trackIdentity } from '$lib/services/tracks';
   import { downloads } from '$lib/stores/downloads.svelte';
-  import { undo } from '$lib/stores/undo.svelte';
 
   import { connectNavigationMemory } from '$lib/services/navigation-memory';
   connectNavigationMemory();
   let { children } = $props();
-  let startupError = $state('');
+  let preferencesReady = $state(false);
   const playerExpanded = $derived(page.state.playerExpanded === true);
   let closingPlayer: Promise<void> | null = null;
   function openPlayer() {
@@ -59,11 +57,12 @@
     return closingPlayer;
   }
   $effect(() => {
-    if (isTauri()) void preferences.syncCache().catch((error) => toasts.show(error));
+    if (preferencesReady && isTauri())
+      void preferences.syncCache().catch((error) => toasts.show(error));
   });
   $effect(() => {
     const behavior = preferences.value.closeBehavior;
-    if (isTauri())
+    if (preferencesReady && isTauri())
       void invoke('set_close_behavior', { behavior }).catch((error) => toasts.show(error));
   });
   $effect(() => {
@@ -82,28 +81,14 @@
   $effect(() => {
     if (online.error) toasts.show(online.error);
   });
-  $effect(() => {
-    if (startupError) toasts.show(startupError);
-  });
   onMount(() => {
     const releaseConnectivity = connectivity.connect();
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releasePlayback = connectPlaybackSession();
     const releasePreparation = connectPlaybackPreparation();
     preferences.restore();
-    playlists.restore();
-    void downloads
-      .initialize()
-      .catch((error) => toasts.show(`Antrean download gagal dipulihkan: ${String(error)}`));
-    void (async () => {
-      try {
-        if (isTauri()) await initializeLibrary();
-        else library.ready = true;
-        await undo.refresh();
-      } catch (error) {
-        startupError = `Migrasi collections belum selesai: ${String(error)}`;
-      }
-    })();
+    preferencesReady = true;
+    void restoreApplicationData();
     let disposed = false;
     let release = () => {};
     void desktop
