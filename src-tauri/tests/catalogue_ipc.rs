@@ -13,6 +13,7 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
         .invoke_handler(tauri::generate_handler![
             commands::library_action,
             commands::library_query,
+            commands::library_tracks,
             history::undo_history,
             history::undo_change,
         ])
@@ -55,6 +56,11 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
     let page = invoke("library_query", query.clone());
     assert_eq!(page["total"], 1);
     assert_eq!(page["tracks"][0]["title"], "IPC fixture");
+    let lookup = invoke(
+        "library_tracks",
+        json!({"ids": ["abcdefghijk", "12345678901", "abcdefghijk"]}),
+    );
+    assert_eq!(lookup, json!([saved, saved]));
     let history = invoke("undo_history", json!({}));
     assert_eq!(history[0]["label"], "Add to Collections");
     invoke("undo_change", json!({"id": history[0]["id"]}));

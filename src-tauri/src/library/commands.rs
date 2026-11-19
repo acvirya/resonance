@@ -74,7 +74,13 @@ pub async fn library_tracks(
         return Err("Terlalu banyak ID".into());
     }
     state
-        .run(move |db| ids.iter().filter_map(|id| db.get(id).transpose()).collect())
+        .run(move |db| {
+            Ok(db
+                .lookup(ids.iter().map(String::as_str))?
+                .into_iter()
+                .flatten()
+                .collect())
+        })
         .await
 }
 #[tauri::command]

@@ -3,7 +3,7 @@
 pub mod commands;
 
 use crate::models::{AudioSource, Track};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -360,7 +360,9 @@ impl Library {
             return Err("Batch playlist terlalu besar".into());
         }
         let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
         if offset == 0 {
             tx.execute("INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,cover=excluded.cover",params![playlist.id,playlist.name,playlist.pinned.unwrap_or(false),playlist.cover.map(|v|v.to_string())]).map_err(err)?;
             tx.execute(
@@ -494,7 +496,9 @@ impl Library {
             return Err("Unduhan dibatalkan".into());
         }
         let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
         if action == "metadata" {
             let member: bool = tx
                 .query_row(
@@ -577,7 +581,9 @@ impl Library {
             return Err("Batch migrasi terlalu besar".into());
         }
         let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
         for item in tracks {
             let Ok(track) = canonical(legacy_metadata(item.track)) else {
                 continue;
@@ -589,23 +595,35 @@ impl Library {
         tx.commit().map_err(err)
     }
     pub fn get(&self, id: &str) -> Result<Option<Track>> {
-        let db = self.connect()?;
-        db.query_row(
-            "SELECT json,in_library,favorite,added FROM tracks WHERE youtube_id=?1",
-            [id],
-            |r| {
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(err)?;
+        self.get_on(&tx, id)
+    }
+    pub(crate) fn lookup<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<Option<Track>>> {
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(err)?;
+        ids.into_iter().map(|id| self.get_on(&tx, id)).collect()
+    }
+    fn get_on(&self, db: &Connection, id: &str) -> Result<Option<Track>> {
+        db.prepare_cached("SELECT json,in_library,favorite,added FROM tracks WHERE youtube_id=?1")
+            .map_err(err)?
+            .query_row([id], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, bool>(1)?,
                     r.get::<_, bool>(2)?,
                     r.get::<_, i64>(3)?,
                 ))
-            },
-        )
-        .optional()
-        .map_err(err)?
-        .map(|(json, member, favorite, added)| self.decorate(&db, &json, member, favorite, added))
-        .transpose()
+            })
+            .optional()
+            .map_err(err)?
+            .map(|(json, member, favorite, added)| {
+                self.decorate(db, &json, member, favorite, added)
+            })
+            .transpose()
     }
     fn decorate(
         &self,
@@ -657,7 +675,6 @@ impl Library {
         Ok(ids)
     }
     pub fn query(&self, q: Query) -> Result<Page> {
-        let db = self.connect()?;
         let mut bindings = Vec::<String>::new();
         let scope = if let Some(id) = q.playlist_id.as_ref() {
             bindings.push(id.clone());
@@ -715,6 +732,9 @@ impl Library {
         };
         let offset = q.offset.unwrap_or(0);
         let limit = q.limit.unwrap_or(200).clamp(1, 200);
+        // Keep the count, page and asset flags on the same WAL snapshot.
+        let mut connection = self.connect()?;
+        let db = connection.transaction().map_err(err)?;
         let total = db
             .query_row(
                 &format!("SELECT count(*) FROM tracks WHERE {condition}"),
@@ -1000,7 +1020,9 @@ impl Library {
             .map_err(err)?;
         crate::recovery_test::checkpoint("publish-manifest");
         let mut writer = self.connect()?;
-        let tx = writer.transaction().map_err(err)?;
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
         if pinned && existing.as_ref().is_none_or(|a| !a.pinned) {
             if let Some(group) = &self.download_group {
                 self.check_download_group(&tx)?;

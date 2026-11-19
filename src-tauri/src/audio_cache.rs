@@ -143,7 +143,9 @@ impl AudioCache {
     ) -> Result<(), String> {
         let _guard = library.assets.lock().map_err(|e| e.to_string())?;
         let mut connection = library.connect()?;
-        let db = connection.transaction().map_err(|e| e.to_string())?;
+        let db = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         if manual {
             crate::history::begin(&db, "Clear cache")?;
         }
@@ -206,7 +208,7 @@ impl AudioCache {
         let extension = extension.map(str::to_string);
         self.library
             .run(move |library| {
-                crate::online::video_url(&id)?;
+                crate::models::validate_youtube_id(&id)?;
                 let db = library.connect()?;
                 let options = Self::options(&db)?;
                 let Some(asset) = library.asset(&id)? else {
@@ -240,7 +242,7 @@ impl AudioCache {
             .flatten()
     }
     pub async fn begin(&self, id: &str, content_type: &str, bytes: u64) -> Option<CacheWriter> {
-        crate::online::video_url(id).ok()?;
+        crate::models::validate_youtube_id(id).ok()?;
         let extension = audio_extension(content_type)?.to_string();
         if bytes == 0 {
             return None;

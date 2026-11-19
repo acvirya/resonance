@@ -636,14 +636,16 @@ pub async fn search_online(
         Ok(library) => {
             library
                 .run(move |db| {
-                    tracks
+                    let saved = db.lookup(
+                        tracks
+                            .iter()
+                            .map(|track| track.youtube_id.as_deref().unwrap_or("")),
+                    )?;
+                    Ok(tracks
                         .into_iter()
-                        .map(|track| {
-                            Ok(db
-                                .get(track.youtube_id.as_deref().unwrap_or(""))?
-                                .unwrap_or(track))
-                        })
-                        .collect()
+                        .zip(saved)
+                        .map(|(track, saved)| saved.unwrap_or(track))
+                        .collect())
                 })
                 .await
         }

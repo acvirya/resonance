@@ -78,7 +78,9 @@ impl Library {
             .collect::<Result<Vec<_>, _>>()?;
         let _guard = self.assets.lock().map_err(|e| e.to_string())?;
         let mut db = self.connect()?;
-        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         if new_playlist.is_none()
             && action.starts_with("playlist-")
             && !tx
