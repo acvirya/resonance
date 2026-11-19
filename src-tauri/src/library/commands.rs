@@ -47,8 +47,14 @@ pub async fn library_query(state: tauri::State<'_, Library>, query: Query) -> Re
     state.run(move |db| db.query(query)).await
 }
 #[tauri::command]
-pub async fn available_audio_ids(state: tauri::State<'_, Library>) -> Result<Vec<String>> {
-    state.run(|db| db.available_audio_ids()).await
+pub async fn available_audio_ids(
+    state: tauri::State<'_, Library>,
+    ids: Vec<String>,
+) -> Result<Vec<String>> {
+    if ids.len() > 200 {
+        return Err("Terlalu banyak ID".into());
+    }
+    state.run(move |db| db.available_audio_ids(&ids)).await
 }
 #[tauri::command]
 pub async fn library_action(

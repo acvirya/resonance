@@ -14,6 +14,7 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
             commands::library_action,
             commands::library_query,
             commands::library_tracks,
+            commands::available_audio_ids,
             history::undo_history,
             history::undo_change,
         ])
@@ -61,6 +62,10 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
         json!({"ids": ["abcdefghijk", "12345678901", "abcdefghijk"]}),
     );
     assert_eq!(lookup, json!([saved, saved]));
+    assert_eq!(
+        invoke("available_audio_ids", json!({"ids": ["abcdefghijk"]})),
+        json!([])
+    );
     let history = invoke("undo_history", json!({}));
     assert_eq!(history[0]["label"], "Add to Collections");
     invoke("undo_change", json!({"id": history[0]["id"]}));

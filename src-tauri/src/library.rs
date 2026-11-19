@@ -650,29 +650,22 @@ impl Library {
         }
         Ok(track)
     }
-    pub fn available_audio_ids(&self) -> Result<Vec<String>> {
+    pub fn available_audio_ids(&self, ids: &[String]) -> Result<Vec<String>> {
         let db = self.connect()?;
-        let mut statement = db.prepare("SELECT json FROM assets").map_err(err)?;
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(err)?;
-        let mut ids = Vec::new();
-        for row in rows {
-            let Ok(asset) = serde_json::from_str::<Asset>(&row.map_err(err)?) else {
+        let mut available = Vec::new();
+        for id in ids {
+            let Some(asset) = Self::asset_on(&db, id)? else {
                 continue;
             };
-            if !asset.valid() {
-                continue;
-            }
             let path = self
                 .asset_dir(&asset.youtube_id)
                 .join(format!("{}.{}", asset.sha256, asset.extension));
             if std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() == asset.bytes)
             {
-                ids.push(asset.youtube_id);
+                available.push(asset.youtube_id);
             }
         }
-        Ok(ids)
+        Ok(available)
     }
     pub fn query(&self, q: Query) -> Result<Page> {
         let mut bindings = Vec::<String>::new();

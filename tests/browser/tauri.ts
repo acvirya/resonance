@@ -470,7 +470,9 @@ export async function installTauriFixture(
               }
               case 'available_audio_ids':
                 return all()
-                  .filter((t) => t.downloaded && t.filePath)
+                  .filter(
+                    (t) => t.downloaded && t.filePath && (args.ids as string[]).includes(t.youtubeId),
+                  )
                   .map((t) => t.youtubeId);
               case 'library_tracks':
                 return all().filter((t) => (args.ids as string[]).includes(t.youtubeId));

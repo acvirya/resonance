@@ -2,6 +2,7 @@ import { player } from '$lib/stores/player.svelte';
 import type { Track } from '$lib/types/music';
 import { library } from './library.svelte';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
+import { lookupAvailableAudio } from '$lib/services/catalogue-query';
 import { invoke } from '@tauri-apps/api/core';
 import { online } from './online.svelte';
 import { playlists } from './playlists.svelte';
@@ -132,16 +133,21 @@ export class QueueStore {
         label: 'Skip',
         run: () =>
           this.serialize(async () => {
+            if (!(await this.refreshOffline([track]))) return false;
             const next = this.chooseNext(track, true);
             return next ? this.loadAndCommit(next) : player.pause();
           }),
       },
     ]);
   }
-  private async refreshOffline(): Promise<void> {
-    if (!connectivity.online) {
-      this.offlineSources = new Set(await invoke<string[]>('available_audio_ids').catch(() => []));
-    }
+  private async refreshOffline(extra: (Track | null)[] = []): Promise<boolean> {
+    if (connectivity.online) return true;
+    const generation = this.generation;
+    const ids = [...this.queue, ...extra].filter(isPlayable).map((track) => track.youtubeId!);
+    const available = await lookupAvailableAudio(ids);
+    if (generation !== this.generation) return false;
+    this.offlineSources = available;
+    return true;
   }
   private available(track: Track): boolean {
     return connectivity.online || this.offlineSources.has(track.youtubeId ?? '');
@@ -232,7 +238,7 @@ export class QueueStore {
     if (!playable.length) return;
     this.setQueue(playable);
     void this.serialize(async () => {
-      await this.refreshOffline();
+      if (!(await this.refreshOffline())) return false;
       const available = this.playableQueue();
       if (available.length < playable.length)
         toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
@@ -438,15 +444,23 @@ export class QueueStore {
 
   private async loadAndCommit(track: Track, recordHistory = true, startAt = 0): Promise<boolean> {
     if (!isPlayable(track)) return false;
+    const generation = this.generation;
     if (!connectivity.online) {
-      await this.refreshOffline();
-      if (!this.available(track)) {
+      const snapshot = this.queue;
+      const available = await lookupAvailableAudio([track.youtubeId!]);
+      if (
+        generation !== this.generation ||
+        (snapshot !== this.queue &&
+          snapshot.some((item) => sameEntry(item, track)) &&
+          !this.queue.some((item) => sameEntry(item, track)))
+      )
+        return false;
+      if (!connectivity.online && !available.has(track.youtubeId!)) {
         toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
         return false;
       }
     }
     const previous = this.currentTrack;
-    const generation = this.generation;
     // Metadata never delays playback; only an exact identity can update the current session.
     const metadata =
       track.source === 'youtube' && connectivity.online
@@ -519,7 +533,7 @@ export class QueueStore {
       }
 
       // Repeat One: Putar ulang lagu ini dari detik ke-0
-      await this.refreshOffline();
+      if (!(await this.refreshOffline([current]))) return false;
       if (
         !connectivity.online &&
         this.queue.some((track) => isPlayable(track) && !this.available(track))
@@ -544,12 +558,12 @@ export class QueueStore {
     return this.serialize(async () => {
       const current = this.currentTrack;
       if (!current) return false;
-      await this.refreshOffline();
 
       if (player.currentTime > 3) {
         return player.seek(0, trackIdentity(current));
       }
 
+      if (!(await this.refreshOffline(this.history))) return false;
       const historyIndex = this.history.findLastIndex((track) => this.allowed(track));
       const historyTrack = this.history[historyIndex];
       if (historyTrack) {
@@ -584,6 +598,7 @@ export class QueueStore {
         return player.togglePlay();
       }
 
+      if (!(await this.refreshOffline())) return false;
       const first = this.playableQueue()[0];
       if (!first) return false;
       return this.loadAndCommit(first);

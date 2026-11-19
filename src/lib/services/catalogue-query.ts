@@ -31,3 +31,14 @@ export function queryCatalogue(query: CatalogueQuery): Promise<CataloguePage> {
 export function lookupCatalogue(ids: string[]): Promise<Track[]> {
   return invoke('library_tracks', { ids });
 }
+
+export async function lookupAvailableAudio(sources: Iterable<string>): Promise<Set<string>> {
+  const ids = [...new Set(sources)];
+  const available = new Set<string>();
+  for (let offset = 0; offset < ids.length; offset += cataloguePageSize) {
+    const batch = ids.slice(offset, offset + cataloguePageSize);
+    const matches = await invoke<string[]>('available_audio_ids', { ids: batch }).catch(() => []);
+    for (const id of matches ?? []) available.add(id);
+  }
+  return available;
+}

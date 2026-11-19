@@ -40,10 +40,18 @@ async fn offline_filter_is_paged_and_availability_checks_actual_files_including_
         .unwrap();
     assert_eq!(page.total, 1);
     assert_eq!(page.tracks[0].youtube_id.as_deref(), Some("abcdefghijk"));
-    assert_eq!(cache.library.available_audio_ids().unwrap().len(), 2);
+    assert_eq!(
+        cache
+            .library
+            .available_audio_ids(&["12345678901".into(), "zyxwvutsrqp".into()])
+            .unwrap(),
+        vec!["12345678901"]
+    );
+    let ids = ["abcdefghijk".into(), "12345678901".into()];
+    assert_eq!(cache.library.available_audio_ids(&ids).unwrap().len(), 2);
     std::fs::remove_file(audio.path).unwrap();
     assert_eq!(
-        cache.library.available_audio_ids().unwrap(),
+        cache.library.available_audio_ids(&ids).unwrap(),
         vec!["12345678901"]
     );
 }

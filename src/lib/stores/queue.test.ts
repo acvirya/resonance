@@ -134,7 +134,9 @@ it('skips unavailable sources offline, avoids metadata requests, and stops an em
   expect(queue.currentTrack?.id).toBe('c');
   expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(tracks[2]), 0);
   expect(toasts.items.some((toast) => toast.message.includes('dilewati'))).toBe(true);
-  expect(invoke).toHaveBeenCalledWith('available_audio_ids');
+  expect(invoke).toHaveBeenCalledWith('available_audio_ids', {
+    ids: tracks.map((track) => track.youtubeId),
+  });
   expect(
     vi.mocked(invoke).mock.calls.filter(([command]) => command === 'online_metadata'),
   ).toHaveLength(1);
@@ -145,6 +147,51 @@ it('skips unavailable sources offline, avoids metadata requests, and stops an em
   expect(await queue.playNext(true, `youtube:${tracks[2].youtubeId}`)).toBe(false);
   expect(player.pause).toHaveBeenCalled();
   connectivity.online = true;
+});
+it('looks up only deduplicated queue and selected sources in bounded offline batches', async () => {
+  const queue = new QueueStore();
+  const playlist = Array.from({ length: 201 }, (_, i) => {
+    const youtubeId = String(i).padStart(11, '0');
+    return { ...tracks[0], id: `youtube:${youtubeId}`, youtubeId };
+  });
+  const last = playlist[200];
+  connectivity.online = false;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const ids = args && 'ids' in args ? (args.ids as string[]) : [];
+    if (command === 'available_audio_ids' && ids.includes(last.youtubeId)) {
+      return [last.youtubeId];
+    }
+    return [];
+  });
+  queue.playAll([...playlist, playlist[0]]);
+  await vi.waitFor(() => expect(queue.currentTrack?.id).toBe(last.id));
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([command]) => command === 'available_audio_ids'),
+  ).toEqual([
+    ['available_audio_ids', { ids: playlist.slice(0, 200).map((track) => track.youtubeId) }],
+    ['available_audio_ids', { ids: [last.youtubeId] }],
+    ['available_audio_ids', { ids: [last.youtubeId] }],
+  ]);
+});
+it('does not load an offline candidate if the queue is cleared during the file check', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  connectivity.online = false;
+  vi.mocked(player.loadTrack).mockClear();
+  let release!: (ids: string[]) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  const pending = queue.playTrack(tracks[0]);
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith('available_audio_ids', { ids: [tracks[0].youtubeId] }),
+  );
+  queue.clearQueue();
+  release([tracks[0].youtubeId]);
+  expect(await pending).toBe(false);
+  expect(player.loadTrack).not.toHaveBeenCalled();
 });
 it('queues whole playlists after the current track or at the end without reversing order', async () => {
   const queue = new QueueStore();

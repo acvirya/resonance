@@ -35,6 +35,13 @@ test('Downloaded replaces the Collections offline filter and queue skips unavail
   );
   await page.locator('footer').getByRole('button', { name: 'Next', exact: true }).click();
   await expect(page.getByText('Mode offline: lagu tanpa audio tersimpan dilewati.')).toBeVisible();
+  await expect.poll(() =>
+    page.evaluate(() =>
+      (window as any).__calls
+        .filter((call: any) => call.command === 'available_audio_ids')
+        .map((call: any) => call.args.ids.length),
+    ),
+  ).toEqual([2, 1]);
   expect(
     await page.evaluate(
       () =>
