@@ -198,7 +198,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="w-full min-w-0 select-none" onkeydown={selectionKey}>
   <div bind:this={stickyHeader} class="track-table-header sticky z-20 bg-zinc-950">
-    {@render controls?.()}
+    {#if controls}<div class="pb-3">{@render controls()}</div>{/if}
     {#if tracks.length}
       <div class="border-b border-zinc-800">
         {#if selection.active}

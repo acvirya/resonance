@@ -148,7 +148,7 @@
       <Sidebar />
 
       <main
-        class="min-h-0 min-w-0 flex-1 overflow-y-auto bg-zinc-950 px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8"
+        class="min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto bg-zinc-950 px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8"
         onscrollcapture={() => contextMenu.closeIfAnchorMoved()}
       >
         {@render children()}

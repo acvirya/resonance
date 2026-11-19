@@ -193,7 +193,7 @@
   }
 </script>
 
-<div class="page-content max-w-4xl">
+<div class="page-content">
   <PageHeader title="Settings" />
 
   <section class="panel space-y-4" aria-label="Window preferences">

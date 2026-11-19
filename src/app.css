@@ -75,7 +75,10 @@
 
 @layer components {
   .page-content {
-    @apply mx-auto w-full max-w-7xl min-w-0 space-y-4;
+    @apply mx-auto w-full max-w-7xl min-w-0;
+  }
+  .page-content > :not(.page-header):not(:last-child) {
+    margin-block-end: --spacing(4);
   }
   .page-heading {
     @apply text-xl leading-tight font-bold tracking-tight text-white sm:text-2xl;

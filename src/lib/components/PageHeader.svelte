@@ -21,8 +21,11 @@
   }
 </script>
 
-<header class="sticky top-0 z-30 space-y-2 bg-zinc-950 pt-3 pb-2 sm:pt-4" use:measure>
-  <div class="flex min-w-0 items-center gap-2">
+<header
+  class="page-header sticky top-0 z-30 flex flex-col gap-3 bg-zinc-950 py-3 sm:pt-4"
+  use:measure
+>
+  <div class="flex min-h-8 min-w-0 items-center gap-2">
     {@render leading?.()}
     <h2 class="page-heading min-w-0 truncate" {title}>{title}</h2>
   </div>

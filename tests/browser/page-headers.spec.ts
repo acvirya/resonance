@@ -2,6 +2,53 @@ import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
 for (const width of [320, 375, 768, 1024, 1920]) {
+  test(`aligns the tab content and the space below each title at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await installTauriFixture(page, { trackCount: 40 });
+    const geometry = () =>
+      page
+        .getByRole('main')
+        .locator('.page-content > header')
+        .evaluate((header) => {
+          const content = header.children.item(1) ?? header.nextElementSibling!;
+          const title = header.querySelector('h2')!.getBoundingClientRect();
+          const frame = header.getBoundingClientRect();
+          const first = content.getBoundingClientRect();
+          return {
+            left: frame.left,
+            right: frame.right,
+            titleTop: title.top,
+            gap: first.top - title.bottom,
+            contentLeft: first.left,
+            contentRight: first.right,
+          };
+        });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+    const home = await geometry();
+
+    for (const [path, title] of [
+      ['/explore', 'Explore'],
+      ['/library', 'Library'],
+      ['/recent', 'Recents'],
+      ['/collections', 'Collections'],
+      ['/favorites', 'Favorites'],
+      ['/downloads', 'Downloads'],
+      ['/settings', 'Settings'],
+      ['/playlists', 'Playlists'],
+    ]) {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      expect(await geometry(), path).toEqual(home);
+    }
+
+    await page.getByRole('textbox', { name: 'Playlist name' }).fill('Alignment check');
+    await page.getByRole('button', { name: 'New Playlist' }).click();
+    await page.getByRole('link', { name: 'Open Alignment check' }).click();
+    await expect(page.getByRole('heading', { name: 'Alignment check', exact: true })).toBeVisible();
+    expect(await geometry(), 'playlist detail').toEqual(home);
+  });
+
   test(`keeps the collection controls and columns visible while scrolling at ${width}px`, async ({
     page,
   }) => {
@@ -103,8 +150,10 @@ test('Downloaded keeps search above the columns and preserves text selection dur
   await expect(columns).toBeInViewport({ ratio: 1 });
   const chipsBox = (await chips.boundingBox())!;
   const searchBox = (await search.boundingBox())!;
-  expect(searchBox.y).toBeGreaterThanOrEqual(chipsBox.y + chipsBox.height);
-  expect((await columns.boundingBox())!.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height);
+  expect(searchBox.y).toBeGreaterThanOrEqual(chipsBox.y + chipsBox.height + 12);
+  expect((await columns.boundingBox())!.y).toBeGreaterThanOrEqual(
+    searchBox.y + searchBox.height + 12,
+  );
 
   await page.getByRole('button', { name: 'Actions for Song 00039', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Select track', exact: true }).click();

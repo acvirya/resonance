@@ -99,7 +99,7 @@
     {#snippet leading()}
       <a
         href="/playlists"
-        class="icon-button shrink-0"
+        class="icon-button size-8"
         aria-label="All playlists"
         title="All playlists"
       >

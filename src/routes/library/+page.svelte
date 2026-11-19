@@ -4,7 +4,7 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
 </script>
 
-<div class="page-content max-w-3xl">
+<div class="page-content">
   <PageHeader title="Library" />
   <nav
     aria-label="Library categories"
