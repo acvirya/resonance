@@ -5,7 +5,6 @@
   import PageHeader from './PageHeader.svelte';
   import SearchField from './SearchField.svelte';
   import EmptyState from './EmptyState.svelte';
-  import OfflineFilter from './OfflineFilter.svelte';
   import { library } from '$lib/stores/library.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { CollectionStore, type CollectionScope } from '$lib/stores/collection.svelte';
@@ -16,11 +15,11 @@
   const collection = new CollectionStore();
   const view = pageMemory.get(untrack(() => `collection:${scope}`));
   $effect(() => pageMemory.save(view));
-  let previousFilter = JSON.stringify([view.search, view.offlineOnly]);
+  let previousSearch = view.search;
   $effect(() => {
-    const filter = JSON.stringify([view.search, view.offlineOnly]);
-    if (filter !== previousFilter) view.offset = 0;
-    previousFilter = filter;
+    const search = view.search;
+    if (search !== previousSearch) view.offset = 0;
+    previousSearch = search;
   });
   let title = $derived(
     scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
@@ -34,12 +33,10 @@
     const ready = library.ready;
     library.revision;
     const query = view.search;
-    const offline = view.offlineOnly;
     const start = view.offset;
     const { sortField, sortOrder } = preferences.value;
     const timer = setTimeout(() => {
-      if (ready)
-        untrack(() => void collection.load(scope, query, sortField, sortOrder, start, offline));
+      if (ready) untrack(() => void collection.load(scope, query, sortField, sortOrder, start));
     }, 150);
     return () => {
       clearTimeout(timer);
@@ -70,7 +67,6 @@
 
 <div class={embedded ? 'min-w-0 space-y-4' : 'page-content'}>
   {#if !embedded}<PageHeader {title}>{@render search()}</PageHeader>{/if}
-  {#if scope === 'favorites'}<OfflineFilter bind:value={view.offlineOnly} />{/if}
   {#if embedded || collection.tracks.length}
     <TrackTable
       tracks={collection.tracks}

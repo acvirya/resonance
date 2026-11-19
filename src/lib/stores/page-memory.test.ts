@@ -35,3 +35,16 @@ it('ignores corrupt state and keeps in-memory navigation usable when storage fai
   expect(() => memory.flush()).not.toThrow();
   expect(memory.get('/explore').search).toBe('Song');
 });
+
+it('keeps saved navigation while ignoring the retired offline filter', () => {
+  sessionStorage.setItem(
+    'resonance.navigation.v1',
+    JSON.stringify([['collection:favorites', { search: 'Song', offlineOnly: true, scroll: 500 }]]),
+  );
+  expect(new PageMemory().get('collection:favorites').snapshot()).toEqual({
+    search: 'Song',
+    scroll: 500,
+    sortKey: '',
+    offset: 0,
+  });
+});

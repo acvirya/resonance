@@ -11,17 +11,9 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
-  import OfflineFilter from '$lib/components/OfflineFilter.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
   const view = $derived(pageMemory.get(`/playlists/${page.params.id}`));
   $effect(() => pageMemory.save(view));
-  const previousFilters = new Map<string, boolean>();
-  $effect(() => {
-    const id = page.params.id!;
-    const old = previousFilters.get(id);
-    if (old !== undefined && old !== view.offlineOnly) view.offset = 0;
-    previousFilters.set(id, view.offlineOnly);
-  });
   import {
     ArrowLeft,
     Download,
@@ -46,7 +38,6 @@
   $effect(() => {
     const id = playlist?.id;
     const start = view.offset;
-    const offline = view.offlineOnly;
     playlists.revision;
     library.revision;
     const revision = ++request;
@@ -55,22 +46,18 @@
       return;
     }
     if (!isTauri()) {
-      const visible = (playlist?.tracks ?? []).filter(
-        (track) => !offline || library.snapshot(track).downloaded,
-      );
-      tracks = visible;
-      total = visible.length;
+      tracks = playlist?.tracks ?? [];
+      total = tracks.length;
       return;
     }
     void queryCatalogue({
       playlistId: id,
       offset: start,
       limit: cataloguePageSize,
-      offlineOnly: offline,
     })
       .then((page) => {
         if (revision !== request) return;
-        resultKey = `${id}:${start}:${offline}`;
+        resultKey = `${id}:${start}`;
         tracks = page.tracks;
         total = page.total;
         tracks.forEach((track) => library.remember(track));
@@ -205,7 +192,6 @@
         >
       </section>
     {/if}
-    <OfflineFilter bind:value={view.offlineOnly} />
     {#if tracks.length}<TrackTable
         playlistId={playlist.id}
         resetKey={resultKey}

@@ -24,7 +24,6 @@ export class CollectionStore {
     sort: SortField,
     order: SortOrder,
     offset = 0,
-    offlineOnly = false,
   ): Promise<void> {
     const revision = ++this.revision;
     this.busy = true;
@@ -37,7 +36,7 @@ export class CollectionStore {
         descending: order === 'desc',
         offset,
         limit: this.pageSize,
-        offlineOnly: offlineOnly || scope === 'downloaded',
+        offlineOnly: scope === 'downloaded',
       });
       if (revision !== this.revision || !page) return;
       if (offset > 0 && offset >= page.total) {
@@ -47,11 +46,10 @@ export class CollectionStore {
           sort,
           order,
           Math.max(0, Math.floor((page.total - 1) / this.pageSize) * this.pageSize),
-          offlineOnly,
         );
         return;
       }
-      this.queryKey = JSON.stringify([scope, search, sort, order, page.offset, offlineOnly]);
+      this.queryKey = JSON.stringify([scope, search, sort, order, page.offset]);
       this.tracks = page.tracks;
       this.total = page.total;
       this.offset = page.offset;

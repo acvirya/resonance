@@ -1,6 +1,54 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('a previously enabled offline filter no longer hides streaming tracks in Library views', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.addInitScript(() => {
+    const track = {
+      id: 'youtube:fixture0001',
+      youtubeId: 'fixture0001',
+      title: 'YouTube Fixture',
+      source: 'youtube',
+      duration: 30,
+      inLibrary: true,
+      isFavorite: true,
+      recent: Date.now(),
+      downloaded: false,
+    };
+    localStorage.setItem(
+      '__native_fixture',
+      JSON.stringify({
+        migrated: true,
+        records: { [track.id]: track },
+        playlists: [{ id: 'mix', name: 'Streaming mix', tracks: [track] }],
+      }),
+    );
+    sessionStorage.setItem(
+      'resonance.navigation.v1',
+      JSON.stringify(
+        ['collection:favorites', '/recent', '/playlists/mix'].map((key) => [
+          key,
+          { offlineOnly: true },
+        ]),
+      ),
+    );
+  });
+  for (const route of ['/recent', '/favorites', '/playlists/mix']) {
+    await page.goto(route);
+    await expect(
+      page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tersedia offline', exact: true })).toHaveCount(
+      0,
+    );
+  }
+  await page.goto('/downloads');
+  await expect(page.getByText('Belum ada lagu tersedia offline', { exact: true })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Track list' })).toHaveCount(0);
+});
+
 test('Downloaded replaces the Collections offline filter and queue skips unavailable tracks', async ({
   page,
   context,
@@ -35,13 +83,15 @@ test('Downloaded replaces the Collections offline filter and queue skips unavail
   );
   await page.locator('footer').getByRole('button', { name: 'Next', exact: true }).click();
   await expect(page.getByText('Mode offline: lagu tanpa audio tersimpan dilewati.')).toBeVisible();
-  await expect.poll(() =>
-    page.evaluate(() =>
-      (window as any).__calls
-        .filter((call: any) => call.command === 'available_audio_ids')
-        .map((call: any) => call.args.ids.length),
-    ),
-  ).toEqual([2, 1]);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).__calls
+          .filter((call: any) => call.command === 'available_audio_ids')
+          .map((call: any) => call.args.ids.length),
+      ),
+    )
+    .toEqual([2, 1]);
   expect(
     await page.evaluate(
       () =>
