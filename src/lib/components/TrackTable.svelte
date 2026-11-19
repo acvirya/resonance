@@ -101,6 +101,7 @@
       cancelPress(event);
   }
   function selectionKey(event: KeyboardEvent) {
+    if (event.target instanceof HTMLInputElement) return;
     if (event.key === 'Escape' && selection.active) {
       event.stopPropagation();
       selection.clear();

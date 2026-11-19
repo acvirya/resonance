@@ -64,3 +64,49 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(page.getByRole('group', { name: 'Track columns' })).toBeVisible();
   });
 }
+
+test('Downloaded keeps search above the columns and preserves text selection during track selection', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 640 });
+  await installTauriFixture(page, { trackCount: 40 });
+  await page.addInitScript(() => {
+    const records = Object.fromEntries(
+      Array.from({ length: 40 }, (_, i) => [
+        `youtube:${String(i).padStart(11, '0')}`,
+        { downloaded: true },
+      ]),
+    );
+    localStorage.setItem(
+      '__native_fixture',
+      JSON.stringify({ migrated: true, records, playlists: [] }),
+    );
+    sessionStorage.setItem(
+      'resonance.navigation.v1',
+      JSON.stringify([['collection:downloaded', { search: 'Song' }]]),
+    );
+  });
+  await page.goto('/downloads');
+  const search = page.getByRole('searchbox', { name: 'Search downloaded tracks' });
+  const chips = page.getByRole('tablist', { name: 'Downloads views' });
+  const columns = page.getByRole('group', { name: 'Track columns' });
+  await expect(search).toHaveValue('Song');
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).focus();
+  await page.keyboard.press('End');
+  await expect(page.getByRole('row', { name: 'Play Song 00039', exact: true })).toBeFocused();
+  await expect(chips).toBeInViewport({ ratio: 1 });
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await expect(columns).toBeInViewport({ ratio: 1 });
+  const chipsBox = (await chips.boundingBox())!;
+  const searchBox = (await search.boundingBox())!;
+  expect(searchBox.y).toBeGreaterThanOrEqual(chipsBox.y + chipsBox.height);
+  expect((await columns.boundingBox())!.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height);
+
+  await page.getByRole('button', { name: 'Actions for Song 00039', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Select track', exact: true }).click();
+  await search.press('ControlOrMeta+a');
+  expect(
+    await search.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]),
+  ).toEqual([0, 4]);
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+});
