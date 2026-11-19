@@ -9,6 +9,7 @@ pub mod library;
 pub mod models;
 pub mod music_metadata;
 pub mod online;
+mod profile;
 mod recovery_test;
 pub mod storage_audit;
 pub mod storage_usage;
@@ -43,25 +44,40 @@ pub fn run() {
         .manage(updates::Updates::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            desktop::setup(app)?;
             use tauri::Manager;
+            let root = app.path().app_local_data_dir()?.join("music-library");
+            #[cfg(feature = "test-tools")]
+            let root = std::env::var_os("RESONANCE_TEST_PROFILE")
+                .map(|p| std::path::PathBuf::from(p).join("music-library"))
+                .unwrap_or(root);
+            let Some(lease) = profile::ProfileLease::acquire(&root)? else {
+                eprintln!("Resonance is already running for this profile.");
+                app.handle().exit(0);
+                return Ok(());
+            };
+            app.manage(lease);
             let installed = app.path().resource_dir()?.join("online");
             let tools = if cfg!(debug_assertions) && !installed.join("ready").is_file() {
                 online::Tools::default()
             } else {
                 online::Tools::bundled(&installed)
             };
-            let root = app.path().app_local_data_dir()?.join("music-library");
-            #[cfg(feature = "test-tools")]
-            let root = std::env::var_os("RESONANCE_TEST_PROFILE")
-                .map(|p| std::path::PathBuf::from(p).join("music-library"))
-                .unwrap_or(root);
             let cache = audio_cache::AudioCache::new(&root).map_err(std::io::Error::other)?;
             cache.library.start_maintenance();
             app.manage(cache.library.clone());
             app.manage(
                 online::OnlineState::with_cache(tools, cache).map_err(std::io::Error::other)?,
             );
+            desktop::setup(app)?;
+            // Open the WebView only after native state and the profile are ready.
+            let window = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or_else(|| std::io::Error::other("Missing main window configuration"))?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.build()?;
             updates::start_checks(app.handle().clone());
             Ok(())
         })

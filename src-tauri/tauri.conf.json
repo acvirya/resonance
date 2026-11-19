@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "Resonance",
         "decorations": false,
         "width": 1200,
