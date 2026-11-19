@@ -24,6 +24,8 @@ pub struct Track {
     /// True after an exact YouTube Music metadata lookup.
     #[serde(default)]
     pub music_metadata: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<crate::metadata_ai::TrackMetadata>,
     pub artist: Option<String>,
     pub album: Option<String>,
     pub duration: f64,

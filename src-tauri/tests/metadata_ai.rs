@@ -1,0 +1,236 @@
+use serde_json::json;
+use tauri_app_lib::{
+    library::{Library, Query},
+    metadata_ai::{Category, Failure, Outcome, Proposal, Usage},
+    models::Track,
+};
+
+const SONG: &str = "abcdefghijk";
+const OTHER: &str = "lmnopqrstuv";
+
+fn track(id: &str) -> Track {
+    serde_json::from_value(json!({
+        "id": format!("youtube:{id}"), "youtubeId": id, "source": "youtube",
+        "title": "Music title", "rawTitle": "Official lookup title", "artist": "Source artist",
+        "album": "Source album", "musicMetadata": true, "duration": 240,
+    }))
+    .unwrap()
+}
+
+fn success() -> Outcome {
+    let proposal: Proposal = serde_json::from_value(json!({
+        "uncertain": false,
+        "fields": {
+            "title": "AI title", "alternativeTitles": ["Searchable alias"], "versionLabel": null,
+            "artists": [{"name":"Performer","aliases":["Vocal alias"],"role":"vocal"}],
+            "artistGroups": ["Credited group"], "album": null, "alternativeAlbumTitles": [],
+            "releaseYear": 2021, "isCover": false, "isInstrumental": false,
+        },
+        "evidence": {"title":[1], "releaseYear":[1]},
+        "sources": [{"id":1,"url":"https://example.org/release","title":"Official release","text":"Excerpt"}],
+    })).unwrap();
+    Outcome {
+        usage: Usage {
+            prompt_tokens: 100,
+            completion_tokens: 20,
+            cached_tokens: 10,
+            cost: Some(0.0001),
+            tavily_credits: 1,
+        },
+        result: Ok(proposal),
+    }
+}
+
+#[test]
+fn existing_music_and_new_members_queue_with_opt_in_and_recover_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.remember(track(OTHER), "recent").unwrap();
+    assert!(db.enqueue_metadata(OTHER, true).is_err());
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert!(db.claim_metadata().unwrap().is_none());
+
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+    assert_eq!(
+        db.metadata_jobs(Category::Queue, "lookup", 0)
+            .unwrap()
+            .total,
+        0
+    );
+    assert_eq!(
+        db.metadata_jobs(Category::Queue, "Music", 0).unwrap().total,
+        1
+    );
+    db.remember(track(OTHER), "add").unwrap();
+    assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 2);
+
+    let claimed = db.claim_metadata().unwrap().unwrap();
+    assert_eq!(claimed.input_title, "Official lookup title");
+    assert_eq!(claimed.input_artist.as_deref(), Some("Source artist"));
+    drop(db);
+
+    let db = Library::new(root.path()).unwrap();
+    db.recover_metadata_jobs().unwrap();
+    db.configure_metadata(|config| config.auto_extract = false)
+        .unwrap();
+    assert!(db.claim_metadata().unwrap().is_none());
+    db.enqueue_metadata(SONG, true).unwrap();
+    let manual = db.claim_metadata().unwrap().unwrap();
+    assert_eq!(manual.track.youtube_id.as_deref(), Some(SONG));
+    assert_eq!(manual.attempt, 1);
+    assert!(db.claim_metadata().unwrap().is_none());
+}
+
+#[test]
+fn approval_preserves_or_replaces_manual_values_and_remains_undoable_and_searchable() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(&root.path().join("profile")).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    let mut personal = db.get(SONG).unwrap().unwrap();
+    personal.title = "User title".into();
+    personal.album = Some("Personal album".into());
+    db.remember(personal, "metadata").unwrap();
+    let configuration = db.metadata_configuration().unwrap();
+
+    db.enqueue_metadata(SONG, false).unwrap();
+    let request = db.claim_metadata().unwrap().unwrap();
+    db.finish_metadata(&request, &configuration, &success())
+        .unwrap();
+    assert_eq!(db.get(SONG).unwrap().unwrap().title, "User title");
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
+    assert!(db.approve_metadata(SONG, &request.token, true).is_err());
+    db.approve_metadata(SONG, &request.token, false).unwrap();
+    let applied = db.get(SONG).unwrap().unwrap();
+    assert_eq!(applied.title, "User title");
+    assert_eq!(applied.artist.as_deref(), Some("Performer"));
+    assert_eq!(applied.album.as_deref(), Some("Personal album"));
+    assert_eq!(
+        db.metadata_jobs(Category::Extracted, "vocal alias", 0)
+            .unwrap()
+            .total,
+        1
+    );
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        0
+    );
+    let query_alias = |db: &Library| {
+        db.query(Query {
+            scope: Some("library".into()),
+            search: Some("Searchable alias".into()),
+            ..Query::default()
+        })
+        .unwrap()
+        .total
+    };
+    assert_eq!(query_alias(&db), 1);
+    db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
+    assert_eq!(query_alias(&db), 0);
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
+
+    db.enqueue_metadata(SONG, true).unwrap();
+    let replace = db.claim_metadata().unwrap().unwrap();
+    assert_ne!(replace.token, request.token);
+    db.finish_metadata(&replace, &configuration, &success())
+        .unwrap();
+    assert!(db.approve_metadata(SONG, &request.token, true).is_err());
+    assert!(db.approve_metadata(SONG, &replace.token, false).is_err());
+    db.approve_metadata(SONG, &replace.token, true).unwrap();
+    let applied = db.get(SONG).unwrap().unwrap();
+    assert_eq!(applied.title, "AI title");
+    assert_eq!(applied.album.as_deref(), Some("Source album"));
+    assert_eq!(applied.raw_title.as_deref(), Some("Official lookup title"));
+    assert_eq!(applied.artist.as_deref(), Some("Performer"));
+    let metadata = serde_json::to_value(applied.metadata).unwrap();
+    assert_eq!(
+        metadata["manual"],
+        json!({"title": false, "artist": false, "album": false})
+    );
+    assert_eq!(metadata["ai"]["proposal"]["fields"]["releaseYear"], 2021);
+    assert_eq!(metadata["ai"]["proposal"]["sources"][0]["text"], "");
+    let usage = db.metadata_usage(Some(SONG), 0).unwrap();
+    assert_eq!(usage.total, 2);
+    assert_eq!(usage.totals.prompt_tokens, 200);
+    assert_eq!(usage.totals.tavily_credits, 2);
+
+    let backup = root.path().join("catalogue.json");
+    db.export_catalogue(&backup).unwrap();
+    let restored = Library::new(&root.path().join("restored")).unwrap();
+    restored.import_catalogue(&backup).unwrap();
+    assert_eq!(query_alias(&restored), 1);
+    assert_eq!(
+        restored
+            .metadata_jobs(Category::Extracted, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
+    assert_eq!(restored.metadata_usage(None, 0).unwrap().total, 0);
+    db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
+    let previous = db.get(SONG).unwrap().unwrap();
+    assert_eq!(previous.title, "User title");
+    assert_eq!(previous.album.as_deref(), Some("Personal album"));
+}
+
+#[test]
+fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.enqueue_metadata(SONG, false).unwrap();
+    let configuration = db.metadata_configuration().unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    let failure = Outcome {
+        usage: Usage::default(),
+        result: Err(Failure {
+            message: "Offline".into(),
+            retry: true,
+            pause: false,
+        }),
+    };
+    for attempt in 1..=3 {
+        let work = db.claim_metadata().unwrap().unwrap();
+        assert_eq!(work.attempt, attempt);
+        db.finish_metadata(&work, &configuration, &failure).unwrap();
+        assert!(db.claim_metadata().unwrap().is_none());
+        sql.execute("UPDATE metadata_jobs SET due=0", []).unwrap();
+    }
+    assert_eq!(
+        db.metadata_jobs(Category::Queue, "", 0).unwrap().items[0].status,
+        "failed"
+    );
+    assert!(db.claim_metadata().unwrap().is_none());
+    db.enqueue_metadata(SONG, false).unwrap();
+    let old = db.claim_metadata().unwrap().unwrap();
+    db.remove(SONG).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.enqueue_metadata(SONG, false).unwrap();
+    db.finish_metadata(&old, &configuration, &success())
+        .unwrap();
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        0
+    );
+    assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 1);
+    let usage = serde_json::to_value(db.metadata_usage(None, 0).unwrap()).unwrap();
+    assert_eq!(usage["total"], 4);
+    assert_eq!(usage["items"][0]["status"], "discarded");
+    assert_eq!(usage["totals"]["tavilyCredits"], 1);
+}

@@ -516,6 +516,7 @@ pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
                 .map(String::from)
         });
         tracks.push(Track {
+            metadata: None,
             in_library: false,
             downloaded: false,
             id: format!("youtube:{id}"),

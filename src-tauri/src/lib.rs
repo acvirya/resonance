@@ -6,6 +6,7 @@ pub mod diagnostics;
 pub mod downloads;
 pub mod history;
 pub mod library;
+pub mod metadata_ai;
 pub mod models;
 pub mod music_metadata;
 pub mod online;
@@ -64,6 +65,9 @@ pub fn run() {
             };
             let cache = audio_cache::AudioCache::new(&root).map_err(std::io::Error::other)?;
             cache.library.start_maintenance();
+            let metadata = metadata_ai::MetadataAi::new().map_err(std::io::Error::other)?;
+            metadata.start(app.handle().clone(), cache.library.clone());
+            app.manage(metadata);
             app.manage(cache.library.clone());
             app.manage(
                 online::OnlineState::with_cache(tools, cache).map_err(std::io::Error::other)?,
@@ -93,6 +97,17 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            metadata_ai::metadata_settings,
+            metadata_ai::metadata_set_key,
+            metadata_ai::metadata_set_auto,
+            metadata_ai::metadata_set_model,
+            metadata_ai::metadata_models,
+            metadata_ai::metadata_resume,
+            metadata_ai::metadata_jobs,
+            metadata_ai::metadata_enqueue,
+            metadata_ai::metadata_dismiss,
+            metadata_ai::metadata_approve,
+            metadata_ai::metadata_usage,
             diagnostics::diagnostics_export,
             updates::update_status,
             updates::update_check,

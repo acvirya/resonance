@@ -28,6 +28,17 @@ pub fn source_key(id: &str) -> String {
     format!("{:x}", Sha256::digest(id.as_bytes()))
 }
 
+pub(crate) fn search_terms(query: &str) -> String {
+    query
+        .chars()
+        .take(500)
+        .collect::<String>()
+        .split_whitespace()
+        .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
 fn migrate_track_metadata(db: &mut Connection) -> Result<()> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -180,7 +191,7 @@ impl Library {
         fs::create_dir_all(root.join("data")).map_err(err)?;
         fs::create_dir_all(root.join("downloads/youtube")).map_err(err)?;
         fs::create_dir_all(root.join("staging")).map_err(err)?;
-        crate::catalogue_backups::before_migration(root, 5)?;
+        crate::catalogue_backups::before_migration(root, 6)?;
         let library = Self {
             root: Arc::new(root.to_path_buf()),
             download_group: None,
@@ -259,6 +270,7 @@ impl Library {
         }
         crate::history::install(&mut db)?;
         migrate_track_metadata(&mut db)?;
+        crate::metadata_ai::install(&mut db)?;
         library.recover_pending_undo()?;
         library.retry_cleanup()?;
         // Abandoned incomplete transfers are never library assets.
@@ -404,6 +416,8 @@ impl Library {
     }
     pub(crate) fn upsert(db: &Connection, track: Track, refresh: bool) -> Result<Track> {
         let mut track = canonical(track)?;
+        // IPC snapshots are not authoritative for provenance or previous suggestions.
+        track.metadata = None;
         let previous: Option<(String, bool)> = db
             .query_row(
                 "SELECT json,edited FROM tracks WHERE youtube_id=?1",
@@ -413,12 +427,15 @@ impl Library {
             .optional()
             .map_err(err)?;
         if let Some((json, edited)) = previous {
-            let saved: Track = serde_json::from_str(&json).map_err(err)?;
+            let mut saved: Track = serde_json::from_str(&json).map_err(err)?;
             let upgrade = track.music_metadata && (refresh || !saved.music_metadata);
-            if edited || !upgrade {
+            if upgrade {
+                crate::metadata_ai::refresh_source(&mut track, &mut saved, edited);
+            } else {
                 track.title = saved.title;
                 track.artist = saved.artist;
                 track.album = saved.album;
+                track.metadata = saved.metadata;
             }
             // Only a Music lookup may upgrade the source title. Stale UI snapshots
             // and personal edits must never overwrite it (including after an edit).
@@ -526,27 +543,19 @@ impl Library {
             )?;
         }
         let track = if action == "metadata" {
-            let json: String = tx
+            let (json, edited): (String, bool) = tx
                 .query_row(
-                    "SELECT json FROM tracks WHERE youtube_id=?1",
+                    "SELECT json,edited FROM tracks WHERE youtube_id=?1",
                     [&track.youtube_id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(err)?;
-            serde_json::from_str(&json).map_err(err)?
+            let mut current = serde_json::from_str(&json).map_err(err)?;
+            crate::metadata_ai::manual_edit(&mut current, requested, edited);
+            current
         } else {
-            track
+            Self::upsert(&tx, track, action == "remember")?
         };
-        let mut track = Self::upsert(&tx, track, action == "remember")?;
-        if action == "metadata" {
-            // Whitelist editable catalogue fields; raw source/technical data stay native.
-            track.title = requested.title;
-            track.artist = requested
-                .artist
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty());
-            track.album = requested.album;
-        }
         let id = track.youtube_id.as_deref().unwrap();
         match action {
             "add" => {
@@ -567,7 +576,7 @@ impl Library {
                 .map_err(err)?;
             }
             "metadata" => {
-                tx.execute("UPDATE tracks SET edited=1,json=?2,title=?3,artist=?4,album=?5,duration=?6 WHERE youtube_id=?1",params![id,serde_json::to_string(&track).map_err(err)?,track.title,track.artist.as_deref().unwrap_or(""),track.album.as_deref().unwrap_or(""),track.duration]).map_err(err)?;
+                crate::metadata_ai::write_track(&tx, &track)?;
             }
             "remember" => {}
             _ => return Err("Aksi library tidak dikenal".into()),
@@ -686,17 +695,7 @@ impl Library {
         } else {
             scope
         };
-        let terms = q
-            .search
-            .unwrap_or_default()
-            .chars()
-            .take(500)
-            .collect::<String>();
-        let fts = terms
-            .split_whitespace()
-            .map(|s| format!("\"{}\"*", s.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" AND ");
+        let fts = search_terms(q.search.as_deref().unwrap_or_default());
         let condition = if fts.is_empty() {
             scope
         } else {

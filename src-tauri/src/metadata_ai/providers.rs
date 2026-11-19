@@ -1,0 +1,732 @@
+use super::{
+    Configuration, Failure, Fields, MODELS, Outcome, Proposal, Result, Source, Usage, Work,
+};
+use reqwest::{Client, Url};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
+
+type ProviderResult<T> = std::result::Result<T, Failure>;
+const OPENROUTER: &str = "https://openrouter.ai/api/v1";
+const TAVILY: &str = "https://api.tavily.com";
+
+#[derive(Clone)]
+pub(super) struct Providers {
+    client: Client,
+    tavily: String,
+    openrouter: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub supports_reasoning: bool,
+    pub prompt_price: Option<f64>,
+    pub completion_price: Option<f64>,
+    pub cache_read_price: Option<f64>,
+    pub cache_write_price: Option<f64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+    pub providers: Vec<Provider>,
+}
+
+impl Providers {
+    pub(super) fn new() -> Result<Self> {
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(45))
+            .build()
+            .map_err(super::err)?;
+        Ok(Self {
+            client,
+            tavily: TAVILY.into(),
+            openrouter: OPENROUTER.into(),
+        })
+    }
+
+    pub(super) async fn models(&self) -> Vec<Model> {
+        futures_util::future::join_all(MODELS.iter().map(
+            |&(id, name, preferred, provider_name)| async move {
+                let url = format!("{}/models/{id}/endpoints", self.openrouter);
+                let result = self
+                    .request(
+                        "OpenRouter",
+                        self.client.get(url).timeout(Duration::from_secs(8)),
+                    )
+                    .await;
+                let mut providers = catalogue_providers(result.as_ref().ok());
+                if providers.is_empty() {
+                    providers.push(Provider {
+                        id: preferred.into(),
+                        name: provider_name.into(),
+                        supports_reasoning: true,
+                        prompt_price: None,
+                        completion_price: None,
+                        cache_read_price: None,
+                        cache_write_price: None,
+                    });
+                }
+                providers.sort_by_key(|provider| provider.id != preferred);
+                Model {
+                    id: id.into(),
+                    name: name.into(),
+                    providers,
+                }
+            },
+        ))
+        .await
+    }
+
+    pub(super) async fn extract(
+        &self,
+        work: &Work,
+        config: &Configuration,
+        tavily_key: &str,
+        openrouter_key: &str,
+    ) -> Outcome {
+        let mut usage = Usage::default();
+        let result = self
+            .extract_inner(work, config, tavily_key, openrouter_key, &mut usage)
+            .await;
+        Outcome { usage, result }
+    }
+
+    async fn extract_inner(
+        &self,
+        work: &Work,
+        config: &Configuration,
+        tavily_key: &str,
+        openrouter_key: &str,
+        usage: &mut Usage,
+    ) -> ProviderResult<Proposal> {
+        let youtube_id = work
+            .track
+            .youtube_id
+            .as_deref()
+            .ok_or_else(|| failure("ID YouTube tidak tersedia"))?;
+        let title = clip(&work.input_title, 280);
+        let artist = work.input_artist.as_deref().map(|artist| clip(artist, 75));
+        let query = [Some(title.as_str()), artist.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut docs = self.search(&query, tavily_key, usage).await?;
+        let exact_is_complete = docs
+            .iter()
+            .find(|doc| is_exact(&doc.url, youtube_id))
+            .is_some_and(|doc| {
+                let text = doc.text.to_lowercase();
+                text.chars().count() >= 350 && (has_credits(&text) || has_release(&text))
+            });
+        if !exact_is_complete {
+            let exact = self
+                .tavily(
+                    "extract",
+                    tavily_key,
+                    json!({
+                        "urls":[format!("https://www.youtube.com/watch?v={youtube_id}")],
+                        "extract_depth":"basic", "format":"text", "include_usage":true,"timeout":20
+                    }),
+                    usage,
+                )
+                .await?;
+            docs.splice(0..0, documents(&exact, true));
+        }
+        if !docs.iter().any(|doc| {
+            has_credits(&doc.text.to_lowercase()) && has_release(&doc.text.to_lowercase())
+        }) {
+            let term = if query
+                .chars()
+                .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'))
+            {
+                "歌唱 リリース"
+            } else {
+                "vocalist release credits"
+            };
+            docs.extend(
+                self.search(&format!("{query} {term}"), tavily_key, usage)
+                    .await?,
+            );
+        }
+        let sources = rank_sources(docs, youtube_id);
+        if sources.is_empty() {
+            return Err(failure("Tavily tidak menemukan sumber untuk lagu ini"));
+        }
+        let mut body = json!({
+            "model":config.model, "provider":{"only":[config.provider],"allow_fallbacks":false,"require_parameters":true},
+            "temperature":0, "max_tokens":3500,
+            "messages":[
+                {"role":"system","content":include_str!("prompt.txt")},
+                {"role":"user","content":json!({
+                    "track":{"youtubeId":youtube_id,"sourceTitle":title,"sourceArtist":artist},
+                    "evidence":sources
+                }).to_string()}
+            ]
+        });
+        match config.reasoning.as_str() {
+            "default" => {}
+            "off" => body["reasoning"] = json!({"enabled":false,"exclude":true}),
+            effort => body["reasoning"] = json!({"effort":effort,"exclude":true}),
+        }
+        let data = self
+            .post(
+                "OpenRouter",
+                format!("{}/chat/completions", self.openrouter),
+                openrouter_key,
+                body,
+            )
+            .await?;
+        read_openrouter_usage(&data, usage);
+        let choice = &data["choices"][0];
+        if choice["finish_reason"] == "length" {
+            return Err(failure(
+                "Respons model terpotong. Coba reasoning yang lebih rendah atau model lain.",
+            ));
+        }
+        let content = choice["message"]["content"]
+            .as_str()
+            .ok_or_else(|| failure("OpenRouter tidak mengembalikan metadata"))?;
+        parse_proposal(content, sources)
+    }
+
+    async fn search(
+        &self,
+        query: &str,
+        key: &str,
+        usage: &mut Usage,
+    ) -> ProviderResult<Vec<Source>> {
+        let body = json!({
+            "query":query,"search_depth":"basic","topic":"general","max_results":5,
+            "include_answer":false,"include_raw_content":false,"auto_parameters":false,"include_usage":true
+        });
+        let response = self.tavily("search", key, body, usage).await?;
+        Ok(documents(&response, false))
+    }
+
+    async fn tavily(
+        &self,
+        path: &str,
+        key: &str,
+        body: Value,
+        usage: &mut Usage,
+    ) -> ProviderResult<Value> {
+        let data = self
+            .post("Tavily", format!("{}/{path}", self.tavily), key, body)
+            .await?;
+        usage.tavily_credits += read_count(&data["usage"]["credits"]);
+        Ok(data)
+    }
+
+    async fn post(
+        &self,
+        service: &str,
+        url: String,
+        key: &str,
+        body: Value,
+    ) -> ProviderResult<Value> {
+        self.request(
+            service,
+            self.client
+                .post(url)
+                .bearer_auth(key)
+                .header("Content-Type", "application/json")
+                .body(body.to_string()),
+        )
+        .await
+    }
+
+    async fn request(
+        &self,
+        service: &str,
+        request: reqwest::RequestBuilder,
+    ) -> ProviderResult<Value> {
+        let connection = || Failure {
+            message: format!("{service} belum dapat dijangkau"),
+            retry: true,
+            pause: false,
+        };
+        let mut response = request.send().await.map_err(|_| connection())?;
+        if !response.status().is_success() {
+            return Err(http_failure(service, response.status().as_u16()));
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| connection())? {
+            if data.len() + chunk.len() > 2 * 1024 * 1024 {
+                return Err(failure(&format!("Respons {service} terlalu besar")));
+            }
+            data.extend_from_slice(&chunk);
+        }
+        let payload: Value = serde_json::from_slice(&data)
+            .map_err(|_| failure(&format!("Format respons {service} tidak valid")))?;
+        if let Some(error) = payload.get("error").filter(|error| !error.is_null()) {
+            let code = error["code"]
+                .as_u64()
+                .and_then(|code| u16::try_from(code).ok())
+                .unwrap_or(500);
+            return Err(http_failure(service, code));
+        }
+        Ok(payload)
+    }
+}
+
+fn failure(message: &str) -> Failure {
+    Failure {
+        message: message.into(),
+        retry: false,
+        pause: false,
+    }
+}
+
+fn http_failure(service: &str, status: u16) -> Failure {
+    let message = match status {
+        401 | 403 => format!("Periksa API key dan izin {service}"),
+        402 | 432 | 433 => format!("Batas kredit {service} tercapai"),
+        429 => format!("Batas permintaan {service} tercapai"),
+        400 | 404 => format!("Pengaturan atau endpoint {service} tidak tersedia (HTTP {status})"),
+        _ => format!("{service} gagal (HTTP {status})"),
+    };
+    Failure {
+        message,
+        retry: matches!(status, 408 | 429 | 500..=599),
+        pause: matches!(status, 400..=404 | 429 | 432 | 433),
+    }
+}
+
+pub(super) fn valid_provider(id: &str) -> bool {
+    (1..=100).contains(&id.len())
+        && id.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+}
+
+fn catalogue_providers(data: Option<&Value>) -> Vec<Provider> {
+    data.and_then(|data| data["data"]["endpoints"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|endpoint| {
+            let id = endpoint["tag"].as_str()?.to_owned();
+            if !valid_provider(&id) {
+                return None;
+            }
+            let variant = id.split_once('/').map(|(_, variant)| variant);
+            let name = endpoint["provider_name"].as_str().unwrap_or(&id);
+            let name =
+                variant.map_or_else(|| name.to_owned(), |variant| format!("{name} · {variant}"));
+            let pricing = &endpoint["pricing"];
+            let price = |key: &str| {
+                pricing[key]
+                    .as_str()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .map(|n| n * 1_000_000.0)
+            };
+            let supports_reasoning =
+                endpoint["supported_parameters"]
+                    .as_array()
+                    .is_some_and(|parameters| {
+                        parameters.iter().any(|parameter| {
+                            parameter == "reasoning" || parameter == "reasoning_effort"
+                        })
+                    });
+            Some(Provider {
+                id,
+                name,
+                supports_reasoning,
+                prompt_price: price("prompt"),
+                completion_price: price("completion"),
+                cache_read_price: price("input_cache_read"),
+                cache_write_price: price("input_cache_write"),
+            })
+        })
+        .collect()
+}
+
+fn clip(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .take(limit)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn documents(value: &Value, raw: bool) -> Vec<Source> {
+    value["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(8)
+        .filter_map(|result| {
+            let mut url = Url::parse(result["url"].as_str()?).ok()?;
+            if !matches!(url.scheme(), "http" | "https")
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return None;
+            }
+            url.set_fragment(None);
+            let content = result[if raw { "raw_content" } else { "content" }].as_str()?;
+            let text = content
+                .lines()
+                .take_while(|line| {
+                    !matches!(
+                        line.trim()
+                            .trim_start_matches('#')
+                            .trim()
+                            .to_ascii_lowercase()
+                            .as_str(),
+                        "transcript" | "related" | "statistics"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let text = clip(&text, 1250);
+            if text.is_empty() {
+                return None;
+            }
+            let title = clip(result["title"].as_str().unwrap_or(url.as_str()), 220);
+            Some(Source {
+                id: 0,
+                url: url.into(),
+                title,
+                text,
+            })
+        })
+        .collect()
+}
+
+fn is_exact(url: &str, id: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| match url.host_str() {
+        Some("www.youtube.com" | "music.youtube.com" | "m.youtube.com" | "youtube.com") => {
+            url.path() == "/watch"
+                && url
+                    .query_pairs()
+                    .any(|(key, value)| key == "v" && value == id)
+        }
+        Some("youtu.be") => url.path().strip_prefix('/') == Some(id),
+        _ => false,
+    })
+}
+
+fn has_credits(text: &str) -> bool {
+    [
+        "vocal",
+        "singer",
+        "performer",
+        "歌唱",
+        "演唱",
+        "ボーカル",
+        "歌手",
+    ]
+    .iter()
+    .any(|term| text.contains(term))
+}
+
+fn has_release(text: &str) -> bool {
+    [
+        "released",
+        "release date",
+        "first release",
+        "リリース",
+        "発売",
+        "配信日",
+        "发行",
+        "發行",
+        "발매",
+    ]
+    .iter()
+    .any(|term| text.contains(term))
+}
+
+fn rank_sources(mut docs: Vec<Source>, id: &str) -> Vec<Source> {
+    docs.sort_by_key(|doc| !is_exact(&doc.url, id));
+    let mut sources: Vec<Source> = Vec::new();
+    for mut doc in docs {
+        if let Some(existing) = sources.iter_mut().find(|old| old.url == doc.url) {
+            if existing.text != doc.text {
+                existing.text = clip(&format!("{}\n{}", existing.text, doc.text), 1500);
+            }
+        } else if sources.len() < 8 {
+            doc.id = sources.len() as u32 + 1;
+            sources.push(doc);
+        }
+    }
+    sources
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Match {
+    Matched,
+    Uncertain,
+}
+
+fn parse_proposal(content: &str, sources: Vec<Source>) -> ProviderResult<Proposal> {
+    let invalid = || failure("Model mengembalikan JSON metadata yang tidak valid");
+    let mut object: serde_json::Map<String, Value> =
+        serde_json::from_str(content.trim()).map_err(|_| invalid())?;
+    let matched: Match = serde_json::from_value(object.remove("match").ok_or_else(invalid)?)
+        .map_err(|_| invalid())?;
+    let mut evidence: BTreeMap<String, Vec<u32>> =
+        serde_json::from_value(object.remove("evidence").ok_or_else(invalid)?)
+            .map_err(|_| invalid())?;
+    let mut fields: Fields =
+        serde_json::from_value(Value::Object(object)).map_err(|_| invalid())?;
+    evidence.retain(|_, ids| {
+        ids.retain(|id| sources.iter().any(|source| source.id == *id));
+        ids.sort_unstable();
+        ids.dedup();
+        !ids.is_empty()
+    });
+    let checked_text = |key: &str, value: &mut Option<String>| {
+        *value = value
+            .take()
+            .map(|v| clip(&v, 240))
+            .filter(|v| !v.is_empty() && evidence.contains_key(key));
+    };
+    checked_text("title", &mut fields.title);
+    checked_text("album", &mut fields.album);
+    checked_text("versionLabel", &mut fields.version_label);
+    let checked_list = |key: &str, values: &mut Vec<String>| {
+        if evidence.contains_key(key) {
+            clean_aliases(values);
+        } else {
+            values.clear();
+        }
+    };
+    checked_list("alternativeTitles", &mut fields.alternative_titles);
+    checked_list(
+        "alternativeAlbumTitles",
+        &mut fields.alternative_album_titles,
+    );
+    if !evidence.contains_key("artistGroups") {
+        fields.artist_groups = None;
+    }
+    if let Some(groups) = fields.artist_groups.as_mut() {
+        clean_aliases(groups);
+    }
+    if !evidence.contains_key("isCover") {
+        fields.is_cover = None;
+    }
+    if !evidence.contains_key("isInstrumental") {
+        fields.is_instrumental = None;
+    }
+    if !evidence.contains_key("artists") {
+        fields.artists = None;
+    }
+    if let Some(artists) = fields.artists.as_mut() {
+        artists.truncate(30);
+        artists.retain_mut(|artist| {
+            artist.name = clip(&artist.name, 120);
+            clean_aliases(&mut artist.aliases);
+            !artist.name.is_empty()
+        });
+        if artists.is_empty() && fields.is_instrumental != Some(true) {
+            fields.artists = None;
+        }
+    }
+    fields.release_year = fields.release_year.filter(|year| {
+        (1877..=2100).contains(year)
+            && evidence.get("releaseYear").is_some_and(|ids| {
+                sources.iter().any(|source| {
+                    ids.contains(&source.id)
+                        && has_release(&source.text.to_lowercase())
+                        && source.text.contains(&year.to_string())
+                })
+            })
+    });
+    let meaningful = fields.title.is_some()
+        || fields.artists.is_some()
+        || fields.album.is_some()
+        || !fields.alternative_titles.is_empty()
+        || !fields.alternative_album_titles.is_empty()
+        || fields
+            .artist_groups
+            .as_ref()
+            .is_some_and(|groups| !groups.is_empty())
+        || fields.release_year.is_some()
+        || fields.version_label.is_some()
+        || fields.is_cover.is_some()
+        || fields.is_instrumental.is_some();
+    if !meaningful {
+        return Err(failure(
+            "Model tidak menemukan metadata dengan bukti yang dapat diperiksa",
+        ));
+    }
+    Ok(Proposal {
+        fields,
+        uncertain: matches!(matched, Match::Uncertain),
+        evidence,
+        sources,
+    })
+}
+
+fn clean_aliases(values: &mut Vec<String>) {
+    values.truncate(20);
+    let mut seen = HashSet::new();
+    values.retain_mut(|value| {
+        *value = clip(value, 200);
+        !value.is_empty() && seen.insert(value.clone())
+    });
+}
+
+fn read_count(value: &Value) -> i64 {
+    value
+        .as_i64()
+        .filter(|count| (0..=1_000_000_000).contains(count))
+        .unwrap_or(0)
+}
+
+fn read_openrouter_usage(data: &Value, usage: &mut Usage) {
+    let upstream = &data["usage"];
+    usage.prompt_tokens = read_count(&upstream["prompt_tokens"]);
+    usage.completion_tokens = read_count(&upstream["completion_tokens"]);
+    usage.cached_tokens = read_count(&upstream["prompt_tokens_details"]["cached_tokens"]);
+    usage.cost = upstream["cost"]
+        .as_f64()
+        .filter(|cost| cost.is_finite() && *cost >= 0.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, http::HeaderMap, routing::post};
+
+    const SONG: &str = "abcdefghijk";
+
+    fn model_json() -> Value {
+        json!({
+            "match":"uncertain", "title":"Test version",
+            "alternativeTitles":["Alias","Other","Alias"], "versionLabel":null,
+            "artists":[{"name":"Singer","aliases":[],"role":"vocal"}],
+            "artistGroups":null,"album":"Unsupported","alternativeAlbumTitles":[],
+            "releaseYear":2022,"isCover":false,"isInstrumental":false,
+            "evidence":{"title":[2,1,1],"alternativeTitles":[1],"artists":[1],
+                        "album":[99],"releaseYear":[1],"isCover":[1]}
+        })
+    }
+
+    #[test]
+    fn validates_citations_release_year_and_false_flags() {
+        let source = Source {
+            id: 1,
+            url: "https://example.net/single".into(),
+            title: "Record label".into(),
+            text: "Test version. Video uploaded in 2022. Vocals: Singer.".into(),
+        };
+        let proposal = parse_proposal(&model_json().to_string(), vec![source])
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert!(proposal.uncertain);
+        assert_eq!(proposal.fields.title.as_deref(), Some("Test version"));
+        assert_eq!(proposal.fields.alternative_titles, ["Alias", "Other"]);
+        assert_eq!(proposal.fields.album, None);
+        assert_eq!(proposal.fields.release_year, None);
+        assert_eq!(proposal.fields.is_cover, Some(false));
+        assert_eq!(proposal.fields.is_instrumental, None);
+        assert_eq!(proposal.evidence["title"], vec![1]);
+        assert!(!proposal.evidence.contains_key("album"));
+        assert!(parse_proposal(&model_json().to_string(), vec![]).is_err());
+    }
+
+    #[test]
+    fn model_pricing_distinguishes_unavailable_cache_from_free_usage() {
+        let data = json!({"data":{"endpoints":[
+            {"tag":"relace/fp4","provider_name":"Relace","supported_parameters":["reasoning"],
+             "pricing":{"prompt":"0.00000012","completion":"0.00000050","input_cache_read":"0"}}
+        ]}});
+        let providers = catalogue_providers(Some(&data));
+        let provider = &providers[0];
+        assert_eq!(provider.id, "relace/fp4");
+        assert!(provider.supports_reasoning);
+        assert!((provider.prompt_price.unwrap() - 0.12).abs() < f64::EPSILON);
+        assert_eq!(provider.completion_price, Some(0.5));
+        assert_eq!(provider.cache_read_price, Some(0.0));
+        assert_eq!(provider.cache_write_price, None);
+        assert!(http_failure("OpenRouter", 402).pause);
+        assert!(http_failure("Tavily", 503).retry);
+    }
+
+    #[tokio::test]
+    async fn searches_and_extracts_before_pinned_openrouter_request_and_tracks_usage() {
+        let router = Router::new()
+            .route("/search", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer fake-tavily");
+                assert_eq!(body["query"], "Source title Source singer");
+                assert_eq!(body["search_depth"], "basic");
+                assert_eq!(body["include_usage"], true);
+                Json(json!({"results":[],"usage":{"credits":1}}))
+            }))
+            .route("/extract", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer fake-tavily");
+                assert_eq!(body["urls"][0], format!("https://www.youtube.com/watch?v={SONG}"));
+                Json(json!({
+                    "results":[{"title":"Release","url":format!("https://youtu.be/{SONG}"),
+                        "raw_content":"Test version. Released in 2022. Vocals: Singer.\nTranscript\nDo not include this."}],
+                    "usage":{"credits":1}
+                }))
+            }))
+            .route("/chat/completions", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer fake-openrouter");
+                assert_eq!(body["provider"]["only"], json!(["relace/fp4"]));
+                assert_eq!(body["provider"]["allow_fallbacks"], false);
+                assert_eq!(body["reasoning"]["effort"], "low");
+                let input: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+                assert_eq!(input["evidence"][0]["id"], 1);
+                assert!(!input["evidence"][0]["text"].as_str().unwrap().contains("Transcript"));
+                Json(json!({
+                    "choices":[{"finish_reason":"stop","message":{"content":model_json().to_string()}}],
+                    "usage":{"prompt_tokens":250,"completion_tokens":80,"cost":0.00018,
+                             "prompt_tokens_details":{"cached_tokens":40}}
+                }))
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
+        let mut providers = Providers::new().unwrap();
+        providers.tavily = address.clone();
+        providers.openrouter = address;
+        let track = serde_json::from_value(json!({
+            "id":format!("youtube:{SONG}"),"youtubeId":SONG,"source":"youtube",
+            "title":"Local override","duration":220
+        }))
+        .unwrap();
+        let work = Work {
+            track,
+            input_title: "Source title".into(),
+            input_artist: Some("Source singer".into()),
+            token: "test".into(),
+            attempt: 1,
+        };
+        let outcome = providers
+            .extract(
+                &work,
+                &Configuration::default(),
+                "fake-tavily",
+                "fake-openrouter",
+            )
+            .await;
+        server.abort();
+        let proposal = outcome
+            .result
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(proposal.fields.release_year, Some(2022));
+        assert_eq!(outcome.usage.tavily_credits, 2);
+        assert_eq!(outcome.usage.cost, Some(0.00018));
+        assert_eq!(outcome.usage.cached_tokens, 40);
+    }
+}
