@@ -4,6 +4,7 @@
   import { playlistMenu, playlistDuration } from '$lib/services/playlist-actions';
   import { MoreHorizontal, Pin, Plus } from 'lucide-svelte';
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
   import SearchField from '$lib/components/SearchField.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
@@ -26,15 +27,13 @@
 </script>
 
 <div class="page-content">
-  <header>
-    <h2 class="page-heading">Playlists</h2>
-    <p class="page-description">{playlists.items.length} playlist untuk setiap suasana.</p>
-  </header>
-  <SearchField
-    bind:value={view.search}
-    label="Search playlists"
-    placeholder="Cari nama playlist..."
-  />
+  <PageHeader title="Playlists">
+    <SearchField
+      bind:value={view.search}
+      label="Search playlists"
+      placeholder="Cari nama playlist..."
+    />
+  </PageHeader>
   <form
     class="flex flex-col gap-3 sm:flex-row"
     onsubmit={(e) => {

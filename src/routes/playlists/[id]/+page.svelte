@@ -8,6 +8,7 @@
   import { toasts } from '$lib/stores/toasts.svelte';
   import { playlistDuration, playlistMenu } from '$lib/services/playlist-actions';
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import OfflineFilter from '$lib/components/OfflineFilter.svelte';
@@ -74,7 +75,10 @@
         total = page.total;
         tracks.forEach((track) => library.remember(track));
         if (start > 0 && start >= total)
-          view.offset = Math.max(0, Math.floor((total - 1) / cataloguePageSize) * cataloguePageSize);
+          view.offset = Math.max(
+            0,
+            Math.floor((total - 1) / cataloguePageSize) * cataloguePageSize,
+          );
       })
       .catch((error) => toasts.show(error));
     return () => {
@@ -104,28 +108,29 @@
 </script>
 
 <div class="page-content">
-  <a
-    href="/playlists"
-    class="inline-flex min-h-11 items-center gap-2 self-start text-sm text-zinc-400 hover:text-white"
-    ><ArrowLeft class="h-4 w-4" />All playlists</a
-  >
+  <PageHeader title={playlist?.name ?? 'Playlist'}>
+    {#snippet leading()}
+      <a
+        href="/playlists"
+        class="icon-button shrink-0"
+        aria-label="All playlists"
+        title="All playlists"
+      >
+        <ArrowLeft class="h-4 w-4" />
+      </a>
+    {/snippet}
+  </PageHeader>
   {#if playlist}
-    <header class="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center">
+    <div class="flex min-w-0 items-end gap-4">
       <button
         class="self-start rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400"
         aria-label="Customize playlist cover"
         onclick={() => (editCover = !editCover)}><PlaylistCover {playlist} size={112} /></button
       >
-      <div class="min-w-0 flex-1 space-y-3">
-        <p class="text-xs font-medium tracking-widest text-emerald-400 uppercase">Playlist</p>
-        <h2 class="page-heading break-words">{playlist.name}</h2>
-        <p class="text-sm text-zinc-400">
-          {playlist.trackCount ?? playlist.tracks.length} tracks &middot; {playlistDuration(
-            playlist,
-          )}
-        </p>
-      </div>
-    </header>
+      <p class="text-sm text-zinc-400">
+        {playlist.trackCount ?? playlist.tracks.length} tracks &middot; {playlistDuration(playlist)}
+      </p>
+    </div>
     <div class="flex flex-wrap gap-2">
       <button
         class="button-secondary"
@@ -220,7 +225,8 @@
           <button
             class="button-secondary"
             disabled={view.offset === 0}
-            onclick={() => (view.offset = Math.max(0, view.offset - cataloguePageSize))}>Previous page</button
+            onclick={() => (view.offset = Math.max(0, view.offset - cataloguePageSize))}
+            >Previous page</button
           >
           <button
             class="button-secondary"

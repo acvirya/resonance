@@ -36,7 +36,9 @@ test('measure 100k catalogue UI readiness, input-to-paint, long tasks and memory
     await profile.send('Profiler.enable');
     await profile.send('Profiler.start');
     await page.goto('/collections');
-    await expect(page.getByText('100000 tracks found in collection')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Collection pages' })).toContainText(
+      '1–200 / 100000',
+    );
     await page.getByRole('row', { name: 'Play Song 00000', exact: true }).waitFor();
     readiness.push(await page.evaluate(() => performance.now()));
     const times = await page.evaluate(async () => {

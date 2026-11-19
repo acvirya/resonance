@@ -1,13 +1,11 @@
 <script lang="ts">
   import { ChevronRight } from 'lucide-svelte';
   import { libraryNavigation } from '$lib/navigation';
+  import PageHeader from '$lib/components/PageHeader.svelte';
 </script>
 
 <div class="page-content max-w-3xl">
-  <header>
-    <h2 class="page-heading">Library</h2>
-    <p class="page-description">Semua musik yang Anda simpan dan dengarkan.</p>
-  </header>
+  <PageHeader title="Library" />
   <nav
     aria-label="Library categories"
     class="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/30"

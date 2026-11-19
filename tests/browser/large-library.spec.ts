@@ -5,7 +5,9 @@ import { installTauriFixture } from './tauri';
 test('keeps a 100,000 track catalogue bounded, searchable and navigable', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 100_000 });
   await page.goto('/collections');
-  await expect(page.getByText('100000 tracks found in collection')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Collection pages' })).toContainText(
+    '1–200 / 100000',
+  );
   const list = page.getByRole('list', { name: 'Track list', exact: true });
   expect(await list.getByRole('row').count()).toBeLessThan(30);
   await page.getByRole('button', { name: 'Next page', exact: true }).click();

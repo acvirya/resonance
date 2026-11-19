@@ -47,7 +47,7 @@ test('batch deletion explains impact, cancels safely and uses one native command
     .getByRole('menuitem', { name: 'Remove selected from Collections', exact: true })
     .click();
   await confirmation.getByRole('button', { name: 'Remove selected tracks', exact: true }).click();
-  await expect(page.getByText('0 tracks found in collection')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Collections Anda masih kosong' })).toBeVisible();
   const calls = await page.evaluate(() =>
     (window as any).__calls.filter((c: any) => c.command === 'track_batch'),
   );
@@ -79,7 +79,7 @@ test('deleting a selection stops active and waiting downloads before changing Co
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Remove selected tracks', exact: true })
     .click();
-  await expect(page.getByText('0 tracks found in collection')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Collections Anda masih kosong' })).toBeVisible();
   await page.waitForTimeout(300);
   const calls = await page.evaluate(() => (window as any).__calls);
   expect(calls.filter((c: any) => c.command === 'cancel_download')).toHaveLength(2);

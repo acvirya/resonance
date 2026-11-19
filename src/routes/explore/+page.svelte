@@ -4,7 +4,8 @@
   import { downloads } from '$lib/stores/downloads.svelte';
   import SearchField from '$lib/components/SearchField.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
-  import { Search } from 'lucide-svelte';
+  import { LoaderCircle, Search } from 'lucide-svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import type { Track } from '$lib/types/music';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
@@ -20,39 +21,39 @@
 </script>
 
 <div class="page-content">
-  <header>
-    <p class="mb-2 text-xs font-medium tracking-widest text-emerald-400 uppercase">
-      Discover something new
-    </p>
-    <h2 class="page-heading">Explore</h2>
-    <p class="page-description">
-      Temukan musik dari YouTube dan YouTube Music. Cari, dengarkan, dan simpan lagu favorit Anda.
-    </p>
-  </header>
-  <form
-    class="flex flex-col gap-3 sm:flex-row"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void online.search(view.search);
-    }}
-  >
-    <SearchField
-      bind:value={view.search}
-      label="Search online"
-      placeholder="Cari lagu atau artis…"
-      maxlength={500}
-    />
-    <button class="button-primary min-h-12" disabled={online.loading || !view.search.trim()}
-      ><Search class="h-4 w-4" />{online.loading ? 'Searching...' : 'Search'}</button
+  <PageHeader title="Explore">
+    <form
+      class="flex items-stretch gap-2"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void online.search(view.search);
+      }}
     >
-  </form>
-  {#if online.loading}<p role="status" class="text-sm text-emerald-400">
-      Mencari di YouTube dan YouTube Music…
-    </p>{/if}
+      <SearchField
+        bind:value={view.search}
+        label="Search online"
+        placeholder="Cari lagu atau artis…"
+        maxlength={500}
+      />
+      <button
+        type="submit"
+        class="button-primary min-h-12 min-w-12 px-0 sm:px-4"
+        aria-label="Search"
+        aria-busy={online.loading}
+        disabled={online.loading || !view.search.trim()}
+        >{#if online.loading}<LoaderCircle
+            class="h-4 w-4 animate-spin"
+            aria-hidden="true"
+          />{:else}<Search class="h-4 w-4" aria-hidden="true" />{/if}<span class="hidden sm:inline"
+          >Search</span
+        ></button
+      >
+    </form>
+    <p role="status" class="sr-only">
+      {online.loading ? 'Mencari di YouTube dan YouTube Music…' : ''}
+    </p>
+  </PageHeader>
   {#if online.results.length}
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <h3 class="text-sm font-medium text-zinc-400">{online.results.length} hasil pencarian</h3>
-    </div>
     <TrackTable
       tracks={online.results}
       resetKey={online.resultVersion}

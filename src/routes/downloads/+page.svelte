@@ -6,6 +6,7 @@
   import TrackCover from '$lib/components/TrackCover.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
   import CollectionPage from '$lib/components/CollectionPage.svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
   import { X, RotateCcw, Trash2 } from 'lucide-svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
@@ -38,37 +39,30 @@
 </script>
 
 <div class="page-content">
-  <header>
-    <h2 class="page-heading">Downloads</h2>
-    <p class="page-description">
-      {#if tab === 'history'}
-        {downloads.activeCount} aktif · Maksimal {downloads.concurrency} transfer bersamaan. Antrean tersimpan
-        setelah aplikasi ditutup; transfer terputus dimulai ulang saat dilanjutkan.
-      {:else}Musik yang tersimpan di perangkat dan dapat diputar tanpa koneksi.{/if}
-    </p>
-  </header>
-  <div role="tablist" aria-label="Downloads views" class="flex flex-wrap gap-2">
-    {#each tabs as item}
-      <button
-        role="tab"
-        id={`downloads-tab-${item.id}`}
-        aria-controls="downloads-panel"
-        aria-selected={tab === item.id}
-        tabindex={tab === item.id ? 0 : -1}
-        onkeydown={tabKey}
-        onclick={() => selectTab(item.id)}
-        class="flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors {tab ===
-        item.id
-          ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
-          : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-600 hover:text-white'}"
-        >{item.label}{#if item.id === 'history' && downloads.activeCount}<span
-            aria-hidden="true"
-            class="rounded-full bg-emerald-400/10 px-2 text-xs text-emerald-300"
-            >{downloads.activeCount}</span
-          >{/if}</button
-      >
-    {/each}
-  </div>
+  <PageHeader title="Downloads">
+    <div role="tablist" aria-label="Downloads views" class="flex flex-wrap gap-2">
+      {#each tabs as item}
+        <button
+          role="tab"
+          id={`downloads-tab-${item.id}`}
+          aria-controls="downloads-panel"
+          aria-selected={tab === item.id}
+          tabindex={tab === item.id ? 0 : -1}
+          onkeydown={tabKey}
+          onclick={() => selectTab(item.id)}
+          class="flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors {tab ===
+          item.id
+            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+            : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-600 hover:text-white'}"
+          >{item.label}{#if item.id === 'history' && downloads.activeCount}<span
+              aria-hidden="true"
+              class="rounded-full bg-emerald-400/10 px-2 text-xs text-emerald-300"
+              >{downloads.activeCount}</span
+            >{/if}</button
+        >
+      {/each}
+    </div>
+  </PageHeader>
   <div
     id="downloads-panel"
     role="tabpanel"

@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import { untrack } from 'svelte';
   import TrackTable from './TrackTable.svelte';
+  import PageHeader from './PageHeader.svelte';
   import SearchField from './SearchField.svelte';
   import EmptyState from './EmptyState.svelte';
   import OfflineFilter from './OfflineFilter.svelte';
@@ -9,10 +10,8 @@
   import { preferences } from '$lib/stores/preferences.svelte';
   import { CollectionStore, type CollectionScope } from '$lib/stores/collection.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
-  let {
-    scope = 'library',
-    embedded = false,
-  }: { scope?: CollectionScope; embedded?: boolean } = $props();
+  let { scope = 'library', embedded = false }: { scope?: CollectionScope; embedded?: boolean } =
+    $props();
   import { pageMemory } from '$lib/stores/page-memory.svelte';
   const collection = new CollectionStore();
   const view = pageMemory.get(untrack(() => `collection:${scope}`));
@@ -57,23 +56,7 @@
   }
 </script>
 
-<div class={embedded ? 'min-w-0 space-y-6' : 'page-content'}>
-  {#if !embedded}<header>
-      <p class="mb-2 text-xs font-medium tracking-widest text-emerald-400 uppercase">
-        Your collection
-      </p>
-      <h2 class="page-heading">{title}</h2>
-      <p class="page-description">
-        {collection.total}
-        {scope === 'downloaded'
-          ? 'lagu tersedia offline'
-          : scope === 'favorites'
-            ? 'lagu favorit'
-            : 'tracks found in collection'}
-      </p>
-    </header>{:else}<p class="text-sm text-zinc-400">
-      {collection.total} lagu tersedia offline
-    </p>{/if}
+{#snippet search()}
   <SearchField
     bind:value={view.search}
     label={scope === 'downloaded'
@@ -83,18 +66,26 @@
         : 'Search tracks'}
     placeholder="Cari judul, artis, atau album..."
   />
+{/snippet}
+
+<div class={embedded ? 'min-w-0 space-y-4' : 'page-content'}>
+  {#if !embedded}<PageHeader {title}>{@render search()}</PageHeader>{/if}
   {#if scope === 'favorites'}<OfflineFilter bind:value={view.offlineOnly} />{/if}
-  {#if !library.ready}<p role="status" class="text-sm text-zinc-400">
-      Menyiapkan collections...
-    </p>{/if}
-  {#if collection.busy}<p role="status" class="text-xs text-zinc-400">Memuat koleksi...</p>{/if}
-  {#if collection.tracks.length}
+  {#if embedded || collection.tracks.length}
     <TrackTable
       tracks={collection.tracks}
       indexOffset={collection.offset}
       resetKey={collection.queryKey}
+      controls={embedded ? search : undefined}
     />
-  {:else if library.ready && !collection.busy}
+  {/if}
+  {#if !library.ready || collection.busy}<p
+      role="status"
+      class={collection.tracks.length ? 'sr-only' : 'text-sm text-zinc-400'}
+    >
+      {library.ready ? 'Memuat koleksi...' : 'Menyiapkan collections...'}
+    </p>{/if}
+  {#if !collection.tracks.length && library.ready && !collection.busy}
     <EmptyState
       title={view.search
         ? 'Tidak ada lagu yang cocok'

@@ -65,6 +65,9 @@ for (const width of [375, 1024]) {
     await destination.scrollIntoViewIfNeeded();
     const listScroll = await page.locator('main').evaluate((main) => main.scrollTop);
     expect(listScroll).toBeGreaterThan(0);
+    await expect(page.getByRole('searchbox', { name: 'Search playlists' })).toBeInViewport({
+      ratio: 1,
+    });
     await destination.click();
     await expect(page.getByRole('heading', { name: 'Mix 020', exact: true })).toBeVisible();
     await expect(
@@ -74,6 +77,10 @@ for (const width of [375, 1024]) {
       main.scrollTop = 420;
     });
     await expect.poll(() => page.locator('main').evaluate((main) => main.scrollTop)).toBe(420);
+    await expect(page.getByRole('heading', { name: 'Mix 020', exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(page.getByRole('group', { name: 'Track columns' })).toBeInViewport({ ratio: 1 });
     await page.getByRole('link', { name: 'Explore', exact: true }).first().click();
     await page.getByRole('searchbox', { name: 'Search online' }).fill('Different artist');
     await page.getByRole('button', { name: 'Search', exact: true }).click();

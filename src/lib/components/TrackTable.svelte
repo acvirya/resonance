@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import { TrackSelection } from '$lib/stores/track-selection.svelte';
   import TrackSelectionBar from './TrackSelectionBar.svelte';
-  import { MoreHorizontal, Heart, Music2, Pause, Check } from 'lucide-svelte';
+  import { MoreHorizontal, Heart, Pause, Check } from 'lucide-svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { trackMenu } from '$lib/services/track-actions';
@@ -23,6 +23,7 @@
     indexOffset = 0,
     resetKey,
     playlistId,
+    controls,
   }: {
     playlistId?: string;
     indexOffset?: number;
@@ -30,9 +31,11 @@
     tracks?: Track[];
     onRemove?: (index: number) => void;
     onDownload?: (track: Track) => void;
+    controls?: Snippet;
   } = $props();
 
   const selection = new TrackSelection();
+  let stickyHeader = $state<HTMLDivElement>();
   let longPress: ReturnType<typeof setTimeout> | undefined;
   let suppressClick = false;
   let startX = 0,
@@ -128,147 +131,158 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="w-full min-w-0 select-none" onkeydown={selectionKey}>
-  <TrackSelectionBar {selection} {tracks} {playlistId} />
-  <div
-    class="track-grid items-center border-b border-zinc-800 px-2 py-3 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
-  >
-    <span class="hidden text-center sm:block">#</span><span>Title</span><span
-      class="hidden lg:block">Album</span
-    ><span class="text-right">Actions</span>
+  <div bind:this={stickyHeader} class="track-table-header sticky z-20 bg-zinc-950">
+    {@render controls?.()}
+    {#if tracks.length}
+      <TrackSelectionBar {selection} {tracks} {playlistId} />
+      <div
+        role="group"
+        aria-label="Track columns"
+        class="track-grid items-center border-b border-zinc-800 px-2 py-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
+      >
+        <span class="hidden text-center sm:block">#</span><span>Title</span><span
+          class="hidden lg:block">Album</span
+        ><span class="text-right">Actions</span>
+      </div>
+    {/if}
   </div>
-  <div class="mt-1" aria-busy={player.isLoading || queue.isNavigating}>
-    <VirtualList
-      {resetKey}
-      items={tracks}
-      rowHeight={64}
-      getKey={(track) => track.id}
-      label="Track list"
-      pageScroll
-    >
-      {#snippet children(track, index)}
-        {@const current = isCurrentTrack(track)}
-        {@const playing = current && player.isPlaying && player.isLoaded(track)}
-        {@const playable = isPlayable(track)}
-        {@const favorite = library.isFavorite(track.id, track)}
-        {@const name = track.title?.trim() || 'Untitled track'}
-        {@const playLabel = current
-          ? playing
-            ? `Pause ${name}`
-            : `Resume ${name}`
-          : `Play ${name}`}
-        <div
-          class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selection.ids.has(
-            track.id,
-          )
-            ? 'bg-emerald-400/10 ring-1 ring-emerald-400/30 ring-inset'
-            : current
-              ? 'bg-emerald-400/5'
-              : 'hover:bg-zinc-900/70'}"
-        >
-          <button
-            role="row"
-            data-row-focus
-            type="button"
-            onclick={(e) => clickTrack(e, track)}
-            onpointerdown={(e) => press(e, track)}
-            onpointermove={move}
-            onpointerup={() => clearTimeout(longPress)}
-            onpointercancel={() => clearTimeout(longPress)}
-            oncontextmenu={(e) => {
-              if (selection.active || suppressClick) e.preventDefault();
-              else handleContextMenu(e, track, index);
-            }}
-            disabled={!selection.active && (player.isLoading || queue.isNavigating || !playable)}
-            aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
-            aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
-            title={playLabel}
-            class="absolute inset-0 z-0 rounded-xl"
-          ></button>
+  {#if tracks.length}
+    <div class="mt-1" aria-busy={player.isLoading || queue.isNavigating}>
+      <VirtualList
+        {resetKey}
+        items={tracks}
+        rowHeight={64}
+        getKey={(track) => track.id}
+        label="Track list"
+        pageScroll
+        {stickyHeader}
+      >
+        {#snippet children(track, index)}
+          {@const current = isCurrentTrack(track)}
+          {@const playing = current && player.isPlaying && player.isLoaded(track)}
+          {@const playable = isPlayable(track)}
+          {@const favorite = library.isFavorite(track.id, track)}
+          {@const name = track.title?.trim() || 'Untitled track'}
+          {@const playLabel = current
+            ? playing
+              ? `Pause ${name}`
+              : `Resume ${name}`
+            : `Play ${name}`}
           <div
-            class="pointer-events-none relative z-10 hidden items-center justify-center font-mono text-xs text-zinc-500 sm:flex"
-            aria-hidden="true"
+            class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selection.ids.has(
+              track.id,
+            )
+              ? 'bg-emerald-400/10 ring-1 ring-emerald-400/30 ring-inset'
+              : current
+                ? 'bg-emerald-400/5'
+                : 'hover:bg-zinc-900/70'}"
           >
-            {#if selection.active}{#if selection.ids.has(track.id)}<Check
+            <button
+              role="row"
+              data-row-focus
+              type="button"
+              onclick={(e) => clickTrack(e, track)}
+              onpointerdown={(e) => press(e, track)}
+              onpointermove={move}
+              onpointerup={() => clearTimeout(longPress)}
+              onpointercancel={() => clearTimeout(longPress)}
+              oncontextmenu={(e) => {
+                if (selection.active || suppressClick) e.preventDefault();
+                else handleContextMenu(e, track, index);
+              }}
+              disabled={!selection.active && (player.isLoading || queue.isNavigating || !playable)}
+              aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
+              aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
+              title={playLabel}
+              class="absolute inset-0 z-0 rounded-xl"
+            ></button>
+            <div
+              class="pointer-events-none relative z-10 hidden items-center justify-center font-mono text-xs text-zinc-500 sm:flex"
+              aria-hidden="true"
+            >
+              {#if selection.active}{#if selection.ids.has(track.id)}<Check
+                    class="h-4 w-4 text-emerald-400"
+                  />{:else}<span class="h-4 w-4 rounded border border-zinc-600"
+                  ></span>{/if}{:else if playing}<Pause
                   class="h-4 w-4 text-emerald-400"
-                />{:else}<span class="h-4 w-4 rounded border border-zinc-600"
-                ></span>{/if}{:else if playing}<Pause
-                class="h-4 w-4 text-emerald-400"
-              />{:else}<span>{indexOffset + index + 1}</span>{/if}
-          </div>
-          <div class="pointer-events-none relative z-10 flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <TrackCover {track} size="sm" />
-            <div class="min-w-0 flex-1">
-              <p
-                class="flex min-w-0 items-start gap-1 text-[13px] font-medium {current
-                  ? 'text-emerald-300'
-                  : 'text-zinc-100'}"
+                />{:else}<span>{indexOffset + index + 1}</span>{/if}
+            </div>
+            <div
+              class="pointer-events-none relative z-10 flex min-w-0 items-center gap-2.5 sm:gap-3"
+            >
+              <TrackCover {track} size="sm" />
+              <div class="min-w-0 flex-1">
+                <p
+                  class="flex min-w-0 items-start gap-1 text-[13px] font-medium {current
+                    ? 'text-emerald-300'
+                    : 'text-zinc-100'}"
+                >
+                  <span class="min-w-0 truncate">{name}</span>
+                  <TrackAvailability {track} />
+                </p>
+                <p class="mt-1 truncate text-xs text-zinc-500">
+                  {track.artist?.trim() || 'Unknown Artist'}{#if !playable}<span
+                      class="text-amber-400"
+                    >
+                      · Sumber tidak tersedia</span
+                    >{/if}
+                </p>
+              </div>
+            </div>
+            <div
+              class="pointer-events-none relative z-10 hidden min-w-0 truncate text-xs text-zinc-400 lg:block"
+            >
+              {track.album?.trim() || '—'}
+            </div>
+            <div class="relative z-10 flex shrink-0 items-center justify-end">
+              <span
+                class="pointer-events-none mr-3 hidden w-10 text-right font-mono text-[11px] text-zinc-500 sm:block"
+                >{formatTime(track.duration)}</span
               >
-                <span class="min-w-0 truncate">{name}</span>
-                <TrackAvailability {track} />
-              </p>
-              <p class="mt-1 truncate text-xs text-zinc-500">
-                {track.artist?.trim() || 'Unknown Artist'}{#if !playable}<span
-                    class="text-amber-400"
-                  >
-                    · Sumber tidak tersedia</span
-                  >{/if}
-              </p>
+              <button
+                type="button"
+                onclick={() => library.toggleFavorite(track.id, track)}
+                aria-label={favorite ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
+                aria-pressed={favorite}
+                title="Favorite"
+                class="icon-button"
+                class:text-emerald-400={favorite}
+                ><Heart class="h-4 w-4" fill={favorite ? 'currentColor' : 'none'} /></button
+              >
+              <button
+                type="button"
+                onclick={(e) => handleContextMenu(e, track, index)}
+                aria-label={`Actions for ${name}`}
+                aria-haspopup="menu"
+                title="Track actions"
+                class="icon-button"><MoreHorizontal class="h-5 w-5" /></button
+              >
             </div>
           </div>
-          <div
-            class="pointer-events-none relative z-10 hidden min-w-0 truncate text-xs text-zinc-400 lg:block"
-          >
-            {track.album?.trim() || '—'}
-          </div>
-          <div class="relative z-10 flex shrink-0 items-center justify-end">
-            <span
-              class="pointer-events-none mr-3 hidden w-10 text-right font-mono text-[11px] text-zinc-500 sm:block"
-              >{formatTime(track.duration)}</span
-            >
-            <button
-              type="button"
-              onclick={() => library.toggleFavorite(track.id, track)}
-              aria-label={favorite ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
-              aria-pressed={favorite}
-              title="Favorite"
-              class="icon-button"
-              class:text-emerald-400={favorite}
-              ><Heart class="h-4 w-4" fill={favorite ? 'currentColor' : 'none'} /></button
-            >
-            <button
-              type="button"
-              onclick={(e) => handleContextMenu(e, track, index)}
-              aria-label={`Actions for ${name}`}
-              aria-haspopup="menu"
-              title="Track actions"
-              class="icon-button"><MoreHorizontal class="h-5 w-5" /></button
-            >
-          </div>
-        </div>
-      {/snippet}
-    </VirtualList>
-    {#if !tracks.length}<div class="flex flex-col items-center gap-2 py-10 text-xs text-zinc-500">
-        <Music2 class="h-6 w-6" />
-        <p>Tidak ada track untuk ditampilkan.</p>
-      </div>{/if}
-  </div>
+        {/snippet}
+      </VirtualList>
+    </div>
+  {/if}
 </div>
 
 <style>
+  .track-table-header {
+    top: var(--page-header-height, 0px);
+  }
   .track-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) 88px;
     gap: 8px;
   }
   @media (min-width: 640px) {
     .track-grid {
-      grid-template-columns: 28px minmax(0, 1fr) auto;
+      grid-template-columns: 28px minmax(0, 1fr) 140px;
       gap: 12px;
     }
   }
   @media (min-width: 1024px) {
     .track-grid {
-      grid-template-columns: 28px minmax(0, 2fr) minmax(0, 1fr) auto;
+      grid-template-columns: 28px minmax(0, 2fr) minmax(0, 1fr) 140px;
     }
   }
 </style>

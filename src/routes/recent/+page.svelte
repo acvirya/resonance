@@ -1,6 +1,7 @@
 <script lang="ts">
   import { library } from '$lib/stores/library.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import OfflineFilter from '$lib/components/OfflineFilter.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
@@ -12,10 +13,7 @@
 </script>
 
 <div class="page-content">
-  <header>
-    <h2 class="page-heading">Recents</h2>
-    <p class="page-description">Dengarkan kembali lagu yang baru Anda putar.</p>
-  </header>
+  <PageHeader title="Recents" />
   <OfflineFilter bind:value={view.offlineOnly} />
   {#if tracks.length}<TrackTable {tracks} />{:else}<EmptyState
       title="Belum ada riwayat pemutaran"

@@ -2,19 +2,30 @@ import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 import { navigate } from './navigation';
 
-test('transient source failures wait and recover on the same durable download job', async ({ page }) => {
-  await installTauriFixture(page, { downloadFailures: 1, downloadFailureMessage: 'Connection timed out' });
+test('transient source failures wait and recover on the same durable download job', async ({
+  page,
+}) => {
+  await installTauriFixture(page, {
+    downloadFailures: 1,
+    downloadFailureMessage: 'Connection timed out',
+  });
   await page.goto('/collections');
   await page.getByLabel('Actions for YouTube Fixture', { exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
   await navigate(page, 'Downloads');
   await page.getByRole('tab', { name: 'Download History', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('Menunggu koneksi');
-  await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('completed', { timeout: 10_000 });
-  const calls = await page.evaluate(() => (window as any).__calls.filter((c: any) => c.command === 'download_track'));
+  await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('completed', {
+    timeout: 10_000,
+  });
+  const calls = await page.evaluate(() =>
+    (window as any).__calls.filter((c: any) => c.command === 'download_track'),
+  );
   expect(calls).toHaveLength(2);
   expect(calls[0].args.jobId).toBe(calls[1].args.jobId);
-  await expect(page.getByRole('list', { name: 'Download jobs' }).getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByRole('list', { name: 'Download jobs' }).getByRole('listitem')).toHaveCount(
+    1,
+  );
 });
 
 test('a completed download from a missing catalogue row can be retried after reload', async ({
@@ -141,7 +152,7 @@ test('removing one waiting track cancels its download plan without stopping othe
       exact: true,
     })
     .click();
-  await expect(page.getByText('4 tracks found in collection')).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Track list' }).getByRole('row')).toHaveCount(4);
   await navigate(page, 'Downloads');
   await page.getByRole('tab', { name: 'Download History', exact: true }).click();
   const jobs = page.getByRole('list', { name: 'Download jobs' });

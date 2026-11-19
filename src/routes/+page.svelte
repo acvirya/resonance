@@ -1,15 +1,10 @@
 <script lang="ts">
   import { Sparkles, Compass } from 'lucide-svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
 </script>
 
 <div class="page-content">
-  <header>
-    <p class="mb-2 text-xs font-medium tracking-widest text-emerald-400 uppercase">
-      Your music, everywhere
-    </p>
-    <h2 class="page-heading">Home</h2>
-    <p class="page-description">Ruang untuk menemukan musik yang menemani hari Anda.</p>
-  </header>
+  <PageHeader title="Home" />
   <section
     aria-label="Recommendations"
     class="panel flex min-h-64 flex-col items-start justify-center gap-4 bg-linear-to-br from-emerald-950/40 to-zinc-900/30 sm:p-8"

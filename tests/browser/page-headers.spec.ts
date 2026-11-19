@@ -1,0 +1,66 @@
+import { expect, test } from '@playwright/test';
+import { installTauriFixture } from './tauri';
+
+for (const width of [320, 375, 768, 1024, 1920]) {
+  test(`keeps the collection controls and columns visible while scrolling at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await installTauriFixture(page, { trackCount: 220 });
+    await page.goto('/collections');
+    const main = page.getByRole('main');
+    const heading = main.getByRole('heading', { name: 'Collections', exact: true });
+    const search = main.getByRole('searchbox', { name: 'Search tracks' });
+    const columns = main.getByRole('group', { name: 'Track columns' });
+    const list = main.getByRole('list', { name: 'Track list' });
+    const first = list.getByRole('row', { name: 'Play Song 00000', exact: true });
+    await expect(first).toBeVisible();
+    await expect(main.getByText('Your collection', { exact: true })).toHaveCount(0);
+    await expect(main.getByText('220 tracks found in collection')).toHaveCount(0);
+    await expect(columns.getByText('Actions', { exact: true })).toBeVisible();
+    if (width >= 1024) await expect(columns.getByText('Album', { exact: true })).toBeVisible();
+
+    const headingY = (await heading.boundingBox())!.y;
+    const searchY = (await search.boundingBox())!.y;
+    await first.focus();
+    await page.keyboard.press('End');
+    const last = list.getByRole('row', { name: 'Play Song 00199', exact: true });
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(first).toHaveCount(0);
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await expect(search).toBeInViewport({ ratio: 1 });
+    await expect(columns).toBeInViewport({ ratio: 1 });
+    expect((await heading.boundingBox())!.y).toBeCloseTo(headingY);
+    expect((await search.boundingBox())!.y).toBeCloseTo(searchY);
+    const columnBox = (await columns.boundingBox())!;
+    const searchBox = (await search.boundingBox())!;
+    expect(columnBox.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height);
+
+    await page.keyboard.press('PageUp');
+    const focused = list.locator('[data-row-focus]:focus');
+    await expect(focused).toHaveCount(1);
+    await expect(last).not.toBeFocused();
+    expect((await focused.boundingBox())!.y).toBeGreaterThanOrEqual(
+      columnBox.y + columnBox.height - 1,
+    );
+  });
+
+  test(`keeps the Explore submit beside the input at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await installTauriFixture(page);
+    await page.goto('/explore');
+    const input = page.getByRole('searchbox', { name: 'Search online' });
+    const submit = page.getByRole('button', { name: 'Search', exact: true });
+    await input.fill('night drive');
+    await expect(submit).toBeEnabled();
+    const inputBox = (await input.boundingBox())!;
+    const submitBox = (await submit.boundingBox())!;
+    expect(submitBox.x).toBeGreaterThan(inputBox.x + inputBox.width);
+    expect(Math.abs(submitBox.y - inputBox.y)).toBeLessThanOrEqual(2);
+    if (width < 640) await expect(submit.getByText('Search')).toBeHidden();
+    else await expect(submit.getByText('Search')).toBeVisible();
+    await submit.click();
+    await expect(page.getByRole('group', { name: 'Track columns' })).toBeVisible();
+  });
+}

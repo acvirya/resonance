@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageHeader from '$lib/components/PageHeader.svelte';
   import { version as appVersion } from '../../../package.json';
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
@@ -193,10 +194,7 @@
 </script>
 
 <div class="page-content max-w-4xl">
-  <div>
-    <h2 class="page-heading">Settings</h2>
-    <p class="page-description">Kelola koleksi YouTube dan preferensi aplikasi</p>
-  </div>
+  <PageHeader title="Settings" />
 
   <section class="panel space-y-4" aria-label="Window preferences">
     <h3 class="text-sm font-semibold">Jendela aplikasi</h3>

@@ -12,6 +12,7 @@
     resetKey,
     scrollToIndex = -1,
     pageScroll = false,
+    stickyHeader,
   }: {
     items: T[];
     rowHeight: number;
@@ -22,6 +23,7 @@
     resetKey?: string | number;
     scrollToIndex?: number;
     pageScroll?: boolean;
+    stickyHeader?: HTMLElement;
   } = $props();
   let viewport: HTMLDivElement | undefined;
   let scrollTop = $state(0);
@@ -97,7 +99,10 @@
     const row = (event.target as HTMLElement).closest<HTMLElement>('[data-virtual-index]');
     if (!row) return;
     const index = Number(row.dataset.virtualIndex);
-    const page = Math.max(1, Math.floor(height / rowHeight));
+    const inset = stickyHeader
+      ? stickyHeader.offsetHeight + (Number.parseFloat(getComputedStyle(stickyHeader).top) || 0)
+      : 0;
+    const page = Math.max(1, Math.floor((height - inset) / rowHeight));
     const target = {
       ArrowDown: index + 1,
       ArrowUp: index - 1,
@@ -110,8 +115,8 @@
     event.preventDefault();
     const next = Math.min(items.length - 1, Math.max(0, target));
     const start = offset();
-    if (start + next * rowHeight < scrollHost.scrollTop)
-      scrollHost.scrollTop = start + next * rowHeight;
+    if (start + next * rowHeight < scrollHost.scrollTop + inset)
+      scrollHost.scrollTop = start + next * rowHeight - inset;
     else if (start + (next + 1) * rowHeight > scrollHost.scrollTop + height)
       scrollHost.scrollTop = start + (next + 1) * rowHeight - height;
     measure();
