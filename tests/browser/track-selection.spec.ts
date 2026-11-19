@@ -1,5 +1,10 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { installTauriFixture } from './tauri';
+
+async function selectFirstTrack(page: Page) {
+  await page.getByRole('button', { name: 'Actions for Song 00000', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Select track', exact: true }).click();
+}
 
 test('Ctrl and Shift select a bounded page, queue the selection once and undo it once', async ({
   page,
@@ -31,7 +36,7 @@ test('batch deletion explains impact, cancels safely and uses one native command
 }) => {
   await installTauriFixture(page, { trackCount: 5 });
   await page.goto('/collections');
-  await page.getByRole('button', { name: 'Select tracks', exact: true }).click();
+  await selectFirstTrack(page);
   await page.getByRole('button', { name: 'Select this page' }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page
@@ -60,7 +65,7 @@ test('deleting a selection stops active and waiting downloads before changing Co
 }) => {
   await installTauriFixture(page, { trackCount: 5, downloadDelay: 60_000 });
   await page.goto('/collections');
-  await page.getByRole('button', { name: 'Select tracks', exact: true }).click();
+  await selectFirstTrack(page);
   await page.getByRole('button', { name: 'Select this page' }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Download selected', exact: true }).click();
@@ -128,7 +133,12 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await installTauriFixture(page, { trackCount: 5 });
     await page.goto('/collections');
     const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
-    await row.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 300 });
+    await row.dispatchEvent('pointerdown', {
+      pointerType: 'touch',
+      isPrimary: true,
+      clientX: 100,
+      clientY: 300,
+    });
     await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
     await row.dispatchEvent('pointerup', { pointerType: 'touch' });
     await row.dispatchEvent('click', { detail: 1 });
@@ -143,7 +153,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       true,
     );
     await page.getByLabel('Clear track selection').click();
-    await expect(page.getByRole('button', { name: 'Select tracks', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Actions for selected tracks')).toHaveCount(0);
   });
 }
 
@@ -151,17 +161,22 @@ test('a scrolling touch cancels long press instead of selecting', async ({ page 
   await installTauriFixture(page, { trackCount: 5 });
   await page.goto('/collections');
   const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
-  await row.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 300 });
+  await row.dispatchEvent('pointerdown', {
+    pointerType: 'touch',
+    isPrimary: true,
+    clientX: 100,
+    clientY: 300,
+  });
   await row.dispatchEvent('pointermove', { pointerType: 'touch', clientX: 100, clientY: 350 });
   await page.waitForTimeout(600);
-  await expect(page.getByRole('button', { name: 'Select tracks', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Actions for selected tracks')).toHaveCount(0);
 });
 test('creates a playlist containing the selection with one native transaction', async ({
   page,
 }) => {
   await installTauriFixture(page, { trackCount: 4 });
   await page.goto('/collections');
-  await page.getByRole('button', { name: 'Select tracks', exact: true }).click();
+  await selectFirstTrack(page);
   await page.getByRole('button', { name: 'Select this page' }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Add selected to playlist', exact: true }).click();
@@ -179,6 +194,37 @@ test('creates a playlist containing the selection with one native transaction', 
   expect(calls).toHaveLength(1);
   expect(calls[0].args.newPlaylistName).toBe('Selection mix');
   expect(calls[0].args.tracks).toHaveLength(4);
+});
+
+test('the track menu selects just its row without an always-visible selection button', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 5 });
+  await page.goto('/collections');
+  const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+  await expect(row).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Select tracks', exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Actions for selected tracks')).toHaveCount(0);
+  await selectFirstTrack(page);
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await selectFirstTrack(page);
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+});
+
+test('holding a track with a mouse selects it without playing on release', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 5 });
+  await page.goto('/collections');
+  const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+  await expect(row).toBeVisible();
+  const box = (await row.boundingBox())!;
+  await page.mouse.move(box.x + 80, box.y + 25);
+  await page.mouse.down();
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await page.mouse.up();
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
 });
 test('a native touch hold selects a track without opening its context menu or starting audio', async ({
   page,

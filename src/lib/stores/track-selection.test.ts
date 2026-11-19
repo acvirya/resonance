@@ -22,3 +22,16 @@ it('retains selected identities through refresh and drops items outside the resu
   s.select('missing', ['b', 'c']);
   expect(s.ids.size).toBe(2);
 });
+
+it('includes an explicit selection once and uses it as the range anchor', () => {
+  const selection = new TrackSelection();
+  const order = ['a', 'b', 'c', 'd'];
+  selection.include('missing', order);
+  expect(selection.active).toBe(false);
+  selection.include('b', order);
+  selection.include('b', order);
+  expect(selection.active).toBe(true);
+  expect([...selection.ids]).toEqual(['b']);
+  selection.select('d', order, true);
+  expect([...selection.ids]).toEqual(['b', 'c', 'd']);
+});

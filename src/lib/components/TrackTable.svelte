@@ -36,20 +36,27 @@
 
   const selection = new TrackSelection();
   let stickyHeader = $state<HTMLDivElement>();
-  let longPress: ReturnType<typeof setTimeout> | undefined;
+  let longPress:
+    | {
+        pointerId: number;
+        pointerType: string;
+        x: number;
+        y: number;
+        timer: ReturnType<typeof setTimeout>;
+      }
+    | undefined;
   let suppressClick = false;
-  let startX = 0,
-    startY = 0;
   $effect(() => {
     resetKey;
+    cancelPress();
     selection.clear();
   });
   $effect(() => {
     selection.retain(tracks.map((t) => t.id));
   });
-  onDestroy(() => clearTimeout(longPress));
+  onDestroy(cancelPress);
   function clickTrack(event: MouseEvent, track: Track) {
-    if (suppressClick) {
+    if (suppressClick && event.detail > 0) {
       suppressClick = false;
       event.preventDefault();
       return;
@@ -63,22 +70,35 @@
       );
     } else handlePlay(track);
   }
+  function selectTrack(track: Track) {
+    selection.include(
+      track.id,
+      tracks.map((t) => t.id),
+    );
+  }
+  function cancelPress(event?: PointerEvent) {
+    if (!longPress || (event && event.pointerId !== longPress.pointerId)) return;
+    clearTimeout(longPress.timer);
+    longPress = undefined;
+  }
   function press(event: PointerEvent, track: Track) {
-    clearTimeout(longPress);
+    if (!event.isPrimary || event.button !== 0) return;
+    cancelPress();
     suppressClick = false;
-    if (event.pointerType === 'mouse') return;
-    startX = event.clientX;
-    startY = event.clientY;
-    longPress = setTimeout(() => {
-      selection.select(
-        track.id,
-        tracks.map((t) => t.id),
-      );
-      suppressClick = true;
-    }, 500);
+    longPress = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      x: event.clientX,
+      y: event.clientY,
+      timer: setTimeout(() => {
+        selectTrack(track);
+        suppressClick = true;
+      }, 500),
+    };
   }
   function move(event: PointerEvent) {
-    if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) clearTimeout(longPress);
+    if (longPress && Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > 10)
+      cancelPress(event);
   }
   function selectionKey(event: KeyboardEvent) {
     if (event.key === 'Escape' && selection.active) {
@@ -117,14 +137,10 @@
   }
 
   function handleContextMenu(event: MouseEvent, track: Track, index: number): void {
-    if (suppressClick) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
     trackMenu(event, track, {
       onDownload,
       onRemove: onRemove ? () => onRemove?.(index) : undefined,
+      onSelect: () => selectTrack(track),
     });
   }
 </script>
@@ -134,7 +150,7 @@
   <div bind:this={stickyHeader} class="track-table-header sticky z-20 bg-zinc-950">
     {@render controls?.()}
     {#if tracks.length}
-      <TrackSelectionBar {selection} {tracks} {playlistId} />
+      {#if selection.active}<TrackSelectionBar {selection} {tracks} {playlistId} />{/if}
       <div
         role="group"
         aria-label="Track columns"
@@ -184,13 +200,18 @@
               onclick={(e) => clickTrack(e, track)}
               onpointerdown={(e) => press(e, track)}
               onpointermove={move}
-              onpointerup={() => clearTimeout(longPress)}
-              onpointercancel={() => clearTimeout(longPress)}
+              onpointerup={cancelPress}
+              onpointercancel={cancelPress}
+              onpointerleave={cancelPress}
               oncontextmenu={(e) => {
-                if (selection.active || suppressClick) e.preventDefault();
-                else handleContextMenu(e, track, index);
+                if (
+                  longPress?.pointerType === 'touch' ||
+                  (e instanceof PointerEvent && e.pointerType === 'touch')
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                } else handleContextMenu(e, track, index);
               }}
-              disabled={!selection.active && (player.isLoading || queue.isNavigating || !playable)}
               aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
               aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
               title={playLabel}

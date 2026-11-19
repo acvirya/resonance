@@ -1,4 +1,4 @@
-import { CornerDownRight, Download, Library, ListPlus, Trash2 } from 'lucide-svelte';
+import { CornerDownRight, Download, Library, ListChecks, ListPlus, Trash2 } from 'lucide-svelte';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import { downloads } from '$lib/stores/downloads.svelte';
@@ -15,10 +15,16 @@ export function trackMenu(
   {
     onDownload = (item: Track) => void downloads.start(item).catch((error) => toasts.show(error)),
     onRemove,
-  }: { onDownload?: (track: Track) => void; onRemove?: () => void } = {},
+    onSelect,
+  }: { onDownload?: (track: Track) => void; onRemove?: () => void; onSelect?: () => void } = {},
 ): void {
-  if (!isPlayable(track)) return;
+  const selection = onSelect ? [{ label: 'Select track', icon: ListChecks, action: onSelect }] : [];
+  if (!isPlayable(track)) {
+    if (selection.length) contextMenu.open(event, selection);
+    return;
+  }
   contextMenu.open(event, [
+    ...selection,
     {
       label: `Download ${track.title}`,
       icon: Download,

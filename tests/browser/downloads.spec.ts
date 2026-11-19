@@ -131,7 +131,8 @@ test('removing one waiting track cancels its download plan without stopping othe
 }) => {
   await installTauriFixture(page, { trackCount: 5, downloadDelay: 60_000 });
   await page.goto('/collections');
-  await page.getByRole('button', { name: 'Select tracks', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions for Song 00000', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Select track', exact: true }).click();
   await page.getByRole('button', { name: 'Select this page' }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Download selected', exact: true }).click();

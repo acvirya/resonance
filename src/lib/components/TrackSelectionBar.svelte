@@ -63,41 +63,28 @@
 </script>
 
 <div class="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2 text-xs">
-  {#if selection.active}
-    <span role="status" class="font-medium text-emerald-300">{selected.length} selected</span>
-    <div class="flex items-center gap-1">
-      <button
-        class="button-secondary text-xs"
-        disabled={saving}
-        onclick={() => selection.all(tracks.map((t) => t.id))}
-        ><CheckCheck class="mr-1 inline h-4 w-4" />Select this page</button
-      >
-      <button
-        class="icon-button"
-        aria-label="Actions for selected tracks"
-        disabled={!selected.length || saving}
-        onclick={actions}><MoreHorizontal class="h-5 w-5" /></button
-      >
-      <button
-        class="icon-button"
-        aria-label="Clear track selection"
-        disabled={saving}
-        onclick={() => selection.clear()}><X class="h-4 w-4" /></button
-      >
-    </div>
-  {:else}
-    <button class="button-secondary ml-auto text-xs" onclick={() => (selection.active = true)}
-      >Select tracks</button
+  <span role="status" class="font-medium text-emerald-300">{selected.length} selected</span>
+  <div class="flex items-center gap-1">
+    <button
+      class="button-secondary text-xs"
+      disabled={saving}
+      onclick={() => selection.all(tracks.map((t) => t.id))}
+      ><CheckCheck class="mr-1 inline h-4 w-4" />Select this page</button
     >
-  {/if}
+    <button
+      class="icon-button"
+      aria-label="Actions for selected tracks"
+      disabled={!selected.length || saving}
+      onclick={actions}><MoreHorizontal class="h-5 w-5" /></button
+    >
+    <button
+      class="icon-button"
+      aria-label="Clear track selection"
+      disabled={saving}
+      onclick={() => selection.clear()}><X class="h-4 w-4" /></button
+    >
+  </div>
 </div>
-{#if selection.active}
-  <p class="pb-2 text-xs leading-relaxed text-zinc-500">
-    Pilihan berlaku pada halaman ini. Download dan penambahan ke playlist juga menyimpan lagu ke
-    Collections. Menghapus download mempertahankan Collections, Favorites dan playlist. Setiap aksi
-    kelompok memiliki satu Undo di menu Resonance.
-  </p>
-{/if}
 {#if confirming}
   <div
     class="my-2 space-y-3 rounded-xl border border-rose-900 bg-zinc-900 p-4"
