@@ -1,6 +1,6 @@
 # Resonance
 
-Pemutar musik desktop berbasis Tauri 2, Rust, Svelte 5 dan TypeScript, khusus YouTube dan YouTube Music tanpa API resmi atau API key. Collections, favorit, playlist dan riwayat memakai satu identitas video yang sama untuk streaming maupun audio offline.
+Pemutar musik desktop berbasis Tauri 2, Rust, Svelte 5 dan TypeScript, khusus YouTube dan YouTube Music. Pencarian dan pemutaran memakai extractor bawaan. Collections, favorit, playlist dan riwayat memakai satu identitas video yang sama untuk streaming maupun audio offline.
 
 Spesifikasi fitur dan hasil verifikasi ada di [PROJECT_SPEC.md](docs/PROJECT_SPEC.md); alur penyimpanan, migrasi dan IPC ada di [ARCHITECTURE.md](docs/ARCHITECTURE.md). Android, Linux packaging dan cloud sync termasuk Phase 4.
 
@@ -43,6 +43,14 @@ Home (`/`) menjadi halaman awal untuk rekomendasi mendatang. Library (`/library`
 Daftar offline Collections dipindahkan ke chip **Downloaded** pada Downloads; Collections tidak lagi menampilkan filter **Tersedia offline**. Filter tersebut tetap tersedia di Favorites, Recents dan detail playlist. Saat perangkat melaporkan offline, queue melewati lagu tanpa audio tersimpan dan memberi pemberitahuan singkat; cache lengkap juga dapat diputar selama masih tersedia. Player membedakan loading awal dan buffering dengan spinner pada Play/Pause tanpa mereset posisi. Koneksi macet dipulihkan satu kali setelah 15 detik tanpa kemajuan, lalu pengguna dapat mencoba ulang dari posisi terakhir. Dalam 20 detik terakhir, player menyiapkan satu lagu berikutnya sesuai shuffle/repeat dengan buffer awal maksimal 256 KiB; perubahan queue membatalkan persiapan.
 
 Antrean, lagu terpilih, posisi playback, volume, shuffle dan repeat dipulihkan setelah reload atau pembukaan aplikasi berikutnya. Reload melanjutkan lagu yang sebelumnya sedang diputar; pembukaan aplikasi baru memulihkan sesi dalam keadaan pause. Stream diresolusi ulang saat diperlukan, sehingga URL sementara tidak disimpan. Antrean besar disimpan secara asynchronous di IndexedDB.
+
+### Metadata Manager
+
+Di **Settings → AI metadata**, simpan API key Tavily dan OpenRouter di penyimpanan kredensial sistem. Aktifkan **Auto-extract metadata** untuk mengantrekan semua lagu di Collections, termasuk yang sudah memiliki metadata YouTube Music. Ekstraksi otomatis nonaktif secara bawaan. Anda tetap bisa meminta ekstraksi untuk satu lagu lewat **Edit Metadata → Extract with AI**.
+
+Di **Library → Collections → Metadata Manager**, pilih model, provider, dan tingkat reasoning yang didukung. Tarif input, output, dan cache ditampilkan dalam USD per satu juta token. **Queue** menampilkan pekerjaan yang berjalan atau gagal. Di **Need Confirmation**, periksa hasil dan sumbernya sebelum menerapkan perubahan. **Extracted** menampilkan metadata yang sudah diterapkan. **Usage History** menampilkan biaya dan token yang dilaporkan OpenRouter serta kredit Tavily, untuk semua lagu atau satu lagu.
+
+Ekstraksi mengirim identitas dan metadata sumber lagu ke Tavily, lalu bukti hasil pencarian ke OpenRouter. Penerapan hasil otomatis mempertahankan field yang diedit manual. Ekstraksi lewat editor meminta konfirmasi untuk mengganti seluruh edit manual. Field tanpa bukti kembali ke nilai sumber yang disimpan. Anda dapat membatalkan perubahan dengan **Undo** dari menu Resonance.
 
 ## Penyimpanan dan migrasi
 

@@ -175,7 +175,7 @@ test('a scrolling touch cancels long press instead of selecting', async ({ page 
   await page.setViewportSize({ width: 375, height: 640 });
   await installTauriFixture(page, { trackCount: 40 });
   await page.goto('/collections');
-  const from = await trackPoint(page, 3);
+  const from = await trackPoint(page, 2);
   const to = await trackPoint(page, 0);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });

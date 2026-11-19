@@ -6,6 +6,17 @@ import { preferences } from '$lib/stores/preferences.svelte';
 import type { Track } from '$lib/types/music';
 import { cataloguePageSize } from './catalogue-query';
 
+export function replaceCatalogueTrack(updated: Track): void {
+  library.replaceTrack(updated);
+  online.replaceTrack(updated);
+  playlists.replaceTrack(updated);
+  queue.queue = queue.queue.map((track) =>
+    track.id === updated.id ? { ...updated, queueEntryId: track.queueEntryId } : track,
+  );
+  if (queue.currentTrack?.id === updated.id)
+    queue.currentTrack = { ...updated, queueEntryId: queue.currentTrack.queueEntryId };
+}
+
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */
 export async function refreshCatalogue(): Promise<void> {
   await playlists.hydrate();

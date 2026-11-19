@@ -1,3 +1,5 @@
+import type { TrackMetadata } from './metadata-ai';
+
 export type AudioSource = 'local' | 'youtube';
 
 export interface Track {
@@ -14,6 +16,7 @@ export interface Track {
   rawTitle?: string;
   /** Exact Music metadata lookup completed; absent on legacy snapshots. */
   musicMetadata?: boolean;
+  metadata?: TrackMetadata;
   artist?: string;
   album?: string; // Opsional: YouTube video/single mungkin tidak memiliki album
   duration: number; // Durasi dalam detik

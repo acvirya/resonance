@@ -1,16 +1,16 @@
 <script lang="ts">
   import { toasts } from '$lib/stores/toasts.svelte';
-  import { onMount } from 'svelte';
-  import { online } from '$lib/stores/online.svelte';
+  import { onMount, tick } from 'svelte';
+  import { replaceCatalogueTrack } from '$lib/services/catalogue';
+  import { metadataAi } from '$lib/services/metadata-ai';
   import { editor } from '$lib/stores/editor.svelte';
   import { library } from '$lib/stores/library.svelte';
-  import { queue } from '$lib/stores/queue.svelte';
-  import { playlists } from '$lib/stores/playlists.svelte';
   const track = editor.track!;
   let title = $state(track.title);
   let artist = $state(track.artist ?? '');
   let album = $state(track.album ?? '');
   let saving = $state(false);
+  let confirmAi = $state(false);
   let error = $state('');
   $effect(() => {
     if (error) toasts.show(error);
@@ -48,20 +48,32 @@
     error = '';
     try {
       const updated = await library.action({ ...track, title, artist, album }, 'metadata');
-      library.replaceTrack(updated);
-      online.replaceTrack(updated);
-      playlists.replaceTrack(updated);
-      queue.queue = queue.queue.map((t) =>
-        t.id === updated.id ? { ...updated, queueEntryId: t.queueEntryId } : t,
-      );
-      if (queue.currentTrack?.id === updated.id)
-        queue.currentTrack = { ...updated, queueEntryId: queue.currentTrack.queueEntryId };
+      replaceCatalogueTrack(updated);
       editor.track = null;
     } catch (e) {
       error = String(e);
     } finally {
       saving = false;
     }
+  }
+  async function extract() {
+    if (!track.youtubeId || saving) return;
+    saving = true;
+    error = '';
+    try {
+      await metadataAi.enqueue(track.youtubeId, true);
+      toasts.show('Ekstraksi dijadwalkan. Tinjau hasilnya di Metadata Manager.', 'info');
+      editor.track = null;
+    } catch (failure) {
+      error = String(failure);
+    } finally {
+      saving = false;
+    }
+  }
+  async function toggleAiConfirmation(show: boolean) {
+    confirmAi = show;
+    await tick();
+    dialog.querySelector<HTMLElement>('[data-ai-action]')?.focus();
   }
 </script>
 
@@ -100,5 +112,41 @@
         onclick={() => (editor.track = null)}>Cancel</button
       >
     </form>
+    {#if track.youtubeId}
+      <div class="space-y-3 border-t border-zinc-700 pt-4">
+        {#if confirmAi}
+          <p class="text-sm text-zinc-300">
+            Jika disetujui di Metadata Manager, hasil AI akan mengganti semua edit manual untuk lagu
+            ini. Kolom tanpa bukti akan memakai metadata YouTube yang tersimpan.
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              data-ai-action
+              class="button-secondary"
+              disabled={saving}
+              onclick={() => void extract()}
+            >
+              Queue AI extraction
+            </button>
+            <button
+              class="button-secondary"
+              disabled={saving}
+              onclick={() => void toggleAiConfirmation(false)}
+            >
+              Keep editing
+            </button>
+          </div>
+        {:else}
+          <button
+            data-ai-action
+            class="button-secondary"
+            disabled={saving}
+            onclick={() => void toggleAiConfirmation(true)}
+          >
+            Extract with AI
+          </button>
+        {/if}
+      </div>
+    {/if}
   </div>
 </div>

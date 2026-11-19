@@ -59,9 +59,31 @@ it('focuses the editor, traps keyboard focus and dismisses on Escape', async () 
   const title = screen.getByLabelText('Title');
   expect(title).toHaveFocus();
   await fireEvent.keyDown(title, { key: 'Tab', shiftKey: true });
-  expect(screen.getByText('Cancel')).toHaveFocus();
-  await fireEvent.keyDown(screen.getByText('Cancel'), { key: 'Escape' });
+  expect(screen.getByText('Extract with AI')).toHaveFocus();
+  await fireEvent.keyDown(screen.getByText('Extract with AI'), { key: 'Escape' });
   expect(editor.track).toBeNull();
+});
+
+it('requires explicit queue confirmation and keeps the editor open on failure', async () => {
+  editor.track = {
+    id: 'youtube:abcdefghijk',
+    title: 'Personal title',
+    youtubeId: 'abcdefghijk',
+    source: 'youtube',
+    duration: 1,
+  };
+  vi.mocked(invoke).mockClear().mockRejectedValueOnce('Active extraction exists');
+  render(TagEditor);
+  await fireEvent.click(screen.getByRole('button', { name: 'Extract with AI' }));
+  const confirm = screen.getByRole('button', { name: 'Queue AI extraction' });
+  expect(confirm).toHaveFocus();
+  expect(invoke).not.toHaveBeenCalled();
+  await fireEvent.click(confirm);
+  expect(invoke).toHaveBeenCalledWith('metadata_enqueue', {
+    youtubeId: 'abcdefghijk',
+    replaceEdits: true,
+  });
+  expect(editor.track?.title).toBe('Personal title');
 });
 it('keeps the editor open and displays a failed write in a dismissible toast', async () => {
   editor.track = {

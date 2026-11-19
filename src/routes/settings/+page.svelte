@@ -1,5 +1,6 @@
 <script lang="ts">
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import MetadataSettings from '$lib/components/MetadataSettings.svelte';
   import { version as appVersion } from '../../../package.json';
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
@@ -247,6 +248,8 @@
       </div>
     </div>
   </section>
+  <MetadataSettings />
+
   <section class="panel space-y-4" aria-label="Managed music storage">
     <h3 class="text-sm font-semibold">Penyimpanan musik</h3>
     <p class="text-sm text-zinc-400">

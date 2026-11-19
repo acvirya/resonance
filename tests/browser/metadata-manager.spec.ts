@@ -1,0 +1,109 @@
+import { expect, test } from '@playwright/test';
+import { installTauriFixture } from './tauri';
+
+test('saves keys without retaining them in the WebView and reviews an explicit AI overwrite', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.goto('/settings');
+  const settings = page.getByRole('region', { name: 'AI metadata' });
+  const auto = settings.getByRole('checkbox', { name: /auto-extract metadata/i });
+  await expect(auto).not.toBeChecked();
+  for (const provider of ['Tavily', 'OpenRouter']) {
+    const input = settings.getByLabel(`${provider} API key`);
+    await expect(input).toHaveAttribute('type', 'password');
+    await input.fill('synthetic-credential-only');
+    await settings.getByRole('button', { name: `Save ${provider} key` }).click();
+    await expect(input).toHaveValue('');
+    await expect(settings.getByRole('button', { name: `Remove ${provider} key` })).toBeEnabled();
+  }
+  await auto.check();
+  await expect(auto).toBeChecked();
+  expect(
+    await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
+  ).not.toContain('synthetic-credential-only');
+
+  // Follow the normal track action after the fixture catalogue loads.
+  await page.getByRole('link', { name: 'Library', exact: true }).click();
+  await page.getByRole('link', { name: 'Collections', exact: true }).click();
+  const row = page.getByRole('row', { name: 'Play YouTube Fixture', exact: true });
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
+  await editor.getByRole('button', { name: 'Extract with AI' }).click();
+  await expect(editor.getByText(/mengganti semua edit manual/)).toBeVisible();
+  await editor.getByRole('button', { name: 'Queue AI extraction' }).click();
+  await expect(editor).not.toBeVisible();
+  await expect(row).toBeVisible();
+
+  await page.getByRole('link', { name: 'Metadata Manager' }).click();
+  await expect(page.getByRole('button', { name: 'Reasoning effort' })).toHaveText('Low');
+  await expect(page.getByText('$0.12', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Reasoning effort' }).click();
+  await page.getByRole('option', { name: 'Medium' }).click();
+  await page.getByRole('button', { name: 'Save model' }).click();
+  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Need Confirmation' }).click();
+  const search = page.getByRole('searchbox', { name: 'Search metadata tracks' });
+  await search.fill('unmatched');
+  await expect(page.getByText('No matching tracks.')).toBeVisible();
+  await search.fill('fixture');
+  await page.getByText('Review suggested metadata').click();
+  await expect(page.getByText('Canonical fixture title', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Replace all edits' }).click();
+  await expect(page.getByText('No matching tracks.')).toBeVisible();
+  await page.getByRole('button', { name: 'Extracted', exact: true }).click();
+  await expect(page.getByText('Canonical fixture title', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Usage History' }).click();
+  await expect(page.getByText('OpenRouter cost reported')).toBeVisible();
+  await expect(page.getByText('$0.00018', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'YouTube Fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'YouTube Fixture', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'All tracks' }).click();
+  await expect(page.getByRole('button', { name: 'YouTube Fixture', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'All Collections' }).click();
+  await expect(
+    page.getByRole('row', { name: 'Play Canonical fixture title', exact: true }),
+  ).toBeVisible();
+
+  const relevant = await page.evaluate(() => {
+    const { __calls } = window as unknown as { __calls: { command: string; args: unknown }[] };
+    return __calls.filter(({ command }) =>
+      ['metadata_enqueue', 'metadata_approve'].includes(command),
+    );
+  });
+  expect(relevant).toEqual([
+    { command: 'metadata_enqueue', args: { youtubeId: 'fixture0001', replaceEdits: true } },
+    {
+      command: 'metadata_approve',
+      args: { youtubeId: 'fixture0001', token: 'test-token', replaceEdits: true },
+    },
+  ]);
+});
+
+for (const width of [320, 375, 768, 1024, 1920]) {
+  test(`AI metadata controls fit the main pane at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await installTauriFixture(page);
+    await page.goto('/collections?tab=metadata');
+    const main = page.getByRole('main');
+    await expect(main.getByRole('region', { name: 'Extraction model' })).toBeVisible();
+    await expect(main.getByRole('button', { name: 'Refresh prices' })).toBeEnabled();
+    await expect(main.getByRole('searchbox', { name: 'Search metadata tracks' })).toBeVisible();
+    expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+      await main.evaluate((el) => el.clientWidth),
+    );
+    await main.getByRole('button', { name: 'Usage History' }).click();
+    await expect(main.getByText('No extraction requests recorded.')).toBeVisible();
+    expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+      await main.evaluate((el) => el.clientWidth),
+    );
+    await page.goto('/settings');
+    const settings = main.getByRole('region', { name: 'AI metadata' });
+    await expect(settings.getByLabel('OpenRouter API key')).toBeVisible();
+    expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+      await main.evaluate((el) => el.clientWidth),
+    );
+  });
+}

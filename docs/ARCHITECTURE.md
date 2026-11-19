@@ -105,6 +105,14 @@ Download dibatasi dua job dan diserialisasi per video, memakai staging, progress
 
 Proxy bind 127.0.0.1 dengan port acak dan token UUID. Upstream harus HTTPS googlevideo.com, redirect maksimum tiga dan header extractor yang diizinkan. Registry dibatasi delapan token/enam jam. Signed URL tidak disimpan sebagai identitas track. File internal mendukung HTTP range/416 untuk seek offline. Jika stream gagal, player mencoba provider alternatif dan memulihkan posisi; retry dibatasi.
 
+### Pengayaan metadata dengan AI
+
+Migrasi katalog 6 menambahkan konfigurasi, antrean, dan jurnal pemakaian di SQLite. Pengaktifan otomatis mengisi antrean Collections lama secara bertahap. Trigger menambahkan anggota baru. Satu worker jaringan memprioritaskan permintaan manual dan membatasi percobaan ulang. Antrean dilanjutkan setelah restart. Token pekerjaan melindungi hasil yang tiba setelah lagu dihapus atau pekerjaan diganti. Pemeriksaan harga model memakai endpoint publik OpenRouter. Permintaan ekstraksi memakai provider yang dipilih.
+
+Worker menelusuri Tavily dengan kueri utama dan maksimal dua kueri pendukung, lalu mengirim cuplikan terbatas ke OpenRouter. Hasil diperiksa terhadap skema dan kutipan sumber sebelum disajikan untuk review. Jurnal mencatat pemakaian setiap percobaan, termasuk percobaan yang gagal setelah mengonsumsi kredit. API key disimpan per profil melalui penyimpanan kredensial OS. IPC hanya mengembalikan status ketersediaan key. Backup katalog tidak membawa kredensial API.
+
+Metadata yang disetujui menyimpan nilai sumber, kepemilikan edit manual, dan proposal AI beserta rujukan. Data yang didukung mencakup judul alternatif, performer dan alias, afiliasi grup, versi, judul album alternatif, tahun rilis, dan status cover/instrumental. FTS mengindeks alias yang sudah disetujui. Perubahan yang disetujui masuk dalam satu langkah Undo dan ikut dalam backup katalog. Lihat [hasil pilot](METADATA_PILOT.md) untuk dasar pemilihan kueri dan model.
+
 ## UI, playback dan desktop
 
 Home (`/`) menyiapkan ruang rekomendasi. Collections (`/collections`) adalah katalog tersimpan yang sebelumnya bernama Library. Library (`/library`) menjadi hub Recents, Collections, Favorites, Playlists dan Downloads. Downloads diakses melalui hub Library, tanpa pintasan tersendiri di sidebar desktop. Navigasi utama Home/Explore/Library/Settings dibagi melalui `navigation.ts` antara sidebar/rail desktop dan bottom bar mobile (<768 px). Semua kategori dan detail playlist mempertahankan status aktif Library. Player berada di atas bottom bar; expanded/mini player menyembunyikannya.

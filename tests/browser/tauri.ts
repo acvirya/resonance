@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import type { MetadataConfiguration, MetadataProposal } from '../../src/lib/types/metadata-ai';
 
 /** Simulate the IPC boundary while exercising the actual Svelte UI and browser audio. */
 export async function installTauriFixture(
@@ -170,6 +171,38 @@ export async function installTauriFixture(
       const listeners = new Map<string, number[]>();
       const calls: { command: string; args: Record<string, unknown> }[] = [];
       const completedScans: string[] = [];
+      const metadataKeys = new Set<string>();
+      const metadataConfig: MetadataConfiguration = {
+        autoExtract: false,
+        model: 'z-ai/glm-5.3-flash',
+        provider: 'relace/fp4',
+        reasoning: 'low',
+      };
+      let metadataState: 'none' | 'ready' | 'extracted' = 'none';
+      const proposal: MetadataProposal = {
+        fields: {
+          title: 'Canonical fixture title',
+          alternativeTitles: ['Fixture alias'],
+          versionLabel: null,
+          artists: [{ name: 'Fixture performer', aliases: [], role: 'vocal' }],
+          artistGroups: null,
+          album: null,
+          alternativeAlbumTitles: [],
+          releaseYear: 2021,
+          isCover: false,
+          isInstrumental: null,
+        },
+        uncertain: false,
+        evidence: { title: [1] },
+        sources: [
+          {
+            id: 1,
+            url: 'https://example.org/release',
+            title: 'Official credits',
+            text: 'Credits excerpt',
+          },
+        ],
+      };
       let nextId = 1;
       let playing = false;
       let loaded: string | null = null;
@@ -195,6 +228,107 @@ export async function installTauriFixture(
           async invoke(command: string, args: Record<string, unknown> = {}) {
             calls.push({ command, args });
             switch (command) {
+              case 'metadata_settings':
+                return {
+                  configuration: { ...metadataConfig },
+                  tavilyKeySaved: metadataKeys.has('tavily'),
+                  openRouterKeySaved: metadataKeys.has('openRouter'),
+                  credentialError: null,
+                  paused: null,
+                };
+              case 'metadata_set_key':
+                if (args.value) metadataKeys.add(String(args.provider));
+                else metadataKeys.delete(String(args.provider));
+                return;
+              case 'metadata_set_auto':
+                metadataConfig.autoExtract = !!args.enabled;
+                return;
+              case 'metadata_models':
+                return [
+                  {
+                    id: 'z-ai/glm-5.3-flash',
+                    name: 'GLM 5.3 Flash',
+                    providers: [
+                      {
+                        id: 'relace/fp4',
+                        name: 'Relace',
+                        supportsReasoning: true,
+                        promptPrice: 0.12,
+                        completionPrice: 0.5,
+                        cacheReadPrice: 0.02,
+                        cacheWritePrice: null,
+                      },
+                    ],
+                  },
+                ];
+              case 'metadata_set_model':
+                metadataConfig.model = String(args.model);
+                metadataConfig.provider = String(args.provider);
+                metadataConfig.reasoning = String(args.reasoning);
+                return;
+              case 'metadata_enqueue':
+                metadataState = 'ready';
+                return;
+              case 'metadata_jobs': {
+                const track = base[0] && get(base[0]);
+                const current =
+                  (metadataState === 'ready' && args.category === 'confirmation') ||
+                  (metadataState === 'extracted' && args.category === 'extracted');
+                const matches =
+                  current && track?.title.toLowerCase().includes(String(args.search).toLowerCase());
+                return matches
+                  ? {
+                      total: 1,
+                      items: [
+                        {
+                          track,
+                          token: 'test-token',
+                          status: metadataState,
+                          replaceEdits: true,
+                          proposal,
+                        },
+                      ],
+                    }
+                  : { total: 0, items: [] };
+              }
+              case 'metadata_approve': {
+                const track = {
+                  ...get(base[0]),
+                  title: proposal.fields.title!,
+                  artist: proposal.fields.artists![0].name,
+                };
+                db.records[track.id] = track;
+                persist();
+                metadataState = 'extracted';
+                return track;
+              }
+              case 'metadata_usage': {
+                const totals = {
+                  promptTokens: 250,
+                  completionTokens: 80,
+                  cachedTokens: 40,
+                  cost: 0.00018,
+                  tavilyCredits: 2,
+                };
+                if (metadataState === 'none')
+                  return { total: 0, items: [], totals: { ...totals, cost: null } };
+                return {
+                  total: 1,
+                  items: [
+                    {
+                      ...totals,
+                      id: 1,
+                      youtubeId: base[0].youtubeId,
+                      title: base[0].title,
+                      model: metadataConfig.model,
+                      provider: metadataConfig.provider,
+                      status: 'completed',
+                      created: Date.now(),
+                    },
+                  ],
+                  totals,
+                };
+              }
               case 'plugin:window|is_maximized':
                 return maximized;
               case 'plugin:window|toggle_maximize':
