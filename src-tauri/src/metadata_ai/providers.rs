@@ -154,9 +154,9 @@ impl Providers {
                 .chars()
                 .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'))
             {
-                "歌唱 リリース"
+                "公式 リリース アーティスト クレジット"
             } else {
-                "vocalist release credits"
+                "official release artist performer credits"
             };
             docs.extend(
                 self.search(&format!("{query} {term}"), tavily_key, usage)
@@ -369,10 +369,15 @@ fn has_credits(text: &str) -> bool {
         "vocal",
         "singer",
         "performer",
+        "official artist",
+        "composed by",
+        "music by",
         "歌唱",
         "演唱",
         "ボーカル",
         "歌手",
+        "アーティスト",
+        "作曲",
     ]
     .iter()
     .any(|term| text.contains(term))
@@ -643,6 +648,19 @@ mod tests {
         let proposal = parse_proposal(&model.to_string(), vec![source])
             .unwrap_or_else(|error| panic!("{}", error.message));
         assert!(proposal.fields.artists.is_none());
+    }
+
+    #[test]
+    fn recognizes_instrumental_credit_evidence_alongside_vocals() {
+        for excerpt in [
+            "released april 2023. official artist: composer project.",
+            "released april 2023. music by aki.",
+            "リリース：2023年4月。作曲：秋。",
+            "released april 2023. vocalist: aki.",
+        ] {
+            assert!(has_credits(excerpt) && has_release(excerpt));
+        }
+        assert!(!has_credits("uploaded by aki"));
     }
 
     #[test]
