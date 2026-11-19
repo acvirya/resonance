@@ -8,12 +8,9 @@ import type { DownloadStore } from './downloads.svelte';
 
 /** A bounded view of the native catalogue. SQLite owns membership and metadata. */
 export class LibraryStore {
-  tracks = $state.raw<Track[]>([]);
   recentTracks = $state.raw<Track[]>([]);
-  favoriteTracks = $state.raw<Track[]>([]);
   ready = $state(false);
   revision = $state(0);
-  searchQuery = $state('');
   pendingRemoval = $state<Track | null>(null);
   private known = new SvelteMap<string, Track>();
   private tail: Promise<unknown> = Promise.resolve();
@@ -30,9 +27,6 @@ export class LibraryStore {
     this.tail = result;
     return result;
   }
-  restore(): void {
-    /* Legacy data is consumed only by the migration service. */
-  }
   remember(track: Track): void {
     this.known.delete(track.id);
     this.known.set(track.id, track);
@@ -40,9 +34,7 @@ export class LibraryStore {
   }
   applyTrack(track: Track): void {
     this.remember(track);
-    this.tracks = this.tracks.map((t) => (t.id === track.id ? track : t));
     this.recentTracks = this.recentTracks.map((t) => (t.id === track.id ? track : t));
-    this.favoriteTracks = this.favoriteTracks.map((t) => (t.id === track.id ? track : t));
     this.revision++;
   }
   isInLibrary(track: Track): boolean {
@@ -84,7 +76,6 @@ export class LibraryStore {
         downloaded: false,
         filePath: undefined,
       });
-      this.favoriteTracks = this.favoriteTracks.filter((t) => t.id !== track.id);
       const { playlists } = await import('./playlists.svelte');
       await playlists.refreshAfterRemoval(track);
       await undo.refresh();
@@ -124,18 +115,22 @@ export class LibraryStore {
     });
   }
   async hydrate(tracks: Track[]): Promise<Track[]> {
+    const before = new Map(tracks.map((track) => [track.id, this.known.get(track.id)]));
     const ids = tracks.flatMap((track) => (track.youtubeId ? [track.youtubeId] : []));
     const saved = ids.length ? await lookupCatalogue(ids) : [];
     const byId = new Map(saved?.map((t) => [t.id, t]));
+    const hydrated = new Map<string, Track>();
+    for (const track of tracks) {
+      const current = this.known.get(track.id);
+      // A still-pending read cannot roll back a mutation published while it was in flight.
+      const newer = current && current !== before.get(track.id) ? current : byId.get(track.id);
+      if (newer) hydrated.set(track.id, newer);
+    }
+    for (const track of hydrated.values()) this.remember(track);
     return tracks.map((track) => {
-      const merged = { ...track, ...byId.get(track.id) };
-      this.remember(merged);
-      return merged;
+      const updated = hydrated.get(track.id);
+      return updated ? { ...track, ...updated, queueEntryId: track.queueEntryId } : track;
     });
-  }
-  setTracks(tracks: Track[]): void {
-    this.tracks = tracks;
-    tracks.forEach((t) => this.remember(t));
   }
 }
 export const library = new LibraryStore();

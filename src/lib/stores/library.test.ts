@@ -22,7 +22,6 @@ it('uses the authoritative favorite result including automatic library membershi
   await store.action(track, 'favorite');
   expect(store.isFavorite(track.id)).toBe(true);
   expect(store.isInLibrary(track)).toBe(true);
-  expect(store.tracks).toEqual([]);
   vi.mocked(invoke).mockResolvedValue({ ...track, isFavorite: true, inLibrary: true });
   await store.add(track);
   expect(store.isInLibrary(track)).toBe(true);
@@ -36,22 +35,20 @@ it('removes the managed download and clears favorites and playlist references', 
     downloaded: true,
     filePath: '/private/hash.opus',
   };
-  store.setTracks([downloaded]);
-  store.favoriteTracks = [downloaded];
+  store.remember(downloaded);
   playlists.items = [{ id: 'mix', name: 'Mix', tracks: [downloaded] }];
   vi.mocked(invoke).mockResolvedValue(undefined);
   await store.remove(downloaded);
   expect(invoke).toHaveBeenCalledWith('track_batch', { tracks: [downloaded], action: 'remove' });
   expect(store.isInLibrary(downloaded)).toBe(false);
   expect(store.isFavorite(track.id)).toBe(false);
-  expect(store.tracks[0].filePath).toBeUndefined();
-  expect(store.favoriteTracks).toEqual([]);
+  expect(store.snapshot(track).filePath).toBeUndefined();
   expect(playlists.items[0].tracks).toEqual([]);
 });
 it('preserves membership and favorite state when removal fails', async () => {
   const store = new LibraryStore(new DownloadStore());
   const saved = { ...track, inLibrary: true, isFavorite: true };
-  store.setTracks([saved]);
+  store.remember(saved);
   vi.mocked(invoke).mockRejectedValue('locked');
   expect(await store.remove(track)).toBe(false);
   expect(store.isInLibrary(track)).toBe(true);
@@ -79,11 +76,9 @@ it('waits for a pending favorite before removing so it cannot restore deleted me
 });
 it('keeps managed asset flags when enrichment supplies only remote metadata', () => {
   const store = new LibraryStore();
-  store.setTracks([
-    { ...track, inLibrary: true, downloaded: true, filePath: '/private/hash.opus' },
-  ]);
+  store.remember({ ...track, inLibrary: true, downloaded: true, filePath: '/private/hash.opus' });
   store.replaceTrack({ ...track, title: 'Music title' });
-  expect(store.tracks[0]).toMatchObject({
+  expect(store.snapshot(track)).toMatchObject({
     title: 'Music title',
     downloaded: true,
     inLibrary: true,
@@ -111,7 +106,7 @@ it.each(['remove', 'delete-download'] as const)(
       filePath: '/private/hash.opus',
     };
     const store = new LibraryStore(downloads);
-    store.setTracks([saved]);
+    store.remember(saved);
     downloads.jobs = [
       { jobId: 'matching', track, title: track.title, stage: 'interrupted', percent: null },
       {
@@ -136,12 +131,12 @@ it.each(['remove', 'delete-download'] as const)(
     else await store.deleteDownload(saved);
     expect(downloads.getJob('matching').cancelledByChange?.id).toBe(id);
     expect(downloads.getJob('other')).toBe(other);
-    expect(store.tracks[0]).toMatchObject({
+    expect(store.snapshot(track)).toMatchObject({
       downloaded: false,
       inLibrary: action !== 'remove',
       isFavorite: action !== 'remove',
     });
-    expect(store.tracks[0].filePath).toBeUndefined();
+    expect(store.snapshot(track).filePath).toBeUndefined();
     expect(
       vi.mocked(invoke).mock.calls.filter(([command]) => command === 'track_batch'),
     ).toHaveLength(1);
@@ -166,7 +161,7 @@ it('retries deletion after download repository initialization fails without losi
     .mockResolvedValue([plan]);
   const downloads = new DownloadStore({ read, apply: vi.fn().mockResolvedValue(undefined) });
   const store = new LibraryStore(downloads);
-  store.setTracks([{ ...track, inLibrary: true }]);
+  store.remember({ ...track, inLibrary: true });
   vi.mocked(invoke).mockResolvedValue('12345678-1234-1234-1234-123456789abc');
   expect(await store.remove(track)).toBe(false);
   expect(store.isInLibrary(track)).toBe(true);
@@ -177,4 +172,21 @@ it('retries deletion after download repository initialization fails without losi
     stage: 'cancelled',
     cancelledByChange: { id: '12345678-1234-1234-1234-123456789abc' },
   });
+});
+
+it('does not overwrite a newer native mutation when an earlier lookup finishes late', async () => {
+  const store = new LibraryStore();
+  const old = { ...track, inLibrary: true, isFavorite: false };
+  const current = { ...old, isFavorite: true };
+  store.remember(old);
+  let finish!: (tracks: (typeof old)[]) => void;
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  const hydration = store.hydrate([{ ...old, queueEntryId: 'first' }, { ...old, queueEntryId: 'second' }]);
+  store.applyTrack(current);
+  finish([old, old]);
+  expect(await hydration).toEqual([
+    { ...current, queueEntryId: 'first' },
+    { ...current, queueEntryId: 'second' },
+  ]);
+  expect(store.snapshot(track)).toEqual(current);
 });

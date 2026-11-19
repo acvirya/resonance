@@ -56,8 +56,6 @@ export class CollectionStore {
       this.total = page.total;
       this.offset = page.offset;
       for (const track of this.tracks) library.remember(track);
-      if (scope === 'library') library.tracks = this.tracks;
-      if (scope === 'favorites') library.favoriteTracks = this.tracks;
     } catch (e) {
       if (revision === this.revision) this.error = String(e);
     } finally {

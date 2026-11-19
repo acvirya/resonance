@@ -318,14 +318,14 @@ it('subscribes before downloading, retains YouTube identity and releases listene
   expect(stop).toHaveBeenCalledTimes(1);
 });
 it('reports cancellation, releases listeners and leaves the library unchanged', async () => {
-  library.setTracks([]);
+  const before = library.snapshot(track);
   const stop = vi.fn();
   vi.mocked(listen).mockResolvedValue(stop);
   vi.mocked(invoke).mockRejectedValue('Unduhan dibatalkan');
   const store = new DownloadStore();
   await store.start(track);
   expect(store.jobs[0].stage).toBe('cancelled');
-  expect(library.tracks).toEqual([]);
+  expect(library.snapshot(track)).toEqual(before);
   expect(stop).toHaveBeenCalledTimes(1);
 });
 

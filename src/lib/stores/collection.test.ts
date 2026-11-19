@@ -1,7 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { CollectionStore } from './collection.svelte';
-import { library } from './library.svelte';
 const song = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',
@@ -57,7 +56,9 @@ it('returns to a valid last page after deletion and discards work after navigati
 });
 
 it('queries downloaded tracks with offline paging without replacing the Collections snapshot', async () => {
-  library.tracks = [song];
+  const collections = new CollectionStore();
+  vi.mocked(invoke).mockResolvedValueOnce({ tracks: [song], total: 1, offset: 0 });
+  await collections.load('library', '', 'title', 'asc');
   const offline = {
     ...song,
     id: 'youtube:12345678901',
@@ -82,7 +83,7 @@ it('queries downloaded tracks with offline paging without replacing the Collecti
   });
   expect(store.offset).toBe(0);
   expect(store.tracks).toEqual([offline]);
-  expect(library.tracks).toEqual([song]);
+  expect(collections.tracks).toEqual([song]);
 });
 
 it('keeps a stable scroll key on refresh and changes it for search, sorting and pagination', async () => {

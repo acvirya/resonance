@@ -91,7 +91,6 @@
     const releasePlayback = connectPlaybackSession();
     const releasePreparation = connectPlaybackPreparation();
     preferences.restore();
-    library.restore();
     playlists.restore();
     void downloads
       .initialize()
