@@ -237,7 +237,9 @@ export class DownloadStore {
       const jobs = completed.slice(offset, offset + 200);
       const saved = await library.hydrate(jobs.map((job) => job.track));
       for (let i = 0; i < jobs.length; i++) {
-        this.update(jobs[i].jobId, {
+        const job = jobs[i];
+        if (this.index.get(job.jobId) !== job) continue;
+        this.update(job.jobId, {
           track: saved[i],
           ...(!saved[i].downloaded
             ? {

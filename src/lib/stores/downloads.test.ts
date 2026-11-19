@@ -232,6 +232,47 @@ it('reconciles restored completed jobs against actual catalogue assets and enabl
   });
   expect(store.jobs[0].error).toContain('Retry');
 });
+it('marks a restored job retryable when the current catalogue has no row for its source', async () => {
+  const stale = { ...track, inLibrary: true, isFavorite: true, downloaded: true };
+  vi.mocked(invoke).mockResolvedValue([]);
+  const apply = vi.fn();
+  const store = new DownloadStore({
+    read: async () => [
+      { jobId: 'old', title: track.title, track: stale, stage: 'completed', percent: 100 },
+    ],
+    apply,
+  });
+  await store.initialize();
+  expect(store.jobs[0]).toMatchObject({
+    jobId: 'old',
+    stage: 'failed',
+    track: { title: track.title, inLibrary: false, isFavorite: false, downloaded: false },
+  });
+  expect(apply).toHaveBeenCalledWith({ upsert: [store.jobs[0]], remove: [] });
+});
+it('preserves a job changed while reconciliation waits on the catalogue', async () => {
+  const store = new DownloadStore();
+  const completed: DownloadJob = {
+    jobId: 'old',
+    title: track.title,
+    track,
+    stage: 'completed',
+    percent: 100,
+  };
+  store.jobs = [completed];
+  let release!: (rows: unknown[]) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  const checking = store.reconcile();
+  const restarted: DownloadJob = { ...completed, stage: 'queued', percent: null };
+  store.jobs = [restarted];
+  release([]);
+  await checking;
+  expect(store.jobs).toEqual([restarted]);
+});
 it('undoes clearing history and cancelling a recovered job without silently restarting transfers', async () => {
   undo.entries = [];
   const store = new DownloadStore();

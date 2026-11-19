@@ -17,6 +17,45 @@ test('transient source failures wait and recover on the same durable download jo
   await expect(page.getByRole('list', { name: 'Download jobs' }).getByRole('listitem')).toHaveCount(1);
 });
 
+test('a completed download from a missing catalogue row can be retried after reload', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.goto('/downloads?tab=history');
+  await page.evaluate(async () => {
+    const modulePath = '/src/lib/services/download-session.ts';
+    const { downloadRepository } = await import(/* @vite-ignore */ modulePath);
+    await downloadRepository.apply({
+      upsert: [
+        {
+          jobId: 'recovered-job',
+          stage: 'completed',
+          percent: 100,
+          track: {
+            id: 'youtube:LostRow0001',
+            youtubeId: 'LostRow0001',
+            title: 'Recovered download',
+            source: 'youtube',
+            duration: 1,
+            inLibrary: true,
+            downloaded: true,
+          },
+        },
+      ],
+      remove: [],
+    });
+  });
+  await page.reload();
+  const jobs = page.getByRole('list', { name: 'Download jobs' });
+  await jobs.getByRole('button', { name: 'Retry download Recovered download' }).click();
+  await expect(jobs).toContainText('completed');
+  await expect(jobs.getByRole('listitem')).toHaveCount(1);
+  const calls = await page.evaluate(() => (window as any).__calls);
+  expect(calls.find((call: any) => call.command === 'download_track').args.jobId).toBe(
+    'recovered-job',
+  );
+});
+
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`Downloads chips separate offline music from history at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

@@ -123,8 +123,23 @@ export class LibraryStore {
     for (const track of tracks) {
       const current = this.known.get(track.id);
       // A still-pending read cannot roll back a mutation published while it was in flight.
-      const newer = current && current !== before.get(track.id) ? current : byId.get(track.id);
-      if (newer) hydrated.set(track.id, newer);
+      if (current && current !== before.get(track.id)) {
+        hydrated.set(track.id, current);
+      } else {
+        const stored = byId.get(track.id);
+        if (stored) {
+          hydrated.set(track.id, stored);
+        } else if (saved && track.youtubeId) {
+          // A successful lookup can omit rows after catalogue recovery.
+          hydrated.set(track.id, {
+            ...track,
+            inLibrary: false,
+            isFavorite: false,
+            downloaded: false,
+            filePath: undefined,
+          });
+        }
+      }
     }
     for (const track of hydrated.values()) this.remember(track);
     return tracks.map((track) => {
