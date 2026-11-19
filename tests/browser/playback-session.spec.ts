@@ -125,6 +125,29 @@ test('corrupt playback settings do not prevent startup or playback', async ({ pa
   ).toBeVisible();
 });
 
+test('restores the committed queue when the local checkpoint is from an older revision', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  const footer = page.locator('footer');
+  await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await queueSaved(page, 1);
+  const storedCheckpoint = () => page.evaluate(() => localStorage.getItem('resonance.v1.playback'));
+  await expect.poll(storedCheckpoint).toContain('YouTube Fixture');
+  const stale = (await storedCheckpoint())!;
+  await footer.getByRole('button', { name: 'Toggle Queue', exact: true }).click();
+  await page.getByTitle('Clear Queue', { exact: true }).click();
+  await queueSaved(page, 0);
+  await page.addInitScript((older) => localStorage.setItem('resonance.v1.playback', older), stale);
+  await page.reload();
+  await expect
+    .poll(async () => JSON.parse((await storedCheckpoint()) ?? '{}').queueEmpty)
+    .toBe(true);
+  await expect(footer.getByRole('heading', { name: 'No Track Selected' })).toBeVisible();
+});
+
 test('saves and restores a 5000-track queue without serializing it to localStorage', async ({
   page,
 }) => {

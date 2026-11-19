@@ -6,9 +6,11 @@ import { library } from '$lib/stores/library.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import {
   readPlaybackCheckpoint,
-  readPlaybackQueue,
+  readPlaybackSnapshot,
   savePlaybackCheckpoint,
   savePlaybackQueue,
+  selectPlaybackCheckpoint,
+  type PlaybackCheckpoint,
 } from './playback-session';
 import type { Track } from '$lib/types/music';
 
@@ -17,41 +19,52 @@ export function connectPlaybackSession(): () => void {
   let ready = $state(false);
   let disposed = false;
   let reported = false;
-  let pending: Track[] | null = null;
+  let pending: { tracks: Track[]; state: PlaybackCheckpoint } | null = null;
+  let publishedTracks: Track[] | null = null;
+  let publishedRevision: string | null = null;
   let writing = false;
   function report(error: unknown) {
     if (!reported) toasts.show(`Sesi playback tidak dapat disimpan/dipulihkan: ${String(error)}`);
     reported = true;
   }
   async function writeQueue(tracks: Track[]) {
-    pending = tracks;
+    pending = { tracks, state: capture() };
     if (writing) return;
     writing = true;
     try {
-      while (pending) {
+      while (pending && !disposed) {
         const next = pending;
         pending = null;
-        await savePlaybackQueue(next);
+        try {
+          publishedRevision = await savePlaybackQueue(next.tracks, () =>
+            next.tracks === queue.queue ? capture() : next.state,
+          );
+          publishedTracks = next.tracks;
+          checkpoint();
+        } catch (error) {
+          report(error);
+        }
       }
-    } catch (error) {
-      report(error);
     } finally {
       writing = false;
     }
   }
+  function capture(): PlaybackCheckpoint {
+    return {
+      currentTrack: queue.currentTrack,
+      currentTime: player.currentTime,
+      volume: player.volume,
+      isShuffled: queue.isShuffled,
+      repeatMode: queue.repeatMode,
+      history: queue.sessionHistory,
+      wasPlaying: player.isPlaying,
+      queueEmpty: queue.queue.length === 0,
+    };
+  }
   function checkpoint() {
-    if (!ready) return;
+    if (!ready || disposed || publishedTracks !== queue.queue || !publishedRevision) return;
     try {
-      savePlaybackCheckpoint({
-        currentTrack: queue.currentTrack,
-        currentTime: player.currentTime,
-        volume: player.volume,
-        isShuffled: queue.isShuffled,
-        repeatMode: queue.repeatMode,
-        history: queue.sessionHistory,
-        wasPlaying: player.isPlaying,
-        queueEmpty: queue.queue.length === 0,
-      });
+      savePlaybackCheckpoint({ ...capture(), queueRevision: publishedRevision });
     } catch (error) {
       report(error);
     }
@@ -59,7 +72,9 @@ export function connectPlaybackSession(): () => void {
   const release = $effect.root(() => {
     const timeBucket = $derived(Math.floor(player.currentTime / 5));
     $effect(() => {
-      if (ready) void writeQueue(queue.queue);
+      if (!ready) return;
+      const tracks = queue.queue;
+      if (tracks !== publishedTracks) untrack(() => void writeQueue(tracks));
     });
     $effect(() => {
       if (!ready) return;
@@ -80,15 +95,30 @@ export function connectPlaybackSession(): () => void {
   });
   void (async () => {
     try {
-      const saved = readPlaybackCheckpoint();
-      const tracks = await readPlaybackQueue().catch((error) => {
+      const startingQueue = queue.queue;
+      let readFailed = false;
+      const snapshot = await readPlaybackSnapshot().catch((error) => {
         report(error);
-        return [];
+        readFailed = true;
+        return null;
       });
-      if (saved?.currentTrack && isTauri())
-        [saved.currentTrack] = await library.hydrate([saved.currentTrack]);
+      const saved = selectPlaybackCheckpoint(snapshot, readPlaybackCheckpoint());
+      if (saved?.currentTrack && isTauri()) {
+        try {
+          [saved.currentTrack] = await library.hydrate([saved.currentTrack]);
+        } catch (error) {
+          report(error);
+        }
+      }
       if (disposed) return;
-      const restored = saved && queue.restoreSession(tracks, saved);
+      const restored = saved && queue.restoreSession(snapshot?.tracks ?? [], saved);
+      if (restored && snapshot?.checkpoint) {
+        publishedRevision = snapshot.revision;
+        publishedTracks = queue.queue;
+      } else if (readFailed && (restored || queue.queue === startingQueue)) {
+        // Wait for a queue edit before writing after a failed read.
+        publishedTracks = queue.queue;
+      }
       ready = true;
       const navigation = performance.getEntriesByType('navigation')[0] as
         PerformanceNavigationTiming | undefined;

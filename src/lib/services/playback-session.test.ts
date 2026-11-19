@@ -1,5 +1,11 @@
 import { beforeEach, expect, it } from 'vitest';
-import { readPlaybackCheckpoint, savePlaybackCheckpoint, sessionTrack } from './playback-session';
+import {
+  readPlaybackCheckpoint,
+  savePlaybackCheckpoint,
+  selectPlaybackCheckpoint,
+  sessionTrack,
+  type PlaybackCheckpoint,
+} from './playback-session';
 
 const track = {
   id: 'old-id',
@@ -105,4 +111,26 @@ it('drops untrusted legacy artists and never stores uploader fields in sessions'
     musicMetadata: true,
     artist: 'Artist',
   });
+});
+
+it('pairs playback settings with the same durable revision and still accepts legacy snapshots', () => {
+  const checkpoint: PlaybackCheckpoint = {
+    currentTrack: track,
+    currentTime: 18,
+    volume: 50,
+    isShuffled: false,
+    repeatMode: 'off',
+    history: [],
+    wasPlaying: false,
+  };
+  const saved = { ...checkpoint, queueRevision: 'saved' };
+  const snapshot = { tracks: [track], revision: 'saved', checkpoint: saved };
+  const newestPosition = { ...saved, currentTime: 29 };
+  expect(selectPlaybackCheckpoint(snapshot, newestPosition)).toEqual(newestPosition);
+  expect(
+    selectPlaybackCheckpoint(snapshot, { ...newestPosition, queueRevision: 'interrupted' }),
+  ).toEqual(saved);
+  expect(selectPlaybackCheckpoint({ ...snapshot, checkpoint: null }, checkpoint)).toEqual(
+    checkpoint,
+  );
 });

@@ -11,6 +11,13 @@ export interface PlaybackCheckpoint {
   history: Track[];
   wasPlaying: boolean;
   queueEmpty?: boolean;
+  queueRevision?: string;
+}
+
+export interface PlaybackSnapshot {
+  tracks: Track[];
+  revision: string;
+  checkpoint: PlaybackCheckpoint | null;
 }
 
 /** Keep identities and display metadata, never private paths or expiring stream/proxy URLs. */
@@ -48,12 +55,14 @@ export function sessionTrack(value: unknown): Track | null {
 }
 
 export function readPlaybackCheckpoint(): PlaybackCheckpoint | null {
-  const value = readSaved<Record<string, unknown> | null>(
-    'playback',
-    null,
-    (v): v is Record<string, unknown> => !!v && typeof v === 'object',
+  return parseCheckpoint(
+    readSaved('playback', null, (v): v is Record<string, unknown> => !!v && typeof v === 'object'),
   );
-  if (!value) return null;
+}
+
+function parseCheckpoint(input: unknown): PlaybackCheckpoint | null {
+  if (!input || typeof input !== 'object') return null;
+  const value = input as Record<string, unknown>;
   return {
     currentTrack: sessionTrack(value.currentTrack),
     currentTime:
@@ -75,15 +84,33 @@ export function readPlaybackCheckpoint(): PlaybackCheckpoint | null {
       : [],
     wasPlaying: value.wasPlaying === true,
     queueEmpty: value.queueEmpty === true,
+    queueRevision: typeof value.queueRevision === 'string' ? value.queueRevision : undefined,
+  };
+}
+
+function sanitizeCheckpoint(value: PlaybackCheckpoint): PlaybackCheckpoint {
+  return {
+    ...value,
+    currentTrack: sessionTrack(value.currentTrack),
+    history: value.history
+      .slice(-100)
+      .map(sessionTrack)
+      .filter((track): track is Track => !!track),
   };
 }
 
 export function savePlaybackCheckpoint(value: PlaybackCheckpoint): void {
-  save('playback', {
-    ...value,
-    currentTrack: sessionTrack(value.currentTrack),
-    history: value.history.slice(-100).map(sessionTrack).filter(Boolean),
-  });
+  save('playback', sanitizeCheckpoint(value));
+}
+
+export function selectPlaybackCheckpoint(
+  snapshot: PlaybackSnapshot | null,
+  latest: PlaybackCheckpoint | null,
+): PlaybackCheckpoint | null {
+  if (!snapshot || latest?.queueRevision === snapshot.revision) return latest;
+  if (snapshot.checkpoint) return snapshot.checkpoint;
+  // Older IndexedDB snapshots only contain queue chunks and their ID.
+  return latest?.queueRevision ? null : latest;
 }
 
 function open(): Promise<IDBDatabase> {
@@ -106,7 +133,10 @@ function complete(transaction: IDBTransaction): Promise<void> {
 }
 
 /** Chunked asynchronous snapshots keep large queues off synchronous localStorage. */
-export async function savePlaybackQueue(tracks: Track[]): Promise<void> {
+export async function savePlaybackQueue(
+  tracks: Track[],
+  latestCheckpoint: () => PlaybackCheckpoint,
+): Promise<string> {
   const db = await open();
   const revision = crypto.randomUUID();
   const chunks = Math.ceil(tracks.length / 200);
@@ -123,9 +153,10 @@ export async function savePlaybackQueue(tracks: Track[]): Promise<void> {
       await complete(transaction);
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    // Publish only a complete snapshot; interruption retains the previous queue.
+    const checkpoint = sanitizeCheckpoint({ ...latestCheckpoint(), queueRevision: revision });
+    // Publish queue and checkpoint together once all chunks are durable.
     const transaction = db.transaction(['state', 'chunks'], 'readwrite');
-    transaction.objectStore('state').put({ revision, chunks }, 'queue');
+    transaction.objectStore('state').put({ revision, chunks, checkpoint }, 'queue');
     const request = transaction.objectStore('chunks').openCursor();
     request.onsuccess = () => {
       const cursor = request.result;
@@ -134,16 +165,20 @@ export async function savePlaybackQueue(tracks: Track[]): Promise<void> {
       cursor.continue();
     };
     await complete(transaction);
+    return revision;
   } finally {
     db.close();
   }
 }
 
-export async function readPlaybackQueue(): Promise<Track[]> {
+export async function readPlaybackSnapshot(): Promise<PlaybackSnapshot | null> {
   const db = await open();
   try {
     // Read header and chunks in one transaction so a concurrent publication is atomic.
     const transaction = db.transaction(['state', 'chunks'], 'readonly');
+    let revision: string | undefined;
+    let checkpoint: PlaybackCheckpoint | null = null;
+    let chunkCount = 0;
     const result: (Track[] | null)[] = [];
     const request = transaction.objectStore('state').get('queue');
     request.onsuccess = () => {
@@ -156,7 +191,10 @@ export async function readPlaybackQueue(): Promise<Track[]> {
         header.chunks > 100_000
       )
         return;
-      for (let i = 0; i < header.chunks; i++) {
+      revision = header.revision;
+      checkpoint = parseCheckpoint(header.checkpoint);
+      chunkCount = header.chunks;
+      for (let i = 0; i < chunkCount; i++) {
         const chunk = transaction.objectStore('chunks').get(`${header.revision}:${i}`);
         chunk.onsuccess = () => {
           result[i] = Array.isArray(chunk.result) ? chunk.result : null;
@@ -164,16 +202,17 @@ export async function readPlaybackQueue(): Promise<Track[]> {
       }
     };
     await complete(transaction);
+    if (!revision || result.length !== chunkCount) return null;
     const tracks: Track[] = [];
     for (const chunk of result) {
-      if (!chunk) return [];
+      if (!chunk) return null;
       for (const value of chunk) {
         const track = sessionTrack(value);
         if (track) tracks.push(track);
       }
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    return tracks;
+    return { tracks, revision, checkpoint };
   } finally {
     db.close();
   }
