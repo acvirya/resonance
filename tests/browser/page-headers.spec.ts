@@ -70,7 +70,9 @@ test('Downloaded keeps search above the columns and preserves text selection dur
 }) => {
   await page.setViewportSize({ width: 375, height: 640 });
   await installTauriFixture(page, { trackCount: 40 });
-  await page.addInitScript(() => {
+  await page.goto('/collections');
+  await expect(page.getByRole('row', { name: 'Play Song 00000', exact: true })).toBeVisible();
+  await page.evaluate(() => {
     const records = Object.fromEntries(
       Array.from({ length: 40 }, (_, i) => [
         `youtube:${String(i).padStart(11, '0')}`,
@@ -81,6 +83,8 @@ test('Downloaded keeps search above the columns and preserves text selection dur
       '__native_fixture',
       JSON.stringify({ migrated: true, records, playlists: [] }),
     );
+  });
+  await page.addInitScript(() => {
     sessionStorage.setItem(
       'resonance.navigation.v1',
       JSON.stringify([['collection:downloaded', { search: 'Song' }]]),

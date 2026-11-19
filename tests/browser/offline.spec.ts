@@ -5,7 +5,9 @@ test('a previously enabled offline filter no longer hides streaming tracks in Li
   page,
 }) => {
   await installTauriFixture(page);
-  await page.addInitScript(() => {
+  await page.goto('/collections');
+  await expect(page.getByRole('row', { name: 'Play YouTube Fixture', exact: true })).toBeVisible();
+  await page.evaluate(() => {
     const track = {
       id: 'youtube:fixture0001',
       youtubeId: 'fixture0001',
@@ -25,6 +27,8 @@ test('a previously enabled offline filter no longer hides streaming tracks in Li
         playlists: [{ id: 'mix', name: 'Streaming mix', tracks: [track] }],
       }),
     );
+  });
+  await page.addInitScript(() => {
     sessionStorage.setItem(
       'resonance.navigation.v1',
       JSON.stringify(
