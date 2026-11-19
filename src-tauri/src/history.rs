@@ -302,7 +302,7 @@ impl Library {
                 .map_err(err)?;
             // Restore files before publishing rows. A failed move leaves the journal retryable.
             for source in &media {
-                crate::online::video_url(source)?;
+                crate::models::validate_youtube_id(source)?;
                 let from = self.root().join("undo").join(id).join(source_key(source));
                 let target = self.asset_dir(source);
                 if from.exists() {
@@ -410,7 +410,7 @@ impl Library {
             }
             let moves: Vec<(String, String)> = serde_json::from_str(&json).map_err(err)?;
             for (source, name) in moves {
-                crate::online::video_url(&source)?;
+                crate::models::validate_youtube_id(&source)?;
                 let asset_json: String = db
                     .query_row(
                         "SELECT json FROM undo_media WHERE event_id=?1 AND youtube_id=?2",

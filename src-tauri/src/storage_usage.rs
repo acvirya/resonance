@@ -177,7 +177,8 @@ impl Quarantine {
         let mut owners = std::collections::HashMap::new();
         for row in rows {
             let (event, source) = row.map_err(|e| e.to_string())?;
-            if uuid::Uuid::parse_str(&event).is_err() || crate::online::video_url(&source).is_err()
+            if uuid::Uuid::parse_str(&event).is_err()
+                || crate::models::validate_youtube_id(&source).is_err()
             {
                 continue;
             }
