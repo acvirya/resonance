@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Disc3 } from 'lucide-svelte';
+  import { asset } from '$app/paths';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { page } from '$app/state';
   import { primaryNavigation, isNavigationActive } from '$lib/navigation';
@@ -10,11 +10,7 @@
   class="hidden h-full min-h-0 w-20 shrink-0 flex-col overflow-y-auto border-r border-zinc-800 bg-zinc-950 p-3 md:flex lg:w-60"
 >
   <div class="mb-6 flex h-12 shrink-0 items-center gap-3 px-2">
-    <div
-      class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-emerald-400 to-cyan-400 text-zinc-950"
-    >
-      <Disc3 class="h-6 w-6" />
-    </div>
+    <img src={asset('/favicon.png')} alt="" width="40" height="40" class="shrink-0" />
     <div class="hidden min-w-0 lg:block">
       <h1 class="text-base font-bold tracking-tight">Resonance</h1>
       <p class="text-[11px] text-zinc-500">Your music, everywhere.</p>

@@ -1,15 +1,6 @@
 <script lang="ts">
-  import {
-    Disc3,
-    ChevronDown,
-    Minus,
-    Square,
-    Copy,
-    X,
-    Minimize2,
-    Expand,
-    Undo2,
-  } from 'lucide-svelte';
+  import { ChevronDown, Minus, Square, Copy, X, Minimize2, Expand, Undo2 } from 'lucide-svelte';
+  import { asset } from '$app/paths';
   import { undo } from '$lib/stores/undo.svelte';
   import { desktop } from '$lib/stores/desktop.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -63,10 +54,7 @@
     }}
     class="ml-1 flex h-9 shrink-0 items-center gap-2 rounded-lg px-2 text-xs font-semibold tracking-tight text-zinc-200 transition-colors hover:bg-zinc-800/70 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-400 sm:ml-2 sm:px-3"
   >
-    <span
-      class="flex h-6 w-6 items-center justify-center rounded-lg bg-linear-to-br from-emerald-400 to-cyan-400 text-zinc-950"
-      ><Disc3 class="h-4 w-4" /></span
-    >
+    <img src={asset('/favicon.png')} alt="" width="24" height="24" class="shrink-0" />
     <span>Resonance</span><ChevronDown class="h-3 w-3 text-zinc-500" />
   </button>
   <div data-tauri-drag-region class="h-full min-w-0 flex-1"></div>
