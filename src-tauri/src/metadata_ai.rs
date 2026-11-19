@@ -2,6 +2,7 @@
 mod catalogue;
 mod commands;
 mod credentials;
+mod provider_http;
 mod providers;
 pub use catalogue::*;
 pub use commands::*;

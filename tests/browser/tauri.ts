@@ -17,6 +17,7 @@ export async function installTauriFixture(
     failPrimaryStream?: boolean;
     metadataTitle?: string;
     metadataArtist?: string;
+    metadataRetryAt?: number;
     remoteCoverUrl?: string;
     playbackError?: string;
     playbackDelay?: number;
@@ -80,6 +81,7 @@ export async function installTauriFixture(
       failPrimaryStream,
       metadataTitle,
       metadataArtist,
+      metadataRetryAt,
       remoteCoverUrl,
       playbackError,
       playbackDelay,
@@ -177,14 +179,16 @@ export async function installTauriFixture(
       const listeners = new Map<string, number[]>();
       const calls: { command: string; args: Record<string, unknown> }[] = [];
       const completedScans: string[] = [];
-      const metadataKeys = new Set<string>();
+      const metadataKeys = new Set(metadataRetryAt ? ['tavily', 'openRouter'] : []);
       const metadataConfig: MetadataConfiguration = {
         autoExtract: false,
         model: 'z-ai/glm-5.3-flash',
         provider: 'relace/fp4',
         reasoning: 'low',
       };
-      let metadataState: 'none' | 'ready' | 'extracted' = 'none';
+      let metadataState: 'none' | 'queued' | 'ready' | 'extracted' = metadataRetryAt
+        ? 'queued'
+        : 'none';
       const proposal: MetadataProposal = {
         fields: {
           title: 'Canonical fixture title',
@@ -242,6 +246,7 @@ export async function installTauriFixture(
                   openRouterKeySaved: metadataKeys.has('openRouter'),
                   credentialError: null,
                   paused: null,
+                  retryAt: metadataRetryAt ?? null,
                 };
               case 'metadata_set_key':
                 if (args.value) metadataKeys.add(String(args.provider));
@@ -279,6 +284,7 @@ export async function installTauriFixture(
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
                 const current =
+                  (metadataState === 'queued' && args.category === 'queue') ||
                   (metadataState === 'ready' && args.category === 'confirmation') ||
                   (metadataState === 'extracted' && args.category === 'extracted');
                 const matches =
@@ -291,6 +297,7 @@ export async function installTauriFixture(
                           track,
                           token: 'test-token',
                           status: metadataState,
+                          error: metadataState === 'queued' ? 'OpenRouter rate limit' : null,
                           replaceEdits: true,
                           proposal,
                         },
@@ -847,6 +854,7 @@ export async function installTauriFixture(
       failPrimaryStream: options.failPrimaryStream ?? false,
       metadataTitle: options.metadataTitle,
       metadataArtist: options.metadataArtist,
+      metadataRetryAt: options.metadataRetryAt,
       remoteCoverUrl: options.remoteCoverUrl,
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,

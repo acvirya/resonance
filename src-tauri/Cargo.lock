@@ -4614,6 +4614,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "hound",
+ "httpdate",
  "keyring",
  "lofty",
  "reqwest",

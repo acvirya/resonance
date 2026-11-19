@@ -164,6 +164,7 @@ pub struct Settings {
     open_router_key_saved: bool,
     credential_error: Option<String>,
     paused: Option<String>,
+    retry_at: Option<i64>,
 }
 
 #[tauri::command]
@@ -182,6 +183,7 @@ pub async fn metadata_settings(
                 open_router_key_saved: openrouter.as_ref().is_ok_and(Option::is_some),
                 credential_error: tavily.err().or_else(|| openrouter.err()),
                 paused,
+                retry_at: library.metadata_retry_at()?,
             })
         })
         .await

@@ -52,6 +52,8 @@
   let mutation = $state('');
   let expanded = $state<string | null>(null);
   let revision = $state(0);
+  let clock = $state(Date.now());
+  let retryAt = $derived(settings?.retryAt && settings.retryAt > clock ? settings.retryAt : null);
   let settingsRequest = 0;
 
   function navigate(filter: MetadataCategory, history = false, track: string | null = null) {
@@ -68,7 +70,10 @@
     const request = ++settingsRequest;
     try {
       const result = await metadataAi.settings();
-      if (request === settingsRequest) settings = result;
+      if (request === settingsRequest) {
+        settings = result;
+        clock = Date.now();
+      }
     } catch (failure) {
       if (request === settingsRequest) toasts.show(failure);
     }
@@ -86,6 +91,14 @@
   });
 
   $effect(() => pageMemory.save(view));
+  $effect(() => {
+    if (!retryAt) return;
+    const timer = setTimeout(
+      () => (clock = Date.now()),
+      Math.min(retryAt - clock, 2_147_483_647),
+    );
+    return () => clearTimeout(timer);
+  });
   $effect(() => {
     if (!native || usage) return;
     const search = view.search;
@@ -193,6 +206,14 @@
           {/if}
           <a href="/settings" class="min-h-9 content-center underline">Open Settings</a>
         </div>
+      {:else if retryAt}
+        <p
+          class="rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200"
+          role="status"
+        >
+          Extraction will retry automatically after
+          <time datetime={new Date(retryAt).toISOString()}>{new Date(retryAt).toLocaleString()}</time>.
+        </p>
       {/if}
     {/if}
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -238,7 +259,9 @@
               <div class="min-w-0 flex-[1_1_9rem]">
                 <p class="text-sm font-medium wrap-anywhere">{job.track.title}</p>
                 <p class="text-xs wrap-anywhere text-zinc-400">
-                  {job.track.artist || 'Unknown Artist'} · {labels[job.status]}
+                  {job.track.artist || 'Unknown Artist'} · {job.status === 'queued' && job.error
+                    ? 'Waiting to retry'
+                    : labels[job.status]}
                 </p>
                 {#if job.error}<p class="mt-1 text-xs wrap-anywhere text-amber-300">
                     {job.error}

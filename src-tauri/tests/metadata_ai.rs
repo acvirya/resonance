@@ -370,6 +370,7 @@ fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
             message: "Offline".into(),
             retry: true,
             pause: false,
+            retry_after: None,
         }),
     };
     for attempt in 1..=3 {
@@ -402,4 +403,60 @@ fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
     assert_eq!(usage["total"], 4);
     assert_eq!(usage["items"][0]["status"], "discarded");
     assert_eq!(usage["totals"]["tavilyCredits"], 1);
+}
+
+#[test]
+fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
+    use std::time::Duration;
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.remember(track("12345678901"), "add").unwrap();
+    db.enqueue_metadata(SONG, false).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    db.enqueue_metadata("12345678901", false).unwrap();
+    let failure = Outcome {
+        usage: Usage::default(),
+        result: Err(Failure {
+            message: "OpenRouter rate limit".into(),
+            retry: true,
+            pause: false,
+            retry_after: Some(Duration::from_secs(120)),
+        }),
+    };
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &failure)
+        .unwrap();
+    let retry_at = db.metadata_retry_at().unwrap().unwrap();
+    assert!(!db.has_due_metadata().unwrap());
+    assert!(db.claim_metadata().unwrap().is_none());
+    drop(db);
+
+    let db = Library::new(root.path()).unwrap();
+    db.recover_metadata_jobs().unwrap();
+    assert_eq!(db.metadata_retry_at().unwrap(), Some(retry_at));
+    let jobs = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(jobs.total, 2);
+    let deferred = jobs
+        .items
+        .iter()
+        .find(|job| job.token.as_ref() == Some(&work.token))
+        .unwrap();
+    assert_eq!(deferred.status, "queued");
+    assert_eq!(deferred.error.as_deref(), Some("OpenRouter rate limit"));
+    assert!(!db.has_due_metadata().unwrap());
+
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute(
+        "UPDATE settings SET value=0 WHERE key='metadata_retry_at'",
+        [],
+    )
+    .unwrap();
+    sql.execute("UPDATE metadata_jobs SET due=?1", [retry_at])
+        .unwrap();
+    sql.execute("UPDATE metadata_jobs SET due=0 WHERE youtube_id=?1", [SONG])
+        .unwrap();
+    assert!(db.metadata_retry_at().unwrap().is_none());
+    let retried = db.claim_metadata().unwrap().unwrap();
+    assert_eq!(retried.token, work.token);
+    assert_eq!(retried.attempt, 2);
 }

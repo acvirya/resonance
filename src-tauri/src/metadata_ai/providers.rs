@@ -1,7 +1,8 @@
+use super::provider_http::{self, Service};
 use super::{
     Configuration, Failure, Fields, MODELS, Outcome, Proposal, Result, Source, Usage, Work,
 };
-use reqwest::{Client, Url};
+use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -44,6 +45,7 @@ impl Providers {
     pub(super) fn new() -> Result<Self> {
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(45))
             .build()
@@ -59,12 +61,13 @@ impl Providers {
         futures_util::future::join_all(MODELS.iter().map(
             |&(id, name, preferred, provider_name)| async move {
                 let url = format!("{}/models/{id}/endpoints", self.openrouter);
-                let result = self
-                    .request(
-                        "OpenRouter",
-                        self.client.get(url).timeout(Duration::from_secs(8)),
-                    )
-                    .await;
+                let result = provider_http::request(
+                    Service::OpenRouter,
+                    self.client.get(url).timeout(Duration::from_secs(8)),
+                    1,
+                    |_| {},
+                )
+                .await;
                 let mut providers = catalogue_providers(result.as_ref().ok());
                 if providers.is_empty() {
                     providers.push(Provider {
@@ -180,15 +183,15 @@ impl Providers {
             "off" => body["reasoning"] = json!({"enabled":false,"exclude":true}),
             effort => body["reasoning"] = json!({"effort":effort,"exclude":true}),
         }
-        let data = self
-            .post(
-                "OpenRouter",
-                format!("{}/chat/completions", self.openrouter),
-                openrouter_key,
-                body,
-            )
-            .await?;
-        read_openrouter_usage(&data, usage);
+        let request = self.post(
+            format!("{}/chat/completions", self.openrouter),
+            openrouter_key,
+            body,
+        );
+        let data = provider_http::extraction_request(Service::OpenRouter, request, |data| {
+            read_openrouter_usage(data, usage);
+        })
+        .await?;
         let choice = &data["choices"][0];
         if choice["finish_reason"] == "length" {
             return Err(failure(
@@ -222,86 +225,24 @@ impl Providers {
         body: Value,
         usage: &mut Usage,
     ) -> ProviderResult<Value> {
-        let data = self
-            .post("Tavily", format!("{}/{path}", self.tavily), key, body)
-            .await?;
-        usage.tavily_credits += read_count(&data["usage"]["credits"]);
-        Ok(data)
-    }
-
-    async fn post(
-        &self,
-        service: &str,
-        url: String,
-        key: &str,
-        body: Value,
-    ) -> ProviderResult<Value> {
-        self.request(
-            service,
-            self.client
-                .post(url)
-                .bearer_auth(key)
-                .header("Content-Type", "application/json")
-                .body(body.to_string()),
-        )
+        let request = self.post(format!("{}/{path}", self.tavily), key, body);
+        provider_http::extraction_request(Service::Tavily, request, |data| {
+            usage.tavily_credits += read_count(&data["usage"]["credits"]);
+        })
         .await
     }
 
-    async fn request(
-        &self,
-        service: &str,
-        request: reqwest::RequestBuilder,
-    ) -> ProviderResult<Value> {
-        let connection = || Failure {
-            message: format!("{service} belum dapat dijangkau"),
-            retry: true,
-            pause: false,
-        };
-        let mut response = request.send().await.map_err(|_| connection())?;
-        if !response.status().is_success() {
-            return Err(http_failure(service, response.status().as_u16()));
-        }
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| connection())? {
-            if data.len() + chunk.len() > 2 * 1024 * 1024 {
-                return Err(failure(&format!("Respons {service} terlalu besar")));
-            }
-            data.extend_from_slice(&chunk);
-        }
-        let payload: Value = serde_json::from_slice(&data)
-            .map_err(|_| failure(&format!("Format respons {service} tidak valid")))?;
-        if let Some(error) = payload.get("error").filter(|error| !error.is_null()) {
-            let code = error["code"]
-                .as_u64()
-                .and_then(|code| u16::try_from(code).ok())
-                .unwrap_or(500);
-            return Err(http_failure(service, code));
-        }
-        Ok(payload)
+    fn post(&self, url: String, key: &str, body: Value) -> RequestBuilder {
+        self.client
+            .post(url)
+            .bearer_auth(key)
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
     }
 }
 
 fn failure(message: &str) -> Failure {
-    Failure {
-        message: message.into(),
-        retry: false,
-        pause: false,
-    }
-}
-
-fn http_failure(service: &str, status: u16) -> Failure {
-    let message = match status {
-        401 | 403 => format!("Periksa API key dan izin {service}"),
-        402 | 432 | 433 => format!("Batas kredit {service} tercapai"),
-        429 => format!("Batas permintaan {service} tercapai"),
-        400 | 404 => format!("Pengaturan atau endpoint {service} tidak tersedia (HTTP {status})"),
-        _ => format!("{service} gagal (HTTP {status})"),
-    };
-    Failure {
-        message,
-        retry: matches!(status, 408 | 429 | 500..=599),
-        pause: matches!(status, 400..=404 | 429 | 432 | 433),
-    }
+    Failure::terminal(message.into())
 }
 
 pub(super) fn valid_provider(id: &str) -> bool {
@@ -609,18 +550,30 @@ fn read_count(value: &Value) -> i64 {
 
 fn read_openrouter_usage(data: &Value, usage: &mut Usage) {
     let upstream = &data["usage"];
-    usage.prompt_tokens = read_count(&upstream["prompt_tokens"]);
-    usage.completion_tokens = read_count(&upstream["completion_tokens"]);
-    usage.cached_tokens = read_count(&upstream["prompt_tokens_details"]["cached_tokens"]);
-    usage.cost = upstream["cost"]
+    usage.prompt_tokens += read_count(&upstream["prompt_tokens"]);
+    usage.completion_tokens += read_count(&upstream["completion_tokens"]);
+    usage.cached_tokens += read_count(&upstream["prompt_tokens_details"]["cached_tokens"]);
+    if let Some(cost) = upstream["cost"]
         .as_f64()
-        .filter(|cost| cost.is_finite() && *cost >= 0.0);
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+    {
+        usage.cost = Some(usage.cost.unwrap_or(0.0) + cost);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Json, Router, http::HeaderMap, routing::post};
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, StatusCode},
+        response::IntoResponse,
+        routing::post,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     const SONG: &str = "abcdefghijk";
 
@@ -706,19 +659,24 @@ mod tests {
         assert_eq!(provider.completion_price, Some(0.5));
         assert_eq!(provider.cache_read_price, Some(0.0));
         assert_eq!(provider.cache_write_price, None);
-        assert!(http_failure("OpenRouter", 402).pause);
-        assert!(http_failure("Tavily", 503).retry);
     }
 
     #[tokio::test]
     async fn searches_and_extracts_before_pinned_openrouter_request_and_tracks_usage() {
+        let search_attempts = Arc::new(AtomicUsize::new(0));
+        let searches = search_attempts.clone();
+        let chat_attempts = Arc::new(AtomicUsize::new(0));
+        let chats = chat_attempts.clone();
         let router = Router::new()
-            .route("/search", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+            .route("/search", post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
                 assert_eq!(headers["authorization"], "Bearer fake-tavily");
                 assert_eq!(body["query"], "Source title Source singer");
                 assert_eq!(body["search_depth"], "basic");
                 assert_eq!(body["include_usage"], true);
-                Json(json!({"results":[],"usage":{"credits":1}}))
+                if searches.fetch_add(1, Ordering::Relaxed) == 0 {
+                    return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")]).into_response();
+                }
+                Json(json!({"results":[],"usage":{"credits":1}})).into_response()
             }))
             .route("/extract", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
                 assert_eq!(headers["authorization"], "Bearer fake-tavily");
@@ -729,7 +687,7 @@ mod tests {
                     "usage":{"credits":1}
                 }))
             }))
-            .route("/chat/completions", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+            .route("/chat/completions", post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
                 assert_eq!(headers["authorization"], "Bearer fake-openrouter");
                 assert_eq!(body["provider"]["only"], json!(["relace/fp4"]));
                 assert_eq!(body["provider"]["allow_fallbacks"], false);
@@ -737,11 +695,22 @@ mod tests {
                 let input: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
                 assert_eq!(input["evidence"][0]["id"], 1);
                 assert!(!input["evidence"][0]["text"].as_str().unwrap().contains("Transcript"));
+                match chats.fetch_add(1, Ordering::Relaxed) {
+                    0 => return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")],
+                        Json(json!({"error":{"code":429,"metadata":{"limit_source":"upstream_provider_shared_pool"}}})))
+                        .into_response(),
+                    1 => return ([("retry-after", "0")], Json(json!({
+                        "choices":[{"finish_reason":"error","message":{"content":"partial"},
+                            "error":{"code":502,"metadata":{"error_type":"provider_unavailable"}}}],
+                        "usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.00002}
+                    }))).into_response(),
+                    _ => {}
+                }
                 Json(json!({
                     "choices":[{"finish_reason":"stop","message":{"content":model_json().to_string()}}],
                     "usage":{"prompt_tokens":250,"completion_tokens":80,"cost":0.00018,
                              "prompt_tokens_details":{"cached_tokens":40}}
-                }))
+                })).into_response()
             }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -775,7 +744,11 @@ mod tests {
             .unwrap_or_else(|error| panic!("{}", error.message));
         assert_eq!(proposal.fields.release_year, Some(2022));
         assert_eq!(outcome.usage.tavily_credits, 2);
-        assert_eq!(outcome.usage.cost, Some(0.00018));
+        assert_eq!(search_attempts.load(Ordering::Relaxed), 2);
+        assert_eq!(chat_attempts.load(Ordering::Relaxed), 3);
+        assert!((outcome.usage.cost.unwrap() - 0.00020).abs() < f64::EPSILON);
+        assert_eq!(outcome.usage.prompt_tokens, 255);
+        assert_eq!(outcome.usage.completion_tokens, 81);
         assert_eq!(outcome.usage.cached_tokens, 40);
     }
 }

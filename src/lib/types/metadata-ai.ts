@@ -16,6 +16,7 @@ export interface MetadataSettings {
   openRouterKeySaved: boolean;
   credentialError: string | null;
   paused: string | null;
+  retryAt: number | null;
 }
 
 export interface MetadataProvider {

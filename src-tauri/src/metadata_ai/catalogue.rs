@@ -8,6 +8,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 pub const MODELS: [(&str, &str, &str, &str); 3] = [
     (
@@ -146,6 +147,34 @@ pub struct Failure {
     pub message: String,
     pub retry: bool,
     pub pause: bool,
+    pub retry_after: Option<Duration>,
+}
+
+impl Failure {
+    pub(super) fn terminal(message: String) -> Self {
+        Self {
+            message,
+            retry: false,
+            pause: false,
+            retry_after: None,
+        }
+    }
+
+    pub(super) fn transient(message: String, retry_after: Option<Duration>) -> Self {
+        Self {
+            message,
+            retry: true,
+            pause: false,
+            retry_after,
+        }
+    }
+
+    pub(super) fn paused(message: String) -> Self {
+        Self {
+            pause: true,
+            ..Self::terminal(message)
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -182,7 +211,12 @@ impl Library {
             .map_err(err)?;
         let old_auto = has_setting(&tx, "metadata_auto")?;
         let mut configuration = configuration(&tx)?;
+        let old_route = (configuration.model.clone(), configuration.provider.clone());
         update(&mut configuration);
+        if old_route.0 != configuration.model || old_route.1 != configuration.provider {
+            tx.execute("DELETE FROM settings WHERE key='metadata_retry_at'", [])
+                .map_err(err)?;
+        }
         let json = serde_json::to_string(&configuration).map_err(err)?;
         set_setting(&tx, "metadata_configuration", &json)?;
         if configuration.auto_extract != old_auto {
@@ -192,6 +226,18 @@ impl Library {
             }
         }
         tx.commit().map_err(err)
+    }
+
+    pub fn metadata_retry_at(&self) -> Result<Option<i64>> {
+        self.connect()?
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM settings
+             WHERE key='metadata_retry_at' AND CAST(value AS INTEGER)>?1",
+                [now()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(err)
     }
 
     pub fn recover_metadata_jobs(&self) -> Result<()> {
@@ -338,6 +384,12 @@ impl Library {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
         let usage = &outcome.usage;
+        let date = now();
+        let defer_until = |delay: Duration| {
+            date.saturating_add(i64::try_from(delay.as_millis()).unwrap_or(i64::MAX))
+                .min(8_640_000_000_000_000)
+        };
+        let backoff = date + 5_000 * 4_i64.pow(work.attempt.saturating_sub(1).min(2));
         let (status, proposal, error, due) = match &outcome.result {
             Ok(proposal) => (
                 "ready",
@@ -348,10 +400,17 @@ impl Library {
             Err(failure) if failure.retry && work.attempt < 3 => (
                 "queued",
                 None,
-                Some(&failure.message),
-                now() + 5_000 * 4_i64.pow(work.attempt - 1),
+                Some(failure.message.clone()),
+                backoff.max(failure.retry_after.map_or(0, defer_until)),
             ),
-            Err(failure) => ("failed", None, Some(&failure.message), 0),
+            Err(failure) => {
+                let message = if failure.retry {
+                    format!("{} · batas percobaan tercapai", failure.message)
+                } else {
+                    failure.message.clone()
+                };
+                ("failed", None, Some(message), 0)
+            }
         };
         let current = tx
             .query_row(
@@ -375,6 +434,19 @@ impl Library {
                 usage.completion_tokens, usage.cached_tokens, usage.cost, usage.tavily_credits]
         ).map_err(err)?;
         if current {
+            if let Err(failure) = &outcome.result
+                && let Some(delay) = failure.retry_after
+            {
+                let active_config = configuration(&tx)?;
+                if active_config.model == config.model && active_config.provider == config.provider
+                {
+                    tx.execute(
+                        "INSERT INTO settings(key,value) VALUES('metadata_retry_at',?1)
+                         ON CONFLICT(key) DO UPDATE SET value=max(CAST(settings.value AS INTEGER),?1)",
+                        [defer_until(delay).max(backoff)],
+                    ).map_err(err)?;
+                }
+            }
             tx.execute(
                 "UPDATE metadata_jobs SET status=?3,proposal=?4,error=?5,due=?6 WHERE youtube_id=?1 AND token=?2",
                 params![id,work.token,status,proposal,error,due]
@@ -582,6 +654,7 @@ impl Library {
 const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,t.edited
     FROM metadata_jobs m JOIN tracks t USING(youtube_id)
     WHERE t.in_library=1 AND m.status='queued' AND m.due<=?1
+    AND COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='metadata_retry_at'),0)<=?1
     AND m.manual>=?2
     ORDER BY m.manual DESC,m.due,m.created,m.youtube_id LIMIT 1";
 

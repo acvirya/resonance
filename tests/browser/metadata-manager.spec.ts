@@ -1,6 +1,18 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('shows a scheduled provider retry on the existing queue job', async ({ page }) => {
+  const retryAt = Date.now() + 60_000;
+  await installTauriFixture(page, { metadataRetryAt: retryAt });
+  await page.goto('/collections?tab=metadata');
+  const notice = page.getByText(/Extraction will retry automatically after/);
+  await expect(notice).toBeVisible();
+  await expect(notice.locator('time')).toHaveAttribute('datetime', new Date(retryAt).toISOString());
+  await expect(page.getByText(/Waiting to retry/)).toHaveCount(1);
+  await expect(page.getByText('OpenRouter rate limit')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume queue' })).toHaveCount(0);
+});
+
 test('saves keys without retaining them in the WebView and reviews an explicit AI overwrite', async ({
   page,
 }) => {
