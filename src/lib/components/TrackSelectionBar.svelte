@@ -27,7 +27,8 @@
       saving = false;
     }
   }
-  function actions(event: MouseEvent) {
+  export function openActions(event: MouseEvent) {
+    if (!selected.length || saving) return;
     contextMenu.open(event, [
       {
         label: 'Download selected',
@@ -62,20 +63,23 @@
   }
 </script>
 
-<div class="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2 text-xs">
+<div class="flex h-11 min-w-0 items-center justify-between gap-2 text-xs">
   <span role="status" class="font-medium text-emerald-300">{selected.length} selected</span>
   <div class="flex items-center gap-1">
     <button
-      class="button-secondary text-xs"
+      class="button-secondary px-3 sm:px-4"
+      aria-label="Select this page"
+      title="Select this page"
       disabled={saving}
       onclick={() => selection.all(tracks.map((t) => t.id))}
-      ><CheckCheck class="mr-1 inline h-4 w-4" />Select this page</button
+      ><CheckCheck class="h-4 w-4" /><span class="hidden text-xs sm:inline">Select this page</span
+      ></button
     >
     <button
       class="icon-button"
       aria-label="Actions for selected tracks"
       disabled={!selected.length || saving}
-      onclick={actions}><MoreHorizontal class="h-5 w-5" /></button
+      onclick={openActions}><MoreHorizontal class="h-5 w-5" /></button
     >
     <button
       class="icon-button"

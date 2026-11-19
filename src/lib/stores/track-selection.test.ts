@@ -35,3 +35,15 @@ it('includes an explicit selection once and uses it as the range anchor', () => 
   selection.select('d', order, true);
   expect([...selection.ids]).toEqual(['b', 'c', 'd']);
 });
+
+it('adds every crossed row without clearing earlier selections or toggling revisited rows', () => {
+  const selection = new TrackSelection();
+  const order = ['a', 'b', 'c', 'd', 'e', 'f'];
+  selection.include('a', order);
+  selection.includeRange(order, 4, 2);
+  selection.includeRange(order, 2, 3);
+  selection.includeRange(order, 3, 10);
+  expect([...selection.ids].sort()).toEqual(['a', 'c', 'd', 'e']);
+  selection.select('f', order, true);
+  expect([...selection.ids]).toEqual(['d', 'e', 'f']);
+});

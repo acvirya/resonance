@@ -6,6 +6,20 @@ async function selectFirstTrack(page: Page) {
   await page.getByRole('menuitem', { name: 'Select track', exact: true }).click();
 }
 
+function trackRow(page: Page, index: number) {
+  return page.getByRole('row', {
+    name: `Play Song ${String(index).padStart(5, '0')}`,
+    exact: true,
+  });
+}
+
+async function trackPoint(page: Page, index: number) {
+  const row = trackRow(page, index);
+  await expect(row).toBeInViewport({ ratio: 1 });
+  const box = (await row.boundingBox())!;
+  return { x: box.x + 80, y: box.y + box.height / 2 };
+}
+
 test('Ctrl and Shift select a bounded page, queue the selection once and undo it once', async ({
   page,
 }) => {
@@ -158,17 +172,19 @@ for (const width of [320, 375, 768, 1024, 1920]) {
 }
 
 test('a scrolling touch cancels long press instead of selecting', async ({ page }) => {
-  await installTauriFixture(page, { trackCount: 5 });
+  await page.setViewportSize({ width: 375, height: 640 });
+  await installTauriFixture(page, { trackCount: 40 });
   await page.goto('/collections');
-  const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
-  await row.dispatchEvent('pointerdown', {
-    pointerType: 'touch',
-    isPrimary: true,
-    clientX: 100,
-    clientY: 300,
-  });
-  await row.dispatchEvent('pointermove', { pointerType: 'touch', clientX: 100, clientY: 350 });
-  await page.waitForTimeout(600);
+  const from = await trackPoint(page, 3);
+  const to = await trackPoint(page, 0);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [to] });
+  await expect
+    .poll(() => page.getByRole('main').evaluate((main) => main.scrollTop))
+    .toBeGreaterThan(0);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(page.getByLabel('Actions for selected tracks')).toHaveCount(0);
 });
 test('creates a playlist containing the selection with one native transaction', async ({
@@ -249,4 +265,73 @@ test('a native touch hold selects a track without opening its context menu or st
       (window as any).__calls.filter((c: any) => c.command === 'resolve_stream'),
     ),
   ).toHaveLength(0);
+});
+
+test('right-click on any row uses the current selection and queues it as one group', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 5 });
+  await page.goto('/collections');
+  await trackRow(page, 0).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Select track', exact: true })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Select track', exact: true }).click();
+  await trackRow(page, 1).click();
+  await trackRow(page, 4).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Select track', exact: true })).toHaveCount(0);
+  await expect(trackRow(page, 4)).toHaveAttribute('aria-selected', 'false');
+  await page.getByRole('menuitem', { name: 'Queue selected last', exact: true }).click();
+  await page.getByLabel('Toggle Queue').click();
+  await expect(page.getByRole('list', { name: 'Playing queue' }).getByRole('listitem')).toHaveCount(
+    2,
+  );
+});
+
+test('a mouse drag enters selection and adds every crossed row through fast moves and reversals', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await installTauriFixture(page, { trackCount: 8 });
+  await page.goto('/collections');
+  const [first, third, fourth, fifth, seventh] = await Promise.all(
+    [0, 2, 3, 4, 6].map((index) => trackPoint(page, index)),
+  );
+  await page.mouse.move(fifth.x, fifth.y);
+  await page.mouse.down();
+  await page.mouse.move(third.x, third.y);
+  await page.mouse.move(fourth.x, fourth.y);
+  await page.mouse.up();
+  await expect(page.getByText('3 selected', { exact: true })).toBeVisible();
+
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(seventh.x, seventh.y);
+  await page.mouse.up();
+  await expect(page.getByText('7 selected', { exact: true })).toBeVisible();
+  await expect(trackRow(page, 7)).toHaveAttribute('aria-selected', 'false');
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
+});
+
+test('native touch drag selects after the first hold and immediately in selection mode', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await installTauriFixture(page, { trackCount: 5 });
+  await page.goto('/collections');
+  const [first, third, fourth, fifth] = await Promise.all(
+    [0, 2, 3, 4].map((index) => trackPoint(page, index)),
+  );
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first] });
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [third] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByText('3 selected', { exact: true })).toBeVisible();
+
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [fifth] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [fourth] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByText('5 selected', { exact: true })).toBeVisible();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
 });

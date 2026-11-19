@@ -35,13 +35,19 @@
   } = $props();
 
   const selection = new TrackSelection();
+  const order = $derived(tracks.map((track) => track.id));
   let stickyHeader = $state<HTMLDivElement>();
-  let longPress:
+  let selectionBar = $state<TrackSelectionBar>();
+  let list = $state<HTMLDivElement>();
+  let press:
     | {
         pointerId: number;
-        pointerType: string;
+        touch: boolean;
         x: number;
         y: number;
+        order: string[];
+        lastIndex: number;
+        selecting: boolean;
         timer: ReturnType<typeof setTimeout>;
       }
     | undefined;
@@ -52,7 +58,7 @@
     selection.clear();
   });
   $effect(() => {
-    selection.retain(tracks.map((t) => t.id));
+    selection.retain(order);
   });
   onDestroy(cancelPress);
   function clickTrack(event: MouseEvent, track: Track) {
@@ -62,53 +68,77 @@
       return;
     }
     if (selection.active || event.ctrlKey || event.metaKey || event.shiftKey) {
-      selection.select(
-        track.id,
-        tracks.map((t) => t.id),
-        event.shiftKey,
-        event.ctrlKey || event.metaKey,
-      );
+      selection.select(track.id, order, event.shiftKey, event.ctrlKey || event.metaKey);
     } else handlePlay(track);
   }
-  function selectTrack(track: Track) {
-    selection.include(
-      track.id,
-      tracks.map((t) => t.id),
-    );
-  }
   function cancelPress(event?: PointerEvent) {
-    if (!longPress || (event && event.pointerId !== longPress.pointerId)) return;
-    clearTimeout(longPress.timer);
-    longPress = undefined;
+    if (!press || (event && event.pointerId !== press.pointerId)) return;
+    clearTimeout(press.timer);
+    press = undefined;
   }
-  function press(event: PointerEvent, track: Track) {
+  function startSelection(index: number) {
+    if (!press || press.order !== order) return;
+    clearTimeout(press.timer);
+    selection.includeRange(order, press.lastIndex, index);
+    press.lastIndex = index;
+    press.selecting = true;
+    suppressClick = true;
+  }
+  function startPress(event: PointerEvent, index: number) {
     if (!event.isPrimary || event.button !== 0) return;
     cancelPress();
     suppressClick = false;
-    longPress = {
+    press = {
       pointerId: event.pointerId,
-      pointerType: event.pointerType,
+      touch: event.pointerType === 'touch',
       x: event.clientX,
       y: event.clientY,
-      timer: setTimeout(() => {
-        selectTrack(track);
-        suppressClick = true;
-      }, 500),
+      order,
+      lastIndex: index,
+      selecting: false,
+      timer: setTimeout(() => startSelection(index), 500),
     };
   }
   function move(event: PointerEvent) {
-    if (longPress && Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > 10)
-      cancelPress(event);
+    if (!press || press.pointerId !== event.pointerId) return;
+    if (press.order !== order || (!press.touch && !(event.buttons & 1))) {
+      cancelPress();
+      return;
+    }
+    if (!press.selecting) {
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 10) return;
+      if (press.touch && !selection.active) {
+        cancelPress();
+        return;
+      }
+      startSelection(press.lastIndex);
+    }
+    const row = document
+      .elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>('[data-virtual-index]');
+    if (!row || !list?.contains(row)) return;
+    const index = Number(row.dataset.virtualIndex);
+    if (index !== press.lastIndex) startSelection(index);
+  }
+  function preserveTouchDrag(node: HTMLElement) {
+    // Let a normal swipe scroll, even when it starts on a track.
+    function touchMove(event: TouchEvent) {
+      if (press?.touch && selection.active && event.touches.length === 1 && event.cancelable)
+        event.preventDefault();
+    }
+    node.addEventListener('touchmove', touchMove, { passive: false });
+    return { destroy: () => node.removeEventListener('touchmove', touchMove) };
   }
   function selectionKey(event: KeyboardEvent) {
     if (event.target instanceof HTMLInputElement) return;
     if (event.key === 'Escape' && selection.active) {
       event.stopPropagation();
+      cancelPress();
       selection.clear();
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && selection.active) {
       event.preventDefault();
-      selection.all(tracks.map((t) => t.id));
+      selection.all(order);
     }
   }
   // Identitas tetap sama setelah audio online tersedia secara offline.
@@ -141,30 +171,59 @@
     trackMenu(event, track, {
       onDownload,
       onRemove: onRemove ? () => onRemove?.(index) : undefined,
-      onSelect: () => selectTrack(track),
+      onSelect: () => selection.include(track.id, order),
     });
   }
+  function rightClick(event: MouseEvent, track: Track, index: number) {
+    if (press?.touch || (event instanceof PointerEvent && event.pointerType === 'touch')) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    cancelPress();
+    if (selection.active) {
+      if (!selection.ids.size) selection.include(track.id, order);
+      selectionBar?.openActions(event);
+    } else handleContextMenu(event, track, index);
+  }
 </script>
+
+<svelte:window
+  onpointermove={move}
+  onpointerup={cancelPress}
+  onpointercancel={cancelPress}
+  onblur={() => cancelPress()}
+/>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="w-full min-w-0 select-none" onkeydown={selectionKey}>
   <div bind:this={stickyHeader} class="track-table-header sticky z-20 bg-zinc-950">
     {@render controls?.()}
     {#if tracks.length}
-      {#if selection.active}<TrackSelectionBar {selection} {tracks} {playlistId} />{/if}
-      <div
-        role="group"
-        aria-label="Track columns"
-        class="track-grid items-center border-b border-zinc-800 px-2 py-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
-      >
-        <span class="hidden text-center sm:block">#</span><span>Title</span><span
-          class="hidden lg:block">Album</span
-        ><span class="text-right">Actions</span>
+      <div class="border-b border-zinc-800">
+        {#if selection.active}
+          <TrackSelectionBar bind:this={selectionBar} {selection} {tracks} {playlistId} />
+        {:else}
+          <div
+            role="group"
+            aria-label="Track columns"
+            class="track-grid h-11 items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
+          >
+            <span class="hidden text-center sm:block">#</span><span>Title</span><span
+              class="hidden lg:block">Album</span
+            ><span class="text-right">Actions</span>
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
   {#if tracks.length}
-    <div class="mt-1" aria-busy={player.isLoading || queue.isNavigating}>
+    <div
+      bind:this={list}
+      use:preserveTouchDrag
+      class="mt-1"
+      aria-busy={player.isLoading || queue.isNavigating}
+    >
       <VirtualList
         {resetKey}
         items={tracks}
@@ -185,7 +244,9 @@
               ? `Pause ${name}`
               : `Resume ${name}`
             : `Play ${name}`}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
+            oncontextmenu={(event) => rightClick(event, track, index)}
             class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selection.ids.has(
               track.id,
             )
@@ -199,20 +260,7 @@
               data-row-focus
               type="button"
               onclick={(e) => clickTrack(e, track)}
-              onpointerdown={(e) => press(e, track)}
-              onpointermove={move}
-              onpointerup={cancelPress}
-              onpointercancel={cancelPress}
-              onpointerleave={cancelPress}
-              oncontextmenu={(e) => {
-                if (
-                  longPress?.pointerType === 'touch' ||
-                  (e instanceof PointerEvent && e.pointerType === 'touch')
-                ) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                } else handleContextMenu(e, track, index);
-              }}
+              onpointerdown={(e) => startPress(e, index)}
               aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
               aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
               title={playLabel}

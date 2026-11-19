@@ -15,6 +15,11 @@ export class TrackSelection {
     this.ids.add(id);
     this.anchor = id;
   }
+  includeRange(order: string[], from: number, to: number): void {
+    if (!order[from] || !order[to]) return;
+    this.all(order.slice(Math.min(from, to), Math.max(from, to) + 1));
+    this.anchor = order[to];
+  }
   select(id: string, order: string[], range = false, additive = false): void {
     this.active = true;
     const from = this.anchor === null ? -1 : order.indexOf(this.anchor);
