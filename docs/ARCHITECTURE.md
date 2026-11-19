@@ -4,21 +4,36 @@ Implementasi desktop sampai Phase 3 berfokus pada YouTube dan YouTube Music. [PR
 
 ## Komponen
 
+Resonance adalah monolit modular desktop. SvelteKit menangani UI dan interaksi sesi, sementara Tauri menggabungkan katalog, pengelolaan aset, integrasi sumber, dan fitur desktop dalam satu proses native. Struktur ini memungkinkan katalog dan aset diakses tanpa layanan eksternal serta menjaga transaksi katalog lokal di SQLite.
+
 ```mermaid
 flowchart LR
-  UI[Svelte UI] --> Stores[Library / Playlist / Queue / Player]
+  UI[SvelteKit pages] --> Stores[Feature stores]
   Stores --> IPC[Tauri commands]
-  IPC --> DB[SQLite WAL + FTS5]
-  IPC --> Online[yt-dlp / NewPipe race]
-  IPC --> Music[YouTube Music metadata]
-  Online --> YouTube[YouTube audio CDN]
-  YouTube --> Proxy[Loopback proxy]
-  Proxy --> Audio[HTMLAudioElement]
-  Proxy --> Assets[Immutable shared asset store]
-  IPC --> Assets
-  Assets --> Proxy
-  IPC --> Desktop[Title bar / Tray / Media keys / Mini player]
+  IPC --> Library[Library]
+  Library --> DB[SQLite WAL + FTS5]
+  IPC --> Online[Online providers]
+  Online --> Music[YouTube Music metadata]
+  Online --> Extractors[yt-dlp / NewPipe]
+  Online --> Library
+  Online --> Proxy[Loopback proxy]
+  Proxy --> CDN[YouTube audio CDN]
+  Proxy --> Assets[Managed audio and covers]
+  Library --> Assets
+  UI --> Audio[HTMLAudioElement]
+  Audio --> Proxy
+  IPC --> Desktop[Window / Tray / Media keys]
 ```
+
+Setup Tauri di `src-tauri/src/lib.rs` merakit dependensi native. Command katalog, backup, audit, dan Undo menerima state `Library` secara langsung. Integrasi online memakai handle katalog yang sama. Command yang menghapus aset juga mengoordinasikan pembatalan transfer. Di frontend, `catalogue-query.ts` menyediakan kontrak baca bertipe untuk paging dan lookup, dan hasil halaman dimiliki store fitur yang menampilkannya. [Tauri State Management](https://v2.tauri.app/develop/state-management/)
+
+| Data | Sumber utama |
+| --- | --- |
+| Keanggotaan Collections, favorit, playlist, edit metadata, Recents, dan Undo katalog | SQLite |
+| Availability offline | Baris aset SQLite yang cocok dengan file terkelola. Manifest mendukung pemulihan publikasi. |
+| Rencana dan histori download | IndexedDB. Transfer aktif dan publikasi aset dimiliki native. |
+| Antrean playback dan checkpoint yang sesuai | IndexedDB. localStorage menyimpan checkpoint terkini untuk revisi yang sudah dipublikasikan. |
+| Preferensi dan posisi navigasi | Penyimpanan WebView. Posisi navigasi berlaku selama sesi jendela, termasuk reload. |
 
 Rodio, scanner folder, pemutaran path eksternal dan penulisan tag audio dihapus. HTMLAudioElement memutar sumber online maupun aset internal melalui proxy yang sama. Lofty hanya digunakan untuk validasi gambar dan membaca cover download lama saat migrasi, tidak menulis audio.
 
@@ -32,7 +47,9 @@ Migrasi schema 3 menginisialisasi judul sumber dari judul lama dan mengosongkan 
 
 Database `music-library/data/local.db` memakai SQLite WAL, foreign keys, busy timeout, transaksi dan prepared statements. Tabel tracks menyimpan snapshot metadata serta kolom terindeks untuk membership/sort. FTS5 unicode61 mengindeks judul/artis/album; input pencarian diubah menjadi token prefix yang dikutip, bukan SQL/FTS mentah. Relasi playlist menyimpan ID video dan posisi, sehingga edit metadata berlaku pada semua playlist. Katalog playlist hanya mengirim ringkasan jumlah/durasi/artwork, bukan seluruh track.
 
-Operasi sinkron database/hash/filesystem dipanggil melalui `spawn_blocking`. Query track dibatasi 200 item dan import 250 item per IPC; migrasi frontend memakai batch 200. Collections/Favorites/detail playlist memakai paging dan virtualisasi. Cache frontend untuk status track dibatasi 2.000 item, riwayat 100, cover 128 item/8 MiB dengan empat pembacaan bersamaan. Request revision mencegah query lama mengganti hasil baru. Halaman sebelumnya tetap tampil selama query berikutnya.
+Satu snapshot baca WAL mencakup count, baris, dan referensi aset pada satu halaman. Lookup batch juga berbagi satu koneksi dan snapshot. Operasi yang membaca lalu mengubah state dalam satu transaksi, seperti edit metadata dan publikasi aset, memakai `BEGIN IMMEDIATE` untuk memperoleh giliran writer sebelum membaca. Hash dan I/O transfer dikerjakan di luar transaksi writer. Snapshot berlaku per permintaan, sehingga perubahan katalog di antara dua query offset dapat menggeser posisi track pada halaman berikutnya. [SQLite WAL](https://www.sqlite.org/wal.html) [Isolasi SQLite](https://www.sqlite.org/isolation.html)
+
+Operasi sinkron database/hash/filesystem dipanggil melalui `spawn_blocking`. Query track dibatasi 200 item dan import 250 item per IPC. Collections, Favorites, Downloaded, dan detail playlist memakai paging dan virtualisasi. Cache frontend untuk status track dibatasi 2.000 item dan mengabaikan lookup yang berpotensi mengganti mutasi lebih baru. Riwayat pemutaran memuat 100 track, cover 128 item/8 MiB dengan empat pembacaan bersamaan. Request revision mencegah query lama mengganti hasil baru. Halaman sebelumnya tetap tampil selama query berikutnya.
 
 Artwork di daftar track, playlist, queue dan semua mode player memakai komponen yang sama. Urutannya adalah sidecar lokal jika tersedia, cover metadata YouTube Music, lalu thumbnail video dengan ID yang sama jika cover gagal dimuat. Jika semua sumber gagal (termasuk byte gambar rusak), ikon placeholder menggantikan elemen gambar. Setiap URL dicoba sekali per set sumber; perubahan judul/status tidak mengulang URL gagal, sedangkan perubahan sumber/track mengizinkan percobaan baru. Gambar remote tidak mengirim Referer dan decoding berjalan asinkron; daftar tetap memakai lazy loading.
 
@@ -41,6 +58,8 @@ Play/queue seluruh playlist merupakan aksi eksplisit: frontend mengambil beberap
 ## Penyimpanan aset
 
 Root memakai `app_local_data_dir()/music-library`. Direktori sumber adalah `downloads/youtube/<dua karakter hash>/<SHA-256 ID video>`; hash ID mempertahankan perbedaan kapitalisasi di filesystem Windows. Nama file audio adalah SHA-256 byte audio ditambah ekstensi sumber. Satu direktori sumber menyimpan satu audio, `manifest.json`, serta cover JPEG/PNG jika tersedia.
+
+Proses memegang lock OS eksklusif pada `.instance.lock` selama profil terbuka. Lock diperoleh sebelum database, maintenance, dan WebView dimulai, sehingga mutex aset dan generation memiliki satu pemilik proses. Proses kedua dengan root yang sama keluar tanpa membuka jendela baru. OS melepas lock saat proses berakhir, termasuk setelah penghentian paksa. File lock tetap berada di profil.
 
 Manifest mencatat video ID, digest, ekstensi, content type, ukuran, pin download dan nama cover. Metadata lagu berada di database. Audio tidak ditranscode, diubah tag-nya atau diinject cover. Format MP3/FLAC/WAV lama dapat dimigrasikan sebagai byte asli, sedangkan download baru menggunakan format stream sumber. Download tidak menawarkan folder atau format pilihan.
 
@@ -69,6 +88,8 @@ Upgrade skema SQLite ke versi 2 berjalan sekali dalam transaksi: favorit, isi pl
 Frontend membaca data v1 di localStorage serta snapshot IndexedDB. ID YouTube eksplisit dipertahankan; file download lama tanpa ID hanya dikenali jika namanya tepat berupa video ID dan berada langsung di folder download lama yang dikenal. File lokal lain dikecualikan. Track dideduplikasi sebelum import, flags digabungkan, riwayat dan relasi playlist dipertahankan. Pengumpulan dan import besar memberi yield ke UI.
 
 Download lama disalin ke aset internal, termasuk cover tertanam yang dapat dibaca, tanpa menulis atau menghapus file asal. Playlist dimigrasikan maksimal 200 track per panggilan dan mempertahankan urutan. Marker selesai ditulis setelah semua tahap berhasil. Import dan batch relasi aman diulang; data v1 tetap ada sebagai cadangan. Jika migrasi gagal, katalog yang sudah tersimpan tetap dapat dibuka dan kegagalan ditampilkan melalui toast; startup berikutnya mencoba lagi.
+
+Frontend membuka query katalog setelah percobaan migrasi selesai. Recents dan playlist dimuat secara independen, sehingga kegagalan salah satu pembacaan tidak menahan Collections. Rekonsiliasi otomatis Downloads menunggu migrasi agar state aset lama sudah tersedia untuk verifikasi. Sinkronisasi konfigurasi cache dan close behavior ke native menunggu preferensi tersimpan dibaca.
 
 ## Integrasi online
 
@@ -102,7 +123,7 @@ Dalam 20 detik terakhir playback aktif, satu kandidat berikutnya dipersiapkan. P
 
 Command player diserialisasi dan memakai generation guard. Sumber baru disiapkan dengan volume nol sebelum sumber sebelumnya dihentikan; kegagalan persiapan mempertahankan playback lama. Stop membatalkan load tertunda. Seek tetap tersedia setelah queue selesai. Error memakai toast; persiapan audio memakai spinner tombol Play.
 
-Sesi playback memakai checkpoint localStorage berversi (lagu terpilih, posisi, volume, shuffle/repeat, status play dan maksimal 100 riwayat Previous). Posisi disimpan per interval lima detik serta sebelum unload/pagehide, saat visibility berubah, dan sebelum full reload Vite. Antrean disimpan terpisah secara asynchronous di IndexedDB dalam chunk 200 lagu dengan yield ke UI; publikasi revision dan pembersihan snapshot lama bersifat atomik. Penulisan diserialisasi dan perubahan tertunda digabungkan. Snapshot menyimpan ID YouTube dan metadata tampilan, tanpa path privat atau URL stream/proxy sementara. Startup menghidrasi lagu terpilih dari katalog native. Pemulihan yang terlambat tidak menimpa aksi pengguna. Reload melanjutkan sesi aktif dari posisi tersimpan; dokumen aplikasi baru memulihkan sesi paused tanpa resolusi stream sampai Play ditekan.
+Antrean playback ditulis secara asinkron ke IndexedDB per chunk 200 lagu dengan yield ke UI. Setelah chunk lengkap, header IndexedDB memublikasikan revisi antrean bersama checkpoint (lagu terpilih, posisi, volume, shuffle/repeat, status play, dan maksimal 100 riwayat Previous). Posisi juga ditulis ke localStorage tiap lima detik serta saat unload, pagehide, perubahan visibility, dan sebelum full reload Vite. Saat pemulihan, checkpoint localStorage dipakai jika cocok dengan revisi antrean. Jika revisinya berbeda, pemulihan memakai checkpoint dari header IndexedDB. Snapshot lama tetap bisa dibaca. Snapshot menyimpan ID YouTube dan metadata tampilan tanpa path privat atau URL stream/proxy sementara. Startup mencoba menghidrasi lagu terpilih dari katalog native. Aksi pengguna yang datang selama pemulihan dipertahankan. Reload melanjutkan sesi aktif dari posisi tersimpan. Peluncuran baru memulihkan sesi paused dan menunggu Play sebelum resolusi stream.
 
 TrackTable memakai scroller halaman utama sehingga baris terakhir tidak tertutup player; QueueDrawer memakai scroller sendiri. ResizeObserver dan requestAnimationFrame membatasi pembaruan virtual list. Reset scroll memakai key pencarian/sorting/halaman yang sudah diterima, bukan perubahan array track. Pembaruan metadata/favorit/download dan pengayaan Explore mempertahankan posisi; pengembalian fokus overlay memakai preventScroll. Navigasi keyboard meliputi Arrow/Home/End/PageUp/PageDown dan fokus dipulihkan setelah overlay ditutup. Submenu playlist menyesuaikan posisi viewport dan menyediakan pencarian serta checkbox. Hover hanya membuka submenu melalui mouse pada lebar mulai 640 px; layar lebih sempit dan sentuhan memakai klik atau keyboard agar submenu tidak menutupi aksi lain tanpa diminta. Drawer bersama menangani fokus modal, Esc, klik backdrop dan indikator swipe turun mobile. Mobile memakai bottom sheet (<768 px), desktop memakai panel samping; overlay dimulai 44 px di bawah title bar. Animasi mengikuti prefers-reduced-motion. Queue memakai tombol clear ikon saja serta pencarian debounce 100 ms yang memproses 500 track per batch sambil melepas event loop, dengan AbortController untuk membuang hasil lama. Hasil menyimpan indeks asli agar remove/context menu tetap benar setelah filter, termasuk duplikat. Reorder hanya tersedia tanpa filter.
 
@@ -122,7 +143,7 @@ Vitest menguji stores/komponen/IPC dan race/stale results. Playwright menjalanka
 
 Check, build dan server Playwright memakai snapshot sumber terpisah di `.svelte-kit/verification/`, dengan generated files serta cache optimizer Vite sendiri. Port browser 1422 terpisah dari dev 1420 dan tidak memakai ulang server pengguna. Watcher dev mengabaikan workspace pemeriksaan, build dan hasil tes. Ini mencegah sync/build SvelteKit menulis ulang generated client yang sedang dipantau dev dan memicu full reload. Adapter native dan paket ikon di-prebundle sebelum route pertama agar discovery dependensi tidak memicu reload startup. Build sukses dipublikasikan ke `build/`; workspace temporer dibersihkan, termasuk sisa proses mati pada eksekusi berikutnya.
 
-Antrean download dipersistenkan sebagai delta record per job di IndexedDB v2 sebelum transfer native dimulai. Snapshot v1 hanya dibaca saat migrasi skema. Pemulihan menyaring sumber/ID tidak valid dan menghapus path serta URL sementara; job aktif menjadi `interrupted`, cancellation yang belum selesai menjadi `cancelled`. Resume memulai transfer baru dengan batas dua bersamaan, tanpa klaim melanjutkan byte parsial. Riwayat terminal dipangkas bertahap dari lebih dari 200 menjadi 100; interrupted tetap dipertahankan.
+Antrean download dipersistenkan sebagai delta record per job di IndexedDB v2 sebelum transfer native dimulai. Snapshot v1 hanya dibaca saat migrasi skema. Pemulihan menyaring sumber/ID tidak valid dan menghapus path serta URL sementara. Job aktif menjadi `interrupted`, cancellation yang belum selesai menjadi `cancelled`. Resume memulai transfer baru dari awal dengan batas dua bersamaan. Rekonsiliasi membaca availability dari katalog dan menandai job selesai yang aset atau baris katalognya hilang sebagai gagal, dengan Retry pada ID job yang sama. Riwayat terminal dipangkas bertahap dari lebih dari 200 menjadi 100. Job interrupted tetap dipertahankan.
 
 ## Undo perubahan manual
 
@@ -162,7 +183,7 @@ Quarantine audio Undo dibatasi 1 GiB global, 50 langkah, dan 24 jam. Indeks pemi
 
 Undo merekam intent beserta rencana file yang sebelumnya tidak ada di direktori aktif dalam transaksi terpisah sebelum pemindahan. Startup memulihkan intent yang belum commit sebelum cleanup; file yang sejak awal sudah ada tidak dipindahkan kembali. Commit invers katalog sekaligus menghapus intent. Kegagalan runtime juga mencoba mengembalikan file agar Undo bisa diulang. Hook crash dan disk fault hanya aktif pada feature test-tools; tes menggunakan child process miliknya sendiri. Pengujian forced termination mencakup sesudah audio/manifest publikasi, sebelum commit impor, serta sebelum/sesudah commit Undo. SQLITE_FULL diuji melalui max_page_count; ENOSPC/ruang rendah diinjeksikan tanpa memenuhi disk pengguna.
 
-Pengayaan availability pada hasil query memakai satu koneksi SQLite dan prepared statement cache untuk seluruh halaman. Tidak membuka 200 koneksi tambahan untuk halaman 200 track. Benchmark opt-in memakai fixture katalog 100.000 track yang sama untuk mengukur startup katalog, query, mutasi favorit dan memori native; pengukuran frontend dilaporkan terpisah.
+Benchmark opt-in memakai fixture katalog 100.000 track untuk mengukur startup, query, mutasi favorit, dan memori native. Skenario browser dan pengukuran aplikasi terpasang dicatat di [PROJECT_SPEC.md](PROJECT_SPEC.md).
 
 State navigasi menyimpan search, filter, pagination, sorting key dan scroll per halaman (maksimal 100 view dalam sessionStorage, tanpa baris katalog/audio). Back dan perpindahan tab memulihkan scroller utama setelah hasil IPC/daftar virtual siap; input scroll pengguna membatalkan pemulihan. Perubahan filter/sorting tetap kembali ke halaman pertama.
 

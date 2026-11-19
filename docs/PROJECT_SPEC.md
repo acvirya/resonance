@@ -68,7 +68,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 ## 3. Persyaratan nonfungsional
 
 - Operasi database, hashing, filesystem dan pembacaan cover berjalan di blocking pool atau I/O async; tidak memuat seluruh katalog ke frontend.
-- Sesi playback mempertahankan antrean, posisi, volume, shuffle/repeat dan riwayat Previous setelah reload. Reload melanjutkan sesi aktif; pembukaan aplikasi baru memulihkan paused. Antrean besar disimpan asynchronous di IndexedDB, terpisah dari checkpoint kecil localStorage, tanpa URL sementara/path privat.
+- Sesi playback mempertahankan antrean, posisi, volume, shuffle/repeat dan riwayat Previous setelah reload. Reload melanjutkan sesi aktif. Pembukaan aplikasi baru memulihkan sesi paused. Antrean besar disimpan asinkron di IndexedDB dan dipulihkan bersama checkpoint pada revisi yang sama, tanpa URL sementara atau path privat.
 - Collections/Downloaded/Favorites/detail playlist mengambil maksimal 200 track per halaman; riwayat 100 terbaru. Play/queue seluruh playlist mengambil batch bertahap ketika diminta pengguna.
 - Halaman yang sudah tampil dipertahankan selama query berikutnya. Respons lama diabaikan setelah query atau halaman berubah. Edit/favorit/download mempertahankan scroll di seluruh daftar; hanya pencarian, sorting dan perpindahan halaman meresetnya.
 - Breakpoint uji: 320, 375, 768, 1024 dan 1920 px. Minimum full 320 x 480, mini 320 x 260; ukuran awal mini 520 x 280.
@@ -92,6 +92,8 @@ Validasi lokal Windows pada 17–18 November 2026:
 | Format dan lint    | rustfmt dan Clippy dengan warnings sebagai error                                                                                                                                                                         |
 
 Tes browser memakai fixture IPC dan HTMLAudioElement dengan WAV nyata. Tes native menggunakan SQLite/filesystem/subprocess dan server HTTP loopback nyata dalam direktori temporer. Tes ini tidak menyatakan coverage 100%.
+
+Audit arsitektur 19 November 2026 memverifikasi 180 tes Vitest, 131 tes integrasi Playwright, dua benchmark browser opt-in, 93 tes Rust deterministik, satu tes bundel NewPipe, tiga tes YouTube live, dan delapan tes build tools. Svelte check, build frontend produksi, rustfmt, dan Clippy juga lulus. Smoke test Tauri/WebView2 pada profil Windows sementara memverifikasi startup, mutasi melalui IPC, penolakan proses kedua pada profil yang sama, dan pembukaan kembali katalog setelah penghentian paksa. Pengukuran aplikasi terpasang, installer Windows bersih, dan soak panjang di bawah berasal dari pengujian sebelumnya.
 
 Pemeriksaan frontend memakai salinan `src`, `tests`, dan `tools` agar helper browser yang diimpor juga diperiksa tipenya tanpa mengubah workspace dev. Regresi penghapusan satu lagu menguji pembatalan rencana download, penolakan enqueue terlambat, satu event Undo, kegagalan awal IndexedDB dan retry, serta retensi pembatalan setelah reload browser.
 
@@ -137,6 +139,8 @@ CPU profiling mereproduksi long task lama 296 ms hingga 331 ms. Hotspot terbesar
 Benchmark katalog masih mencatat 10 long task, p50 85 ms dan maksimum 89 ms; ini belum merupakan bukti rendering 60 fps. Heap katalog sekitar 25,18 MiB dan DOM 1.282 node. Benchmark Downloads memakai IndexedDB nyata, 1.000 event progress per sampel, retry/cancel, Resume All dan navigasi; tidak ada long task pada lima sampel, heap 15,82–17,43 MiB. Progress pertama tampil setelah 214–242 ms, termasuk throttle UI 200 ms. Transfer native pada benchmark browser disimulasikan; hasil browser bukan pengukuran IPC end-to-end.
 
 Laporan: `.svelte-kit/browser-benchmark.json`, `.svelte-kit/downloads-benchmark.json`; profil CPU `browser-cpu-*.json` dan `downloads-cpu-*.json` di direktori yang sama.
+
+Pengulangan saat audit arsitektur pada 19 November 2026 mencatat median 909 ms hingga Collections siap, 197 ms dari input pencarian hingga hasil tampil, dan 33 ms dari klik favorit hingga perubahan tampil. Long task terpanjang 68 ms pada lima sampel katalog 100.000 track. Pada lima sampel Downloads dengan 10.000 job, median siap 848 ms, median Retry hingga perubahan tampil 7 ms, dan tidak ada long task. Pengukuran menggunakan fixture IPC yang sama dan IndexedDB nyata untuk Downloads. Laporan dan profil CPU audit berada di `.svelte-kit/architecture-audit-20261119/`.
 
 ### Baseline backend terpisah
 
