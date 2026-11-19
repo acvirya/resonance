@@ -19,6 +19,7 @@ export async function installTauriFixture(
     cacheClearFailures?: number;
     cacheClearDelay?: number;
     downloadDelay?: number;
+    holdDownloads?: boolean;
     downloadFailures?: number;
     downloadFailureMessage?: string;
     updateConfigured?: boolean;
@@ -81,6 +82,7 @@ export async function installTauriFixture(
       cacheClearFailures,
       cacheClearDelay,
       downloadDelay,
+      holdDownloads,
       downloadFailures,
       downloadFailureMessage,
       updateConfigured,
@@ -88,7 +90,14 @@ export async function installTauriFixture(
     }) => {
       let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
-      const transfers = new Map<string, () => void>();
+      const transfers = new Map<string, { finish: () => void; cancel: () => void }>();
+      if (holdDownloads) {
+        Object.assign(window, {
+          __finishFixtureDownloads: () => {
+            for (const { finish } of transfers.values()) finish();
+          },
+        });
+      }
       let activeDownloads = 0;
       let maxDownloads = 0;
       let cachedTracks = cacheTracks;
@@ -471,7 +480,8 @@ export async function installTauriFixture(
               case 'available_audio_ids':
                 return all()
                   .filter(
-                    (t) => t.downloaded && t.filePath && (args.ids as string[]).includes(t.youtubeId),
+                    (t) =>
+                      t.downloaded && t.filePath && (args.ids as string[]).includes(t.youtubeId),
                   )
                   .map((t) => t.youtubeId);
               case 'library_tracks':
@@ -611,7 +621,7 @@ export async function installTauriFixture(
                   newpipe: { Ok: 'NewPipe fixture' },
                 };
               case 'cancel_download':
-                transfers.get(args.jobId as string)?.();
+                transfers.get(args.jobId as string)?.cancel();
                 return;
               case 'download_track':
                 if (downloadErrors-- > 0) throw new Error(downloadFailureMessage);
@@ -625,12 +635,15 @@ export async function installTauriFixture(
                     payload: { jobId: args.jobId, stage: 'downloading', percent: 50 },
                   });
                 try {
-                  if (downloadDelay)
+                  if (downloadDelay || holdDownloads)
                     await new Promise<void>((resolve, reject) => {
-                      const timer = setTimeout(resolve, downloadDelay);
-                      transfers.set(args.jobId as string, () => {
-                        clearTimeout(timer);
-                        reject(new Error('Unduhan dibatalkan'));
+                      const timer = holdDownloads ? undefined : setTimeout(resolve, downloadDelay);
+                      transfers.set(args.jobId as string, {
+                        finish: resolve,
+                        cancel: () => {
+                          clearTimeout(timer);
+                          reject(new Error('Unduhan dibatalkan'));
+                        },
                       });
                     });
                 } finally {
@@ -653,6 +666,7 @@ export async function installTauriFixture(
     },
     {
       downloadDelay: options.downloadDelay ?? 0,
+      holdDownloads: options.holdDownloads ?? false,
       downloadFailures: options.downloadFailures ?? 0,
       downloadFailureMessage: options.downloadFailureMessage ?? 'Private video',
       updateConfigured: options.updateConfigured ?? false,

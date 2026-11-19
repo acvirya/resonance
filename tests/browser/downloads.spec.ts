@@ -195,7 +195,7 @@ test('playlist downloads share a bounded queue with cancellation, retry, and off
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 800 });
-  await installTauriFixture(page, { downloadDelay: 4000, downloadFailures: 1 });
+  await installTauriFixture(page, { holdDownloads: true, downloadFailures: 1 });
   await page.addInitScript(() =>
     localStorage.setItem(
       'resonance.v1.playlists',
@@ -231,6 +231,9 @@ test('playlist downloads share a bounded queue with cancellation, retry, and off
   await page.getByLabel('Retry download Song 0').click();
   await expect(page.getByText('Song 0', { exact: true })).toHaveCount(1);
   await expect(page.getByLabel('Download progress for Song 0')).toHaveAttribute('value', '50');
+  await page.evaluate(() =>
+    (window as unknown as { __finishFixtureDownloads: () => void }).__finishFixtureDownloads(),
+  );
   await expect(page.getByLabel('Delete download Song 0')).toBeEnabled({ timeout: 10000 });
   expect(
     await page.evaluate(() => (window as unknown as { __maxDownloads: number }).__maxDownloads),
