@@ -12,6 +12,7 @@ const lifetime = 24 * 60 * 60 * 1000;
 export class UndoStore {
   entries = $state.raw<Change[]>([]);
   busy = $state(false);
+  private refreshRevision = 0;
   get latest(): Change | undefined {
     return this.entries.find((entry) => entry.created >= Date.now() - lifetime);
   }
@@ -24,14 +25,17 @@ export class UndoStore {
   }
   async refresh(): Promise<void> {
     if (!isTauri()) return;
+    const revision = ++this.refreshRevision;
     try {
       const native = await invoke<Change[]>('undo_history');
+      if (revision !== this.refreshRevision) return;
       this.entries = [...this.entries.filter((entry) => entry.undo), ...(native ?? [])]
         .filter((entry) => entry.created >= Date.now() - lifetime)
         .sort((a, b) => b.created - a.created)
         .slice(0, 50);
     } catch (error) {
-      toasts.show(`Riwayat Undo gagal dimuat: ${String(error)}`);
+      if (revision === this.refreshRevision)
+        toasts.show(`Riwayat Undo gagal dimuat: ${String(error)}`);
     }
   }
   async undo(): Promise<void> {

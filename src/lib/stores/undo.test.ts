@@ -1,8 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { UndoStore } from './undo.svelte';
 import { undo } from './undo.svelte';
 import { PreferencesStore } from './preferences.svelte';
 import { PlaylistStore } from './playlists.svelte';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false) }));
 
 beforeEach(() => {
   localStorage.clear();
@@ -64,4 +67,28 @@ it('restores persisted preferences and playlist data, without recording playback
   expect(playlists.items[0].name).toBe('Original');
   await undo.undo();
   expect(playlists.items).toEqual([]);
+});
+
+it('keeps the newest native history and session changes when refreshes finish out of order', async () => {
+  const history = new UndoStore();
+  const native = { id: 'native', label: 'Remove from Collections', created: Date.now() };
+  let finishOld!: (changes: (typeof native)[]) => void;
+  vi.mocked(isTauri).mockReturnValue(true);
+  vi.mocked(invoke)
+    .mockImplementationOnce(() => new Promise((resolve) => (finishOld = resolve)))
+    .mockResolvedValueOnce([native]);
+  try {
+    const old = history.refresh();
+    const latest = history.refresh();
+    history.record('Queue next', () => {});
+    await latest;
+    finishOld([]);
+    await old;
+    expect(history.entries.map((entry) => entry.label)).toEqual(
+      expect.arrayContaining(['Queue next', native.label]),
+    );
+    expect(history.entries).toHaveLength(2);
+  } finally {
+    vi.mocked(isTauri).mockReturnValue(false);
+  }
 });
