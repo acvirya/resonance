@@ -58,6 +58,7 @@ pub fn run() {
                 .unwrap_or(root);
             let cache = audio_cache::AudioCache::new(&root).map_err(std::io::Error::other)?;
             cache.library.start_maintenance();
+            app.manage(cache.library.clone());
             app.manage(
                 online::OnlineState::with_cache(tools, cache).map_err(std::io::Error::other)?,
             );
@@ -91,20 +92,20 @@ pub fn run() {
             storage_usage::storage_usage,
             history::undo_history,
             history::undo_change,
-            library::playlist_catalogue,
-            library::playlist_mutate,
-            library::playlist_memberships,
-            library::library_query,
-            library::available_audio_ids,
-            library::library_action,
-            library::library_import,
-            library::library_tracks,
-            library::library_remove,
-            library::delete_download,
-            library::library_migrate_asset,
-            library::library_cover,
-            library::library_migrate_playlist,
-            library::library_migration,
+            library::commands::playlist_catalogue,
+            library::commands::playlist_mutate,
+            library::commands::playlist_memberships,
+            library::commands::library_query,
+            library::commands::available_audio_ids,
+            library::commands::library_action,
+            library::commands::library_import,
+            library::commands::library_tracks,
+            library::commands::library_remove,
+            library::commands::delete_download,
+            library::commands::library_migrate_asset,
+            library::commands::library_cover,
+            library::commands::library_migrate_playlist,
+            library::commands::library_migration,
             desktop::desktop_status,
             desktop::set_close_behavior,
             desktop::set_mini_player,

@@ -146,6 +146,7 @@ pub fn events() -> Vec<Event> {
 pub async fn diagnostics_export(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::online::OnlineState>,
+    library: tauri::State<'_, crate::library::Library>,
     path: String,
 ) -> Result<(), String> {
     let tools = serde_json::to_value(state.tools.diagnostics().await).map_err(|e| e.to_string())?;
@@ -160,8 +161,7 @@ pub async fn diagnostics_export(
         "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"created":crate::library::now(),
         "tools":versions,"bundledTools":serde_json::from_str::<serde_json::Value>(include_str!("../../tools/online/artifacts.lock.json")).map_err(|e|e.to_string())?["versions"],
         "operations":events(),"limit":256});
-    state
-        .library()?
+    library
         .run(move |library| {
             let path = std::path::Path::new(&path);
             let parent = path

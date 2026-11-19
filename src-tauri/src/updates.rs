@@ -180,7 +180,7 @@ struct Progress {
 pub async fn update_install(
     app: tauri::AppHandle,
     state: tauri::State<'_, Updates>,
-    online: tauri::State<'_, crate::online::OnlineState>,
+    library: tauri::State<'_, crate::library::Library>,
     offer_id: String,
 ) -> Result<()> {
     let _busy = Busy::acquire(&state.busy)?;
@@ -193,7 +193,6 @@ pub async fn update_install(
             .ok_or("Pembaruan berubah. Periksa kembali sebelum memasang.")?
     };
     secure_url(update.download_url.as_str())?;
-    let library = online.library()?.clone();
     // Backup must succeed before any installer can change the application.
     library
         .run(|db| db.automatic_backup("before-update", true))

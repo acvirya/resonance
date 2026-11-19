@@ -1,5 +1,7 @@
 //! Canonical YouTube catalogue and immutable, app-owned audio assets.
 //! All public async operations run disk/SQLite work on the blocking pool.
+pub mod commands;
+
 use crate::models::{AudioSource, Track};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -71,7 +73,7 @@ pub fn canonical(mut track: Track) -> Result<Track> {
         .youtube_id
         .as_deref()
         .ok_or("Track harus memiliki ID YouTube")?;
-    crate::online::video_url(id)?;
+    crate::models::validate_youtube_id(id)?;
     track.id = format!("youtube:{id}");
     track.source = AudioSource::Youtube;
     track.raw_title = Some(
@@ -141,7 +143,7 @@ pub struct Asset {
 }
 impl Asset {
     pub(crate) fn valid(&self) -> bool {
-        crate::online::video_url(&self.youtube_id).is_ok()
+        crate::models::validate_youtube_id(&self.youtube_id).is_ok()
             && self.sha256.len() == 64
             && self
                 .sha256
@@ -318,7 +320,7 @@ impl Library {
             return Ok(());
         };
         for (id, entry) in index.entries {
-            if crate::online::video_url(&id).is_err()
+            if crate::models::validate_youtube_id(&id).is_err()
                 || !["m4a", "webm", "opus", "ogg", "mp3", "flac", "wav"]
                     .contains(&entry.extension.as_str())
             {
@@ -774,7 +776,7 @@ impl Library {
             .map_err(err)
     }
     pub fn remove_download(&self, id: &str) -> Result<Track> {
-        crate::online::video_url(id)?;
+        crate::models::validate_youtube_id(id)?;
         {
             let _guard = self.assets.lock().map_err(err)?;
             let mut db = self.connect()?;
@@ -799,7 +801,7 @@ impl Library {
         self.get(id)?.ok_or("Track tidak ditemukan".into())
     }
     pub fn remove(&self, id: &str) -> Result<()> {
-        crate::online::video_url(id)?;
+        crate::models::validate_youtube_id(id)?;
         let _guard = self.assets.lock().map_err(err)?;
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
@@ -875,7 +877,7 @@ impl Library {
         generation: i64,
         cover: Option<&[u8]>,
     ) -> Result<Asset> {
-        crate::online::video_url(id)?;
+        crate::models::validate_youtube_id(id)?;
         if !["m4a", "webm", "opus", "ogg", "mp3", "flac", "wav"].contains(&extension) {
             return Err("Format audio tidak didukung".into());
         }
@@ -1154,245 +1156,6 @@ impl Library {
         tx.commit().map_err(err)
     }
 }
-#[tauri::command]
-pub async fn playlist_catalogue(
-    state: tauri::State<'_, crate::online::OnlineState>,
-) -> Result<Vec<PlaylistSummary>> {
-    state.library()?.run(|db| db.playlist_catalogue()).await
-}
-#[tauri::command]
-pub async fn playlist_mutate(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    id: String,
-    action: String,
-    name: Option<String>,
-    cover: Option<serde_json::Value>,
-    track: Option<Track>,
-) -> Result<Vec<PlaylistSummary>> {
-    state
-        .library()?
-        .run(move |db| {
-            db.playlist_mutate(&id, &action, name, cover, track)?;
-            db.playlist_catalogue()
-        })
-        .await
-}
-#[tauri::command]
-pub async fn playlist_memberships(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    youtube_id: String,
-) -> Result<Vec<String>> {
-    state
-        .library()?
-        .run(move |db| {
-            let db = db.connect()?;
-            let mut statement = db
-                .prepare("SELECT playlist_id FROM playlist_tracks WHERE youtube_id=?1")
-                .map_err(err)?;
-            statement
-                .query_map([youtube_id], |r| r.get::<_, String>(0))
-                .map_err(err)?
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(err)
-        })
-        .await
-}
-
-#[tauri::command]
-pub async fn library_query(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    query: Query,
-) -> Result<Page> {
-    state.library()?.run(move |db| db.query(query)).await
-}
-#[tauri::command]
-pub async fn available_audio_ids(
-    state: tauri::State<'_, crate::online::OnlineState>,
-) -> Result<Vec<String>> {
-    state.library()?.run(|db| db.available_audio_ids()).await
-}
-#[tauri::command]
-pub async fn library_action(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    track: Track,
-    action: String,
-) -> Result<Track> {
-    state
-        .library()?
-        .run(move |db| db.remember(track, &action))
-        .await
-}
-#[tauri::command]
-pub async fn library_import(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    tracks: Vec<ImportTrack>,
-) -> Result<()> {
-    state.library()?.run(move |db| db.import(tracks)).await
-}
-#[tauri::command]
-pub async fn library_tracks(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    ids: Vec<String>,
-) -> Result<Vec<Track>> {
-    if ids.len() > 200 {
-        return Err("Terlalu banyak ID".into());
-    }
-    state
-        .library()?
-        .run(move |db| ids.iter().filter_map(|id| db.get(id).transpose()).collect())
-        .await
-}
-#[tauri::command]
-pub async fn delete_download(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    youtube_id: String,
-) -> Result<Track> {
-    state.cancel_source(&youtube_id)?;
-    state
-        .library()?
-        .run(move |db| db.remove_download(&youtube_id))
-        .await
-}
-#[tauri::command]
-pub async fn library_remove(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    youtube_id: String,
-) -> Result<()> {
-    state.cancel_source(&youtube_id)?;
-    state.library()?.run(move |db| db.remove(&youtube_id)).await
-}
-
-#[tauri::command]
-pub async fn library_migrate_asset(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    track: Track,
-) -> Result<()> {
-    let path = track
-        .file_path
-        .clone()
-        .ok_or("Tidak ada file unduhan lama")?;
-    state
-        .library()?
-        .run(move |db| {
-            let id = track.youtube_id.clone().ok_or("Tidak ada ID YouTube")?;
-            if !Path::new(&path).exists() {
-                return Ok(());
-            }
-            let ext = Path::new(&path)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_lowercase();
-            let mime = match ext.as_str() {
-                "m4a" => "audio/mp4",
-                "webm" => "audio/webm",
-                "opus" | "ogg" => "audio/ogg",
-                "mp3" => "audio/mpeg",
-                "wav" => "audio/wav",
-                "flac" => "audio/flac",
-                _ => return Err("Format lama tidak didukung".into()),
-            };
-            db.remember(track, "add")?;
-            // Copy only. Migration never modifies or deletes external originals.
-            let generation = db.generation(&id)?.ok_or("Track telah dihapus")?;
-            // Read an old embedded cover once into a sidecar, preserving all source bytes.
-            use lofty::file::TaggedFileExt;
-            let cover = lofty::read_from_path(&path)
-                .ok()
-                .and_then(|file| {
-                    file.tags()
-                        .iter()
-                        .flat_map(|tag| tag.pictures())
-                        .find(|p| {
-                            matches!(
-                                p.mime_type(),
-                                Some(
-                                    lofty::picture::MimeType::Png | lofty::picture::MimeType::Jpeg
-                                )
-                            )
-                        })
-                        .map(|p| p.data().to_vec())
-                })
-                .filter(|b| b.len() <= 5 * 1024 * 1024);
-            db.publish(
-                &id,
-                Path::new(&path),
-                &ext,
-                mime,
-                true,
-                generation,
-                cover.as_deref(),
-            )?;
-            Ok(())
-        })
-        .await
-}
-#[tauri::command]
-pub async fn library_cover(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    youtube_id: String,
-) -> Result<Option<String>> {
-    state
-        .library()?
-        .run(move |db| {
-            crate::online::video_url(&youtube_id)?;
-            let Some(asset) = db.asset(&youtube_id)? else {
-                return Ok(None);
-            };
-            let Some(name) = asset
-                .cover
-                .filter(|name| name == "cover.jpg" || name == "cover.png")
-            else {
-                return Ok(None);
-            };
-            let bytes = fs::read(db.asset_dir(&youtube_id).join(&name)).map_err(err)?;
-            if bytes.len() > 5 * 1024 * 1024 {
-                return Err("Cover terlalu besar".into());
-            }
-            use base64::Engine;
-            Ok(Some(format!(
-                "data:image/{};base64,{}",
-                if name.ends_with("png") { "png" } else { "jpeg" },
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            )))
-        })
-        .await
-}
-#[tauri::command]
-pub async fn library_migration(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, crate::online::OnlineState>,
-    complete: Option<bool>,
-) -> Result<bool> {
-    use tauri::Manager;
-    let old_cache = app
-        .path()
-        .app_cache_dir()
-        .map_err(err)?
-        .join("online-audio");
-    state
-        .library()?
-        .run(move |db| {
-            if complete.is_none() {
-                db.migrate_legacy_cache(&old_cache)?;
-            }
-            let db = db.connect()?;
-            if complete == Some(true) {
-                db.execute(
-                    "INSERT OR IGNORE INTO settings(key,value) VALUES('migration-v2','complete')",
-                    [],
-                )
-                .map_err(err)?;
-            }
-            db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM settings WHERE key='migration-v2')",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(err)
-        })
-        .await
-}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Playlist {
     pub id: String,
@@ -1401,18 +1164,6 @@ pub struct Playlist {
     pub cover: Option<serde_json::Value>,
     pub tracks: Vec<Track>,
 }
-#[tauri::command]
-pub async fn library_migrate_playlist(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    playlist: Playlist,
-    offset: usize,
-) -> Result<()> {
-    state
-        .library()?
-        .run(move |db| db.migrate_playlist(playlist, offset))
-        .await
-}
-
 impl Library {
     pub fn import_playlists(&self, items: Vec<Playlist>) -> Result<()> {
         let mut db = self.connect()?;

@@ -481,17 +481,12 @@ impl Library {
     }
 }
 #[tauri::command]
-pub async fn undo_history(
-    state: tauri::State<'_, crate::online::OnlineState>,
-) -> Result<Vec<Change>> {
-    state.library()?.run(|db| db.undo_history()).await
+pub async fn undo_history(state: tauri::State<'_, Library>) -> Result<Vec<Change>> {
+    state.run(|db| db.undo_history()).await
 }
 #[tauri::command]
-pub async fn undo_change(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    id: String,
-) -> Result<()> {
-    state.library()?.run(move |db| db.undo_change(&id)).await
+pub async fn undo_change(state: tauri::State<'_, Library>, id: String) -> Result<()> {
+    state.run(move |db| db.undo_change(&id)).await
 }
 
 #[cfg(test)]

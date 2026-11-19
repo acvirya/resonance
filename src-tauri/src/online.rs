@@ -463,13 +463,7 @@ fn base_args() -> Vec<String> {
     ])
 }
 pub fn video_url(id: &str) -> Result<String, String> {
-    if id.len() != 11
-        || !id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-    {
-        return Err("ID YouTube tidak valid".into());
-    }
+    crate::models::validate_youtube_id(id)?;
     Ok(format!("https://www.youtube.com/watch?v={id}"))
 }
 pub fn validate_stream_url(url: &str) -> Result<(), String> {

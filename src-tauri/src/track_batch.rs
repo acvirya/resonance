@@ -185,17 +185,17 @@ impl Library {
 }
 #[tauri::command]
 pub async fn playlist_memberships_many(
-    state: tauri::State<'_, crate::online::OnlineState>,
+    state: tauri::State<'_, Library>,
     youtube_ids: Vec<String>,
 ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
     state
-        .library()?
         .run(move |db| db.playlist_memberships_many(youtube_ids))
         .await
 }
 #[tauri::command]
 pub async fn track_batch(
-    state: tauri::State<'_, crate::online::OnlineState>,
+    state: tauri::State<'_, Library>,
+    online: tauri::State<'_, crate::online::OnlineState>,
     tracks: Vec<Track>,
     action: String,
     playlist_id: Option<String>,
@@ -210,11 +210,10 @@ pub async fn track_batch(
             canonical(track.clone())?;
         }
         for track in &tracks {
-            state.cancel_source(track.youtube_id.as_deref().ok_or("ID YouTube tidak ada")?)?;
+            online.cancel_source(track.youtube_id.as_deref().ok_or("ID YouTube tidak ada")?)?;
         }
     }
     state
-        .library()?
         .run(move |db| {
             if let Some(name) = new_playlist_name {
                 if action != "playlist-add" {

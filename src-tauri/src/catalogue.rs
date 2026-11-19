@@ -295,34 +295,28 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
 }
 
 #[tauri::command]
-pub async fn catalogue_export(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    path: String,
-) -> Result<Summary> {
+pub async fn catalogue_export(state: tauri::State<'_, Library>, path: String) -> Result<Summary> {
     state
-        .library()?
         .run(move |db| db.export_catalogue(Path::new(&path)))
         .await
 }
 #[tauri::command]
 pub async fn catalogue_import(
-    state: tauri::State<'_, crate::online::OnlineState>,
+    state: tauri::State<'_, Library>,
     path: String,
     expected_digest: String,
 ) -> Result<Summary> {
     state
-        .library()?
         .run(move |db| db.import_catalogue_confirmed(Path::new(&path), Some(&expected_digest)))
         .await
 }
 
 #[tauri::command]
 pub async fn catalogue_preview(
-    state: tauri::State<'_, crate::online::OnlineState>,
+    state: tauri::State<'_, Library>,
     path: String,
 ) -> Result<RestorePreview> {
     state
-        .library()?
         .run(move |db| db.preview_catalogue(Path::new(&path)))
         .await
 }

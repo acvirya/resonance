@@ -154,10 +154,8 @@ impl Library {
     }
 }
 #[tauri::command]
-pub async fn storage_usage(
-    state: tauri::State<'_, crate::online::OnlineState>,
-) -> Result<StorageUsage, String> {
-    state.library()?.run(|db| db.storage_usage()).await
+pub async fn storage_usage(state: tauri::State<'_, Library>) -> Result<StorageUsage, String> {
+    state.run(|db| db.storage_usage()).await
 }
 
 // Loaded once per cleanup pass: avoids rescanning the complete Undo journal for each removed asset.

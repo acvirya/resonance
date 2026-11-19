@@ -500,12 +500,12 @@ impl Library {
 #[tauri::command]
 pub async fn catalogue_audit(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::online::OnlineState>,
+    state: tauri::State<'_, Library>,
     repair: bool,
     job_id: String,
 ) -> Result<Audit> {
     use tauri::Emitter;
-    let library = state.library()?.clone();
+    let library = state.inner().clone();
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut active = library.audit.lock().map_err(err)?;
@@ -540,11 +540,8 @@ pub async fn catalogue_audit(
     result
 }
 #[tauri::command]
-pub fn cancel_catalogue_audit(
-    state: tauri::State<'_, crate::online::OnlineState>,
-    job_id: String,
-) -> Result<()> {
-    let library = state.library()?;
+pub fn cancel_catalogue_audit(state: tauri::State<'_, Library>, job_id: String) -> Result<()> {
+    let library = state.inner();
     let active = library.audit.lock().map_err(err)?;
     if let Some(job) = active.as_ref().filter(|j| j.id == job_id) {
         job.cancel.store(true, Ordering::Relaxed);

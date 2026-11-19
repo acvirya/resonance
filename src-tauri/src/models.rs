@@ -47,6 +47,17 @@ pub struct Track {
     pub date_added: Option<i64>,
 }
 
+pub(crate) fn validate_youtube_id(id: &str) -> Result<(), String> {
+    if id.len() != 11
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    {
+        return Err("ID YouTube tidak valid".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

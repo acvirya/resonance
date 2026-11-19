@@ -148,8 +148,6 @@ impl Library {
     }
 }
 #[tauri::command]
-pub async fn catalogue_backups(
-    state: tauri::State<'_, crate::online::OnlineState>,
-) -> Result<Vec<LocalBackup>> {
-    state.library()?.run(|db| db.local_backups()).await
+pub async fn catalogue_backups(state: tauri::State<'_, Library>) -> Result<Vec<LocalBackup>> {
+    state.run(|db| db.local_backups()).await
 }
