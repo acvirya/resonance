@@ -6,7 +6,7 @@
   import StorageUsage from '$lib/components/StorageUsage.svelte';
   import SelectField from '$lib/components/SelectField.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
-  import type { SortField, SortOrder } from '$lib/services/track-query';
+  import type { SortField, SortOrder } from '$lib/services/catalogue-query';
   import { Volume2, Info, Trash2, LoaderCircle } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/stores/player.svelte';

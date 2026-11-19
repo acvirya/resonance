@@ -7,12 +7,12 @@
   import OfflineFilter from './OfflineFilter.svelte';
   import { library } from '$lib/stores/library.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
-  import { CollectionStore } from '$lib/stores/collection.svelte';
+  import { CollectionStore, type CollectionScope } from '$lib/stores/collection.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   let {
     scope = 'library',
     embedded = false,
-  }: { scope?: 'library' | 'favorites' | 'downloaded'; embedded?: boolean } = $props();
+  }: { scope?: CollectionScope; embedded?: boolean } = $props();
   import { pageMemory } from '$lib/stores/page-memory.svelte';
   const collection = new CollectionStore();
   const view = pageMemory.get(untrack(() => `collection:${scope}`));

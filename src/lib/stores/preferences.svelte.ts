@@ -1,6 +1,6 @@
 import { readSaved, save } from '$lib/services/storage';
 import { invoke } from '@tauri-apps/api/core';
-import type { SortField, SortOrder } from '$lib/services/track-query';
+import type { SortField, SortOrder } from '$lib/services/catalogue-query';
 import { undo } from './undo.svelte';
 
 interface Preferences {

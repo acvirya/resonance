@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { SvelteMap } from 'svelte/reactivity';
 import type { Track } from '$lib/types/music';
+import { lookupCatalogue } from '$lib/services/catalogue-query';
 import { toasts } from './toasts.svelte';
 import { undo } from './undo.svelte';
 import type { DownloadStore } from './downloads.svelte';
@@ -123,7 +124,8 @@ export class LibraryStore {
     });
   }
   async hydrate(tracks: Track[]): Promise<Track[]> {
-    const saved = await invoke<Track[]>('library_tracks', { ids: tracks.map((t) => t.youtubeId) });
+    const ids = tracks.flatMap((track) => (track.youtubeId ? [track.youtubeId] : []));
+    const saved = ids.length ? await lookupCatalogue(ids) : [];
     const byId = new Map(saved?.map((t) => [t.id, t]));
     return tracks.map((track) => {
       const merged = { ...track, ...byId.get(track.id) };

@@ -1,7 +1,14 @@
-import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
-import type { SortField, SortOrder } from '$lib/services/track-query';
+import {
+  cataloguePageSize,
+  queryCatalogue,
+  type SortField,
+  type SortOrder,
+} from '$lib/services/catalogue-query';
 import { library } from './library.svelte';
+
+export type CollectionScope = 'library' | 'favorites' | 'downloaded';
+
 export class CollectionStore {
   tracks = $state.raw<Track[]>([]);
   total = $state(0);
@@ -9,10 +16,10 @@ export class CollectionStore {
   offset = $state(0);
   busy = $state(false);
   error = $state('');
-  readonly pageSize = 200;
+  readonly pageSize = cataloguePageSize;
   private revision = 0;
   async load(
-    scope: string,
+    scope: CollectionScope,
     search: string,
     sort: SortField,
     order: SortOrder,
@@ -23,20 +30,15 @@ export class CollectionStore {
     this.busy = true;
     this.error = '';
     try {
-      const page = await invoke<{ tracks: Track[]; total: number; offset: number }>(
-        'library_query',
-        {
-          query: {
-            scope: scope === 'downloaded' ? 'library' : scope,
-            search,
-            sort,
-            descending: order === 'desc',
-            offset,
-            limit: this.pageSize,
-            offlineOnly: offlineOnly || scope === 'downloaded',
-          },
-        },
-      );
+      const page = await queryCatalogue({
+        scope: scope === 'downloaded' ? 'library' : scope,
+        search,
+        sort,
+        descending: order === 'desc',
+        offset,
+        limit: this.pageSize,
+        offlineOnly: offlineOnly || scope === 'downloaded',
+      });
       if (revision !== this.revision || !page) return;
       if (offset > 0 && offset >= page.total) {
         await this.load(

@@ -3,6 +3,7 @@ import type { Track } from '$lib/types/music';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { toasts } from './toasts.svelte';
 import { readSaved, save } from '$lib/services/storage';
+import { cataloguePageSize, lookupCatalogue, queryCatalogue } from '$lib/services/catalogue-query';
 import { library } from './library.svelte';
 import { undo } from './undo.svelte';
 
@@ -91,7 +92,7 @@ export class PlaylistStore {
         if (items) this.items = items;
         const track = args.track as Track | undefined;
         if (track) {
-          const saved = await invoke<Track[]>('library_tracks', { ids: [track.youtubeId] });
+          const saved = track.youtubeId ? await lookupCatalogue([track.youtubeId]) : [];
           if (saved?.[0]) library.applyTrack(saved[0]);
         }
         this.revision++;
@@ -139,9 +140,11 @@ export class PlaylistStore {
     if (!isTauri()) return this.items.find((p) => p.id === id)?.tracks ?? [];
     await this.tail;
     const tracks: Track[] = [];
-    for (let offset = 0; ; offset += 200) {
-      const page = await invoke<{ tracks: Track[]; total: number }>('library_query', {
-        query: { playlistId: id, offset, limit: 200 },
+    for (let offset = 0; ; offset += cataloguePageSize) {
+      const page = await queryCatalogue({
+        playlistId: id,
+        offset,
+        limit: cataloguePageSize,
       });
       tracks.push(...page.tracks);
       if (tracks.length >= page.total || !page.tracks.length) break;

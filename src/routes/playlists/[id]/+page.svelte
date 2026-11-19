@@ -1,7 +1,8 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { playlists, playlistIcons, playlistColors } from '$lib/stores/playlists.svelte';
-  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { isTauri } from '@tauri-apps/api/core';
+  import { cataloguePageSize, queryCatalogue } from '$lib/services/catalogue-query';
   import type { Track } from '$lib/types/music';
   import { library } from '$lib/stores/library.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -60,8 +61,11 @@
       total = visible.length;
       return;
     }
-    void invoke<{ tracks: Track[]; total: number }>('library_query', {
-      query: { playlistId: id, offset: start, limit: 200, offlineOnly: offline },
+    void queryCatalogue({
+      playlistId: id,
+      offset: start,
+      limit: cataloguePageSize,
+      offlineOnly: offline,
     })
       .then((page) => {
         if (revision !== request) return;
@@ -70,7 +74,7 @@
         total = page.total;
         tracks.forEach((track) => library.remember(track));
         if (start > 0 && start >= total)
-          view.offset = Math.max(0, Math.floor((total - 1) / 200) * 200);
+          view.offset = Math.max(0, Math.floor((total - 1) / cataloguePageSize) * cataloguePageSize);
       })
       .catch((error) => toasts.show(error));
     return () => {
@@ -207,7 +211,7 @@
         title="Playlist masih kosong"
         description="Tambahkan lagu melalui menu Add to playlist di Collections atau Explore."
       />{/if}
-    {#if total > 200}<nav
+    {#if total > cataloguePageSize}<nav
         aria-label="Playlist pages"
         class="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400"
       >
@@ -216,12 +220,12 @@
           <button
             class="button-secondary"
             disabled={view.offset === 0}
-            onclick={() => (view.offset = Math.max(0, view.offset - 200))}>Previous page</button
+            onclick={() => (view.offset = Math.max(0, view.offset - cataloguePageSize))}>Previous page</button
           >
           <button
             class="button-secondary"
-            disabled={view.offset + 200 >= total}
-            onclick={() => (view.offset += 200)}>Next page</button
+            disabled={view.offset + cataloguePageSize >= total}
+            onclick={() => (view.offset += cataloguePageSize)}>Next page</button
           >
         </div>
       </nav>{/if}

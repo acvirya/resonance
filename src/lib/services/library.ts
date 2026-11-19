@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { downloadDir } from '@tauri-apps/api/path';
 import type { Track } from '$lib/types/music';
 import { readSaved, isStringList } from './storage';
+import { queryCatalogue } from './catalogue-query';
 import { readFolderSnapshots } from './library-snapshots';
 import { library } from '$lib/stores/library.svelte';
 import { playlists, isTrack } from '$lib/stores/playlists.svelte';
@@ -109,9 +110,7 @@ export async function initializeLibrary(): Promise<void> {
     migrationError = error;
   }
   await playlists.hydrate();
-  library.recentTracks =
-    (await invoke<{ tracks: Track[] }>('library_query', { query: { scope: 'recent', limit: 100 } }))
-      ?.tracks ?? [];
+  library.recentTracks = (await queryCatalogue({ scope: 'recent', limit: 100 }))?.tracks ?? [];
   library.ready = true;
   if (migrationError) throw migrationError;
 }
