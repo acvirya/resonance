@@ -48,18 +48,46 @@ impl Default for Configuration {
     }
 }
 
+pub(crate) const SCHEMA_VERSION: i64 = 7;
+
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version >= 6 {
+    if version >= SCHEMA_VERSION {
         return Ok(());
     }
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
+    // Version 6 also existed with a different queue table and an invalid FTS view.
+    // Remove dependent objects before altering the table so SQLite can reparse the schema.
+    tx.execute_batch(
+        "DROP TRIGGER IF EXISTS metadata_member_insert;
+         DROP TRIGGER IF EXISTS metadata_member_update;
+         DROP TRIGGER IF EXISTS metadata_member_remove;
+         DROP TRIGGER IF EXISTS tracks_insert;
+         DROP TRIGGER IF EXISTS tracks_update;
+         DROP VIEW IF EXISTS searchable_tracks;",
+    )
+    .map_err(err)?;
+    let legacy_generation: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('metadata_jobs') WHERE name='generation')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if legacy_generation {
+        tx.execute_batch(
+            "ALTER TABLE metadata_jobs DROP COLUMN generation;
+             DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done');",
+        )
+        .map_err(err)?;
+    }
     tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
-    tx.pragma_update(None, "user_version", 6).map_err(err)?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+        .map_err(err)?;
     tx.commit().map_err(err)
 }
 
@@ -204,10 +232,11 @@ impl Library {
         };
         let seeded = tx
             .execute(
-                "INSERT OR IGNORE INTO metadata_jobs(youtube_id,token,created)
+                "INSERT INTO metadata_jobs(youtube_id,token,created)
              SELECT youtube_id,lower(hex(randomblob(16))),?3 FROM tracks
              WHERE in_library=1 AND youtube_id>?1 AND youtube_id<=?2
-             AND json_extract(json,'$.metadata.ai.extractionId') IS NULL",
+             AND json_extract(json,'$.metadata.ai.extractionId') IS NULL
+             ON CONFLICT(youtube_id) DO NOTHING",
                 params![cursor, last, now()],
             )
             .map_err(err)?;

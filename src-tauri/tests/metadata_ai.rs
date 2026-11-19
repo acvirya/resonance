@@ -7,6 +7,7 @@ use tauri_app_lib::{
 
 const SONG: &str = "abcdefghijk";
 const OTHER: &str = "lmnopqrstuv";
+const PLAYBACK: &str = "zyxwvutsrqp";
 
 fn track(id: &str) -> Track {
     serde_json::from_value(json!({
@@ -38,6 +39,94 @@ fn success() -> Outcome {
             tavily_credits: 1,
         },
         result: Ok(proposal),
+    }
+}
+
+#[test]
+fn version_six_upgrades_playback_and_extraction_without_losing_metadata_jobs() {
+    for preview in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let db = Library::new(root.path()).unwrap();
+        db.remember(track(SONG), "add").unwrap();
+        db.remember(track(OTHER), "add").unwrap();
+        db.enqueue_metadata(SONG, false).unwrap();
+        let request = db.claim_metadata().unwrap().unwrap();
+        let config = db.metadata_configuration().unwrap();
+        db.finish_metadata(&request, &config, &success()).unwrap();
+        db.configure_metadata(|config| config.auto_extract = true)
+            .unwrap();
+        let path = root.path().join("data/local.db");
+        let sql = rusqlite::Connection::open(&path).unwrap();
+        sql.execute_batch("PRAGMA user_version=6;").unwrap();
+        if preview {
+            let schema = include_str!("../src/metadata_ai/schema.sql")
+                .replace("\r\n", "\n")
+                .replace(
+                    "created INTEGER NOT NULL,\n    manual",
+                    "created INTEGER NOT NULL,\n    generation INTEGER NOT NULL,\n    manual",
+                )
+                .replace("json_each(t.json,", "json_each(json,")
+                .replace(
+                    "token,created)\n    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000)",
+                    "token,created,generation)\n    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000,NEW.generation)",
+                );
+            sql.execute_batch(
+                "DROP TRIGGER metadata_member_insert;
+                 DROP TRIGGER metadata_member_update;
+                 DROP TRIGGER metadata_member_remove;
+                 DROP TRIGGER tracks_insert;
+                 DROP TRIGGER tracks_update;
+                 DROP VIEW searchable_tracks;
+                 DROP INDEX metadata_jobs_ready;
+                 ALTER TABLE metadata_jobs RENAME TO preview_jobs;",
+            )
+            .unwrap();
+            sql.execute_batch(&schema).unwrap();
+            sql.execute_batch(
+                "INSERT INTO metadata_jobs(youtube_id,token,created,generation,manual,replace_edits,status,due,attempt,proposal,error)
+                 SELECT youtube_id,token,created,0,manual,replace_edits,status,due,attempt,proposal,error FROM preview_jobs;
+                 DROP TABLE preview_jobs;
+                 INSERT INTO settings VALUES('metadata_seed_cursor','lmnopqrstuv'),('metadata_seed_done','1');",
+            )
+            .unwrap();
+            assert!(
+                db.remember(track(PLAYBACK), "recent")
+                    .unwrap_err()
+                    .contains("ambiguous column name: json")
+            );
+            assert!(
+                db.enqueue_metadata(OTHER, true)
+                    .unwrap_err()
+                    .contains("metadata_jobs.generation")
+            );
+        }
+        drop(sql);
+        drop(db);
+
+        let db = Library::new(root.path()).unwrap();
+        assert!(db.metadata_configuration().unwrap().auto_extract);
+        assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+        assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 1);
+        db.remember(track(PLAYBACK), "recent").unwrap();
+        db.remember(track(PLAYBACK), "add").unwrap();
+        assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 2);
+        db.enqueue_metadata(PLAYBACK, true).unwrap();
+        let manual = db.claim_metadata().unwrap().unwrap();
+        assert_eq!(manual.track.youtube_id.as_deref(), Some(PLAYBACK));
+
+        db.approve_metadata(SONG, &request.token, false).unwrap();
+        assert_eq!(db.get(SONG).unwrap().unwrap().title, "AI title");
+        assert_eq!(db.metadata_usage(None, 0).unwrap().total, 1);
+        let backups = db.local_backups().unwrap();
+        let snapshot = backups.iter().find(|b| b.kind == "pre-migration").unwrap();
+        assert!(snapshot.path.contains("-v6-"));
+        assert_eq!(
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            7
+        );
     }
 }
 

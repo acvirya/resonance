@@ -96,7 +96,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     assert_eq!(
         sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        6
+        7
     );
     assert_eq!(
         sql.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))

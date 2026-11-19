@@ -191,7 +191,7 @@ impl Library {
         fs::create_dir_all(root.join("data")).map_err(err)?;
         fs::create_dir_all(root.join("downloads/youtube")).map_err(err)?;
         fs::create_dir_all(root.join("staging")).map_err(err)?;
-        crate::catalogue_backups::before_migration(root, 6)?;
+        crate::catalogue_backups::before_migration(root, crate::metadata_ai::SCHEMA_VERSION)?;
         let library = Self {
             root: Arc::new(root.to_path_buf()),
             download_group: None,

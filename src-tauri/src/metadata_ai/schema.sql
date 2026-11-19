@@ -29,28 +29,30 @@ CREATE TABLE IF NOT EXISTS metadata_usage (
 );
 CREATE INDEX IF NOT EXISTS metadata_usage_track ON metadata_usage(youtube_id,id DESC);
 
-CREATE TRIGGER IF NOT EXISTS metadata_member_insert AFTER INSERT ON tracks
+CREATE TRIGGER metadata_member_insert AFTER INSERT ON tracks
 WHEN NEW.in_library=1 AND json_extract(NEW.json,'$.metadata.ai.extractionId') IS NULL
 AND EXISTS(SELECT 1 FROM settings WHERE key='metadata_auto')
 BEGIN
-    INSERT OR IGNORE INTO metadata_jobs(youtube_id,token,created)
-    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000);
+    INSERT INTO metadata_jobs(youtube_id,token,created)
+    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000)
+    ON CONFLICT(youtube_id) DO NOTHING;
 END;
-CREATE TRIGGER IF NOT EXISTS metadata_member_update AFTER UPDATE OF in_library ON tracks
+CREATE TRIGGER metadata_member_update AFTER UPDATE OF in_library ON tracks
 WHEN NEW.in_library=1 AND OLD.in_library=0 AND json_extract(NEW.json,'$.metadata.ai.extractionId') IS NULL
 AND EXISTS(SELECT 1 FROM settings WHERE key='metadata_auto')
 BEGIN
-    INSERT OR IGNORE INTO metadata_jobs(youtube_id,token,created)
-    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000);
+    INSERT INTO metadata_jobs(youtube_id,token,created)
+    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000)
+    ON CONFLICT(youtube_id) DO NOTHING;
 END;
-CREATE TRIGGER IF NOT EXISTS metadata_member_remove AFTER UPDATE OF in_library ON tracks
+CREATE TRIGGER metadata_member_remove AFTER UPDATE OF in_library ON tracks
 WHEN OLD.in_library=1 AND NEW.in_library=0
 BEGIN
     DELETE FROM metadata_jobs WHERE youtube_id=OLD.youtube_id;
 END;
 
 -- FTS keeps its existing layout. Accepted aliases and group credits participate in search.
-CREATE VIEW IF NOT EXISTS searchable_tracks AS
+CREATE VIEW searchable_tracks AS
 SELECT t.rowid,t.youtube_id,
     t.title || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(t.json,'$.metadata.ai.proposal.fields.alternativeTitles')),'') AS title,
     t.artist || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(t.json,'$.metadata.ai.proposal.fields.artistGroups')),'')
@@ -58,8 +60,6 @@ SELECT t.rowid,t.youtube_id,
                                json_each(a.value,'$.aliases') alias WHERE a.type='object'),'') AS artist,
     t.album || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(t.json,'$.metadata.ai.proposal.fields.alternativeAlbumTitles')),'') AS album
 FROM tracks t;
-DROP TRIGGER IF EXISTS tracks_insert;
-DROP TRIGGER IF EXISTS tracks_update;
 CREATE TRIGGER IF NOT EXISTS tracks_insert AFTER INSERT ON tracks BEGIN
     INSERT INTO search(rowid,youtube_id,title,artist,album)
     SELECT rowid,youtube_id,title,artist,album FROM searchable_tracks WHERE rowid=NEW.rowid;
