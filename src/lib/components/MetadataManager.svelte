@@ -12,6 +12,7 @@
   import { pageMemory } from '$lib/stores/page-memory.svelte';
   import type {
     MetadataCategory,
+    MetadataEdits,
     MetadataJob,
     MetadataPage,
     MetadataSettings,
@@ -19,6 +20,7 @@
   import MetadataModelSettings from './MetadataModelSettings.svelte';
   import MetadataPagination from './MetadataPagination.svelte';
   import MetadataProposal from './MetadataProposal.svelte';
+  import MetadataReview from './MetadataReview.svelte';
   import MetadataUsageHistory from './MetadataUsageHistory.svelte';
   import SearchField from './SearchField.svelte';
   import TrackCover from './TrackCover.svelte';
@@ -136,8 +138,8 @@
     }
   }
 
-  async function approve(id: string, token: string, replace: boolean) {
-    const updated = await metadataAi.approve(id, token, replace);
+  async function approve(id: string, token: string, replace: boolean, edits: MetadataEdits) {
+    const updated = await metadataAi.approve(id, token, replace, edits);
     replaceCatalogueTrack(updated);
     void undo.refresh();
     toasts.show('AI metadata applied. You can undo this change from the Resonance menu.', 'info');
@@ -280,29 +282,20 @@
                 >
                 {#if expanded === detailsId}
                   {@render currentMetadata(job)}
-                  <MetadataProposal {proposal} />
-                {/if}
-                {#if expanded === detailsId && id && token && job.status === 'ready'}
-                  <p class="text-zinc-400">
-                    {job.replaceEdits
-                      ? 'Applying this suggestion replaces all manual edits. Fields without evidence revert to the saved YouTube metadata.'
-                      : 'Applying this suggestion preserves fields edited manually.'}
-                  </p>
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      class="button-primary"
-                      disabled={!!mutation}
-                      onclick={() => void act(id, () => approve(id, token, job.replaceEdits))}
-                    >
-                      {job.replaceEdits ? 'Replace all edits' : 'Apply suggestion'}
-                    </button>
-                    <button
-                      class="button-secondary"
-                      disabled={!!mutation}
-                      onclick={() => void act(id, () => metadataAi.dismiss(id, token))}
-                      >Dismiss suggestion</button
-                    >
-                  </div>
+                  {#if id && token && job.status === 'ready'}
+                    {#key token}
+                      <MetadataReview
+                        {proposal}
+                        replace={job.replaceEdits}
+                        busy={!!mutation}
+                        onapply={(edits) =>
+                          void act(id, () => approve(id, token, job.replaceEdits, edits))}
+                        ondismiss={() => void act(id, () => metadataAi.dismiss(id, token))}
+                      />
+                    {/key}
+                  {:else}
+                    <MetadataProposal {proposal} />
+                  {/if}
                 {/if}
               </details>
             {/if}

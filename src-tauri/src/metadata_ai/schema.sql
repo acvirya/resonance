@@ -54,11 +54,15 @@ END;
 -- FTS keeps its existing layout. Accepted aliases and group credits participate in search.
 CREATE VIEW searchable_tracks AS
 SELECT t.rowid,t.youtube_id,
-    t.title || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(t.json,'$.metadata.ai.proposal.fields.alternativeTitles')),'') AS title,
-    t.artist || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(t.json,'$.metadata.ai.proposal.fields.artistGroups')),'')
-           || ' ' || coalesce((SELECT group_concat(alias.value,' ') FROM json_each(t.json,'$.metadata.ai.proposal.fields.artists') a,
+    t.title || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(
+        coalesce(t.json -> '$.metadata.overrides.alternativeTitles', t.json -> '$.metadata.ai.proposal.fields.alternativeTitles'))),'') AS title,
+    t.artist || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(
+        coalesce(t.json -> '$.metadata.overrides.artistGroups', t.json -> '$.metadata.ai.proposal.fields.artistGroups'))),'')
+           || ' ' || coalesce((SELECT group_concat(alias.value,' ') FROM json_each(
+                               coalesce(t.json -> '$.metadata.overrides.artists', t.json -> '$.metadata.ai.proposal.fields.artists')) a,
                                json_each(a.value,'$.aliases') alias WHERE a.type='object'),'') AS artist,
-    t.album || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(t.json,'$.metadata.ai.proposal.fields.alternativeAlbumTitles')),'') AS album
+    t.album || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(
+        coalesce(t.json -> '$.metadata.overrides.alternativeAlbumTitles', t.json -> '$.metadata.ai.proposal.fields.alternativeAlbumTitles'))),'') AS album
 FROM tracks t;
 CREATE TRIGGER IF NOT EXISTS tracks_insert AFTER INSERT ON tracks BEGIN
     INSERT INTO search(rowid,youtube_id,title,artist,album)
@@ -67,6 +71,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS tracks_update AFTER UPDATE OF json,title,artist,album ON tracks
 WHEN OLD.title IS NOT NEW.title OR OLD.artist IS NOT NEW.artist OR OLD.album IS NOT NEW.album
      OR json_extract(OLD.json,'$.metadata.ai.extractionId') IS NOT json_extract(NEW.json,'$.metadata.ai.extractionId')
+     OR json_extract(OLD.json,'$.metadata.overrides') IS NOT json_extract(NEW.json,'$.metadata.overrides')
 BEGIN
     DELETE FROM search WHERE rowid=OLD.rowid;
     INSERT INTO search(rowid,youtube_id,title,artist,album)

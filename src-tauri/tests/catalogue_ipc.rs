@@ -3,6 +3,7 @@ use tauri::{WebviewWindowBuilder, ipc, test, webview::InvokeRequest};
 use tauri_app_lib::{
     history,
     library::{Library, commands},
+    metadata_ai,
 };
 
 #[test]
@@ -17,6 +18,7 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
             commands::available_audio_ids,
             history::undo_history,
             history::undo_change,
+            metadata_ai::metadata_edit,
         ])
         .build(test::mock_context(test::noop_assets()))
         .unwrap();
@@ -66,6 +68,19 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
         invoke("available_audio_ids", json!({"ids": ["abcdefghijk"]})),
         json!([])
     );
+    let edited = invoke(
+        "metadata_edit",
+        json!({"youtubeId": "abcdefghijk", "edits": {
+            "alternativeTitles": ["A searchable name"], "releaseYear": 2004, "isCover": false
+        }}),
+    );
+    assert_eq!(edited["metadata"]["overrides"]["releaseYear"], 2004);
+    let aliases = json!({"query": {"scope": "library", "search": "searchable name"}});
+    assert_eq!(invoke("library_query", aliases.clone())["total"], 1);
+    let history = invoke("undo_history", json!({}));
+    assert_eq!(history[0]["label"], "Edit metadata");
+    invoke("undo_change", json!({"id": history[0]["id"]}));
+    assert_eq!(invoke("library_query", aliases)["total"], 0);
     let history = invoke("undo_history", json!({}));
     assert_eq!(history[0]["label"], "Add to Collections");
     invoke("undo_change", json!({"id": history[0]["id"]}));

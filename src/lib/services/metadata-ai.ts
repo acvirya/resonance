@@ -3,6 +3,7 @@ import type { Track } from '$lib/types/music';
 import type {
   MetadataCategory,
   MetadataConfiguration,
+  MetadataEdits,
   MetadataJob,
   MetadataKey,
   MetadataModel,
@@ -28,8 +29,10 @@ export const metadataAi = {
     invoke<void>('metadata_enqueue', { youtubeId, replaceEdits }),
   dismiss: (youtubeId: string, token: string) =>
     invoke<void>('metadata_dismiss', { youtubeId, token }),
-  approve: (youtubeId: string, token: string, replaceEdits: boolean) =>
-    invoke<Track>('metadata_approve', { youtubeId, token, replaceEdits }),
+  edit: (youtubeId: string, edits: MetadataEdits) =>
+    invoke<Track>('metadata_edit', { youtubeId, edits }),
+  approve: (youtubeId: string, token: string, replaceEdits: boolean, edits: MetadataEdits) =>
+    invoke<Track>('metadata_approve', { youtubeId, token, replaceEdits, edits }),
   resume: () => invoke<void>('metadata_resume'),
   usage: (youtubeId: string | null, offset: number) =>
     invoke<MetadataUsagePage>('metadata_usage', { youtubeId, offset }),

@@ -485,6 +485,11 @@ fn parse_proposal(content: &str, sources: Vec<Source>) -> ProviderResult<Proposa
     let mut evidence: BTreeMap<String, Vec<u32>> =
         serde_json::from_value(object.remove("evidence").ok_or_else(invalid)?)
             .map_err(|_| invalid())?;
+    let mut uncertain_fields: Option<Vec<String>> = object
+        .remove("uncertainFields")
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| invalid())?;
     let mut fields: Fields =
         serde_json::from_value(Value::Object(object)).map_err(|_| invalid())?;
     evidence.retain(|_, ids| {
@@ -536,7 +541,10 @@ fn parse_proposal(content: &str, sources: Vec<Source>) -> ProviderResult<Proposa
             clean_aliases(&mut artist.aliases);
             !artist.name.is_empty()
         });
-        if artists.is_empty() && fields.is_instrumental != Some(true) {
+        if fields.is_instrumental == Some(true) {
+            artists.retain(|artist| !matches!(artist.role, super::ArtistRole::Vocal));
+        }
+        if artists.is_empty() {
             fields.artists = None;
         }
     }
@@ -568,11 +576,18 @@ fn parse_proposal(content: &str, sources: Vec<Source>) -> ProviderResult<Proposa
             "Model tidak menemukan metadata dengan bukti yang dapat diperiksa",
         ));
     }
+    if let Some(uncertain) = uncertain_fields.as_mut() {
+        let keys = serde_json::to_value(Fields::default()).map_err(|_| invalid())?;
+        uncertain.retain(|key| keys.get(key).is_some());
+        uncertain.sort();
+        uncertain.dedup();
+    }
     Ok(Proposal {
         fields,
         uncertain: matches!(matched, Match::Uncertain),
         evidence,
         sources,
+        uncertain_fields,
     })
 }
 
@@ -641,6 +656,40 @@ mod tests {
         assert_eq!(proposal.evidence["title"], vec![1]);
         assert!(!proposal.evidence.contains_key("album"));
         assert!(parse_proposal(&model_json().to_string(), vec![]).is_err());
+    }
+
+    #[test]
+    fn instrumental_credits_include_official_artist_and_keep_field_uncertainty() {
+        let source = Source {
+            id: 1,
+            url: "https://example.net/release".into(),
+            title: "Official release".into(),
+            text: "Instrumental single. Official artist: Composer Project. Piano: Musician.".into(),
+        };
+        let mut model = model_json();
+        model["isInstrumental"] = json!(true);
+        model["evidence"]["isInstrumental"] = json!([1]);
+        model["uncertainFields"] = json!(["releaseYear", "releaseYear", "notAField"]);
+        model["artists"] = json!([
+            {"name":"Composer Project","aliases":[],"role":"credited"},
+            {"name":"Musician","aliases":[],"role":"instrumental"},
+            {"name":"Singer of another version","aliases":[],"role":"vocal"}
+        ]);
+        let proposal = parse_proposal(&model.to_string(), vec![source.clone()])
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        let artists = proposal.fields.artists.unwrap();
+        assert_eq!(
+            artists
+                .iter()
+                .map(|artist| artist.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Composer Project", "Musician"]
+        );
+        assert_eq!(proposal.uncertain_fields.unwrap(), ["releaseYear"]);
+        model["artists"] = json!([]);
+        let proposal = parse_proposal(&model.to_string(), vec![source])
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert!(proposal.fields.artists.is_none());
     }
 
     #[test]

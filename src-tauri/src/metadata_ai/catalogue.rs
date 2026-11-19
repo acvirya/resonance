@@ -1,4 +1,6 @@
-use super::{Proposal, Result, apply_proposal, err, metadata_for, write_track};
+use super::{
+    MetadataEdits, Proposal, Result, apply_edits, apply_proposal, err, metadata_for, write_track,
+};
 use crate::{
     history,
     library::{Library, now},
@@ -48,7 +50,7 @@ impl Default for Configuration {
     }
 }
 
-pub(crate) const SCHEMA_VERSION: i64 = 7;
+pub(crate) const SCHEMA_VERSION: i64 = 8;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
@@ -395,7 +397,43 @@ impl Library {
         Ok(())
     }
 
+    pub fn edit_metadata(&self, id: &str, edits: MetadataEdits) -> Result<()> {
+        validate_youtube_id(id)?;
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let (json, edited): (String, bool) = tx
+            .query_row(
+                "SELECT json,edited FROM tracks WHERE youtube_id=?1 AND in_library=1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(err)?
+            .ok_or("Tambahkan lagu ke Collections sebelum mengedit metadata")?;
+        if !edits.is_empty() {
+            let mut track = serde_json::from_str(&json).map_err(err)?;
+            apply_edits(&mut track, edits, edited)?;
+            history::begin(&tx, "Edit metadata")?;
+            write_track(&tx, &track)?;
+            history::finish(&tx)?;
+        }
+        tx.commit().map_err(err)
+    }
+
+    #[cfg(feature = "test-tools")]
     pub fn approve_metadata(&self, id: &str, token: &str, confirmed_replace: bool) -> Result<()> {
+        self.approve_metadata_with_edits(id, token, confirmed_replace, MetadataEdits::new())
+    }
+
+    pub fn approve_metadata_with_edits(
+        &self,
+        id: &str,
+        token: &str,
+        confirmed_replace: bool,
+        edits: MetadataEdits,
+    ) -> Result<()> {
         validate_youtube_id(id)?;
         let mut db = self.connect()?;
         let tx = db
@@ -416,6 +454,7 @@ impl Library {
             },
         )?;
         apply_proposal(&mut track, token.into(), proposal, edited, replace);
+        apply_edits(&mut track, edits, false)?;
         write_track(&tx, &track)?;
         history::finish(&tx)?;
         tx.commit().map_err(err)

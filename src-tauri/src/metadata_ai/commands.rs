@@ -1,6 +1,8 @@
 use super::credentials::ProviderKey;
 use super::providers::{Model, Providers, valid_provider};
-use super::{Category, Configuration, JobPage, MODELS, Result, UsagePage, credentials, err};
+use super::{
+    Category, Configuration, JobPage, MODELS, MetadataEdits, Result, UsagePage, credentials, err,
+};
 use crate::library::Library;
 use crate::models::Track;
 use serde::Serialize;
@@ -302,10 +304,35 @@ pub async fn metadata_approve(
     youtube_id: String,
     token: String,
     replace_edits: bool,
+    edits: Option<MetadataEdits>,
 ) -> Result<Track> {
     let track = library
         .run(move |library| {
-            library.approve_metadata(&youtube_id, &token, replace_edits)?;
+            library.approve_metadata_with_edits(
+                &youtube_id,
+                &token,
+                replace_edits,
+                edits.unwrap_or_default(),
+            )?;
+            library
+                .get(&youtube_id)?
+                .ok_or_else(|| "Trek sudah tidak tersedia".into())
+        })
+        .await?;
+    let _ = app.emit(CHANGED, ());
+    Ok(track)
+}
+
+#[tauri::command]
+pub async fn metadata_edit<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    youtube_id: String,
+    edits: MetadataEdits,
+) -> Result<Track> {
+    let track = library
+        .run(move |library| {
+            library.edit_metadata(&youtube_id, edits)?;
             library
                 .get(&youtube_id)?
                 .ok_or_else(|| "Trek sudah tidak tersedia".into())

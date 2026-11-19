@@ -1,9 +1,11 @@
 <script lang="ts">
   import { openUrl } from '@tauri-apps/plugin-opener';
+  import { metadataFieldStatus } from '$lib/services/metadata-fields';
   import { toasts } from '$lib/stores/toasts.svelte';
   import type { MetadataProposal } from '$lib/types/metadata-ai';
 
-  let { proposal }: { proposal: MetadataProposal } = $props();
+  let { proposal, showFields = true }: { proposal: MetadataProposal; showFields?: boolean } =
+    $props();
   let fields = $derived(proposal.fields);
   let values = $derived([
     { key: 'title', label: 'Music title', value: fields.title },
@@ -47,24 +49,23 @@
   }
 </script>
 
-{#if proposal.uncertain}
-  <p class="text-amber-300">The match is uncertain. Check the sources before applying.</p>
+{#if showFields}
+  <dl class="grid min-w-0 gap-x-6 gap-y-2 sm:grid-cols-2">
+    {#each values as { key, label, value } (key)}
+      {#if value}
+        <div class="min-w-0">
+          <dt class="text-zinc-400">{label} · {metadataFieldStatus(proposal, key)}</dt>
+          <dd class="wrap-anywhere">
+            {value}
+            {#if proposal.evidence[key]?.length}
+              <span class="text-xs text-zinc-400">[{proposal.evidence[key]?.join(', ')}]</span>
+            {/if}
+          </dd>
+        </div>
+      {/if}
+    {/each}
+  </dl>
 {/if}
-<dl class="grid min-w-0 gap-x-6 gap-y-2 sm:grid-cols-2">
-  {#each values as { key, label, value } (key)}
-    {#if value}
-      <div class="min-w-0">
-        <dt class="text-zinc-400">{label}</dt>
-        <dd class="wrap-anywhere">
-          {value}
-          {#if proposal.evidence[key]?.length}
-            <span class="text-xs text-zinc-400">[{proposal.evidence[key]?.join(', ')}]</span>
-          {/if}
-        </dd>
-      </div>
-    {/if}
-  {/each}
-</dl>
 {#if proposal.sources.length}
   <div class="space-y-2 border-t border-zinc-800 pt-3">
     <h3 class="text-sm font-medium">Sources</h3>

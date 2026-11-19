@@ -53,11 +53,15 @@ export interface MetadataProposal {
   uncertain: boolean;
   evidence: Partial<Record<keyof MetadataFields, number[]>>;
   sources: { id: number; url: string; title: string; text: string }[];
+  uncertainFields?: (keyof MetadataFields)[];
 }
+
+export type MetadataEdits = Partial<MetadataFields>;
 
 export interface TrackMetadata {
   source: { title: string; artist: string | null; album: string | null };
   manual: { title: boolean; artist: boolean; album: boolean };
+  overrides?: MetadataEdits;
   ai: { extractionId: string; proposal: MetadataProposal } | null;
 }
 

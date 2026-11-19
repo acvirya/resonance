@@ -15,11 +15,16 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('input')).toHaveCount(3);
-  await expect(dialog.getByLabel(/album artist|genre|year|track number|disc number/i)).toHaveCount(
-    0,
-  );
+  await expect(dialog.getByLabel(/album artist|genre|track number|disc number/i)).toHaveCount(0);
   await dialog.getByLabel('Title', { exact: true }).fill('Edited Song');
+  await dialog.getByLabel('Alternative titles', { exact: true }).fill('Alternative\n別名');
+  await dialog.getByLabel('Version', { exact: true }).fill('Live');
+  await dialog.getByLabel('Artist aliases').fill('Alternative name');
+  await dialog.getByLabel('Artist groups').fill('Official group');
+  await dialog.getByLabel('Alternative album titles').fill('別アルバム');
+  await dialog.getByLabel('Release year').fill('2020');
+  await dialog.getByLabel('Recording').selectOption({ label: 'Original' });
+  await dialog.getByLabel('Vocals').selectOption({ label: 'Instrumental' });
   await dialog.getByRole('button', { name: 'Save metadata' }).click();
   await expect(dialog).not.toBeVisible();
   await page.getByLabel('Clear search').click();
@@ -48,6 +53,14 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   expect(
     calls.some((c) => ['update_track_tags', 'scan_music_folder', 'play_audio'].includes(c.command)),
   ).toBe(false);
+  await page
+    .getByRole('row', { name: 'Resume Edited Song', exact: true })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  await expect(page.getByRole('dialog').getByLabel('Artist aliases')).toHaveValue(
+    'Alternative name',
+  );
+  await expect(page.getByRole('dialog').getByLabel('Release year')).toHaveValue('2020');
 });
 
 test('Music titles stay separate from protected source titles across edits and reloads', async ({

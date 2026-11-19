@@ -21,6 +21,8 @@ fn err(e: impl std::fmt::Display) -> String {
 pub struct TrackMetadata {
     source: SourceMetadata,
     manual: ManualFields,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    overrides: MetadataEdits,
     pub ai: Option<AppliedMetadata>,
 }
 
@@ -67,7 +69,9 @@ pub struct AppliedMetadata {
     pub proposal: Proposal,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+pub type MetadataEdits = BTreeMap<String, serde_json::Value>;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Fields {
     pub title: Option<String>,
@@ -114,6 +118,8 @@ pub struct Proposal {
     pub uncertain: bool,
     pub evidence: BTreeMap<String, Vec<u32>>,
     pub sources: Vec<Source>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncertain_fields: Option<Vec<String>>,
 }
 
 fn metadata_for(track: &mut Track, legacy_edited: bool) -> TrackMetadata {
@@ -124,6 +130,7 @@ fn metadata_for(track: &mut Track, legacy_edited: bool) -> TrackMetadata {
             artist: legacy_edited,
             album: legacy_edited,
         },
+        overrides: MetadataEdits::new(),
         ai: None,
     })
 }
@@ -143,6 +150,7 @@ pub(crate) fn manual_edit(track: &mut Track, requested: Track, legacy_edited: bo
     if track.artist != artist {
         track.artist = artist;
         metadata.manual.artist = true;
+        metadata.overrides.remove("artists");
     }
     let album = optional_text(requested.album);
     if track.album != album {
@@ -153,9 +161,78 @@ pub(crate) fn manual_edit(track: &mut Track, requested: Track, legacy_edited: bo
         || metadata.manual.title
         || metadata.manual.artist
         || metadata.manual.album
+        || !metadata.overrides.is_empty()
     {
         track.metadata = Some(metadata);
     }
+}
+
+fn artist_names(artists: &[Artist]) -> Option<String> {
+    optional_text(Some(
+        artists
+            .iter()
+            .map(|artist| artist.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+    ))
+}
+
+fn validate_edits(edits: MetadataEdits) -> Result<MetadataEdits> {
+    let mut complete = serde_json::to_value(Fields::default()).map_err(err)?;
+    for (key, value) in &edits {
+        complete[key] = value.clone();
+    }
+    let fields: Fields = serde_json::from_value(complete).map_err(err)?;
+    let valid_text = |text: &str, limit| !text.trim().is_empty() && text.chars().count() <= limit;
+    let valid_list =
+        |values: &[String]| values.len() <= 20 && values.iter().all(|value| valid_text(value, 200));
+    if [&fields.title, &fields.album, &fields.version_label]
+        .into_iter()
+        .flatten()
+        .any(|value| !valid_text(value, 240))
+        || !valid_list(&fields.alternative_titles)
+        || !valid_list(&fields.alternative_album_titles)
+        || fields
+            .artist_groups
+            .as_ref()
+            .is_some_and(|groups| !valid_list(groups))
+        || fields
+            .release_year
+            .is_some_and(|year| !(1877..=2100).contains(&year))
+        || fields.artists.as_ref().is_some_and(|artists| {
+            artists.len() > 30
+                || artists
+                    .iter()
+                    .any(|artist| !valid_text(&artist.name, 120) || !valid_list(&artist.aliases))
+        })
+    {
+        return Err("Periksa panjang teks, jumlah entri, dan tahun rilis metadata".into());
+    }
+    Ok(edits)
+}
+
+fn apply_edits(track: &mut Track, edits: MetadataEdits, edited: bool) -> Result<()> {
+    if edits.is_empty() {
+        return Ok(());
+    }
+    let mut edits = validate_edits(edits)?;
+    let mut metadata = metadata_for(track, edited);
+    if let Some(value) = edits.remove("title") {
+        track.title = value.as_str().unwrap_or(&metadata.source.title).to_owned();
+        metadata.manual.title = true;
+    }
+    if let Some(value) = edits.get("artists") {
+        let artists: Option<Vec<Artist>> = serde_json::from_value(value.clone()).map_err(err)?;
+        track.artist = artists.as_deref().and_then(artist_names);
+        metadata.manual.artist = true;
+    }
+    if let Some(value) = edits.remove("album") {
+        track.album = value.as_str().map(str::to_owned);
+        metadata.manual.album = true;
+    }
+    metadata.overrides.extend(edits);
+    track.metadata = Some(metadata);
+    Ok(())
 }
 
 pub(crate) fn refresh_source(track: &mut Track, saved: &mut Track, edited: bool) {
@@ -187,6 +264,7 @@ fn apply_proposal(
     let mut metadata = metadata_for(track, edited);
     if replace {
         metadata.manual = ManualFields::default();
+        metadata.overrides.clear();
     }
     if !metadata.manual.title {
         track.title = proposal
@@ -197,13 +275,9 @@ fn apply_proposal(
     }
     if !metadata.manual.artist {
         track.artist = match &proposal.fields.artists {
-            Some(artists) => optional_text(Some(
-                artists
-                    .iter()
-                    .map(|artist| artist.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            )),
+            Some(artists) if !artists.is_empty() => artist_names(artists),
+            Some(_) if proposal.fields.is_instrumental != Some(true) => None,
+            Some(_) => metadata.source.artist.clone(),
             None => metadata.source.artist.clone(),
         };
     }
@@ -226,10 +300,9 @@ fn apply_proposal(
 }
 
 pub(crate) fn write_track(db: &Connection, track: &Track) -> Result<()> {
-    let edited = track
-        .metadata
-        .as_ref()
-        .is_some_and(|m| m.manual.title || m.manual.artist || m.manual.album);
+    let edited = track.metadata.as_ref().is_some_and(|m| {
+        m.manual.title || m.manual.artist || m.manual.album || !m.overrides.is_empty()
+    });
     db.execute(
         "UPDATE tracks SET edited=?2,json=?3,title=?4,artist=?5,album=?6 WHERE youtube_id=?1",
         params![

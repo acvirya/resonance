@@ -3,12 +3,17 @@
   import { onMount, tick } from 'svelte';
   import { replaceCatalogueTrack } from '$lib/services/catalogue';
   import { metadataAi } from '$lib/services/metadata-ai';
+  import {
+    catalogueFields,
+    changedMetadata,
+    createMetadataDraft,
+  } from '$lib/services/metadata-fields';
   import { editor } from '$lib/stores/editor.svelte';
-  import { library } from '$lib/stores/library.svelte';
+  import { undo } from '$lib/stores/undo.svelte';
+  import MetadataFieldsEditor from './MetadataFieldsEditor.svelte';
   const track = editor.track!;
-  let title = $state(track.title);
-  let artist = $state(track.artist ?? '');
-  let album = $state(track.album ?? '');
+  const initial = catalogueFields(track);
+  let draft = $state(createMetadataDraft(initial));
   let saving = $state(false);
   let confirmAi = $state(false);
   let error = $state('');
@@ -31,7 +36,9 @@
     }
     if (event.key !== 'Tab') return;
     const controls = [
-      ...dialog.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled)'),
+      ...dialog.querySelectorAll<HTMLElement>(
+        'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)',
+      ),
     ];
     const first = controls[0],
       last = controls.at(-1);
@@ -44,11 +51,16 @@
     }
   }
   async function submit() {
+    if (!track.youtubeId || saving || !draft.title.trim()) return;
     saving = true;
     error = '';
     try {
-      const updated = await library.action({ ...track, title, artist, album }, 'metadata');
-      replaceCatalogueTrack(updated);
+      const edits = changedMetadata(draft, initial);
+      if (Object.keys(edits).length) {
+        const updated = await metadataAi.edit(track.youtubeId, edits);
+        replaceCatalogueTrack(updated);
+        void undo.refresh();
+      }
       editor.track = null;
     } catch (e) {
       error = String(e);
@@ -87,7 +99,7 @@
     tabindex="-1"
     aria-modal="true"
     aria-labelledby="tag-editor-title"
-    class="max-h-[calc(100dvh-24px)] w-full max-w-lg min-w-0 space-y-4 overflow-y-auto rounded-2xl border border-zinc-700 bg-zinc-900 p-4 sm:p-6"
+    class="max-h-[calc(100dvh-24px)] w-full max-w-2xl min-w-0 space-y-4 overflow-y-auto rounded-2xl border border-zinc-700 bg-zinc-900 p-4 sm:p-6"
   >
     <h2 id="tag-editor-title" class="text-xl font-semibold">Edit Metadata</h2>
     <form
@@ -95,22 +107,22 @@
         e.preventDefault();
         void submit();
       }}
-      class="grid min-w-0 grid-cols-2 gap-3 [&_input]:min-h-11 [&_input]:text-sm [&_input]:text-white [&>label]:col-span-2 [&>label]:min-w-0 [&>label]:space-y-1.5 [&>label]:text-xs [&>label]:text-zinc-400"
+      class="min-w-0 space-y-4"
     >
-      <label
-        >Title<input required bind:value={title} class="w-full rounded bg-zinc-800 p-2" /></label
-      >
-      <label>Artist<input bind:value={artist} class="w-full rounded bg-zinc-800 p-2" /></label>
-      <label>Album<input bind:value={album} class="w-full rounded bg-zinc-800 p-2" /></label>
-      <button disabled={saving} class="button-primary mt-2"
-        >{saving ? 'Saving...' : 'Save metadata'}</button
-      >
-      <button
-        class="button-secondary mt-2"
-        type="button"
-        disabled={saving}
-        onclick={() => (editor.track = null)}>Cancel</button
-      >
+      <fieldset class="min-w-0" disabled={saving}>
+        <MetadataFieldsEditor bind:draft />
+      </fieldset>
+      <div class="flex flex-wrap gap-2">
+        <button disabled={saving || !draft.title.trim()} class="button-primary"
+          >{saving ? 'Saving...' : 'Save metadata'}</button
+        >
+        <button
+          class="button-secondary"
+          type="button"
+          disabled={saving}
+          onclick={() => (editor.track = null)}>Cancel</button
+        >
+      </div>
     </form>
     {#if track.youtubeId}
       <div class="space-y-3 border-t border-zinc-700 pt-4">

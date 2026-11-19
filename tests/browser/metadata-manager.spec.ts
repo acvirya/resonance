@@ -49,11 +49,20 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(page.getByText('No matching tracks.')).toBeVisible();
   await search.fill('fixture');
   await page.getByText('Review suggested metadata').click();
-  await expect(page.getByText('Canonical fixture title', { exact: false })).toBeVisible();
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Canonical fixture title');
+  await expect(page.getByLabel('Title', { exact: true })).toHaveAccessibleDescription(
+    'Matched [1]',
+  );
+  await expect(page.getByLabel('Release year')).toHaveAccessibleDescription('Uncertain [1]');
+  await expect(page.getByLabel('Album', { exact: true })).toHaveAccessibleDescription(
+    'No evidence',
+  );
+  await page.getByLabel('Title', { exact: true }).fill('Reviewed fixture title');
+  await page.getByLabel('Release year').fill('2022');
   await page.getByRole('button', { name: 'Replace all edits' }).click();
   await expect(page.getByText('No matching tracks.')).toBeVisible();
   await page.getByRole('button', { name: 'Extracted', exact: true }).click();
-  await expect(page.getByText('Canonical fixture title', { exact: true })).toBeVisible();
+  await expect(page.getByText('Reviewed fixture title', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Usage History' }).click();
   await expect(page.getByText('OpenRouter cost reported')).toBeVisible();
@@ -64,7 +73,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(page.getByRole('button', { name: 'YouTube Fixture', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'All Collections' }).click();
   await expect(
-    page.getByRole('row', { name: 'Play Canonical fixture title', exact: true }),
+    page.getByRole('row', { name: 'Play Reviewed fixture title', exact: true }),
   ).toBeVisible();
 
   const relevant = await page.evaluate(() => {
@@ -77,7 +86,12 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
     { command: 'metadata_enqueue', args: { youtubeId: 'fixture0001', replaceEdits: true } },
     {
       command: 'metadata_approve',
-      args: { youtubeId: 'fixture0001', token: 'test-token', replaceEdits: true },
+      args: {
+        youtubeId: 'fixture0001',
+        token: 'test-token',
+        replaceEdits: true,
+        edits: { title: 'Reviewed fixture title', releaseYear: 2022 },
+      },
     },
   ]);
 });
@@ -99,6 +113,17 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
       await main.evaluate((el) => el.clientWidth),
     );
+    await page.getByRole('link', { name: 'All Collections' }).click();
+    await page
+      .getByRole('row', { name: 'Play YouTube Fixture', exact: true })
+      .click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+    const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
+    await expect(editor.getByLabel('Title', { exact: true })).toBeVisible();
+    expect(await editor.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+      await editor.evaluate((el) => el.clientWidth),
+    );
+    await page.keyboard.press('Escape');
     await page.goto('/settings');
     const settings = main.getByRole('region', { name: 'AI metadata' });
     await expect(settings.getByLabel('OpenRouter API key')).toBeVisible();

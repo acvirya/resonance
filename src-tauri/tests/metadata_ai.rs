@@ -9,6 +9,83 @@ const SONG: &str = "abcdefghijk";
 const OTHER: &str = "lmnopqrstuv";
 const PLAYBACK: &str = "zyxwvutsrqp";
 
+#[test]
+fn review_combines_manual_overrides_with_evidence_and_undo_restores_previous_values() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let edits = |value| serde_json::from_value(value).unwrap();
+    assert!(
+        db.edit_metadata(SONG, edits(json!({"releaseYear": 1987})))
+            .is_err()
+    );
+    db.remember(track(SONG), "add").unwrap();
+    assert!(
+        db.edit_metadata(SONG, edits(json!({"rawTitle": "forbidden"})))
+            .is_err()
+    );
+    assert!(
+        db.edit_metadata(SONG, edits(json!({"releaseYear": 2})))
+            .is_err()
+    );
+    db.edit_metadata(SONG, edits(json!({
+        "versionLabel": "Live", "alternativeTitles": ["Personal alias"],
+        "artists": [{"name": "Official Producer", "aliases": ["Artist Alias"], "role": "credited"}],
+        "artistGroups": ["Side project"], "album": null, "alternativeAlbumTitles": ["Album alias"],
+        "releaseYear": 1987, "isCover": false, "isInstrumental": true
+    }))).unwrap();
+    db.enqueue_metadata(SONG, false).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &success())
+        .unwrap();
+    assert!(
+        db.approve_metadata_with_edits(
+            SONG,
+            &work.token,
+            false,
+            edits(json!({"unrecognized": true}))
+        )
+        .is_err()
+    );
+    db.approve_metadata_with_edits(SONG, &work.token, false, edits(json!({
+        "title": "Reviewed title", "releaseYear": 1988, "alternativeTitles": [], "isInstrumental": null
+    }))).unwrap();
+    let saved = db.get(SONG).unwrap().unwrap();
+    assert_eq!(saved.artist.as_deref(), Some("Official Producer"));
+    assert_eq!(saved.raw_title.as_deref(), Some("Official lookup title"));
+    assert_eq!(saved.title, "Reviewed title");
+    assert_eq!(saved.album, None);
+    let metadata = serde_json::to_value(saved.metadata).unwrap();
+    assert_eq!(metadata["manual"]["title"], true);
+    assert_eq!(metadata["ai"]["proposal"]["fields"]["releaseYear"], 2021);
+    assert_eq!(metadata["overrides"]["releaseYear"], 1988);
+    assert_eq!(
+        metadata["overrides"]["isInstrumental"],
+        serde_json::Value::Null
+    );
+    assert_eq!(metadata["overrides"]["isCover"], false);
+    let search = |term: &str| {
+        db.query(Query {
+            scope: Some("library".into()),
+            search: Some(term.into()),
+            ..Query::default()
+        })
+        .unwrap()
+        .total
+    };
+    assert_eq!(search("Artist Alias"), 1);
+    assert_eq!(search("Side project"), 1);
+    assert_eq!(search("Personal alias"), 0);
+    assert_eq!(search("Searchable alias"), 0);
+    db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
+    assert_eq!(search("Personal alias"), 1);
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
+}
+
 fn track(id: &str) -> Track {
     serde_json::from_value(json!({
         "id": format!("youtube:{id}"), "youtubeId": id, "source": "youtube",
@@ -65,7 +142,10 @@ fn version_six_upgrades_playback_and_extraction_without_losing_metadata_jobs() {
                     "created INTEGER NOT NULL,\n    manual",
                     "created INTEGER NOT NULL,\n    generation INTEGER NOT NULL,\n    manual",
                 )
-                .replace("json_each(t.json,", "json_each(json,")
+                .replace(
+                    "coalesce(t.json -> '$.metadata.overrides.artists', t.json -> '$.metadata.ai.proposal.fields.artists')) a,",
+                    "json,'$.metadata.ai.proposal.fields.artists') a,",
+                )
                 .replace(
                     "token,created)\n    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000)",
                     "token,created,generation)\n    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000,NEW.generation)",
@@ -125,7 +205,7 @@ fn version_six_upgrades_playback_and_extraction_without_losing_metadata_jobs() {
                 .unwrap()
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            7
+            8
         );
     }
 }

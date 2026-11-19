@@ -30,17 +30,10 @@ it('saves a typed edit over IPC and closes only after success', async () => {
   expect(screen.queryByDisplayValue('Source Music Title')).toBeNull();
   await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'New' } });
   await fireEvent.click(screen.getByText('Save metadata'));
-  expect(invoke).toHaveBeenCalledWith(
-    'library_action',
-    expect.objectContaining({
-      action: 'metadata',
-      track: expect.objectContaining({
-        title: 'New',
-        rawTitle: 'Source Music Title',
-        youtubeId: 'abcdefghijk',
-      }),
-    }),
-  );
+  expect(invoke).toHaveBeenCalledWith('metadata_edit', {
+    youtubeId: 'abcdefghijk',
+    edits: { title: 'New' },
+  });
   await vi.waitFor(() => expect(editor.track).toBeNull());
   expect(playlists.items[0].tracks[0].title).toBe('New');
   expect(library.recentTracks[0].title).toBe('New');
@@ -97,6 +90,7 @@ it('keeps the editor open and displays a failed write in a dismissible toast', a
   vi.mocked(invoke).mockRejectedValue('read only');
   render(TagEditor);
   render(Toasts);
+  await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'New' } });
   await fireEvent.click(screen.getByText('Save metadata'));
   expect(await screen.findByRole('alert')).toHaveTextContent('read only');
   expect(screen.getByRole('dialog').querySelector('[role="alert"]')).toBeNull();

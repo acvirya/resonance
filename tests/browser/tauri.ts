@@ -1,5 +1,10 @@
 import type { Page } from '@playwright/test';
-import type { MetadataConfiguration, MetadataProposal } from '../../src/lib/types/metadata-ai';
+import type {
+  MetadataConfiguration,
+  MetadataEdits,
+  MetadataProposal,
+  TrackMetadata,
+} from '../../src/lib/types/metadata-ai';
 
 /** Simulate the IPC boundary while exercising the actual Svelte UI and browser audio. */
 export async function installTauriFixture(
@@ -115,6 +120,7 @@ export async function installTauriFixture(
         source: 'youtube',
       };
       type Song = typeof remote & {
+        metadata?: TrackMetadata;
         inLibrary?: boolean;
         isFavorite?: boolean;
         filePath?: string;
@@ -193,7 +199,8 @@ export async function installTauriFixture(
           isInstrumental: null,
         },
         uncertain: false,
-        evidence: { title: [1] },
+        evidence: { title: [1], releaseYear: [1] },
+        uncertainFields: ['releaseYear'],
         sources: [
           {
             id: 1,
@@ -291,15 +298,43 @@ export async function installTauriFixture(
                     }
                   : { total: 0, items: [] };
               }
+              case 'metadata_edit':
               case 'metadata_approve': {
+                const approving = command === 'metadata_approve';
+                const previous = all().find((item) => item.youtubeId === args.youtubeId)!;
+                const edits = args.edits as MetadataEdits;
+                const names = (credits: MetadataEdits['artists']) =>
+                  credits?.map(({ name }) => name).join(', ') ?? '';
                 const track = {
-                  ...get(base[0]),
-                  title: proposal.fields.title!,
-                  artist: proposal.fields.artists![0].name,
+                  ...previous,
+                  title: edits.title ?? (approving ? proposal.fields.title! : previous.title),
+                  artist:
+                    edits.artists === undefined
+                      ? approving
+                        ? names(proposal.fields.artists)
+                        : previous.artist
+                      : names(edits.artists),
+                  edited: true,
+                  metadata: {
+                    source: previous.metadata?.source ?? {
+                      title: previous.title,
+                      artist: previous.artist,
+                      album: null,
+                    },
+                    manual: {
+                      title: edits.title !== undefined,
+                      artist: edits.artists !== undefined,
+                      album: edits.album !== undefined,
+                    },
+                    overrides: { ...previous.metadata?.overrides, ...edits },
+                    ai: approving
+                      ? { extractionId: 'test-token', proposal }
+                      : (previous.metadata?.ai ?? null),
+                  },
                 };
                 db.records[track.id] = track;
                 persist();
-                metadataState = 'extracted';
+                if (approving) metadataState = 'extracted';
                 return track;
               }
               case 'metadata_usage': {
