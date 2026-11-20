@@ -4,6 +4,7 @@ mod commands;
 mod credentials;
 mod provider_http;
 mod providers;
+mod recording;
 pub use catalogue::*;
 pub use commands::*;
 
@@ -121,6 +122,8 @@ pub struct Proposal {
     pub sources: Vec<Source>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncertain_fields: Option<Vec<String>>,
+    #[serde(default)]
+    pub recording_validated: bool,
 }
 
 fn metadata_for(track: &mut Track, legacy_edited: bool) -> TrackMetadata {

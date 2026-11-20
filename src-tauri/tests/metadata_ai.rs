@@ -97,7 +97,7 @@ fn track(id: &str) -> Track {
 
 fn success() -> Outcome {
     let proposal: Proposal = serde_json::from_value(json!({
-        "uncertain": false,
+        "uncertain": false, "recordingValidated": true,
         "fields": {
             "title": "AI title", "alternativeTitles": ["Searchable alias"], "versionLabel": null,
             "artists": [{"name":"Performer","aliases":["Vocal alias"],"role":"vocal"}],
@@ -117,6 +117,48 @@ fn success() -> Outcome {
         },
         result: Ok(proposal),
     }
+}
+
+#[test]
+fn legacy_pending_suggestion_is_checked_when_opened_and_approved() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.enqueue_metadata(SONG, true).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    let mut outcome = success();
+    let proposal = outcome.result.as_mut().ok().unwrap();
+    proposal.recording_validated = false;
+    proposal.sources = serde_json::from_value(json!([
+        {"id":1, "url":format!("https://youtu.be/{SONG}"), "title":"AI title", "text":"Vocals: Target singer."},
+        {"id":2, "url":format!("https://youtu.be/{OTHER}"), "title":"Alternate recording", "text":"Lead vocals: Performer."}
+    ])).unwrap();
+    proposal.evidence.insert("artists".into(), vec![1, 2]);
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &outcome)
+        .unwrap();
+
+    let pending = db.metadata_jobs(Category::Confirmation, "", 0).unwrap();
+    let review = pending.items[0].proposal.as_ref().unwrap();
+    assert!(review.uncertain);
+    assert!(!review.recording_validated);
+    assert!(review.fields.artists.is_none());
+    assert_eq!(review.fields.title.as_deref(), Some("AI title"));
+
+    db.approve_metadata(SONG, &work.token, true).unwrap();
+    let applied = db.get(SONG).unwrap().unwrap();
+    assert_eq!(applied.artist.as_deref(), Some("Source artist"));
+    assert_eq!(applied.title, "AI title");
+    assert!(
+        applied
+            .metadata
+            .unwrap()
+            .ai
+            .unwrap()
+            .proposal
+            .fields
+            .artists
+            .is_none()
+    );
 }
 
 #[test]

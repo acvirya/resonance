@@ -55,6 +55,7 @@ export interface MetadataProposal {
   evidence: Partial<Record<keyof MetadataFields, number[]>>;
   sources: { id: number; url: string; title: string; text: string }[];
   uncertainFields?: (keyof MetadataFields)[];
+  recordingValidated?: boolean;
 }
 
 export type MetadataEdits = Partial<MetadataFields>;

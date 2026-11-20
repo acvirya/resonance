@@ -18,6 +18,7 @@ export async function installTauriFixture(
     metadataTitle?: string;
     metadataArtist?: string;
     metadataRetryAt?: number;
+    metadataLegacy?: boolean;
     remoteCoverUrl?: string;
     playbackError?: string;
     playbackDelay?: number;
@@ -82,6 +83,7 @@ export async function installTauriFixture(
       metadataTitle,
       metadataArtist,
       metadataRetryAt,
+      metadataLegacy,
       remoteCoverUrl,
       playbackError,
       playbackDelay,
@@ -188,7 +190,7 @@ export async function installTauriFixture(
       };
       let metadataState: 'none' | 'queued' | 'ready' | 'extracted' = metadataRetryAt
         ? 'queued'
-        : 'none';
+        : metadataLegacy ? 'ready' : 'none';
       const proposal: MetadataProposal = {
         fields: {
           title: 'Canonical fixture title',
@@ -202,7 +204,8 @@ export async function installTauriFixture(
           isCover: false,
           isInstrumental: null,
         },
-        uncertain: false,
+        uncertain: metadataLegacy,
+        recordingValidated: !metadataLegacy,
         evidence: { title: [1], releaseYear: [1] },
         uncertainFields: ['releaseYear'],
         sources: [
@@ -280,6 +283,8 @@ export async function installTauriFixture(
                 return;
               case 'metadata_enqueue':
                 metadataState = 'ready';
+                proposal.uncertain = false;
+                proposal.recordingValidated = true;
                 return;
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
@@ -855,6 +860,7 @@ export async function installTauriFixture(
       metadataTitle: options.metadataTitle,
       metadataArtist: options.metadataArtist,
       metadataRetryAt: options.metadataRetryAt,
+      metadataLegacy: options.metadataLegacy ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,

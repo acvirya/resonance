@@ -13,6 +13,24 @@ test('shows a scheduled provider retry on the existing queue job', async ({ page
   await expect(page.getByRole('button', { name: 'Resume queue' })).toHaveCount(0);
 });
 
+test('offers to refresh a pending suggestion made with older recording checks', async ({ page }) => {
+  await installTauriFixture(page, { metadataLegacy: true });
+  await page.goto('/collections?tab=metadata&filter=confirmation');
+  await page.getByText('Review suggested metadata').click();
+  await expect(page.getByText(/Recording match uncertain/)).toBeVisible();
+  await expect(page.getByText(/older recording checks/)).toBeVisible();
+  await page.getByRole('button', { name: 'Extract again' }).click();
+  await expect(page.getByText(/older recording checks/)).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls
+          .filter(({ command }) => command === 'metadata_enqueue'),
+      ),
+    )
+    .toEqual([{ command: 'metadata_enqueue', args: { youtubeId: 'fixture0001', replaceEdits: true } }]);
+});
+
 test('saves keys without retaining them in the WebView and reviews an explicit AI overwrite', async ({
   page,
 }) => {

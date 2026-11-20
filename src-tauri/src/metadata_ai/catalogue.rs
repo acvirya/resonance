@@ -1,5 +1,6 @@
 use super::{
-    MetadataEdits, Proposal, Result, apply_edits, apply_proposal, err, metadata_for, write_track,
+    MetadataEdits, Proposal, Result, apply_edits, apply_proposal, err, metadata_for, recording,
+    write_track,
 };
 use crate::{
     history,
@@ -516,7 +517,7 @@ impl Library {
             return Err("Konfirmasi penggantian edit diperlukan".into());
         }
         let mut track: Track = serde_json::from_str(&json).map_err(err)?;
-        let proposal = serde_json::from_str(&proposal).map_err(err)?;
+        let proposal = read_pending_proposal(&proposal, id)?;
         history::begin(
             &tx,
             if replace {
@@ -587,6 +588,11 @@ impl Library {
                 if edited && track.metadata.is_none() {
                     track.metadata = Some(metadata_for(&mut track, true));
                 }
+                let proposal = proposal
+                    .as_deref()
+                    .zip(track.youtube_id.as_deref())
+                    .map(|(value, id)| read_pending_proposal(value, id))
+                    .transpose()?;
                 Ok(JobRow {
                     track,
                     token,
@@ -597,10 +603,7 @@ impl Library {
                     },
                     replace_edits: replace_edits.unwrap_or(false),
                     error,
-                    proposal: proposal
-                        .map(|value| serde_json::from_str(&value))
-                        .transpose()
-                        .map_err(err)?,
+                    proposal,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -696,6 +699,14 @@ fn read_usage(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Usage>
         cost: row.get(offset + 3)?,
         tavily_credits: row.get(offset + 4)?,
     })
+}
+
+fn read_pending_proposal(value: &str, id: &str) -> Result<Proposal> {
+    let mut proposal: Proposal = serde_json::from_str(value).map_err(err)?;
+    if !proposal.recording_validated {
+        recording::validate(&mut proposal, id);
+    }
+    Ok(proposal)
 }
 
 fn ready_proposal(

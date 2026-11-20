@@ -11,12 +11,14 @@
     busy,
     onapply,
     ondismiss,
+    onreextract,
   }: {
     proposal: Proposal;
     replace: boolean;
     busy: boolean;
     onapply: (edits: MetadataEdits) => void;
     ondismiss: () => void;
+    onreextract: () => void;
   } = $props();
   let draft = $state(untrack(() => createMetadataDraft(proposal.fields)));
 </script>
@@ -33,6 +35,11 @@
       ? 'Recording match uncertain. Check the sources for this version.'
       : 'Recording matched'}
   </p>
+  {#if !proposal.recordingValidated}
+    <p class="text-amber-300">
+      This suggestion used older recording checks. Extract again to refresh the evidence.
+    </p>
+  {/if}
   <fieldset disabled={busy} class="min-w-0">
     <MetadataFieldsEditor bind:draft {proposal} />
   </fieldset>
@@ -49,6 +56,11 @@
     <button class="button-secondary" type="button" disabled={busy} onclick={ondismiss}>
       Dismiss suggestion
     </button>
+    {#if !proposal.recordingValidated}
+      <button class="button-secondary" type="button" disabled={busy} onclick={onreextract}>
+        Extract again
+      </button>
+    {/if}
   </div>
 </form>
 <MetadataProposal {proposal} showFields={false} />

@@ -314,6 +314,7 @@
                         onapply={(edits) =>
                           void act(id, () => approve(id, token, job.replaceEdits, edits))}
                         ondismiss={() => void act(id, () => metadataAi.dismiss(id, token))}
+                        onreextract={() => void act(id, () => metadataAi.enqueue(id, job.replaceEdits))}
                       />
                     {/key}
                   {:else}
