@@ -1,14 +1,18 @@
 use super::provider_http::{self, Service};
-use super::recording;
 use super::{
-    Configuration, Failure, Fields, MODELS, Outcome, Proposal, Result, Source, Usage, Work,
+    Configuration, Failure, MODELS, Outcome, Proposal, Result, Source, Usage, Work, provenance,
+    recording,
 };
 use reqwest::{Client, RequestBuilder, Url};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashSet},
-    time::Duration,
+use std::time::Duration;
+
+#[cfg(test)]
+use {
+    super::Fields,
+    serde::Deserialize,
+    std::collections::{BTreeMap, HashSet},
 };
 
 type ProviderResult<T> = std::result::Result<T, Failure>;
@@ -201,14 +205,25 @@ impl Providers {
         if sources.is_empty() {
             return Err(failure("Tavily tidak menemukan sumber untuk lagu ini"));
         }
+        let assessment = recording::assess(&sources, target);
         let evidence: Vec<_> = sources
             .iter()
-            .map(|source| {
+            .filter_map(|source| {
+                let classified = &assessment.sources[&source.id];
+                if !classified.relation.confirms_recording() && !classified.is_release_candidate() {
+                    return None;
+                }
                 let mut evidence = json!(source);
-                evidence["recordingRelation"] = json!(recording::relation(source, target));
-                evidence
+                evidence["recordingRelation"] = json!(classified.relation);
+                evidence["recordingRelationship"] = json!(classified.relationship);
+                Some(evidence)
             })
             .collect();
+        if evidence.is_empty() {
+            return Err(failure(
+                "Tavily tidak menemukan sumber yang cocok untuk rekaman ini",
+            ));
+        }
         let mut body = json!({
             "model":config.model, "provider":{"only":[config.provider],"allow_fallbacks":false,"require_parameters":true},
             "temperature":0, "max_tokens":3500,
@@ -243,7 +258,7 @@ impl Providers {
         let content = choice["message"]["content"]
             .as_str()
             .ok_or_else(|| failure("OpenRouter tidak mengembalikan metadata"))?;
-        parse_proposal(content, sources, target)
+        parse_proposal(content, sources, target, assessment)
     }
 
     async fn search(
@@ -443,8 +458,11 @@ fn rank_sources(docs: Vec<Source>, target: recording::Target<'_>) -> Vec<Source>
             if existing.title == existing.url && doc.title != doc.url {
                 existing.title = doc.title;
             }
-            if existing.text != doc.text {
-                existing.text = clip(&format!("{}\n{}", existing.text, doc.text), 3000);
+            if !existing.text.contains(&doc.text) {
+                // Reserve room for a search excerpt even when the extracted page fills the budget.
+                let excerpt = clip(&doc.text, 1250);
+                let page = clip(&existing.text, 3000 - excerpt.chars().count() - 1);
+                existing.text = format!("{page}\n{excerpt}");
             }
         } else {
             sources.push(doc);
@@ -463,6 +481,34 @@ fn rank_sources(docs: Vec<Source>, target: recording::Target<'_>) -> Vec<Source>
     sources
 }
 
+fn parse_proposal(
+    content: &str,
+    sources: Vec<Source>,
+    target: recording::Target<'_>,
+    assessment: recording::Assessment,
+) -> ProviderResult<Proposal> {
+    let invalid = |_| failure("Model mengembalikan JSON metadata yang tidak valid");
+    let content = content.trim();
+    let payload = content
+        .strip_prefix("```json")
+        .or_else(|| content.strip_prefix("```"))
+        .and_then(|body| body.strip_suffix("```"))
+        .unwrap_or(content);
+    let extraction = serde_json::from_str(payload).map_err(invalid)?;
+    let proposal = provenance::build(extraction, sources, target, assessment).map_err(invalid)?;
+    if proposal
+        .provenance
+        .as_ref()
+        .is_none_or(|fields| fields.values().all(|field| field.claims.is_empty()))
+    {
+        return Err(failure(
+            "Model tidak menemukan metadata dengan bukti yang dapat diperiksa",
+        ));
+    }
+    Ok(proposal)
+}
+
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Match {
@@ -470,7 +516,8 @@ enum Match {
     Uncertain,
 }
 
-fn parse_proposal(
+#[cfg(test)]
+fn parse_legacy_fixture(
     content: &str,
     sources: Vec<Source>,
     target: recording::Target<'_>,
@@ -533,6 +580,8 @@ fn parse_proposal(
         sources,
         uncertain_fields,
         recording_validated: true,
+        recording: None,
+        provenance: None,
     };
     recording::validate(&mut proposal, target);
     let fields = &proposal.fields;
@@ -557,6 +606,7 @@ fn parse_proposal(
     Ok(proposal)
 }
 
+#[cfg(test)]
 fn clean_aliases(values: &mut Vec<String>) {
     values.truncate(20);
     let mut seen = HashSet::new();
@@ -602,8 +652,79 @@ mod tests {
 
     const SONG: &str = "abcdefghijk";
 
+    #[tokio::test]
+    #[ignore = "Calls Tavily and OpenRouter using paid credentials"]
+    async fn live_metadata_benchmark() {
+        use std::{env, fs::OpenOptions, io::Write};
+
+        let read_env = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} is required"));
+        let tavily_key = read_env("TAVILY_API_KEY");
+        let openrouter_key = read_env("OPENROUTER_API_KEY");
+        let output = read_env("RESONANCE_METADATA_BENCHMARK_OUTPUT");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output)
+            .unwrap();
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/metadata-benchmark.json"
+        ))
+        .unwrap();
+        let mut config = Configuration::default();
+        if let Ok(model) = env::var("RESONANCE_METADATA_BENCHMARK_MODEL") {
+            config.model = model;
+            config.provider = read_env("RESONANCE_METADATA_BENCHMARK_PROVIDER");
+        }
+        if let Ok(reasoning) = env::var("RESONANCE_METADATA_BENCHMARK_REASONING") {
+            config.reasoning = reasoning;
+        }
+        let providers = Providers::new().unwrap();
+        let mut results = Vec::with_capacity(cases.len());
+        for case in cases {
+            let id = case["youtubeId"].as_str().unwrap();
+            let title = case["title"].as_str().unwrap();
+            let work = Work {
+                track: serde_json::from_value(json!({
+                    "id":format!("youtube:{id}"), "youtubeId":id, "source":"youtube",
+                    "title":title, "duration":0
+                }))
+                .unwrap(),
+                input_title: title.into(),
+                input_artist: case["artist"].as_str().map(str::to_owned),
+                token: "benchmark".into(),
+                attempt: 1,
+            };
+            let started = std::time::Instant::now();
+            let outcome = providers
+                .extract(&work, &config, &tavily_key, &openrouter_key)
+                .await;
+            let mut row = json!({"youtubeId":id, "usage":outcome.usage, "elapsedMs":started.elapsed().as_millis(),
+                                 "model":config.model, "provider":config.provider, "reasoning":config.reasoning});
+            match outcome.result {
+                Ok(proposal) => {
+                    row["fields"] = json!(proposal.fields);
+                    row["recording"] = json!(proposal.recording);
+                    row["provenance"] = json!(proposal.provenance);
+                    row["sources"] = json!(proposal.sources);
+                }
+                Err(error) => row["error"] = json!(error.message),
+            }
+            eprintln!(
+                "{id}: {}",
+                if row.get("error").is_some() {
+                    "failed"
+                } else {
+                    "extracted"
+                }
+            );
+            results.push(row);
+        }
+        serde_json::to_writer_pretty(&mut file, &results).unwrap();
+        file.write_all(b"\n").unwrap();
+    }
+
     fn parse_for_video(content: &str, sources: Vec<Source>, id: &str) -> ProviderResult<Proposal> {
-        parse_proposal(
+        parse_legacy_fixture(
             content,
             sources,
             recording::Target {
@@ -813,7 +934,7 @@ mod tests {
         model["releaseYear"] = json!(2024);
         model["evidence"] =
             json!({"title":[1],"artists":[1],"isInstrumental":[1],"releaseYear":[1]});
-        let proposal = parse_proposal(
+        let proposal = parse_legacy_fixture(
             &model.to_string(),
             vec![source],
             recording::Target {
@@ -872,16 +993,16 @@ mod tests {
                 assert_eq!(input["evidence"][0]["url"], RELEASE);
                 assert_eq!(input["evidence"][0]["title"], "Kirameki Rider | MUSIC");
                 assert_eq!(input["evidence"][0]["recordingRelation"], "linkedRelease");
-                assert_eq!(input["evidence"][1]["recordingRelation"], "differentVideo");
+                assert_eq!(input["evidence"].as_array().unwrap().len(), 1);
+                assert_eq!(input["evidence"][0]["recordingRelationship"], "exact_recording");
                 let model = json!({
-                    "match":"matched",
-                    "title":"Kirameki Rider☆",
-                    "alternativeTitles":[],
-                    "alternativeAlbumTitles":[],
-                    "artists": SINGERS.map(|name| json!({"name":name, "aliases":[], "role":"vocal"})),
-                    "artistGroups":["hololive IDOL PROJECT"],
-                    "releaseYear":2020,
-                    "evidence":{"title":[1],"artists":[1],"artistGroups":[1],"releaseYear":[1]}
+                    "claims": {
+                        "title":[{"value":"Kirameki Rider☆","sources":[1]}],
+                        "artists": SINGERS.map(|name| json!({"value":{"name":name,"role":"vocal"},"sources":[1]})),
+                        "artistGroups":[{"value":"hololive IDOL PROJECT","sources":[1]}],
+                        "releaseYear":[{"value":2020,"sources":[1]}]
+                    },
+                    "partialFields":[]
                 });
                 Json(json!({"choices":[{"finish_reason":"stop","message":{"content":model.to_string()}}]}))
             }));
@@ -943,6 +1064,55 @@ mod tests {
         assert_eq!(provider.cache_write_price, None);
     }
 
+    #[test]
+    fn keeps_relevant_search_excerpt_when_extracted_page_fills_the_budget() {
+        let source = Source {
+            id: 0,
+            url: "https://label.example/music/song".into(),
+            title: "Song".into(),
+            text: "x".repeat(3000),
+        };
+        let excerpt = Source {
+            text: "Vocal: Singer".into(),
+            ..source.clone()
+        };
+        let sources = rank_sources(
+            vec![source, excerpt],
+            recording::Target {
+                id: SONG,
+                title: "Song",
+                artist: Some("Singer"),
+            },
+        );
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].text.chars().count(), 3000);
+        assert!(sources[0].text.ends_with("\nVocal: Singer"));
+    }
+
+    #[test]
+    fn accepts_one_fenced_payload_and_ignores_a_malformed_sibling_claim() {
+        let sources = vec![Source {
+            id: 1,
+            url: format!("https://youtu.be/{SONG}"),
+            title: "Track".into(),
+            text: "Featured artist: Singer".into(),
+        }];
+        let target = recording::Target {
+            id: SONG,
+            title: "Track",
+            artist: None,
+        };
+        let body = "```json\n{\"claims\":{\"title\":[{\"value\":\"Wrong shape\",\"sources\":[\"one\"]},{\"value\":\"Track\",\"sources\":[1]}]}}\n```";
+        let proposal = parse_proposal(
+            body,
+            sources.clone(),
+            target,
+            recording::assess(&sources, target),
+        )
+        .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(proposal.fields.title.as_deref(), Some("Track"));
+    }
+
     #[tokio::test]
     async fn searches_and_extracts_before_pinned_openrouter_request_and_tracks_usage() {
         let search_attempts = Arc::new(AtomicUsize::new(0));
@@ -984,7 +1154,7 @@ mod tests {
                 let input: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
                 assert_eq!(input["evidence"][0]["id"], 1);
                 assert_eq!(input["evidence"][0]["recordingRelation"], "targetVideo");
-                assert_eq!(input["evidence"][1]["recordingRelation"], "differentVideo");
+                assert_eq!(input["evidence"].as_array().unwrap().len(), 1);
                 assert!(!input["evidence"][0]["text"].as_str().unwrap().contains("Transcript"));
                 match chats.fetch_add(1, Ordering::Relaxed) {
                     0 => return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")],
@@ -997,15 +1167,14 @@ mod tests {
                     }))).into_response(),
                     _ => {}
                 }
-                let mut model = model_json();
-                model["match"] = json!("matched");
-                model["artists"] = json!([
-                    {"name":"Singer", "aliases":[], "role":"vocal"},
-                    {"name":"Soloist", "aliases":[], "role":"vocal"}
-                ]);
-                model["evidence"]["artists"] = json!([1, 2]);
-                model["album"] = json!("Test version (solo)");
-                model["evidence"]["album"] = json!([1, 2]);
+                let model = json!({"claims": {
+                    "artists":[
+                        {"value":{"name":"Singer","role":"vocal"},"sources":[1,2]},
+                        {"value":{"name":"Soloist","role":"vocal"},"sources":[1,2]}
+                    ],
+                    "album":[{"value":"Test version (solo)","sources":[1,2]}],
+                    "releaseYear":[{"value":2022,"sources":[1]}]
+                },"partialFields":[]});
                 Json(json!({
                     "choices":[{"finish_reason":"stop","message":{"content":model.to_string()}}],
                     "usage":{"prompt_tokens":250,"completion_tokens":80,"cost":0.00018,
@@ -1043,7 +1212,7 @@ mod tests {
             .result
             .unwrap_or_else(|error| panic!("{}", error.message));
         assert_eq!(proposal.fields.release_year, Some(2022));
-        assert!(proposal.uncertain);
+        assert!(!proposal.uncertain);
         assert_eq!(proposal.fields.artists.unwrap()[0].name, "Singer");
         assert_eq!(proposal.evidence["artists"], [1]);
         assert!(proposal.fields.album.is_none());

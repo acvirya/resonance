@@ -1,0 +1,163 @@
+[
+  {
+    "youtubeId": "CKCgoEGiUEg",
+    "title": "NEVER - Neuro x Evil (Official Video)",
+    "sources": ["https://www.youtube.com/watch?v=CKCgoEGiUEg", "https://asteroidmusic.com/"],
+    "note": "The official MV bills Neuro and Evil and names four vocal contributors. The lead assignments being scored are the two billed singers.",
+    "expected": {
+      "title": "NEVER",
+      "artists": [
+        { "name": "Neuro-sama", "aliases": ["Neuro"], "role": "vocal" },
+        { "name": "Evil Neuro", "aliases": ["Evil"], "role": "vocal" }
+      ],
+      "isInstrumental": false
+    }
+  },
+  {
+    "youtubeId": "nqJH8FmopoA",
+    "title": "NEVER (feat. Evil Neuro)",
+    "artist": "Neuro-sama",
+    "sources": ["https://www.youtube.com/watch?v=nqJH8FmopoA"],
+    "note": "The distributor upload establishes Evil Neuro's featured billing. Score the supported credit and leave the remaining roster ungraded.",
+    "expected": {
+      "title": "NEVER (feat. Evil Neuro)",
+      "artists": [{ "name": "Evil Neuro", "role": "credited" }],
+      "artistRosterComplete": false,
+      "releaseYear": 2025
+    }
+  },
+  {
+    "youtubeId": "0o3VrBLh8jI",
+    "title": "キラメキライダー☆",
+    "artist": "hololive IDOL PROJECT",
+    "sources": [
+      "https://hololive.hololivepro.com/music/%E3%82%AD%E3%83%A9%E3%83%A1%E3%82%AD%E3%83%A9%E3%82%A4%E3%83%80%E3%83%BC%E2%98%86/",
+      "https://hololive.hololivepro.com/en/music/%E3%82%AD%E3%83%A9%E3%83%A1%E3%82%AD%E3%83%A9%E3%82%A4%E3%83%80%E3%83%BC%E2%98%86-2/"
+    ],
+    "note": "The label pages link this video and list five performers and the original 2020 release.",
+    "expected": {
+      "title": "キラメキライダー☆",
+      "artists": [
+        { "name": "ときのそら", "aliases": ["Tokino Sora"], "role": "vocal" },
+        { "name": "ロボ子さん", "aliases": ["Roboco-san", "Roboco"], "role": "vocal" },
+        { "name": "白上フブキ", "aliases": ["Shirakami Fubuki"], "role": "vocal" },
+        { "name": "湊あくあ", "aliases": ["Minato Aqua"], "role": "vocal" },
+        { "name": "白銀ノエル", "aliases": ["Shirogane Noel"], "role": "vocal" }
+      ],
+      "releaseYear": 2020,
+      "isCover": false,
+      "isInstrumental": false
+    }
+  },
+  {
+    "youtubeId": "jXOQijJsgak",
+    "title": "キラメキライダー☆（Midnight ver.）",
+    "artist": "hololive IDOL PROJECT",
+    "sources": [
+      "https://www.youtube.com/watch?v=jXOQijJsgak",
+      "https://hololive.hololivepro.com/en/music/bouquet%EF%BC%88midnight-ver-%EF%BC%89-2/"
+    ],
+    "note": "This edition appears as its own track on the 2021 Midnight album.",
+    "expected": {
+      "title": "キラメキライダー☆（Midnight ver.）",
+      "versionLabel": "Midnight ver.",
+      "album": "Bouquet（Midnight ver.）",
+      "releaseType": "album",
+      "releaseYear": 2021
+    }
+  },
+  {
+    "youtubeId": "IKKar5SS29E",
+    "title": "GHOST",
+    "artist": "星街すいせい",
+    "sources": [
+      "https://hololive.hololivepro.com/en/music/ghost-2/",
+      "https://hololive.hololivepro.com/en/music/still-still-stellar/"
+    ],
+    "note": "The linked label release predates the album that later included GHOST.",
+    "expected": {
+      "title": "GHOST",
+      "album": "GHOST",
+      "releaseType": "single",
+      "releaseYear": 2021,
+      "isCover": false
+    }
+  },
+  {
+    "youtubeId": "Pv7hf_S3rYE",
+    "title": "【オリジナル曲】「致川流的无名诗」川への名のなき詩 【Akie秋绘】Carmen Anonymum ad Flumen",
+    "sources": ["https://www.youtube.com/watch?v=Pv7hf_S3rYE"],
+    "note": "The official video identifies the Mandarin title, two other titles, and Akie as the vocalist.",
+    "expected": {
+      "title": "致川流的无名诗",
+      "artists": [
+        { "name": "Akie秋绘", "aliases": ["Akie", "秋绘", "Akie 秋绘"], "role": "vocal" }
+      ],
+      "isCover": false,
+      "isInstrumental": false
+    }
+  },
+  {
+    "youtubeId": "VT1on_WaMzw",
+    "title": "「奏 / スキマスイッチ」 - 音乃瀬奏（cover）",
+    "sources": [
+      "https://www.youtube.com/watch?v=VT1on_WaMzw",
+      "https://xfolio.jp/portfolio/komizuki/works/663234"
+    ],
+    "note": "The uploader is the credited cover singer. The original artist appears in the title and the original-song credit.",
+    "expected": {
+      "title": "奏",
+      "artists": [
+        { "name": "音乃瀬奏", "aliases": ["Otonose Kanade", "Kanade Otonose"], "role": "vocal" }
+      ],
+      "isCover": true,
+      "isInstrumental": false
+    }
+  },
+  {
+    "youtubeId": "-GWJNrZIa94",
+    "title": "キラメキライダー☆ (Instrumental)",
+    "artist": "hololive IDOL PROJECT",
+    "sources": [
+      "https://www.youtube.com/watch?v=-GWJNrZIa94",
+      "https://open.spotify.com/album/534iW7fnZbWdY2qzWX4h0U"
+    ],
+    "note": "The label's single lists the instrumental under hololive IDOL PROJECT. The original vocal roster must not transfer.",
+    "expected": {
+      "title": "キラメキライダー☆ (Instrumental)",
+      "versionLabel": "Instrumental",
+      "artists": [{ "name": "hololive IDOL PROJECT", "role": "credited" }],
+      "album": "Kirameki Rider",
+      "releaseType": "single",
+      "releaseYear": 2020,
+      "isInstrumental": true
+    }
+  },
+  {
+    "youtubeId": "x8VYWazR5mE",
+    "title": "夜に駆ける",
+    "artist": "YOASOBI",
+    "sources": [
+      "https://www.youtube.com/watch?v=x8VYWazR5mE",
+      "https://www.yoasobi-music.jp/hajimeteno/"
+    ],
+    "note": "YOASOBI's own biography places the Japanese debut song in 2019.",
+    "expected": { "title": "夜に駆ける", "releaseYear": 2019 }
+  },
+  {
+    "youtubeId": "M2cckDmNLMI",
+    "title": "KICK BACK",
+    "artist": "米津玄師",
+    "sources": [
+      "https://www.youtube.com/watch?v=M2cckDmNLMI",
+      "https://reissuerecords.net/discography/kick-back/"
+    ],
+    "note": "The artist's discography identifies the 2022 single. A later album listing must not replace that release.",
+    "expected": {
+      "title": "KICK BACK",
+      "album": "KICK BACK",
+      "releaseType": "single",
+      "releaseYear": 2022
+    }
+  }
+]

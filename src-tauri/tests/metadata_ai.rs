@@ -10,6 +10,47 @@ const OTHER: &str = "lmnopqrstuv";
 const PLAYBACK: &str = "zyxwvutsrqp";
 
 #[test]
+fn claim_provenance_survives_approval_reopen_and_undo() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.enqueue_metadata(SONG, false).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    let mut outcome = success();
+    let mut proposal = serde_json::to_value(outcome.result.as_ref().ok().unwrap()).unwrap();
+    proposal["fields"]["album"] = json!("AI release");
+    proposal["fields"]["releaseType"] = json!("ep");
+    proposal["recording"] = json!({"matched":true,"sources":{"1":{"relationship":"exact_recording","relation":"linkedRelease"}}});
+    proposal["provenance"] = json!({
+        "artists":{"status":"verified","partial":true,"claims":[
+            {"value":{"name":"Performer","role":"vocal"},"status":"verified","sources":[1],
+             "aliases":[{"value":"Vocal alias","status":"verified","sources":[1]}]}
+        ]}
+    });
+    outcome.result = Ok(serde_json::from_value(proposal.clone()).unwrap());
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &outcome)
+        .unwrap();
+    db.approve_metadata(SONG, &work.token, false).unwrap();
+    drop(db);
+
+    let db = Library::new(root.path()).unwrap();
+    let record = db.get(SONG).unwrap().unwrap();
+    assert_eq!(record.artist.as_deref(), Some("Performer"));
+    assert_eq!(record.album.as_deref(), Some("AI release"));
+    let applied = serde_json::to_value(record.metadata.unwrap().ai.unwrap().proposal).unwrap();
+    assert_eq!(applied["provenance"], proposal["provenance"]);
+    assert_eq!(applied["recording"], proposal["recording"]);
+    assert_eq!(applied["sources"][0]["text"], "");
+    assert_eq!(applied["fields"]["releaseType"], "ep");
+
+    db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
+    let review = db.metadata_jobs(Category::Confirmation, "", 0).unwrap();
+    let restored = serde_json::to_value(&review.items[0].proposal).unwrap();
+    assert_eq!(restored["provenance"], proposal["provenance"]);
+    assert_eq!(restored["sources"][0]["text"], "Excerpt");
+}
+
+#[test]
 fn review_combines_manual_overrides_with_evidence_and_undo_restores_previous_values() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();

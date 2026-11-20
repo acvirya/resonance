@@ -2,6 +2,7 @@
 mod catalogue;
 mod commands;
 mod credentials;
+mod provenance;
 mod provider_http;
 mod providers;
 mod recording;
@@ -82,21 +83,32 @@ pub struct Fields {
     pub artists: Option<Vec<Artist>>,
     pub artist_groups: Option<Vec<String>>,
     pub album: Option<String>,
+    pub release_type: Option<ReleaseType>,
     pub alternative_album_titles: Vec<String>,
     pub release_year: Option<u16>,
     pub is_cover: Option<bool>,
     pub is_instrumental: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseType {
+    Album,
+    Single,
+    Ep,
+    Compilation,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Artist {
     pub name: String,
+    #[serde(default)]
     pub aliases: Vec<String>,
     pub role: ArtistRole,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArtistRole {
     Vocal,
@@ -124,6 +136,10 @@ pub struct Proposal {
     pub uncertain_fields: Option<Vec<String>>,
     #[serde(default)]
     pub recording_validated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<recording::Assessment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<provenance::Provenance>,
 }
 
 fn metadata_for(track: &mut Track, legacy_edited: bool) -> TrackMetadata {
