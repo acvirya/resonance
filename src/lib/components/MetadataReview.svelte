@@ -56,11 +56,9 @@
     <button class="button-secondary" type="button" disabled={busy} onclick={ondismiss}>
       Dismiss suggestion
     </button>
-    {#if !proposal.recordingValidated}
-      <button class="button-secondary" type="button" disabled={busy} onclick={onreextract}>
-        Extract again
-      </button>
-    {/if}
+    <button class="button-secondary" type="button" disabled={busy} onclick={onreextract}>
+      Extract again
+    </button>
   </div>
 </form>
 <MetadataProposal {proposal} showFields={false} />

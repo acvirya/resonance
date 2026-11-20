@@ -18,6 +18,7 @@ export async function installTauriFixture(
     metadataTitle?: string;
     metadataArtist?: string;
     metadataRetryAt?: number;
+    metadataReady?: boolean;
     metadataLegacy?: boolean;
     remoteCoverUrl?: string;
     playbackError?: string;
@@ -83,6 +84,7 @@ export async function installTauriFixture(
       metadataTitle,
       metadataArtist,
       metadataRetryAt,
+      metadataReady,
       metadataLegacy,
       remoteCoverUrl,
       playbackError,
@@ -190,7 +192,7 @@ export async function installTauriFixture(
       };
       let metadataState: 'none' | 'queued' | 'ready' | 'extracted' = metadataRetryAt
         ? 'queued'
-        : metadataLegacy ? 'ready' : 'none';
+        : metadataReady ? 'ready' : 'none';
       const proposal: MetadataProposal = {
         fields: {
           title: 'Canonical fixture title',
@@ -860,6 +862,7 @@ export async function installTauriFixture(
       metadataTitle: options.metadataTitle,
       metadataArtist: options.metadataArtist,
       metadataRetryAt: options.metadataRetryAt,
+      metadataReady: options.metadataReady ?? false,
       metadataLegacy: options.metadataLegacy ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
       playbackError: options.playbackError,
