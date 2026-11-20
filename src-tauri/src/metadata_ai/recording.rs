@@ -1,7 +1,32 @@
 use super::{Artist, ArtistRole, Proposal, Source};
 use crate::models::validate_youtube_id;
 use reqwest::Url;
+use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
+
+#[derive(Clone, Copy)]
+pub(super) struct Target<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub artist: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Relation {
+    TargetVideo,
+    LinkedRelease,
+    ReleaseCandidate,
+    Unverified,
+    DifferentVideo,
+}
+
+impl Relation {
+    fn confirms_recording(self) -> bool {
+        matches!(self, Self::TargetVideo | Self::LinkedRelease)
+    }
+}
 
 pub(super) fn video_id(url: &str) -> Option<String> {
     let url = Url::parse(url).ok()?;
@@ -22,7 +47,12 @@ pub(super) fn video_id(url: &str) -> Option<String> {
             }
             id.into_owned()
         }
-        "www.youtube.com" | "music.youtube.com" | "m.youtube.com" | "youtube.com" => {
+        "www.youtube.com"
+        | "music.youtube.com"
+        | "m.youtube.com"
+        | "youtube.com"
+        | "www.youtube-nocookie.com"
+        | "youtube-nocookie.com" => {
             let (kind, id) = url.path().trim_start_matches('/').split_once('/')?;
             if !matches!(kind, "shorts" | "live" | "embed") {
                 return None;
@@ -36,12 +66,152 @@ pub(super) fn video_id(url: &str) -> Option<String> {
     Some(id)
 }
 
-pub(super) fn relation(source: &Source, target: &str) -> &'static str {
-    match video_id(&source.url).as_deref() {
-        Some(id) if id == target => "targetVideo",
-        Some(_) => "differentVideo",
-        None => "unverified",
+fn youtube_host(host: &str) -> bool {
+    host == "youtu.be"
+        || host == "youtube.com"
+        || host.ends_with(".youtube.com")
+        || host == "youtube-nocookie.com"
+        || host.ends_with(".youtube-nocookie.com")
+}
+
+fn release_page(source: &Source) -> bool {
+    Url::parse(&source.url).is_ok_and(|url| {
+        url.host_str().is_some_and(|host| !youtube_host(host))
+            && url.path_segments().is_some_and(|mut parts| {
+                parts.any(|part| {
+                    !part.is_empty()
+                        && !matches!(part, "en" | "ja" | "music" | "releases" | "discography")
+                })
+            })
+    })
+}
+
+fn video_links(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| {
+        c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '(' | ')' | '[' | ']')
+    })
+    .filter(|part| part.starts_with("https://") || part.starts_with("http://"))
+    .filter_map(|url| video_id(url.trim_end_matches(['.', ',', ';'])))
+}
+
+pub(super) fn relation(source: &Source, target: Target<'_>) -> Relation {
+    if let Some(id) = video_id(&source.url) {
+        return if id == target.id {
+            Relation::TargetVideo
+        } else {
+            Relation::DifferentVideo
+        };
     }
+    if !release_page(source) {
+        return Relation::Unverified;
+    }
+    let mut matching_link = false;
+    let mut other_link = false;
+    for id in video_links(&source.text) {
+        matching_link |= id == target.id;
+        other_link |= id != target.id;
+    }
+    if other_link || version_conflicts(source, target.title) {
+        return Relation::Unverified;
+    }
+    if matching_link && !target.title.is_empty() {
+        return Relation::LinkedRelease;
+    }
+    if matches_title(source, target)
+        && target.artist.is_some_and(|artist| {
+            contains_phrase(&source.title, artist) || contains_phrase(&source.text, artist)
+        })
+    {
+        return Relation::ReleaseCandidate;
+    }
+    Relation::Unverified
+}
+
+pub(super) fn release_priority(source: &Source, target: Target<'_>) -> Option<u8> {
+    if !release_page(source) || version_conflicts(source, target.title) {
+        return None;
+    }
+    match relation(source, target) {
+        Relation::LinkedRelease => Some(0),
+        Relation::ReleaseCandidate => Some(1),
+        _ if matches_title(source, target) => Some(2),
+        _ if target
+            .artist
+            .is_some_and(|artist| contains_phrase(&source.title, artist))
+            && contains_phrase(&source.title, without_video_suffix(target.title)) =>
+        {
+            Some(3)
+        }
+        _ => None,
+    }
+}
+
+fn version_conflicts(source: &Source, title: &str) -> bool {
+    !title.is_empty()
+        && [
+            "midnight ver",
+            "cover",
+            "acoustic",
+            "live ver",
+            "instrumental",
+            "remix",
+            "english ver",
+            "japanese ver",
+            "solo ver",
+            "tv size",
+            "feat",
+            "duet",
+        ]
+        .into_iter()
+        .any(|marker| {
+            !contains_phrase(title, marker)
+                && std::iter::once(source.title.as_str())
+                    .chain(source.text.lines().filter(|line| line.starts_with("# ")))
+                    .any(|heading| contains_phrase(page_title(heading), marker))
+        })
+}
+
+fn page_title(heading: &str) -> &str {
+    heading.split(" | ").next().unwrap_or(heading).trim()
+}
+
+pub(super) fn without_video_suffix(title: &str) -> &str {
+    [
+        "(official music video)",
+        "(official video)",
+        "(music video)",
+        "[official video]",
+    ]
+    .into_iter()
+    .find(|suffix| title.to_ascii_lowercase().ends_with(suffix))
+    .map_or(title, |suffix| {
+        title[..title.len() - suffix.len()].trim_end()
+    })
+}
+
+fn matches_title(source: &Source, target: Target<'_>) -> bool {
+    let title = words(without_video_suffix(target.title));
+    if title.is_empty() {
+        return false;
+    }
+    let artist = target.artist.map(words).filter(|artist| !artist.is_empty());
+    let base = artist
+        .as_ref()
+        .and_then(|artist| {
+            title
+                .strip_prefix(&format!("{artist} "))
+                .or_else(|| title.strip_suffix(&format!(" {artist}")))
+        })
+        .unwrap_or(&title);
+    let matches = |heading: &str| {
+        let heading = words(without_video_suffix(page_title(heading)));
+        heading == title
+            || heading == base
+            || artist.as_ref().is_some_and(|artist| {
+                heading == format!("{artist} {base}") || heading == format!("{base} {artist}")
+            })
+    };
+    headings(source).any(matches)
 }
 
 fn words(text: &str) -> String {
@@ -57,13 +227,66 @@ fn contains_phrase(text: &str, phrase: &str) -> bool {
     !phrase.is_empty() && format!(" {} ", words(text)).contains(&format!(" {phrase} "))
 }
 
+fn label_text(value: &str) -> Cow<'_, str> {
+    if !value.contains("](") {
+        return Cow::Borrowed(value);
+    }
+    let mut plain = String::new();
+    let mut rest = value;
+    while let Some((before, link)) = rest.split_once('[') {
+        let Some((label, destination)) = link.split_once("](") else {
+            break;
+        };
+        let Some((_, after)) = destination.split_once(')') else {
+            break;
+        };
+        plain.push_str(before);
+        plain.push_str(label);
+        rest = after;
+    }
+    plain.push_str(rest);
+    Cow::Owned(plain)
+}
+
 // Terms and associated values must occur on the same credit or release line.
-fn labels(text: &str) -> impl Iterator<Item = (String, &str)> {
+fn labels(text: &str) -> impl Iterator<Item = (String, Cow<'_, str>)> {
     text.lines()
         .flat_map(|line| line.split(". "))
         .filter_map(|line| {
-            let (label, value) = line.split_once([':', '：'])?;
-            Some((words(label), value.trim()))
+            let line = line.trim_start_matches([' ', '*', '-', '#']);
+            if let Some(row) = line.strip_prefix('|') {
+                let (label, rest) = row.split_once('|')?;
+                let value = rest.split('|').next()?.trim();
+                return Some((words(label), label_text(value)));
+            }
+            if let Some((label, value)) = line.split_once([':', '：']) {
+                // A colon in a Markdown link is not a credit separator.
+                if !label.contains("](") {
+                    return Some((words(label), label_text(value.trim_matches([' ', '*']))));
+                }
+            }
+            if let Some((label, value)) = line.split_once(char::is_whitespace)
+                && matches!(label, "歌唱" | "演唱" | "主唱" | "ボーカル" | "보컬")
+            {
+                return Some((words(label), label_text(value.trim())));
+            }
+            let lower = line.to_ascii_lowercase();
+            let prefix = [
+                "it is sung by ",
+                "the song is sung by ",
+                "this song is sung by ",
+                "sung by ",
+                "lead vocals by ",
+                "lead vocals are by ",
+                "the vocalists are ",
+                "vocalists are ",
+            ]
+            .into_iter()
+            .find(|prefix| lower.starts_with(prefix))?;
+            Some((
+                "lead vocals".into(),
+                label_text(line[prefix.len()..].trim()),
+            ))
         })
 }
 
@@ -114,8 +337,8 @@ fn is_billed(title: &str, credits: &str, name: &str) -> bool {
 fn is_lead(label: &str, value: &str, title: &str, name: &str) -> bool {
     match label {
         "lead vocal" | "lead vocals" | "main vocal" | "main vocals" | "co lead vocals"
-        | "featured vocals" => true,
-        "vocals" | "vocal" | "vocalist" | "vocalists" | "歌唱" | "ボーカル" | "演唱" => {
+        | "featured vocals" | "主唱" => true,
+        "vocals" | "vocal" | "vocalist" | "vocalists" | "歌唱" | "ボーカル" | "演唱" | "보컬" => {
             is_billed(title, value, name)
                 || (!value.ends_with(['…', ',', '、', '，', '&'])
                     && !value.ends_with("...")
@@ -125,17 +348,20 @@ fn is_lead(label: &str, value: &str, title: &str, name: &str) -> bool {
     }
 }
 
-fn supports_artist(source: &Source, artist: &Artist) -> bool {
+fn supports_artist(source: &Source, artist: &Artist, external_release: bool) -> bool {
     labels(&source.text).any(|(label, value)| {
-        if !names(value).any(|credit| matches_name(credit, &artist.name)) {
+        if !names(&value).any(|credit| matches_name(credit, &artist.name)) {
             return false;
         }
         match artist.role {
-            ArtistRole::Vocal => is_lead(&label, value, &source.title, &artist.name),
-            ArtistRole::Credited => matches!(
-                label.as_str(),
-                "official artist" | "recording artist" | "release artist" | "main artist"
-            ),
+            ArtistRole::Vocal => is_lead(&label, &value, &source.title, &artist.name),
+            ArtistRole::Credited => {
+                (external_release && matches!(label.as_str(), "artist" | "artists"))
+                    || matches!(
+                        label.as_str(),
+                        "official artist" | "recording artist" | "release artist" | "main artist"
+                    )
+            }
             ArtistRole::Instrumental => matches!(
                 label.as_str(),
                 "instrumental performer"
@@ -151,13 +377,32 @@ fn supports_artist(source: &Source, artist: &Artist) -> bool {
     })
 }
 
-fn explicitly_labeled(source: &Source, value: &str, allowed_labels: &[&str]) -> bool {
-    labels(&source.text).any(|(label, credit)| {
-        allowed_labels.contains(&label.as_str()) && contains_phrase(credit, value)
+fn credited_in_heading(source: &Source, artist: &str, title: &str) -> bool {
+    let artist = words(artist);
+    let title = words(title);
+    if artist.is_empty() || title.is_empty() {
+        return false;
+    }
+    let credit_first = format!("{artist} {title}");
+    let title_first = format!("{title} {artist}");
+    headings(source).any(|heading| {
+        let heading = words(page_title(heading));
+        heading == credit_first || heading == title_first
     })
 }
 
-pub(super) fn validate(proposal: &mut Proposal, target: &str) {
+fn headings(source: &Source) -> impl Iterator<Item = &str> {
+    std::iter::once(source.title.as_str())
+        .chain(source.text.lines().filter(|line| line.starts_with('#')))
+}
+
+fn explicitly_labeled(source: &Source, value: &str, allowed_labels: &[&str]) -> bool {
+    labels(&source.text).any(|(label, credit)| {
+        allowed_labels.contains(&label.as_str()) && contains_phrase(&credit, value)
+    })
+}
+
+pub(super) fn validate(proposal: &mut Proposal, target: Target<'_>) {
     let mut uncertain: BTreeSet<_> = proposal
         .uncertain_fields
         .take()
@@ -165,16 +410,16 @@ pub(super) fn validate(proposal: &mut Proposal, target: &str) {
         .into_iter()
         .collect();
     let mut exact = BTreeSet::new();
+    let mut candidates = BTreeSet::new();
     let mut other = BTreeSet::new();
     for source in &proposal.sources {
-        match relation(source, target) {
-            "targetVideo" => {
-                exact.insert(source.id);
-            }
-            "differentVideo" => {
-                other.insert(source.id);
-            }
-            _ => {}
+        let relation = relation(source, target);
+        if relation.confirms_recording() {
+            exact.insert(source.id);
+        } else if relation == Relation::ReleaseCandidate {
+            candidates.insert(source.id);
+        } else if relation == Relation::DifferentVideo {
+            other.insert(source.id);
         }
     }
     let mut recording_conflict = exact.is_empty();
@@ -187,15 +432,16 @@ pub(super) fn validate(proposal: &mut Proposal, target: &str) {
             recording_conflict = true;
         }
         let original_count = ids.len();
-        // Without an exact video, a web page can suggest a title for review.
+        // Matching release pages without a video link can contribute suggestions for review.
         ids.retain(|id| {
             exact.contains(id)
+                || candidates.contains(id)
                 || (key == "title"
                     && exact.is_empty()
                     && proposal.sources.iter().any(|s| s.id == *id)
                     && !other.contains(id))
         });
-        if ids.len() != original_count {
+        if ids.len() != original_count || ids.iter().any(|id| candidates.contains(id)) {
             uncertain.insert(key.clone());
         }
     }
@@ -224,7 +470,7 @@ pub(super) fn validate(proposal: &mut Proposal, target: &str) {
     });
     fields.alternative_titles.retain(|value| {
         supports("alternativeTitles", &|s| {
-            contains_phrase(&s.title, value)
+            headings(s).any(|heading| contains_phrase(heading, value))
                 || explicitly_labeled(
                     s,
                     value,
@@ -239,7 +485,7 @@ pub(super) fn validate(proposal: &mut Proposal, target: &str) {
     });
     fields.version_label = fields.version_label.take().filter(|value| {
         supports("versionLabel", &|s| {
-            contains_phrase(&s.title, value)
+            headings(s).any(|heading| contains_phrase(heading, value))
                 || explicitly_labeled(s, value, &["version", "version label"])
         })
     });
@@ -248,7 +494,17 @@ pub(super) fn validate(proposal: &mut Proposal, target: &str) {
             if fields.is_instrumental == Some(true) && matches!(artist.role, ArtistRole::Vocal) {
                 return false;
             }
-            let supported = supports("artists", &|s| supports_artist(s, artist));
+            let supported = supports("artists", &|s| {
+                supports_artist(s, artist, release_page(s))
+                    || (release_page(s)
+                        && fields.is_instrumental == Some(true)
+                        && matches!(artist.role, ArtistRole::Credited)
+                        && credited_in_heading(
+                            s,
+                            &artist.name,
+                            fields.title.as_deref().unwrap_or(target.title),
+                        ))
+            });
             if supported {
                 artist.aliases.retain(|alias| {
                     supports("artists", &|s| {
@@ -266,8 +522,8 @@ pub(super) fn validate(proposal: &mut Proposal, target: &str) {
         && proposal.sources.iter().any(|source| {
             exact.contains(&source.id)
                 && labels(&source.text).any(|(label, value)| {
-                    names(value).any(|name| {
-                        is_lead(&label, value, &source.title, name)
+                    names(&value).any(|name| {
+                        is_lead(&label, &value, &source.title, name)
                             && !fields.artists.iter().flatten().any(|artist| {
                                 matches!(artist.role, ArtistRole::Vocal)
                                     && matches_name(name, &artist.name)
@@ -285,7 +541,15 @@ pub(super) fn validate(proposal: &mut Proposal, target: &str) {
                     s,
                     value,
                     &["group", "artist group", "unit", "performing group"],
-                )
+                ) || (release_page(s)
+                    && target
+                        .artist
+                        .is_some_and(|artist| matches_name(artist, value))
+                    && credited_in_heading(
+                        s,
+                        value,
+                        fields.title.as_deref().unwrap_or(target.title),
+                    ))
             })
         });
         if groups.is_empty() {
@@ -385,5 +649,78 @@ mod tests {
             "Track - Singer",
             "Singer"
         ));
+    }
+
+    #[test]
+    fn reads_explicit_credits_in_markdown_and_localized_prefixes() {
+        let source = Source {
+            id: 1,
+            url: "https://label.example/music/track".into(),
+            title: "Song".into(),
+            text: "| Lead vocals | [Singer](https://label.example/singer) |\n演唱 Akie 秋绘\nMusic production: Someone Else".into(),
+        };
+        for name in ["Singer", "Akie 秋绘"] {
+            let artist = Artist {
+                name: name.into(),
+                aliases: Vec::new(),
+                role: ArtistRole::Vocal,
+            };
+            assert!(supports_artist(&source, &artist, true));
+        }
+        let producer = Artist {
+            name: "Someone Else".into(),
+            aliases: Vec::new(),
+            role: ArtistRole::Vocal,
+        };
+        assert!(!supports_artist(&source, &producer, true));
+    }
+
+    #[test]
+    fn distinguishes_a_linked_release_from_unconfirmed_and_alternate_versions() {
+        let target = Target {
+            id: "0o3VrBLh8jI",
+            title: "Kirameki Rider☆",
+            artist: Some("hololive IDOL PROJECT"),
+        };
+        let mut page = Source {
+            id: 1,
+            url: "https://label.example/music/kirameki-rider".into(),
+            title: "hololive IDOL PROJECT Kirameki Rider☆ | MUSIC".into(),
+            text: "2020/2/24 on sale".into(),
+        };
+        assert!(relation(&page, target) == Relation::ReleaseCandidate);
+        assert!(
+            relation(
+                &page,
+                Target {
+                    artist: None,
+                    ..target
+                }
+            ) == Relation::Unverified
+        );
+        page.title = "キラメキライダー☆".into();
+        page.text
+            .push_str("\n[Video](https://www.youtube-nocookie.com/embed/0o3VrBLh8jI)");
+        assert!(relation(&page, target) == Relation::LinkedRelease);
+        assert!(
+            relation(
+                &page,
+                Target {
+                    id: "jXOQijJsgak",
+                    title: "Kirameki Rider (Midnight ver.)",
+                    ..target
+                }
+            ) == Relation::Unverified
+        );
+        page.title = "Kirameki Rider (Midnight ver.)".into();
+        assert_eq!(release_priority(&page, target), None);
+        assert!(relation(&page, target) == Relation::Unverified);
+        page.title = "Kirameki Rider☆".into();
+        page.text
+            .push_str("\n[Alternate](https://youtu.be/jXOQijJsgak)");
+        assert!(relation(&page, target) == Relation::Unverified);
+        page.url = "https://label.example/".into();
+        page.text = "Watch https://youtu.be/0o3VrBLh8jI".into();
+        assert!(relation(&page, target) == Relation::Unverified);
     }
 }

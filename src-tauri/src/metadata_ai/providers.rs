@@ -121,38 +121,25 @@ impl Providers {
             .ok_or_else(|| failure("ID YouTube tidak tersedia"))?;
         let title = clip(&work.input_title, 280);
         let artist = work.input_artist.as_deref().map(|artist| clip(artist, 75));
+        let target = recording::Target {
+            id: youtube_id,
+            title: &title,
+            artist: artist.as_deref(),
+        };
         let query = [Some(title.as_str()), artist.as_deref()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
         let mut docs = self.search(&query, tavily_key, usage).await?;
-        let exact_is_complete = docs
-            .iter()
-            .find(|doc| recording::relation(doc, youtube_id) == "targetVideo")
-            .is_some_and(|doc| {
-                let text = doc.text.to_lowercase();
-                text.chars().count() >= 350 && (has_credits(&text) || has_release(&text))
-            });
-        if !exact_is_complete {
-            let exact = self
-                .tavily(
-                    "extract",
-                    tavily_key,
-                    json!({
-                        "urls":[format!("https://www.youtube.com/watch?v={youtube_id}")],
-                        "extract_depth":"basic", "format":"text", "include_usage":true,"timeout":20
-                    }),
-                    usage,
-                )
-                .await?;
-            docs.splice(0..0, documents(&exact, true));
-        }
+        // Look for a dedicated release while search results still contain the page titles.
         if !docs.iter().any(|doc| {
-            let text = doc.text.to_lowercase();
-            recording::relation(doc, youtube_id) == "targetVideo"
-                && has_credits(&text)
-                && has_release(&text)
+            recording::release_priority(doc, target).is_some() || {
+                let text = doc.text.to_lowercase();
+                recording::relation(doc, target) == recording::Relation::TargetVideo
+                    && has_credits(&text)
+                    && has_release(&text)
+            }
         }) {
             let term = if query
                 .chars()
@@ -162,12 +149,55 @@ impl Providers {
             } else {
                 "official release artist performer credits"
             };
+            let title = recording::without_video_suffix(&title);
+            let artist = artist.as_deref().unwrap_or_default();
             docs.extend(
-                self.search(&format!("{query} {term}"), tavily_key, usage)
+                self.search(&format!("{title} {artist} {term}"), tavily_key, usage)
                     .await?,
             );
         }
-        let sources = rank_sources(docs, youtube_id, &title);
+        let mut urls = Vec::new();
+        if !docs.iter().any(|doc| {
+            let text = doc.text.to_lowercase();
+            recording::relation(doc, target) == recording::Relation::TargetVideo
+                && text.chars().count() >= 350
+                && has_credits(&text)
+                && has_release(&text)
+        }) {
+            urls.push(format!("https://www.youtube.com/watch?v={youtube_id}"));
+        }
+        let mut release_pages: Vec<_> = docs
+            .iter()
+            .filter_map(|doc| {
+                recording::release_priority(doc, target).map(|priority| (priority, doc))
+            })
+            .collect();
+        release_pages.sort_by_key(|(priority, _)| *priority);
+        let max_urls = urls.len() + 2;
+        for (_, doc) in release_pages {
+            if !urls.contains(&doc.url) {
+                urls.push(doc.url.clone());
+                if urls.len() == max_urls {
+                    break;
+                }
+            }
+        }
+        if !urls.is_empty() {
+            let extracted = self.tavily(
+                "extract", tavily_key,
+                json!({"urls":urls,"extract_depth":"basic","format":"markdown","include_usage":true,"timeout":20}),
+                usage,
+            ).await?;
+            for mut doc in documents(&extracted, true) {
+                if doc.title == doc.url
+                    && let Some(snippet) = docs.iter().find(|old| same_document(old, &doc))
+                {
+                    doc.title = snippet.title.clone();
+                }
+                docs.insert(0, doc);
+            }
+        }
+        let sources = rank_sources(docs, target);
         if sources.is_empty() {
             return Err(failure("Tavily tidak menemukan sumber untuk lagu ini"));
         }
@@ -175,7 +205,7 @@ impl Providers {
             .iter()
             .map(|source| {
                 let mut evidence = json!(source);
-                evidence["recordingRelation"] = json!(recording::relation(source, youtube_id));
+                evidence["recordingRelation"] = json!(recording::relation(source, target));
                 evidence
             })
             .collect();
@@ -213,7 +243,7 @@ impl Providers {
         let content = choice["message"]["content"]
             .as_str()
             .ok_or_else(|| failure("OpenRouter tidak mengembalikan metadata"))?;
-        parse_proposal(content, sources, youtube_id)
+        parse_proposal(content, sources, target)
     }
 
     async fn search(
@@ -348,7 +378,7 @@ fn documents(value: &Value, raw: bool) -> Vec<Source> {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            let text = clip(&text, 1250);
+            let text = clip(&text, if raw { 3000 } else { 1250 });
             if text.is_empty() {
                 return None;
             }
@@ -367,6 +397,7 @@ fn has_credits(text: &str) -> bool {
     [
         "vocal",
         "singer",
+        "sung by",
         "performer",
         "official artist",
         "composed by",
@@ -387,6 +418,7 @@ pub(super) fn has_release(text: &str) -> bool {
         "released",
         "release date",
         "first release",
+        "on sale",
         "リリース",
         "発売",
         "配信日",
@@ -398,28 +430,34 @@ pub(super) fn has_release(text: &str) -> bool {
     .any(|term| text.contains(term))
 }
 
-fn rank_sources(mut docs: Vec<Source>, id: &str, source_title: &str) -> Vec<Source> {
-    docs.sort_by_key(|doc| recording::relation(doc, id) != "targetVideo");
+fn same_document(left: &Source, right: &Source) -> bool {
+    left.url == right.url
+        || recording::video_id(&left.url)
+            .is_some_and(|id| recording::video_id(&right.url).as_ref() == Some(&id))
+}
+
+fn rank_sources(docs: Vec<Source>, target: recording::Target<'_>) -> Vec<Source> {
     let mut sources: Vec<Source> = Vec::new();
-    for mut doc in docs {
-        let video = recording::video_id(&doc.url);
-        if let Some(existing) = sources.iter_mut().find(|old| {
-            old.url == doc.url || video.is_some() && recording::video_id(&old.url) == video
-        }) {
+    for doc in docs {
+        if let Some(existing) = sources.iter_mut().find(|old| same_document(old, &doc)) {
             if existing.title == existing.url && doc.title != doc.url {
                 existing.title = doc.title;
             }
             if existing.text != doc.text {
-                existing.text = clip(&format!("{}\n{}", existing.text, doc.text), 1500);
+                existing.text = clip(&format!("{}\n{}", existing.text, doc.text), 3000);
             }
-        } else if sources.len() < 8 {
-            doc.id = sources.len() as u32 + 1;
+        } else {
             sources.push(doc);
         }
     }
-    for source in &mut sources {
-        if source.title == source.url && recording::relation(source, id) == "targetVideo" {
-            source.title = source_title.to_owned();
+    sources.sort_by_key(|doc| recording::relation(doc, target));
+    sources.truncate(8);
+    for (index, source) in sources.iter_mut().enumerate() {
+        source.id = index as u32 + 1;
+        if source.title == source.url
+            && recording::relation(source, target) == recording::Relation::TargetVideo
+        {
+            source.title = target.title.to_owned();
         }
     }
     sources
@@ -432,7 +470,11 @@ enum Match {
     Uncertain,
 }
 
-fn parse_proposal(content: &str, sources: Vec<Source>, target: &str) -> ProviderResult<Proposal> {
+fn parse_proposal(
+    content: &str,
+    sources: Vec<Source>,
+    target: recording::Target<'_>,
+) -> ProviderResult<Proposal> {
     let invalid = || failure("Model mengembalikan JSON metadata yang tidak valid");
     let mut object: serde_json::Map<String, Value> =
         serde_json::from_str(content.trim()).map_err(|_| invalid())?;
@@ -560,6 +602,18 @@ mod tests {
 
     const SONG: &str = "abcdefghijk";
 
+    fn parse_for_video(content: &str, sources: Vec<Source>, id: &str) -> ProviderResult<Proposal> {
+        parse_proposal(
+            content,
+            sources,
+            recording::Target {
+                id,
+                title: "Test version",
+                artist: None,
+            },
+        )
+    }
+
     fn model_json() -> Value {
         json!({
             "match":"uncertain", "title":"Test version",
@@ -580,7 +634,7 @@ mod tests {
             title: "Record label".into(),
             text: "Test version. Video uploaded in 2022. Original song. Vocals: Singer. Alternative title: Alias.".into(),
         };
-        let proposal = parse_proposal(&model_json().to_string(), vec![source], SONG)
+        let proposal = parse_for_video(&model_json().to_string(), vec![source], SONG)
             .unwrap_or_else(|error| panic!("{}", error.message));
         assert!(proposal.uncertain);
         assert_eq!(proposal.fields.title.as_deref(), Some("Test version"));
@@ -591,7 +645,7 @@ mod tests {
         assert_eq!(proposal.fields.is_instrumental, None);
         assert_eq!(proposal.evidence["title"], vec![1]);
         assert!(!proposal.evidence.contains_key("album"));
-        assert!(parse_proposal(&model_json().to_string(), vec![], SONG).is_err());
+        assert!(parse_for_video(&model_json().to_string(), vec![], SONG).is_err());
     }
 
     #[test]
@@ -611,7 +665,7 @@ mod tests {
             {"name":"Musician","aliases":[],"role":"instrumental"},
             {"name":"Singer of another version","aliases":[],"role":"vocal"}
         ]);
-        let proposal = parse_proposal(&model.to_string(), vec![source.clone()], SONG)
+        let proposal = parse_for_video(&model.to_string(), vec![source.clone()], SONG)
             .unwrap_or_else(|error| panic!("{}", error.message));
         let artists = proposal.fields.artists.unwrap();
         assert_eq!(
@@ -625,7 +679,7 @@ mod tests {
         assert!(uncertain.contains(&"releaseYear".into()));
         assert!(uncertain.contains(&"artists".into()));
         model["artists"] = json!([]);
-        let proposal = parse_proposal(&model.to_string(), vec![source], SONG)
+        let proposal = parse_for_video(&model.to_string(), vec![source], SONG)
             .unwrap_or_else(|error| panic!("{}", error.message));
         assert!(proposal.fields.artists.is_none());
     }
@@ -666,7 +720,7 @@ mod tests {
             "alternativeTitles":[1,2], "album":[1,2], "releaseYear":[1,2]
         });
         let parse = |model: &Value, target| {
-            parse_proposal(&model.to_string(), sources.clone(), target)
+            parse_for_video(&model.to_string(), sources.clone(), target)
                 .unwrap_or_else(|error| panic!("{}", error.message))
         };
         let video = parse(&model, VIDEO);
@@ -718,7 +772,7 @@ mod tests {
         };
         let mut model = model_json();
         model["match"] = json!("matched");
-        let proposal = parse_proposal(&model.to_string(), vec![source], SONG)
+        let proposal = parse_for_video(&model.to_string(), vec![source], SONG)
             .unwrap_or_else(|error| panic!("{}", error.message));
         assert!(proposal.uncertain);
         assert!(proposal.fields.artists.is_none());
@@ -736,6 +790,141 @@ mod tests {
             assert!(has_credits(excerpt) && has_release(excerpt));
         }
         assert!(!has_credits("uploaded by aki"));
+    }
+
+    #[test]
+    fn retains_explicit_site_credits_for_review_when_only_title_and_artist_match() {
+        let source = Source {
+            id: 1,
+            url: "https://artist.example/releases/northern-lights".into(),
+            title: "Northern Lights | Releases".into(),
+            text:
+                "# Aurora Unit - Northern Lights\nArtist: Aurora Unit\nPiano: Miki\nReleased: 2024"
+                    .into(),
+        };
+        let mut model = model_json();
+        model["match"] = json!("matched");
+        model["title"] = json!("Northern Lights");
+        model["artists"] = json!([
+            {"name":"Aurora Unit","aliases":[],"role":"credited"},
+            {"name":"Miki","aliases":[],"role":"instrumental"}
+        ]);
+        model["isInstrumental"] = json!(true);
+        model["releaseYear"] = json!(2024);
+        model["evidence"] =
+            json!({"title":[1],"artists":[1],"isInstrumental":[1],"releaseYear":[1]});
+        let proposal = parse_proposal(
+            &model.to_string(),
+            vec![source],
+            recording::Target {
+                id: SONG,
+                title: "Aurora Unit - Northern Lights (Official Video)",
+                artist: Some("Aurora Unit"),
+            },
+        )
+        .unwrap_or_else(|error| panic!("{}", error.message));
+        assert!(proposal.uncertain);
+        assert_eq!(proposal.fields.artists.unwrap().len(), 2);
+        assert_eq!(proposal.fields.release_year, Some(2024));
+        assert_eq!(proposal.evidence["artists"], [1]);
+        let uncertain = proposal.uncertain_fields.unwrap();
+        assert!(uncertain.contains(&"artists".into()));
+        assert!(uncertain.contains(&"releaseYear".into()));
+    }
+
+    #[tokio::test]
+    async fn extracts_and_accepts_credits_from_a_linked_label_release_when_youtube_extract_fails() {
+        const VIDEO: &str = "0o3VrBLh8jI";
+        const RELEASE: &str = "https://label.example/music/kirameki-rider";
+        const SINGERS: [&str; 5] = [
+            "Tokino Sora",
+            "Roboco-san",
+            "Shirakami Fubuki",
+            "Minato Aqua",
+            "Shirogane Noel",
+        ];
+        let router = Router::new()
+            .route("/search", post(|Json(body): Json<Value>| async move {
+                assert_eq!(body["query"], "Kirameki Rider☆ hololive IDOL PROJECT");
+                Json(json!({
+                    "results":[
+                        {"title":"Kirameki Rider (Midnight ver.)","url":"https://youtu.be/jXOQijJsgak","content":"Released in 2021."},
+                        {"title":"Kirameki Rider | MUSIC","url":RELEASE,"content":"hololive IDOL PROJECT’s original song."}
+                    ],
+                    "usage":{"credits":1}
+                }))
+            }))
+            .route("/extract", post(|Json(body): Json<Value>| async move {
+                let youtube = format!("https://www.youtube.com/watch?v={VIDEO}");
+                assert_eq!(body["urls"], json!([youtube, RELEASE]));
+                assert_eq!(body["format"], "markdown");
+                Json(json!({
+                    "results":[{"url":RELEASE,"raw_content":format!(
+                        "# hololive IDOL PROJECT Kirameki Rider☆\n2020/2/24 on sale.\nThis song is sung by {} and {}.\n[Official video](https://www.youtube.com/embed/{VIDEO})",
+                        SINGERS[..4].join(", "), SINGERS[4]
+                    )}],
+                    "failed_results":[{"url":youtube,"error":"Unavailable"}],
+                    "usage":{"credits":1}
+                }))
+            }))
+            .route("/chat/completions", post(|Json(body): Json<Value>| async move {
+                let input: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+                assert_eq!(input["evidence"][0]["url"], RELEASE);
+                assert_eq!(input["evidence"][0]["title"], "Kirameki Rider | MUSIC");
+                assert_eq!(input["evidence"][0]["recordingRelation"], "linkedRelease");
+                assert_eq!(input["evidence"][1]["recordingRelation"], "differentVideo");
+                let model = json!({
+                    "match":"matched",
+                    "title":"Kirameki Rider☆",
+                    "alternativeTitles":[],
+                    "alternativeAlbumTitles":[],
+                    "artists": SINGERS.map(|name| json!({"name":name, "aliases":[], "role":"vocal"})),
+                    "artistGroups":["hololive IDOL PROJECT"],
+                    "releaseYear":2020,
+                    "evidence":{"title":[1],"artists":[1],"artistGroups":[1],"releaseYear":[1]}
+                });
+                Json(json!({"choices":[{"finish_reason":"stop","message":{"content":model.to_string()}}]}))
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
+        let mut providers = Providers::new().unwrap();
+        providers.tavily = address.clone();
+        providers.openrouter = address;
+        let work = Work {
+            track: serde_json::from_value(json!({
+                "id":format!("youtube:{VIDEO}"),"youtubeId":VIDEO,"source":"youtube",
+                "title":"Local override","duration":220
+            }))
+            .unwrap(),
+            input_title: "Kirameki Rider☆".into(),
+            input_artist: Some("hololive IDOL PROJECT".into()),
+            token: "test".into(),
+            attempt: 1,
+        };
+        let outcome = providers
+            .extract(&work, &Configuration::default(), "test", "test")
+            .await;
+        server.abort();
+        let proposal = outcome
+            .result
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert!(!proposal.uncertain);
+        assert_eq!(proposal.fields.release_year, Some(2020));
+        assert_eq!(
+            proposal.fields.artist_groups.unwrap(),
+            ["hololive IDOL PROJECT"]
+        );
+        let artists = proposal.fields.artists.unwrap();
+        assert_eq!(
+            artists
+                .iter()
+                .map(|artist| artist.name.as_str())
+                .collect::<Vec<_>>(),
+            SINGERS
+        );
+        assert!(proposal.uncertain_fields.unwrap().is_empty());
+        assert_eq!(outcome.usage.tavily_credits, 2);
     }
 
     #[test]
@@ -763,10 +952,13 @@ mod tests {
         let router = Router::new()
             .route("/search", post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
                 assert_eq!(headers["authorization"], "Bearer fake-tavily");
-                assert_eq!(body["query"], "Source title Source singer");
+                let attempt = searches.fetch_add(1, Ordering::Relaxed);
+                let query = if attempt < 2 { "Source title Source singer" }
+                    else { "Source title Source singer official release artist performer credits" };
+                assert_eq!(body["query"], query);
                 assert_eq!(body["search_depth"], "basic");
                 assert_eq!(body["include_usage"], true);
-                if searches.fetch_add(1, Ordering::Relaxed) == 0 {
+                if attempt == 0 {
                     return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")]).into_response();
                 }
                 Json(json!({
@@ -855,8 +1047,8 @@ mod tests {
         assert_eq!(proposal.fields.artists.unwrap()[0].name, "Singer");
         assert_eq!(proposal.evidence["artists"], [1]);
         assert!(proposal.fields.album.is_none());
-        assert_eq!(outcome.usage.tavily_credits, 2);
-        assert_eq!(search_attempts.load(Ordering::Relaxed), 2);
+        assert_eq!(outcome.usage.tavily_credits, 3);
+        assert_eq!(search_attempts.load(Ordering::Relaxed), 3);
         assert_eq!(chat_attempts.load(Ordering::Relaxed), 3);
         assert!((outcome.usage.cost.unwrap() - 0.00020).abs() < f64::EPSILON);
         assert_eq!(outcome.usage.prompt_tokens, 255);

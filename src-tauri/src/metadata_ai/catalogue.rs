@@ -704,7 +704,14 @@ fn read_usage(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Usage>
 fn read_pending_proposal(value: &str, id: &str) -> Result<Proposal> {
     let mut proposal: Proposal = serde_json::from_str(value).map_err(err)?;
     if !proposal.recording_validated {
-        recording::validate(&mut proposal, id);
+        recording::validate(
+            &mut proposal,
+            recording::Target {
+                id,
+                title: "",
+                artist: None,
+            },
+        );
     }
     Ok(proposal)
 }
