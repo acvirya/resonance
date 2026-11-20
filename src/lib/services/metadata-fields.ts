@@ -9,6 +9,7 @@ function emptyFields(): MetadataFields {
     artists: null,
     artistGroups: null,
     album: null,
+    releaseType: null,
     alternativeAlbumTitles: [],
     releaseYear: null,
     isCover: null,
@@ -50,6 +51,7 @@ export function createMetadataDraft(fields: MetadataFields) {
       : [{ name: '', aliases: '', role: 'credited' as const }],
     artistGroups: textLines(fields.artistGroups),
     album: fields.album ?? '',
+    releaseType: fields.releaseType ?? null,
     alternativeAlbumTitles: textLines(fields.alternativeAlbumTitles),
     releaseYear: fields.releaseYear ?? undefined,
     isCover: fields.isCover,
@@ -69,6 +71,7 @@ export function changedMetadata(draft: MetadataDraft, initial: MetadataFields): 
     artists: artists.length ? artists : null,
     artistGroups: lines(draft.artistGroups),
     album: textOrNull(draft.album),
+    releaseType: draft.releaseType,
     alternativeAlbumTitles: lines(draft.alternativeAlbumTitles),
     releaseYear: draft.releaseYear ?? null,
     isCover: draft.isCover,
@@ -86,6 +89,8 @@ export function changedMetadata(draft: MetadataDraft, initial: MetadataFields): 
 }
 
 export function metadataFieldStatus(proposal: MetadataProposal, key: keyof MetadataFields) {
+  const status = proposal.provenance?.[key]?.status;
+  if (status) return metadataClaimLabels[status];
   const value = proposal.fields[key];
   if (proposal.uncertainFields?.includes(key)) return 'Uncertain';
   if (value == null || (Array.isArray(value) && !value.length)) return 'No evidence';
@@ -93,3 +98,17 @@ export function metadataFieldStatus(proposal: MetadataProposal, key: keyof Metad
     return 'Uncertain';
   return 'Matched';
 }
+
+export const metadataClaimLabels = {
+  verified: 'Verified',
+  tentative: 'Tentative',
+  conflicting: 'Conflicting',
+  missing: 'No evidence',
+} as const;
+
+export const metadataReleaseLabels = {
+  album: 'Album',
+  single: 'Single',
+  ep: 'EP',
+  compilation: 'Compilation',
+} as const;

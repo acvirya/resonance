@@ -21,7 +21,7 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await dialog.getByLabel('Version', { exact: true }).fill('Live');
   await dialog.getByLabel('Artist aliases').fill('Alternative name');
   await dialog.getByLabel('Artist groups').fill('Official group');
-  await dialog.getByLabel('Alternative album titles').fill('別アルバム');
+  await dialog.getByLabel('Alternative release titles').fill('別アルバム');
   await dialog.getByLabel('Release year').fill('2020');
   await dialog.getByLabel('Recording').selectOption({ label: 'Original' });
   await dialog.getByLabel('Vocals').selectOption({ label: 'Instrumental' });

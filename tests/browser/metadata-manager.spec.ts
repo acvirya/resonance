@@ -85,15 +85,22 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(page.getByText('No matching tracks.')).toBeVisible();
   await search.fill('fixture');
   await page.getByText('Review suggested metadata').click();
+  await expect(page.getByText('Recording matched', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Canonical fixture title');
   await expect(page.getByLabel('Title', { exact: true })).toHaveAccessibleDescription(
-    'Matched [1]',
+    'Verified [1]',
   );
-  await expect(page.getByLabel('Release year')).toHaveAccessibleDescription('Uncertain [1]');
-  await expect(page.getByLabel('Album', { exact: true })).toHaveAccessibleDescription(
+  await expect(page.getByLabel('Release year')).toHaveAccessibleDescription('Tentative [1]');
+  await expect(page.getByLabel('Release title', { exact: true })).toHaveAccessibleDescription(
     'No evidence',
   );
   await page.getByLabel('Title', { exact: true }).fill('Reviewed fixture title');
+  await page.getByText('Evidence by value').click();
+  await expect(page.getByText('Fixture performer (vocal)', { exact: false })).toBeVisible();
+  await expect(page.getByText('Fixture performer alias', { exact: false })).toBeVisible();
+  await expect(page.getByText('Verified [1] · Incomplete evidence', { exact: true })).toBeVisible();
+  await expect(page.getByText('Exact recording', { exact: false })).toBeVisible();
+  await page.getByLabel('Release type').selectOption({ label: 'EP' });
   await page.getByLabel('Release year').fill('2022');
   await page.getByRole('button', { name: 'Replace all edits' }).click();
   await expect(page.getByText('No matching tracks.')).toBeVisible();
@@ -126,7 +133,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
         youtubeId: 'fixture0001',
         token: 'test-token',
         replaceEdits: true,
-        edits: { title: 'Reviewed fixture title', releaseYear: 2022 },
+        edits: { title: 'Reviewed fixture title', releaseType: 'ep', releaseYear: 2022 },
       },
     },
   ]);

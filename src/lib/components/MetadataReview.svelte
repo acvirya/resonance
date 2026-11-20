@@ -21,6 +21,7 @@
     onreextract: () => void;
   } = $props();
   let draft = $state(untrack(() => createMetadataDraft(proposal.fields)));
+  let recordingMatched = $derived(proposal.recording?.matched ?? !proposal.uncertain);
 </script>
 
 <form
@@ -30,10 +31,10 @@
     if (!busy) onapply(changedMetadata(draft, proposal.fields));
   }}
 >
-  <p class={proposal.uncertain ? 'text-amber-300' : 'text-emerald-300'}>
-    {proposal.uncertain
-      ? 'Recording match uncertain. Check the sources for this version.'
-      : 'Recording matched'}
+  <p class={recordingMatched ? 'text-emerald-300' : 'text-amber-300'}>
+    {recordingMatched
+      ? 'Recording matched'
+      : 'Recording match uncertain. Check the sources for this version.'}
   </p>
   {#if !proposal.recordingValidated}
     <p class="text-amber-300">

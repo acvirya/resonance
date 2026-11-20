@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { metadataFieldStatus, type MetadataDraft } from '$lib/services/metadata-fields';
+  import {
+    metadataFieldStatus,
+    metadataReleaseLabels,
+    type MetadataDraft,
+  } from '$lib/services/metadata-fields';
   import type { MetadataFields, MetadataProposal } from '$lib/types/metadata-ai';
 
   let { draft = $bindable(), proposal }: { draft: MetadataDraft; proposal?: MetadataProposal } =
@@ -19,13 +23,15 @@
     {@const references = proposal.evidence[key] ?? []}
     <span
       id="{uid}-{key}"
-      class="block text-xs {status === 'Matched'
+      class="block text-xs {status === 'Matched' || status === 'Verified'
         ? 'text-emerald-300'
-        : status === 'Uncertain'
+        : status !== 'No evidence'
           ? 'text-amber-300'
           : 'text-zinc-400'}"
     >
       {status}{references.length ? ` [${references.join(', ')}]` : ''}
+      {#if proposal.provenance?.[key]?.partial}
+        · Incomplete evidence{/if}
     </span>
   {/if}
 {/snippet}
@@ -88,7 +94,7 @@
         <label class="grid min-w-0 gap-1">
           <span class="text-sm text-zinc-200">Role</span>
           <select bind:value={artist.role} class={control}>
-            <option value="credited">Official artist</option>
+            <option value="credited">Credited artist</option>
             <option value="vocal">Vocal</option>
             <option value="instrumental">Instrumental performer</option>
           </select>
@@ -114,7 +120,22 @@
       >Add artist</button
     >
   </fieldset>
-  {@render titleField('album', 'Album')}
+  {@render titleField('album', 'Release title')}
+  <div class="min-w-0 space-y-1">
+    <label for="{uid}-input-releaseType" class="block text-sm text-zinc-200">Release type</label>
+    <select
+      id="{uid}-input-releaseType"
+      aria-describedby={proposal ? `${uid}-releaseType` : undefined}
+      class={control}
+      bind:value={draft.releaseType}
+    >
+      <option value={null}>Unknown</option>
+      {#each Object.entries(metadataReleaseLabels) as [value, label] (value)}
+        <option {value}>{label}</option>
+      {/each}
+    </select>
+    {@render caption('releaseType')}
+  </div>
   <div class="min-w-0 space-y-1">
     <label for="{uid}-year" class="block text-sm text-zinc-200">Release year</label>
     <input
@@ -129,7 +150,7 @@
     {@render caption('releaseYear')}
   </div>
   <div class="sm:col-span-2">
-    {@render titleField('alternativeAlbumTitles', 'Alternative album titles', true)}
+    {@render titleField('alternativeAlbumTitles', 'Alternative release titles', true)}
   </div>
   {#each choices as { key, label, yes, no } (key)}
     <div class="min-w-0 space-y-1">

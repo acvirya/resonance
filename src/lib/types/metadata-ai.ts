@@ -35,18 +35,44 @@ export interface MetadataModel {
   providers: MetadataProvider[];
 }
 
+export type MetadataReleaseType = 'album' | 'single' | 'ep' | 'compilation';
+export type MetadataArtistRole = 'vocal' | 'instrumental' | 'credited';
+
 export interface MetadataFields {
   title: string | null;
   alternativeTitles: string[];
   versionLabel: string | null;
-  artists:
-    { name: string; aliases: string[]; role: 'vocal' | 'instrumental' | 'credited' }[] | null;
+  artists: { name: string; aliases: string[]; role: MetadataArtistRole }[] | null;
   artistGroups: string[] | null;
   album: string | null;
+  releaseType?: MetadataReleaseType | null;
   alternativeAlbumTitles: string[];
   releaseYear: number | null;
   isCover: boolean | null;
   isInstrumental: boolean | null;
+}
+
+export type MetadataClaimStatus = 'verified' | 'tentative' | 'conflicting' | 'missing';
+export type RecordingRelationship =
+  'exact_recording' | 'same_work_different_recording' | 'different_work' | 'unknown';
+
+interface MetadataEvidence<T> {
+  value: T;
+  status: MetadataClaimStatus;
+  sources: number[];
+}
+
+export interface MetadataClaim extends MetadataEvidence<
+  string | number | boolean | { name: string; role: MetadataArtistRole }
+> {
+  opposingSources?: number[];
+  aliases?: MetadataEvidence<string>[];
+}
+
+export interface MetadataFieldEvidence {
+  status: MetadataClaimStatus;
+  partial: boolean;
+  claims: MetadataClaim[];
 }
 
 export interface MetadataProposal {
@@ -56,6 +82,11 @@ export interface MetadataProposal {
   sources: { id: number; url: string; title: string; text: string }[];
   uncertainFields?: (keyof MetadataFields)[];
   recordingValidated?: boolean;
+  recording?: {
+    matched: boolean;
+    sources: Record<number, { relationship: RecordingRelationship }>;
+  };
+  provenance?: Partial<Record<keyof MetadataFields, MetadataFieldEvidence>>;
 }
 
 export type MetadataEdits = Partial<MetadataFields>;

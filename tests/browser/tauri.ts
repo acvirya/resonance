@@ -192,7 +192,9 @@ export async function installTauriFixture(
       };
       let metadataState: 'none' | 'queued' | 'ready' | 'extracted' = metadataRetryAt
         ? 'queued'
-        : metadataReady ? 'ready' : 'none';
+        : metadataReady
+          ? 'ready'
+          : 'none';
       const proposal: MetadataProposal = {
         fields: {
           title: 'Canonical fixture title',
@@ -208,7 +210,7 @@ export async function installTauriFixture(
         },
         uncertain: metadataLegacy,
         recordingValidated: !metadataLegacy,
-        evidence: { title: [1], releaseYear: [1] },
+        evidence: { title: [1], releaseYear: [1], artists: [1] },
         uncertainFields: ['releaseYear'],
         sources: [
           {
@@ -218,6 +220,45 @@ export async function installTauriFixture(
             text: 'Credits excerpt',
           },
         ],
+        ...(!metadataLegacy && {
+          recording: {
+            matched: true,
+            sources: { 1: { relationship: 'exact_recording' as const } },
+          },
+          provenance: {
+            title: {
+              status: 'verified' as const,
+              partial: false,
+              claims: [
+                { value: 'Canonical fixture title', status: 'verified' as const, sources: [1] },
+              ],
+            },
+            artists: {
+              status: 'verified' as const,
+              partial: true,
+              claims: [
+                {
+                  value: { name: 'Fixture performer', role: 'vocal' as const },
+                  status: 'verified' as const,
+                  sources: [1],
+                  aliases: [
+                    {
+                      value: 'Fixture performer alias',
+                      status: 'tentative' as const,
+                      sources: [1],
+                    },
+                  ],
+                },
+              ],
+            },
+            releaseYear: {
+              status: 'tentative' as const,
+              partial: false,
+              claims: [{ value: 2021, status: 'tentative' as const, sources: [1] }],
+            },
+            album: { status: 'missing' as const, partial: false, claims: [] },
+          },
+        }),
       };
       let nextId = 1;
       let playing = false;
