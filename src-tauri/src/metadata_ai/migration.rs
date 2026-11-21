@@ -63,6 +63,23 @@ pub(crate) fn old_track(mut json: Value, edited: bool) -> Result<(Track, bool)> 
         .ok_or("Data trek lama tidak valid")?
         .remove("metadata");
     let mut track: Track = serde_json::from_value(json).map_err(err)?;
+    if let Some(saved) = metadata
+        .as_ref()
+        .filter(|value| value.pointer("/manual/titles").is_some())
+    {
+        let compact: TrackMetadata = serde_json::from_value(saved.clone()).map_err(err)?;
+        if !track.music_metadata {
+            track.album = None;
+        }
+        if compact.extraction_id.is_some() {
+            track.title = compact.source.title;
+            track.artist = compact.source.artist;
+            return Ok((track, false));
+        }
+        let edited = compact.manual.any();
+        project(&mut track, compact);
+        return Ok((track, edited));
+    }
     let field = |path: &str| metadata.as_ref().and_then(|meta| meta.pointer(path));
     let string = |path| {
         field(path)

@@ -22,13 +22,11 @@ fn video_metadata_approval_indexes_language_variants_and_keeps_youtube_music_alb
     let mut outcome = success();
     let proposal = outcome.result.as_mut().ok().unwrap();
     proposal.fields = serde_json::from_value(json!({
-        "title": "致川流的无名诗",
-        "alternativeTitles": [], "alternativeAlbumTitles": [],
         "titles": [
             {"textLanguage": "Chinese", "name": "致川流的无名诗"},
             {"textLanguage": "Latin", "name": "Carmen Anonymum ad Flumen"}
         ],
-        "artists": [{"name": "Akie 秋绘", "role": "credited"}],
+        "artists": ["Akie 秋绘"],
         "contextDescription": "An original song about growth."
     }))
     .unwrap();
@@ -234,10 +232,10 @@ fn approval_preserves_or_replaces_manual_values_and_remains_undoable_and_searcha
         .unwrap();
     let applied = db.get(SONG).unwrap().unwrap();
     assert_eq!(applied.title, "User title");
-    assert_eq!(applied.artist.as_deref(), Some("Performer"));
+    assert_eq!(applied.artist.as_deref(), Some("Source artist"));
     assert_eq!(applied.album.as_deref(), Some("Source album"));
     assert_eq!(
-        db.metadata_jobs(Category::Extracted, "Performer", 0)
+        db.metadata_jobs(Category::Extracted, "Source artist", 0)
             .unwrap()
             .total,
         1
