@@ -1,6 +1,7 @@
 import type { Track } from '$lib/types/music';
 import { isPlayable } from './tracks';
 import { readSaved, save } from './storage';
+import { displayTitleVariants } from './track-titles';
 
 export interface PlaybackCheckpoint {
   currentTrack: Track | null;
@@ -36,6 +37,16 @@ export function sessionTrack(value: unknown): Track | null {
     result.queueEntryId = track.queueEntryId;
   if (typeof track.rawTitle === 'string') result.rawTitle = track.rawTitle.slice(0, 4096);
   if (typeof track.musicMetadata === 'boolean') result.musicMetadata = track.musicMetadata;
+  if (typeof track.musicTitleAvailable === 'boolean')
+    result.musicTitleAvailable = track.musicTitleAvailable;
+  const titles = displayTitleVariants(track);
+  if (Array.isArray(titles) && titles.length) {
+    const safeTitles = titles.slice(0, 20).flatMap((title) => {
+      if (typeof title?.name !== 'string' || typeof title.textLanguage !== 'string') return [];
+      return [{ name: title.name.slice(0, 500), textLanguage: title.textLanguage.slice(0, 80) }];
+    });
+    if (safeTitles.length) result.sessionTitles = safeTitles;
+  }
   for (const key of ['artist', 'album'] as const)
     if (
       typeof track[key] === 'string' &&

@@ -1,10 +1,12 @@
-import type { TrackMetadata } from './metadata-ai';
+import type { LocalizedTitle, TrackMetadata } from './metadata-ai';
 
 export type AudioSource = 'local' | 'youtube';
 
 export interface Track {
   /** Session-only identity of one queue occurrence; never a catalogue/source identity. */
   queueEntryId?: string;
+  /** Display-only title variants retained in playback checkpoints. */
+  sessionTitles?: LocalizedTitle[];
   inLibrary?: boolean;
   downloaded?: boolean;
   // 1. Identitas & Sumber
@@ -16,6 +18,7 @@ export interface Track {
   rawTitle?: string;
   /** Exact Music metadata lookup completed; absent on legacy snapshots. */
   musicMetadata?: boolean;
+  musicTitleAvailable?: boolean;
   metadata?: TrackMetadata;
   artist?: string;
   album?: string; // Opsional: YouTube video/single mungkin tidak memiliki album

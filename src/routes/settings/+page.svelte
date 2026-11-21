@@ -248,6 +248,35 @@
       </div>
     </div>
   </section>
+  <section class="panel space-y-4" aria-label="Bahasa judul lagu">
+    <h3 class="text-sm font-semibold">Bahasa judul lagu</h3>
+    <datalist id="track-title-languages">
+      {#each ['original', 'English', 'Indonesian', 'Japanese', 'Chinese', 'Korean', 'Arabic', 'Latin', 'unknown'] as language (language)}
+        <option value={language}>{language === 'original' ? 'Judul katalog' : language}</option>
+      {/each}
+    </datalist>
+    <div class="grid gap-4 sm:grid-cols-2">
+      {#each [{ label: 'Bahasa pilihan', key: 'titleLanguage' }, { label: 'Bahasa cadangan', key: 'titleFallbackLanguage' }] as const as { label, key } (key)}
+        <label class="grid min-w-0 gap-2 text-xs text-zinc-400">
+          <span>{label}</span>
+          <input
+            class="field text-sm"
+            list="track-title-languages"
+            maxlength="60"
+            value={preferences.value[key]}
+            onchange={(event) => {
+              preferences.update({ [key]: event.currentTarget.value });
+              event.currentTarget.value = preferences.value[key];
+            }}
+          />
+        </label>
+      {/each}
+    </div>
+    <p class="text-xs text-zinc-400">
+      Gunakan nama bahasa seperti English atau Japanese. Pilih original untuk selalu menampilkan
+      judul katalog.
+    </p>
+  </section>
   <MetadataSettings />
 
   <section class="panel space-y-4" aria-label="Managed music storage">

@@ -128,8 +128,8 @@
       <div class="space-y-3 border-t border-zinc-700 pt-4">
         {#if confirmAi}
           <p class="text-sm text-zinc-300">
-            Jika disetujui di Metadata Manager, hasil AI akan mengganti semua edit manual untuk lagu
-            ini. Kolom tanpa bukti akan memakai metadata YouTube yang tersimpan.
+            Jika disetujui di Metadata Manager, hasil AI dapat mengganti judul, artis, dan deskripsi
+            konteks yang sudah diedit.
           </p>
           <div class="flex flex-wrap gap-2">
             <button

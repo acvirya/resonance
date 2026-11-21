@@ -1,4 +1,5 @@
 import type { Track } from '$lib/types/music';
+import { localizedTrackTitles } from './track-titles';
 import { fuzzyMatch } from './storage';
 
 export type QueueEntry = { track: Track; index: number };
@@ -14,7 +15,10 @@ export async function searchQueue(
     if (signal.aborted) return [];
     for (let index = start; index < Math.min(start + 500, tracks.length); index++) {
       const track = tracks[index];
-      if (fuzzyMatch(query, `${track.title} ${track.artist ?? ''} ${track.album ?? ''}`))
+      const titles = localizedTrackTitles(track)
+        .map(({ name }) => name)
+        .join(' ');
+      if (fuzzyMatch(query, `${track.title} ${titles} ${track.artist ?? ''} ${track.album ?? ''}`))
         results.push({ track, index });
     }
     await new Promise((resolve) => setTimeout(resolve, 0));

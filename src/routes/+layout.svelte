@@ -113,7 +113,7 @@
     const track = queue.currentTrack;
     if (track && isTauri())
       void invoke('notify_track', {
-        title: track.title,
+        title: preferences.displayTitle(track),
         artist: track.artist?.trim() || 'Unknown Artist',
       }).catch((e) => {
         desktop.error = String(e);

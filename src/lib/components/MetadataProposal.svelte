@@ -83,7 +83,32 @@
   }
 </script>
 
-{#if showFields}
+{#if showFields && proposal.videoOnly}
+  <dl class="grid min-w-0 gap-3 sm:grid-cols-2">
+    <div class="min-w-0">
+      <dt class="text-zinc-400">Titles</dt>
+      {#each fields.titles ?? [] as title}
+        <dd class="wrap-anywhere">
+          {title.name} <span class="text-xs text-zinc-400">({title.textLanguage})</span>
+        </dd>
+      {:else}
+        <dd class="text-zinc-400">—</dd>
+      {/each}
+    </div>
+    <div class="min-w-0">
+      <dt class="text-zinc-400">Artists</dt>
+      <dd class="wrap-anywhere">
+        {fields.artists?.map((artist) => artist.name).join(', ') || '—'}
+      </dd>
+    </div>
+    {#if fields.contextDescription}
+      <div class="min-w-0 sm:col-span-2">
+        <dt class="text-zinc-400">Context description</dt>
+        <dd class="wrap-anywhere whitespace-pre-line">{fields.contextDescription}</dd>
+      </div>
+    {/if}
+  </dl>
+{:else if showFields}
   <dl class="grid min-w-0 gap-x-6 gap-y-2 sm:grid-cols-2">
     {#each values as { key, label, value } (key)}
       {#if value}
@@ -142,7 +167,7 @@
 {/if}
 {#if proposal.sources.length}
   <div class="space-y-2 border-t border-zinc-800 pt-3">
-    <h3 class="text-sm font-medium">Sources</h3>
+    <h3 class="text-sm font-medium">{proposal.videoOnly ? 'Source video' : 'Sources'}</h3>
     {#each proposal.sources as source (source.id)}
       {@const relationship = proposal.recording?.sources[source.id]?.relationship}
       <details class="rounded-lg bg-zinc-900 px-3 py-2">

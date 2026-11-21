@@ -1,11 +1,15 @@
 import { readSaved, save } from '$lib/services/storage';
 import { invoke } from '@tauri-apps/api/core';
 import type { SortField, SortOrder } from '$lib/services/catalogue-query';
+import { normalizeTitleLanguage, trackTitle } from '$lib/services/track-titles';
+import type { Track } from '$lib/types/music';
 import { undo } from './undo.svelte';
 
 interface Preferences {
   sortField: SortField;
   sortOrder: SortOrder;
+  titleLanguage: string;
+  titleFallbackLanguage: string;
   cacheEnabled: boolean;
   cacheLimit: number;
   cacheGB: number;
@@ -14,6 +18,8 @@ interface Preferences {
 const defaults: Preferences = {
   sortField: 'title',
   sortOrder: 'asc',
+  titleLanguage: 'original',
+  titleFallbackLanguage: 'english',
   cacheEnabled: true,
   cacheLimit: 500,
   cacheGB: 5,
@@ -84,6 +90,11 @@ export class PreferencesStore {
       ...(['title', 'artist', 'album', 'duration'].includes(saved.sortField ?? '')
         ? { sortField: saved.sortField! }
         : {}),
+      titleLanguage: savedLanguage(saved.titleLanguage, defaults.titleLanguage),
+      titleFallbackLanguage: savedLanguage(
+        saved.titleFallbackLanguage,
+        defaults.titleFallbackLanguage,
+      ),
       ...(saved.sortOrder === 'desc' ? { sortOrder: 'desc' as const } : {}),
       ...(typeof saved.cacheEnabled === 'boolean' ? { cacheEnabled: saved.cacheEnabled } : {}),
       ...(saved.closeBehavior === 'quit' ? { closeBehavior: 'quit' as const } : {}),
@@ -98,6 +109,10 @@ export class PreferencesStore {
         : {}),
     };
   }
+  displayTitle(track: Track): string {
+    return trackTitle(track, this.value.titleLanguage, this.value.titleFallbackLanguage);
+  }
+
   update(changes: Partial<Preferences>): void {
     if (
       changes.cacheGB !== undefined &&
@@ -109,7 +124,15 @@ export class PreferencesStore {
       (!Number.isSafeInteger(changes.cacheLimit) || changes.cacheLimit < 0)
     )
       throw new Error('Batas cache harus berupa bilangan bulat minimal 0.');
-    const next = { ...this.value, ...changes };
+    const next = {
+      ...this.value,
+      ...changes,
+      titleLanguage: savedLanguage(changes.titleLanguage, this.value.titleLanguage),
+      titleFallbackLanguage: savedLanguage(
+        changes.titleFallbackLanguage,
+        this.value.titleFallbackLanguage,
+      ),
+    };
     if (JSON.stringify(next) === JSON.stringify(this.value)) return;
     const previous = this.value;
     undo.record('Change settings', () => {
@@ -120,4 +143,9 @@ export class PreferencesStore {
     this.value = next;
   }
 }
+function savedLanguage(value: unknown, fallback: string): string {
+  if (typeof value !== 'string' || value.length > 60) return fallback;
+  return normalizeTitleLanguage(value) || fallback;
+}
+
 export const preferences = new PreferencesStore();

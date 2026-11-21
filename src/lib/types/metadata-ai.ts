@@ -1,7 +1,7 @@
 import type { Track } from './music';
 
 export type MetadataCategory = 'queue' | 'confirmation' | 'extracted';
-export type MetadataKey = 'tavily' | 'openRouter';
+export type MetadataKey = 'openRouter';
 
 export interface MetadataConfiguration {
   autoExtract: boolean;
@@ -12,7 +12,6 @@ export interface MetadataConfiguration {
 
 export interface MetadataSettings {
   configuration: MetadataConfiguration;
-  tavilyKeySaved: boolean;
   openRouterKeySaved: boolean;
   credentialError: string | null;
   paused: string | null;
@@ -38,7 +37,14 @@ export interface MetadataModel {
 export type MetadataReleaseType = 'album' | 'single' | 'ep' | 'compilation';
 export type MetadataArtistRole = 'vocal' | 'instrumental' | 'credited';
 
+export interface LocalizedTitle {
+  textLanguage: string;
+  name: string;
+}
+
 export interface MetadataFields {
+  titles?: LocalizedTitle[];
+  contextDescription?: string | null;
   title: string | null;
   alternativeTitles: string[];
   versionLabel: string | null;
@@ -82,6 +88,7 @@ export interface MetadataProposal {
   sources: { id: number; url: string; title: string; text: string }[];
   uncertainFields?: (keyof MetadataFields)[];
   recordingValidated?: boolean;
+  videoOnly?: boolean;
   recording?: {
     matched: boolean;
     sources: Record<number, { relationship: RecordingRelationship }>;

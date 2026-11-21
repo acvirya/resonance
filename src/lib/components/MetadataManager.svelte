@@ -93,10 +93,7 @@
   $effect(() => pageMemory.save(view));
   $effect(() => {
     if (!retryAt) return;
-    const timer = setTimeout(
-      () => (clock = Date.now()),
-      Math.min(retryAt - clock, 2_147_483_647),
-    );
+    const timer = setTimeout(() => (clock = Date.now()), Math.min(retryAt - clock, 2_147_483_647));
     return () => clearTimeout(timer);
   });
   $effect(() => {
@@ -189,14 +186,14 @@
         configuration={settings.configuration}
         onsaved={() => void loadSettings()}
       />
-      {#if settings.credentialError || !settings.tavilyKeySaved || !settings.openRouterKeySaved || settings.paused}
+      {#if settings.credentialError || !settings.openRouterKeySaved || settings.paused}
         <div
           class="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200"
           role="status"
         >
           {settings.credentialError ??
             settings.paused ??
-            'Add Tavily and OpenRouter API keys to start extraction.'}
+            'Add an OpenRouter API key to start extraction.'}
           {#if settings.paused}
             <button
               class="button-secondary"
@@ -212,7 +209,9 @@
           role="status"
         >
           Extraction will retry automatically after
-          <time datetime={new Date(retryAt).toISOString()}>{new Date(retryAt).toLocaleString()}</time>.
+          <time datetime={new Date(retryAt).toISOString()}
+            >{new Date(retryAt).toLocaleString()}</time
+          >.
         </p>
       {/if}
     {/if}
@@ -314,7 +313,8 @@
                         onapply={(edits) =>
                           void act(id, () => approve(id, token, job.replaceEdits, edits))}
                         ondismiss={() => void act(id, () => metadataAi.dismiss(id, token))}
-                        onreextract={() => void act(id, () => metadataAi.enqueue(id, job.replaceEdits))}
+                        onreextract={() =>
+                          void act(id, () => metadataAi.enqueue(id, job.replaceEdits))}
                       />
                     {/key}
                   {:else}

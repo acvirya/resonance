@@ -20,6 +20,7 @@ export async function installTauriFixture(
     metadataRetryAt?: number;
     metadataReady?: boolean;
     metadataLegacy?: boolean;
+    metadataVideoOnly?: boolean;
     remoteCoverUrl?: string;
     playbackError?: string;
     playbackDelay?: number;
@@ -86,6 +87,7 @@ export async function installTauriFixture(
       metadataRetryAt,
       metadataReady,
       metadataLegacy,
+      metadataVideoOnly,
       remoteCoverUrl,
       playbackError,
       playbackDelay,
@@ -183,7 +185,7 @@ export async function installTauriFixture(
       const listeners = new Map<string, number[]>();
       const calls: { command: string; args: Record<string, unknown> }[] = [];
       const completedScans: string[] = [];
-      const metadataKeys = new Set(metadataRetryAt ? ['tavily', 'openRouter'] : []);
+      const metadataKeys = new Set(metadataRetryAt ? ['openRouter'] : []);
       const metadataConfig: MetadataConfiguration = {
         autoExtract: false,
         model: 'z-ai/glm-5.3-flash',
@@ -220,46 +222,64 @@ export async function installTauriFixture(
             text: 'Credits excerpt',
           },
         ],
-        ...(!metadataLegacy && {
-          recording: {
-            matched: true,
-            sources: { 1: { relationship: 'exact_recording' as const } },
-          },
-          provenance: {
-            title: {
-              status: 'verified' as const,
-              partial: false,
-              claims: [
-                { value: 'Canonical fixture title', status: 'verified' as const, sources: [1] },
-              ],
+        ...(!metadataLegacy &&
+          !metadataVideoOnly && {
+            recording: {
+              matched: true,
+              sources: { 1: { relationship: 'exact_recording' as const } },
             },
-            artists: {
-              status: 'verified' as const,
-              partial: true,
-              claims: [
-                {
-                  value: { name: 'Fixture performer', role: 'vocal' as const },
-                  status: 'verified' as const,
-                  sources: [1],
-                  aliases: [
-                    {
-                      value: 'Fixture performer alias',
-                      status: 'tentative' as const,
-                      sources: [1],
-                    },
-                  ],
-                },
-              ],
+            provenance: {
+              title: {
+                status: 'verified' as const,
+                partial: false,
+                claims: [
+                  { value: 'Canonical fixture title', status: 'verified' as const, sources: [1] },
+                ],
+              },
+              artists: {
+                status: 'verified' as const,
+                partial: true,
+                claims: [
+                  {
+                    value: { name: 'Fixture performer', role: 'vocal' as const },
+                    status: 'verified' as const,
+                    sources: [1],
+                    aliases: [
+                      {
+                        value: 'Fixture performer alias',
+                        status: 'tentative' as const,
+                        sources: [1],
+                      },
+                    ],
+                  },
+                ],
+              },
+              releaseYear: {
+                status: 'tentative' as const,
+                partial: false,
+                claims: [{ value: 2021, status: 'tentative' as const, sources: [1] }],
+              },
+              album: { status: 'missing' as const, partial: false, claims: [] },
             },
-            releaseYear: {
-              status: 'tentative' as const,
-              partial: false,
-              claims: [{ value: 2021, status: 'tentative' as const, sources: [1] }],
-            },
-            album: { status: 'missing' as const, partial: false, claims: [] },
-          },
-        }),
+          }),
       };
+      if (metadataVideoOnly) {
+        proposal.videoOnly = true;
+        proposal.recordingValidated = false;
+        proposal.fields.titles = [
+          { textLanguage: 'Japanese', name: 'Canonical fixture title' },
+          { textLanguage: 'English', name: 'English fixture title' },
+        ];
+        proposal.fields.contextDescription = 'Description from the linked video.';
+        proposal.sources = [
+          {
+            id: 1,
+            url: 'https://www.youtube.com/watch?v=fixture0001',
+            title: 'YouTube Fixture',
+            text: '',
+          },
+        ];
+      }
       let nextId = 1;
       let playing = false;
       let loaded: string | null = null;
@@ -288,7 +308,6 @@ export async function installTauriFixture(
               case 'metadata_settings':
                 return {
                   configuration: { ...metadataConfig },
-                  tavilyKeySaved: metadataKeys.has('tavily'),
                   openRouterKeySaved: metadataKeys.has('openRouter'),
                   credentialError: null,
                   paused: null,
@@ -905,6 +924,7 @@ export async function installTauriFixture(
       metadataRetryAt: options.metadataRetryAt,
       metadataReady: options.metadataReady ?? false,
       metadataLegacy: options.metadataLegacy ?? false,
+      metadataVideoOnly: options.metadataVideoOnly ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,

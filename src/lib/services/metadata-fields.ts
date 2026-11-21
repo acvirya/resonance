@@ -44,6 +44,8 @@ const textLines = (values: string[] | null) => values?.join('\n') ?? '';
 export function createMetadataDraft(fields: MetadataFields) {
   return {
     title: fields.title ?? '',
+    titles: fields.titles?.map((title) => ({ ...title })) ?? [],
+    contextDescription: fields.contextDescription ?? '',
     alternativeTitles: textLines(fields.alternativeTitles),
     versionLabel: fields.versionLabel ?? '',
     artists: fields.artists?.length
@@ -66,6 +68,13 @@ export function changedMetadata(draft: MetadataDraft, initial: MetadataFields): 
     .map(({ name, aliases, role }) => ({ name: name.trim(), aliases: lines(aliases), role }));
   const next: MetadataFields = {
     title: textOrNull(draft.title),
+    titles: draft.titles
+      .filter(({ name }) => name.trim())
+      .map(({ name, textLanguage }) => ({
+        textLanguage: textLanguage.trim() || 'unknown',
+        name: name.trim(),
+      })),
+    contextDescription: textOrNull(draft.contextDescription),
     alternativeTitles: lines(draft.alternativeTitles),
     versionLabel: textOrNull(draft.versionLabel),
     artists: artists.length ? artists : null,
@@ -81,6 +90,17 @@ export function changedMetadata(draft: MetadataDraft, initial: MetadataFields): 
     const before = initial[key];
     const after = next[key];
     const empty = (value: unknown) => value == null || (Array.isArray(value) && !value.length);
+    if (key === 'titles') {
+      const titles = next.titles ?? [];
+      return (
+        titles.length !== (initial.titles?.length ?? 0) ||
+        titles.some(
+          ({ name, textLanguage }, index) =>
+            name !== initial.titles?.[index]?.name ||
+            textLanguage !== initial.titles?.[index]?.textLanguage,
+        )
+      );
+    }
     return !(empty(before) && empty(after)) && JSON.stringify(before) !== JSON.stringify(after);
   }
   return Object.fromEntries(

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { preferences } from '$lib/stores/preferences.svelte';
   import { onDestroy, type Snippet } from 'svelte';
   import { TrackSelection } from '$lib/stores/track-selection.svelte';
   import TrackSelectionBar from './TrackSelectionBar.svelte';
@@ -238,7 +239,7 @@
           {@const playing = current && player.isPlaying && player.isLoaded(track)}
           {@const playable = isPlayable(track)}
           {@const favorite = library.isFavorite(track.id, track)}
-          {@const name = track.title?.trim() || 'Untitled track'}
+          {@const name = preferences.displayTitle(track)?.trim() || 'Untitled track'}
           {@const playLabel = current
             ? playing
               ? `Pause ${name}`

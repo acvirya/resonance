@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { preferences } from '$lib/stores/preferences.svelte';
   import { X, Trash2, GripVertical, Volume2, Search, ListMusic } from 'lucide-svelte';
   import { queue } from '$lib/stores/queue.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -227,7 +228,7 @@
             oncontextmenu={(e) => handleContextMenu(e, i)}
             role="button"
             tabindex="0"
-            aria-label={`Play ${track.title}`}
+            aria-label={`Play ${preferences.displayTitle(track)}`}
             class={`group relative flex h-[52px] ${search.trim() ? 'cursor-pointer' : 'cursor-grab'} items-center gap-3 rounded-xl border px-2.5 transition-all select-none focus-visible:outline-2 focus-visible:outline-emerald-400 active:cursor-grabbing ${
               isCurrent
                 ? 'border-emerald-500/30 bg-emerald-500/15 shadow-sm'
@@ -262,7 +263,7 @@
               <p
                 class={`flex min-w-0 items-start gap-1 text-xs font-semibold ${isCurrent ? 'text-emerald-400' : 'text-zinc-200'}`}
               >
-                <span class="min-w-0 truncate">{track.title}</span>
+                <span class="min-w-0 truncate">{preferences.displayTitle(track)}</span>
                 <TrackAvailability {track} />
               </p>
               <p class="truncate text-[11px] text-zinc-400">
@@ -277,7 +278,7 @@
 
             <button
               class="icon-button"
-              aria-label={`Remove ${track.title} from queue`}
+              aria-label={`Remove ${preferences.displayTitle(track)} from queue`}
               title="Remove from queue"
               onpointerdown={(e) => e.stopPropagation()}
               onkeydown={(e) => {

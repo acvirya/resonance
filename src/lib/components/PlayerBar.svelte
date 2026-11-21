@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { preferences } from '$lib/stores/preferences.svelte';
   import {
     Play,
     Pause,
@@ -208,7 +209,11 @@
 {#snippet trackTitle()}
   <div class="player-title min-w-0 flex-1">
     <h3 class="flex min-w-0 items-start gap-1 text-sm font-semibold">
-      <span class="min-w-0 truncate">{queue.currentTrack?.title ?? 'No Track Selected'}</span>
+      <span class="min-w-0 truncate"
+        >{queue.currentTrack
+          ? preferences.displayTitle(queue.currentTrack)
+          : 'No Track Selected'}</span
+      >
       {#if queue.currentTrack}<TrackAvailability track={queue.currentTrack} />{/if}
     </h3>
     <p class="mt-1 truncate text-xs text-zinc-500">

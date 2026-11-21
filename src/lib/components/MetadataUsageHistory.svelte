@@ -65,7 +65,7 @@
   {#if error}<p role="status" class="text-sm text-amber-300">{error}</p>{/if}
   {#if result}
     <dl class="panel grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 xl:grid-cols-5">
-      {#each [['OpenRouter cost reported', metadataPrice(result.totals.cost)], ['Tavily credits', count.format(result.totals.tavilyCredits)], ['Input tokens', count.format(result.totals.promptTokens)], ['Output tokens', count.format(result.totals.completionTokens)], ['Cached input tokens', count.format(result.totals.cachedTokens)]] as [label, value] (label)}
+      {#each [['OpenRouter cost reported', metadataPrice(result.totals.cost)], ...(result.totals.tavilyCredits ? [['Tavily credits (historical)', count.format(result.totals.tavilyCredits)]] : []), ['Input tokens', count.format(result.totals.promptTokens)], ['Output tokens', count.format(result.totals.completionTokens)], ['Cached input tokens', count.format(result.totals.cachedTokens)]] as [label, value] (label)}
         <div class="min-w-0">
           <dt class="text-xs text-zinc-400">{label}</dt>
           <dd class="mt-1 font-medium wrap-anywhere tabular-nums">{value}</dd>
@@ -90,7 +90,8 @@
         </div>
         <div class="text-xs text-zinc-400 tabular-nums sm:text-right">
           <p class="font-medium text-zinc-200">
-            {metadataPrice(item.cost)} · {count.format(item.tavilyCredits)} credits
+            {metadataPrice(item.cost)}{#if item.tavilyCredits}
+              · {count.format(item.tavilyCredits)} Tavily credits{/if}
           </p>
           <p class="mt-1">
             {count.format(item.promptTokens)} in · {count.format(item.completionTokens)} out · {count.format(

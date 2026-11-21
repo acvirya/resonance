@@ -3,12 +3,8 @@
   import { isTauri } from '@tauri-apps/api/core';
   import { metadataAi } from '$lib/services/metadata-ai';
   import { toasts } from '$lib/stores/toasts.svelte';
-  import type { MetadataKey, MetadataSettings } from '$lib/types/metadata-ai';
+  import type { MetadataSettings } from '$lib/types/metadata-ai';
 
-  const providers = [
-    { id: 'tavily', name: 'Tavily', state: 'tavilyKeySaved' },
-    { id: 'openRouter', name: 'OpenRouter', state: 'openRouterKeySaved' },
-  ] as const;
   let settings = $state<MetadataSettings>();
   let busy = $state(false);
   let error = $state('');
@@ -37,12 +33,12 @@
     }
   }
 
-  function saveKey(event: SubmitEvent, provider: MetadataKey) {
+  function saveKey(event: SubmitEvent) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const value = String(new FormData(form).get('api-key') ?? '').trim();
     form.reset();
-    if (value) void change(() => metadataAi.setKey(provider, value));
+    if (value) void change(() => metadataAi.setKey('openRouter', value));
   }
 
   function toggleAuto(event: Event) {
@@ -69,53 +65,45 @@
       <span>
         <span class="block text-sm font-medium">Auto-extract metadata</span>
         <span class="block text-sm text-zinc-400">
-          Queues new and existing Collections tracks, including tracks with YouTube Music metadata.
-          Requests use your Tavily and OpenRouter accounts. Approve suggestions in Metadata Manager.
+          Queues Collections tracks that are missing a music title or artist. Review the results in
+          Metadata Manager.
         </span>
       </span>
     </label>
     <p class="text-sm text-zinc-400">
-      Extraction sends the source video details to Tavily and matching search excerpts to
-      OpenRouter. API keys are kept in the operating system’s credential store.
+      OpenRouter receives the title and description of the linked YouTube video. The API key is
+      stored in the operating system’s credential store.
     </p>
-    <div class="grid gap-4 lg:grid-cols-2">
-      {#each providers as provider (provider.id)}
-        <form
-          class="min-w-0 space-y-2"
-          autocomplete="off"
-          onsubmit={(event) => saveKey(event, provider.id)}
-        >
-          <label class="block text-sm font-medium" for={`metadata-key-${provider.id}`}>
-            {provider.name} API key
-          </label>
-          <input
-            id={`metadata-key-${provider.id}`}
-            name="api-key"
-            type="password"
-            autocomplete="new-password"
-            autocapitalize="none"
-            spellcheck="false"
-            maxlength="512"
-            class="field text-sm"
-            placeholder={settings[provider.state] ? 'Key saved' : 'Enter API key'}
-            required
+    <form class="min-w-0 space-y-2" autocomplete="off" onsubmit={saveKey}>
+      <label class="block text-sm font-medium" for="metadata-key-openRouter">
+        OpenRouter API key
+      </label>
+      <input
+        id="metadata-key-openRouter"
+        name="api-key"
+        type="password"
+        autocomplete="new-password"
+        autocapitalize="none"
+        spellcheck="false"
+        maxlength="512"
+        class="field text-sm"
+        placeholder={settings.openRouterKeySaved ? 'Key saved' : 'Enter API key'}
+        required
+        disabled={busy}
+      />
+      <div class="flex flex-wrap gap-2">
+        <button class="button-secondary" disabled={busy}>Save OpenRouter key</button>
+        {#if settings.openRouterKeySaved}
+          <button
+            type="button"
+            class="button-secondary"
             disabled={busy}
-          />
-          <div class="flex flex-wrap gap-2">
-            <button class="button-secondary" disabled={busy}>Save {provider.name} key</button>
-            {#if settings[provider.state]}
-              <button
-                type="button"
-                class="button-secondary"
-                disabled={busy}
-                onclick={() => void change(() => metadataAi.setKey(provider.id, null))}
-                >Remove {provider.name} key</button
-              >
-            {/if}
-          </div>
-        </form>
-      {/each}
-    </div>
+            onclick={() => void change(() => metadataAi.setKey('openRouter', null))}
+            >Remove OpenRouter key</button
+          >
+        {/if}
+      </div>
+    </form>
   {:else if !error}
     <p role="status" class="text-sm text-zinc-400">Loading AI metadata settings…</p>
   {/if}

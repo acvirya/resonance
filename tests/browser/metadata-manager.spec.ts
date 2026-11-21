@@ -45,13 +45,13 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   const settings = page.getByRole('region', { name: 'AI metadata' });
   const auto = settings.getByRole('checkbox', { name: /auto-extract metadata/i });
   await expect(auto).not.toBeChecked();
-  for (const provider of ['Tavily', 'OpenRouter']) {
-    const input = settings.getByLabel(`${provider} API key`);
+  {
+    const input = settings.getByLabel('OpenRouter API key');
     await expect(input).toHaveAttribute('type', 'password');
     await input.fill('synthetic-credential-only');
-    await settings.getByRole('button', { name: `Save ${provider} key` }).click();
+    await settings.getByRole('button', { name: 'Save OpenRouter key' }).click();
     await expect(input).toHaveValue('');
-    await expect(settings.getByRole('button', { name: `Remove ${provider} key` })).toBeEnabled();
+    await expect(settings.getByRole('button', { name: 'Remove OpenRouter key' })).toBeEnabled();
   }
   await auto.check();
   await expect(auto).toBeChecked();
@@ -67,7 +67,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
   const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
   await editor.getByRole('button', { name: 'Extract with AI' }).click();
-  await expect(editor.getByText(/mengganti semua edit manual/)).toBeVisible();
+  await expect(editor.getByText(/dapat mengganti judul, artis, dan deskripsi/)).toBeVisible();
   await editor.getByRole('button', { name: 'Queue AI extraction' }).click();
   await expect(editor).not.toBeVisible();
   await expect(row).toBeVisible();
@@ -137,6 +137,39 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
       },
     },
   ]);
+});
+
+test('reviews titles extracted from one video and uses the saved fallback language', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { metadataReady: true, metadataVideoOnly: true });
+  await page.goto('/collections?tab=metadata&filter=confirmation');
+  await page.getByText('Review suggested metadata').click();
+  await expect(page.getByText('Source video', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Release title')).toHaveCount(0);
+  await expect(page.getByLabel('Language 2')).toHaveValue('English');
+  await page.getByRole('textbox', { name: 'Title 2', exact: true }).fill('Localized fixture title');
+  await page.getByLabel('Context description').fill('Reviewed description.');
+  await page.getByRole('button', { name: 'Apply suggestion' }).click();
+  await expect(page.getByText('There are no suggestions to review.')).toBeVisible();
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Bahasa pilihan').fill('Latin');
+  await page.getByLabel('Bahasa pilihan').press('Tab');
+  await page.getByRole('link', { name: 'Library', exact: true }).click();
+  await page.getByRole('link', { name: 'Collections', exact: true }).click();
+  await page.getByRole('link', { name: 'All Collections' }).click();
+  const row = page.getByRole('row', { name: 'Play Localized fixture title', exact: true });
+  const playerTitle = page
+    .getByRole('contentinfo', { name: 'Music player' })
+    .getByRole('heading', { name: 'Localized fixture title' });
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(playerTitle).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole('row', { name: /^(Play|Pause) Localized fixture title$/ }),
+  ).toBeVisible();
+  await expect(playerTitle).toBeVisible();
 });
 
 for (const width of [320, 375, 768, 1024, 1920]) {

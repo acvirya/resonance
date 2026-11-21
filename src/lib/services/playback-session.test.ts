@@ -6,6 +6,7 @@ import {
   sessionTrack,
   type PlaybackCheckpoint,
 } from './playback-session';
+import { trackTitle } from './track-titles';
 
 const track = {
   id: 'old-id',
@@ -73,6 +74,27 @@ it('recovers from missing, corrupted and partially invalid checkpoints', () => {
     repeatMode: 'off',
     history: [{ id: 'youtube:abcdefghijk' }],
   });
+});
+
+it('restores the preferred display title without persisting the AI proposal', () => {
+  const saved = sessionTrack({
+    ...track,
+    metadata: {
+      manual: { title: false },
+      ai: {
+        proposal: {
+          fields: {
+            titles: [{ textLanguage: 'French', name: 'Chanson' }, null],
+            contextDescription: 'Not needed for playback',
+          },
+        },
+      },
+    },
+  });
+  expect(saved).not.toHaveProperty('metadata');
+  expect(saved?.sessionTitles).toHaveLength(1);
+  const restored = sessionTrack(saved);
+  expect(trackTitle(restored!, 'french', 'english')).toBe('Chanson');
 });
 
 it('retains playback settings and bounds previous-track history', () => {
