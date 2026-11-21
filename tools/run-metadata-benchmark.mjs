@@ -9,9 +9,7 @@ try {
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }
-for (const key of ['TAVILY_API_KEY', 'OPENROUTER_API_KEY']) {
-  if (!process.env[key]) throw new Error(`${key} is required`);
-}
+if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required');
 const target =
   process.platform === 'win32' && process.arch === 'x64'
     ? ['--target', 'x86_64-pc-windows-msvc']

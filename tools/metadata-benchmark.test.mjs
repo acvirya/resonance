@@ -5,6 +5,31 @@ import { score } from './metadata-benchmark.mjs';
 const target = 'abcdefghijk';
 const other = 'lmnopqrstuv';
 
+test('scores only title and artist identity for video-only extraction', () => {
+  const cases = [
+    {
+      youtubeId: target,
+      expected: {
+        title: 'Original title',
+        album: 'Original release',
+        artists: [{ name: 'Performer', role: 'vocal' }],
+      },
+    },
+  ];
+  const report = score(cases, [
+    {
+      youtubeId: target,
+      videoOnly: true,
+      fields: { title: 'Original title', artists: [{ name: 'Performer', role: 'credited' }] },
+    },
+  ]);
+  assert.equal(report.fields.title.accuracy, 1);
+  assert.equal(report.artists.recall, 1);
+  assert.equal(report.fields.album, undefined);
+  assert.equal(report.artistRoles, undefined);
+  assert.deepEqual(report.errors, []);
+});
+
 test('scores aliases and roles independently and separates coverage from accuracy', () => {
   const cases = [
     {

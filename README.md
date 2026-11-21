@@ -46,11 +46,11 @@ Antrean, lagu terpilih, posisi playback, volume, shuffle dan repeat dipulihkan s
 
 ### Metadata Manager
 
-Di **Settings → AI metadata**, simpan API key Tavily dan OpenRouter di penyimpanan kredensial sistem. Aktifkan **Auto-extract metadata** untuk mengantrekan semua lagu di Collections, termasuk yang sudah memiliki metadata YouTube Music. Ekstraksi otomatis nonaktif secara bawaan. Anda tetap bisa meminta ekstraksi untuk satu lagu lewat **Edit Metadata → Extract with AI**.
+Di **Settings → AI metadata**, simpan API key OpenRouter di penyimpanan kredensial sistem. Aktifkan **Auto-extract metadata** untuk mengantrekan lagu Collections yang masih kekurangan judul musik atau artis. Ekstraksi otomatis nonaktif secara bawaan. Anda tetap bisa meminta ekstraksi untuk satu lagu lewat **Edit Metadata → Extract with AI**.
 
-Di **Library → Collections → Metadata Manager**, pilih model, provider, dan tingkat reasoning yang didukung. Tarif input, output, dan cache ditampilkan dalam USD per satu juta token. **Queue** menampilkan pekerjaan yang berjalan atau gagal. Di **Need Confirmation**, periksa hasil dan sumbernya sebelum menerapkan perubahan. **Extracted** menampilkan metadata yang sudah diterapkan. **Usage History** menampilkan biaya dan token yang dilaporkan OpenRouter serta kredit Tavily, untuk semua lagu atau satu lagu.
+Di **Library → Collections → Metadata Manager**, pilih model, provider, dan tingkat reasoning yang didukung. Tarif input, output, dan cache ditampilkan dalam USD per satu juta token. **Queue** menampilkan pekerjaan yang berjalan atau gagal. Di **Need Confirmation**, tinjau dan edit hasil sebelum menerapkan perubahan. **Extracted** menampilkan metadata yang sudah diterapkan. **Usage History** menampilkan biaya dan token yang dilaporkan OpenRouter untuk semua lagu atau satu lagu.
 
-Ekstraksi mengirim identitas dan metadata sumber lagu ke Tavily, lalu bukti hasil pencarian ke OpenRouter. Penerapan hasil otomatis mempertahankan field yang diedit manual. Ekstraksi lewat editor meminta konfirmasi untuk mengganti seluruh edit manual. Field tanpa bukti kembali ke nilai sumber yang disimpan. Anda dapat membatalkan perubahan dengan **Undo** dari menu Resonance.
+Ekstraksi mengirim judul dan deskripsi video sumber ke OpenRouter untuk mendapatkan judul dalam bahasa yang tercantum, nama performer, dan deskripsi konteks. Setelah Anda menyetujui hasil dari antrean otomatis, aplikasi mempertahankan field yang diedit manual. Ekstraksi lewat editor meminta konfirmasi sebelum mengganti field yang berhasil diekstrak. Anda dapat membatalkan perubahan dengan **Undo** dari menu Resonance. Di **Settings → Bahasa judul**, pilih bahasa utama dan bahasa cadangan untuk tampilan judul.
 
 ## Penyimpanan dan migrasi
 

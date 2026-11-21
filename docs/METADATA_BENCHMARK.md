@@ -4,7 +4,7 @@
 
 ## Menjalankan benchmark
 
-Siapkan `TAVILY_API_KEY` dan `OPENROUTER_API_KEY` di `.env` atau environment. Perintah berikut memakai API berbayar dan pipeline backend yang sama dengan aplikasi. Laporan hanya berisi data benchmark publik, pemakaian API, dan hasil ekstraksi. Gunakan path baru untuk setiap percobaan.
+Siapkan `OPENROUTER_API_KEY` di `.env` atau environment. Jalankan `npm run tools:prepare` untuk menyiapkan extractor YouTube. Perintah berikut memakai API berbayar dan pipeline backend yang sama dengan aplikasi. Laporan hanya berisi data benchmark publik, pemakaian API, dan hasil ekstraksi. Gunakan path baru untuk setiap percobaan.
 
 ```powershell
 $report = Join-Path $env:TEMP ('resonance-metadata-' + [guid]::NewGuid() + '.json')
@@ -16,11 +16,11 @@ Konfigurasi default mengikuti aplikasi. `RESONANCE_METADATA_BENCHMARK_MODEL`, `R
 
 ## Membaca hasil
 
-- Precision dan recall artis dihitung lagi dengan peran sebagai bagian dari jawaban. Alias yang sudah dianotasi diterima sebagai identitas yang sama.
-- Judul, versi, nama dan tipe rilis, tahun, status cover, dan status instrumental punya tiga ukuran. Akurasi memakai seluruh anotasi sebagai pembagi. Cakupan mengukur seberapa sering field diisi. Akurasi saat terisi mengukur seberapa sering nilai yang diisi benar.
-- Daftar kesalahan mencatat kegagalan API dan perbedaan metadata per ID. Gunakan bukti per nilai dan URL sumber di laporan mentah untuk membedakan sumber yang hilang, respons model yang tidak valid, dan bukti yang belum cukup.
+- Laporan pipeline berbasis video mengukur judul utama dan identitas artis. Alias artis yang dianotasi diterima. Untuk memeriksa bahasa judul alternatif dan deskripsi konteks, lihat hasil mentah.
+- Akurasi judul memakai semua judul yang dianotasi sebagai pembagi. Cakupan menghitung seberapa sering judul diisi. Akurasi saat terisi menghitung seberapa sering isian itu benar.
+- Laporan lama tetap dapat dinilai dengan metrik versi, rilis, dan peran artis. Nilai laporan pipeline lama dan baru secara terpisah karena target kedua pipeline berbeda.
 
-## Percobaan awal
+## Hasil historis pipeline pencarian web
 
 GLM 5.3 Flash di Relace menyelesaikan 4 dari 10 ekstraksi. Enam permintaan berakhir dengan HTTP 429. Pada video resmi NEVER, hasilnya memuat kedua vokalis yang dinilai, tetapi masih membawa billing video ke judul. Ling 3.0 Flash di Novita dengan reasoning default menyelesaikan 2 dari 10 karena 8 respons terpotong. Metadata rilis masih menjadi gap utama pada hasil yang berhasil. [Video resmi NEVER](https://www.youtube.com/watch?v=CKCgoEGiUEg)
 

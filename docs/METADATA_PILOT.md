@@ -2,6 +2,8 @@
 
 19 November 2026 · Delapan video publik · Tavily Search/Extract dan OpenRouter
 
+Eksperimen ini mendokumentasikan pipeline awal. Pipeline saat ini memakai judul dan deskripsi video sumber. Lihat [benchmark metadata](METADATA_BENCHMARK.md).
+
 Pilot ini menguji apakah sumber pencarian bisa membedakan rekaman yang mirip dan apakah prompt yang lebih spesifik mengurangi kesalahan metadata. Sampelnya dipilih untuk menonjolkan kasus sulit dalam bahasa Jepang, Tionghoa, dan Inggris. Setiap kombinasi model, prompt, dan video diuji sekali.
 
 ## Tavily

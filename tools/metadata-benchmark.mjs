@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 const casesFile = fileURLToPath(
   new URL('../tests/fixtures/metadata-benchmark.json', import.meta.url),
 );
-const scalarFields = [
+const legacyScalarFields = [
   'title',
   'versionLabel',
   'album',
@@ -60,13 +60,17 @@ function artistCounts(expected, predicted, compareRoles, complete) {
 
 export function score(cases, rows) {
   const predictions = index(rows);
+  const videoOnly = rows.some((row) => row.videoOnly);
+  if (videoOnly && rows.some((row) => !row.videoOnly))
+    throw Error('Score video-only and historical predictions separately');
+  const scalarFields = videoOnly ? ['title'] : legacyScalarFields;
   const fields = Object.fromEntries(
     scalarFields.map((key) => [
       key,
       { correct: 0, submitted: 0, correctSubmitted: 0, annotated: 0 },
     ]),
   );
-  const artistModes = ['artists', 'artistRoles'];
+  const artistModes = videoOnly ? ['artists'] : ['artists', 'artistRoles'];
   const artists = Object.fromEntries(
     artistModes.map((mode) => [mode, { correct: 0, submitted: 0, annotated: 0 }]),
   );
