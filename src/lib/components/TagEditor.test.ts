@@ -14,6 +14,7 @@ it('saves a typed edit over IPC and closes only after success', async () => {
     id: 'x',
     title: 'Old',
     rawTitle: 'Source Music Title',
+    album: 'Music source album',
     youtubeId: 'abcdefghijk',
     source: 'youtube' as const,
     duration: 1,
@@ -26,6 +27,8 @@ it('saves a typed edit over IPC and closes only after success', async () => {
   library.recordPlay(track);
   vi.mocked(invoke).mockResolvedValue({ ...track, title: 'New' });
   render(TagEditor);
+  expect(screen.getByRole('dialog').querySelector('dt')).toHaveTextContent('Album · YouTube Music');
+  expect(screen.getByText('Music source album')).toBeVisible();
   expect(screen.queryByLabelText(/raw|uploader/i)).toBeNull();
   expect(screen.queryByDisplayValue('Source Music Title')).toBeNull();
   await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'New' } });
