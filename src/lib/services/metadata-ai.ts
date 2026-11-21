@@ -8,6 +8,8 @@ import type {
   MetadataKey,
   MetadataModel,
   MetadataPage,
+  MetadataReasoning,
+  MetadataRoute,
   MetadataSettings,
   MetadataUsagePage,
 } from '$lib/types/metadata-ai';
@@ -20,7 +22,9 @@ export const metadataAi = {
   setKey: (provider: MetadataKey, value: string | null) =>
     invoke<void>('metadata_set_key', { provider, value }),
   setAuto: (enabled: boolean) => invoke<void>('metadata_set_auto', { enabled }),
-  models: () => invoke<MetadataModel[]>('metadata_models'),
+  models: (refresh = false) => invoke<MetadataModel[]>('metadata_models', { refresh }),
+  routes: (model: string, refresh = false) =>
+    invoke<MetadataRoute[]>('metadata_model_routes', { model, refresh }),
   setModel: ({ model, provider, reasoning }: MetadataConfiguration) =>
     invoke<void>('metadata_set_model', { model, provider, reasoning }),
   jobs: (category: MetadataCategory, search: string, offset: number) =>
@@ -38,17 +42,29 @@ export const metadataAi = {
     invoke<MetadataUsagePage>('metadata_usage', { youtubeId, offset }),
 };
 
-export function reasoningOptions(model: string, provider: string, supported: boolean) {
-  const options = [{ value: 'default', label: 'Provider default' }];
-  if (!supported) return options;
-  if (model !== 'openai/gpt-oss-20b' && provider !== 'relace/fp4')
-    options.push({ value: 'off', label: 'Off' });
-  for (const effort of model === 'openai/gpt-oss-20b'
-    ? ['low', 'medium', 'high']
-    : ['minimal', 'low', 'medium', 'high']) {
-    options.push({ value: effort, label: effort[0].toUpperCase() + effort.slice(1) });
-  }
-  return options;
+function effortLabel(value: string): string {
+  if (value === 'xhigh') return 'Extra high';
+  if (value === 'max') return 'Maximum';
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+export function reasoningOptions(reasoning: MetadataReasoning) {
+  const defaultValue =
+    reasoning.defaultEffort === 'none' || reasoning.defaultEnabled === false
+      ? 'Off'
+      : reasoning.defaultEffort
+        ? effortLabel(reasoning.defaultEffort)
+        : reasoning.defaultEnabled
+          ? 'On'
+          : null;
+  return [
+    {
+      value: 'default',
+      label: defaultValue ? `Provider default (${defaultValue})` : 'Provider default',
+    },
+    ...(reasoning.canDisable ? [{ value: 'off', label: 'Off' }] : []),
+    ...reasoning.efforts.map((value) => ({ value, label: effortLabel(value) })),
+  ];
 }
 
 const dollars = new Intl.NumberFormat('en-US', {

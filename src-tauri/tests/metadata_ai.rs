@@ -113,6 +113,7 @@ fn success() -> Outcome {
             completion_tokens: 20,
             cached_tokens: 10,
             cost: Some(0.0001),
+            ..Usage::default()
         },
         result: Ok(proposal),
     }

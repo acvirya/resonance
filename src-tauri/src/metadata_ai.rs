@@ -3,6 +3,7 @@ mod catalogue;
 mod commands;
 mod credentials;
 mod migration;
+mod openrouter_catalogue;
 mod provider_http;
 mod providers;
 pub use catalogue::*;

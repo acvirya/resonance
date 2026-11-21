@@ -1,8 +1,7 @@
 use super::credentials::ProviderKey;
-use super::providers::{Model, Providers, valid_provider};
-use super::{
-    Category, Configuration, JobPage, MODELS, MetadataEdits, Result, UsagePage, credentials, err,
-};
+use super::openrouter_catalogue::{Model, Route};
+use super::providers::Providers;
+use super::{Category, Configuration, JobPage, MetadataEdits, Result, UsagePage, credentials, err};
 use crate::library::Library;
 use crate::models::Track;
 use crate::online::Tools;
@@ -221,16 +220,15 @@ pub async fn metadata_set_model(
     provider: String,
     reasoning: String,
 ) -> Result<()> {
-    if !MODELS.iter().any(|entry| entry.0 == model)
-        || !valid_provider(&provider)
-        || !matches!(
-            reasoning.as_str(),
-            "default" | "off" | "minimal" | "low" | "medium" | "high"
-        )
-        || (reasoning == "off" && (model == "openai/gpt-oss-20b" || provider == "relace/fp4"))
-    {
-        return Err("Pilih model, provider, dan reasoning yang didukung".into());
-    }
+    ai.providers
+        .settings(&Configuration {
+            auto_extract: false,
+            model: model.clone(),
+            provider: provider.clone(),
+            reasoning: reasoning.clone(),
+        })
+        .await
+        .map_err(|error| error.message)?;
     library
         .run(move |library| {
             library.configure_metadata(|config| {
@@ -244,8 +242,26 @@ pub async fn metadata_set_model(
 }
 
 #[tauri::command]
-pub async fn metadata_models(ai: State<'_, MetadataAi>) -> Result<Vec<Model>> {
-    Ok(ai.providers.models().await)
+pub async fn metadata_models(
+    ai: State<'_, MetadataAi>,
+    refresh: Option<bool>,
+) -> Result<Vec<Model>> {
+    ai.providers
+        .models(refresh.unwrap_or(false))
+        .await
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+pub async fn metadata_model_routes(
+    ai: State<'_, MetadataAi>,
+    model: String,
+    refresh: Option<bool>,
+) -> Result<Vec<Route>> {
+    ai.providers
+        .routes(&model, refresh.unwrap_or(false))
+        .await
+        .map_err(|error| error.message)
 }
 
 #[tauri::command]

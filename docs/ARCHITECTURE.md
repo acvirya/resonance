@@ -173,7 +173,7 @@ Penghapusan satu lagu maupun kelompok memakai jalur `track_batch` yang sama untu
 
 ## Backup katalog dan pemeriksaan konsistensi
 
-Settings mengekspor format JSON `resonance-catalogue` versi 1 dengan Collections, favorit, metadata asli/edit pribadi, waktu penambahan serta playlist (ID/nama/pin/cover/urutan ID sumber). Audio, path privat, URL stream, riwayat pemutaran dan cache tidak disertakan. Ekspor memakai snapshot SQLite yang konsisten dan temporary file/sync/rename; file tujuan harus di luar penyimpanan internal aplikasi.
+Settings mengekspor format JSON `resonance-catalogue` versi 2 dengan Collections, favorit, metadata asli/edit pribadi, waktu penambahan serta playlist (ID/nama/pin/cover/urutan ID sumber). Audio, path privat, URL stream, riwayat pemutaran dan cache tidak disertakan. Ekspor memakai snapshot SQLite yang konsisten dan temporary file/sync/rename; file tujuan harus di luar penyimpanan internal aplikasi.
 
 Impor memvalidasi format/versi, ID sumber, duplikat, referensi playlist, metadata dan cover sebelum menulis. Batas file 512 MiB. Satu transaksi menggabungkan menurut ID YouTube/playlist, mengganti metadata dan playlist yang bertabrakan menurut backup, mempertahankan entri lain serta aset pada perangkat. Edit pribadi tetap dilindungi dari enrichment berikutnya. Seluruh impor menjadi satu perintah Undo. JSON diproses pada blocking pool; frontend hanya menerima jumlah hasil dan menghidrasi view yang sedang dimuat.
 

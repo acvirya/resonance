@@ -103,6 +103,7 @@ pub fn run() {
             metadata_ai::metadata_set_auto,
             metadata_ai::metadata_set_model,
             metadata_ai::metadata_models,
+            metadata_ai::metadata_model_routes,
             metadata_ai::metadata_resume,
             metadata_ai::metadata_jobs,
             metadata_ai::metadata_enqueue,

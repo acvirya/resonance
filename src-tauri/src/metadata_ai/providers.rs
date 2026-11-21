@@ -1,11 +1,14 @@
-use super::provider_http;
 use super::{
-    Configuration, Failure, Fields, LocalizedTitle, MODELS, Outcome, Proposal, Result, Usage, Work,
-    clean, normalize_artists, normalize_titles,
+    Configuration, Failure, Fields, LocalizedTitle, Outcome, Proposal, Result, Usage, Work, clean,
+    normalize_artists, normalize_titles,
+};
+use super::{
+    openrouter_catalogue::{Catalogue, Model, RequestSettings, ResponseFormat, Route},
+    provider_http,
 };
 use crate::online::{Tools, VideoText};
 use reqwest::{Client, RequestBuilder};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -16,26 +19,7 @@ const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 pub(super) struct Providers {
     client: Client,
     openrouter: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Provider {
-    pub id: String,
-    pub name: String,
-    pub supports_reasoning: bool,
-    pub prompt_price: Option<f64>,
-    pub completion_price: Option<f64>,
-    pub cache_read_price: Option<f64>,
-    pub cache_write_price: Option<f64>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Model {
-    pub id: String,
-    pub name: String,
-    pub providers: Vec<Provider>,
+    catalogue: Catalogue,
 }
 
 impl Providers {
@@ -50,40 +34,26 @@ impl Providers {
         Ok(Self {
             client,
             openrouter: OPENROUTER.into(),
+            catalogue: Catalogue::default(),
         })
     }
 
-    pub(super) async fn models(&self) -> Vec<Model> {
-        futures_util::future::join_all(MODELS.iter().map(
-            |&(id, name, preferred, provider_name)| async move {
-                let url = format!("{}/models/{id}/endpoints", self.openrouter);
-                let result = provider_http::request(
-                    self.client.get(url).timeout(Duration::from_secs(8)),
-                    1,
-                    |_| {},
-                )
-                .await;
-                let mut providers = catalogue_providers(result.as_ref().ok());
-                if providers.is_empty() {
-                    providers.push(Provider {
-                        id: preferred.into(),
-                        name: provider_name.into(),
-                        supports_reasoning: true,
-                        prompt_price: None,
-                        completion_price: None,
-                        cache_read_price: None,
-                        cache_write_price: None,
-                    });
-                }
-                providers.sort_by_key(|provider| provider.id != preferred);
-                Model {
-                    id: id.into(),
-                    name: name.into(),
-                    providers,
-                }
-            },
-        ))
-        .await
+    pub(super) async fn models(&self, refresh: bool) -> ProviderResult<Vec<Model>> {
+        self.catalogue
+            .models(&self.client, &self.openrouter, refresh)
+            .await
+    }
+
+    pub(super) async fn routes(&self, model: &str, refresh: bool) -> ProviderResult<Vec<Route>> {
+        self.catalogue
+            .routes(&self.client, &self.openrouter, model, refresh)
+            .await
+    }
+
+    pub(super) async fn settings(&self, config: &Configuration) -> ProviderResult<RequestSettings> {
+        self.catalogue
+            .request_settings(&self.client, &self.openrouter, config)
+            .await
     }
 
     pub(super) async fn extract(
@@ -120,21 +90,8 @@ impl Providers {
         key: &str,
         usage: &mut Usage,
     ) -> ProviderResult<Proposal> {
-        let mut body = json!({
-            "model":config.model, "provider":{"only":[config.provider],"allow_fallbacks":false,"require_parameters":true},
-            "temperature":0, "max_tokens":16384,
-            "messages":[
-                {"role":"system","content":include_str!("prompt.txt")},
-                {"role":"user","content":json!({
-                    "raw_title":text.title, "video_description":text.description
-                }).to_string()}
-            ]
-        });
-        match config.reasoning.as_str() {
-            "default" => {}
-            "off" => body["reasoning"] = json!({"enabled":false,"exclude":true}),
-            effort => body["reasoning"] = json!({"effort":effort,"exclude":true}),
-        }
+        let settings = self.settings(config).await?;
+        let body = chat_body(text, config, settings);
         let request = self
             .post(format!("{}/chat/completions", self.openrouter), key, body)
             .timeout(Duration::from_secs(180));
@@ -167,56 +124,59 @@ fn failure(message: &str) -> Failure {
     Failure::terminal(message.into())
 }
 
-pub(super) fn valid_provider(id: &str) -> bool {
-    (1..=100).contains(&id.len())
-        && id.split('/').all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        })
-}
-
-fn catalogue_providers(data: Option<&Value>) -> Vec<Provider> {
-    data.and_then(|data| data["data"]["endpoints"].as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|endpoint| {
-            let id = endpoint["tag"].as_str()?.to_owned();
-            if !valid_provider(&id) {
-                return None;
-            }
-            let variant = id.split_once('/').map(|(_, variant)| variant);
-            let name = endpoint["provider_name"].as_str().unwrap_or(&id);
-            let name =
-                variant.map_or_else(|| name.to_owned(), |variant| format!("{name} · {variant}"));
-            let pricing = &endpoint["pricing"];
-            let price = |key: &str| {
-                pricing[key]
-                    .as_str()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .filter(|n| n.is_finite() && *n >= 0.0)
-                    .map(|n| n * 1_000_000.0)
-            };
-            let supports_reasoning =
-                endpoint["supported_parameters"]
-                    .as_array()
-                    .is_some_and(|parameters| {
-                        parameters.iter().any(|parameter| {
-                            parameter == "reasoning" || parameter == "reasoning_effort"
-                        })
-                    });
-            Some(Provider {
-                id,
-                name,
-                supports_reasoning,
-                prompt_price: price("prompt"),
-                completion_price: price("completion"),
-                cache_read_price: price("input_cache_read"),
-                cache_write_price: price("input_cache_write"),
+fn chat_body(text: &VideoText, config: &Configuration, settings: RequestSettings) -> Value {
+    let mut body = json!({
+        "model": config.model,
+        "max_tokens": settings.max_tokens,
+        "messages": [
+            {"role":"system","content":include_str!("prompt.txt")},
+            {"role":"user","content":json!({
+                "raw_title":text.title, "video_description":text.description
+            }).to_string()}
+        ]
+    });
+    let mut routing = serde_json::Map::new();
+    if !config.provider.is_empty() {
+        routing.insert("only".into(), json!([config.provider]));
+        routing.insert("allow_fallbacks".into(), json!(false));
+    }
+    if settings.reasoning.is_some() || settings.format != ResponseFormat::Prompt {
+        routing.insert("require_parameters".into(), json!(true));
+    }
+    if !routing.is_empty() {
+        body["provider"] = Value::Object(routing);
+    }
+    if let Some(reasoning) = settings.reasoning {
+        body["reasoning"] = reasoning;
+    }
+    match settings.format {
+        ResponseFormat::Prompt => {}
+        ResponseFormat::JsonObject => body["response_format"] = json!({"type":"json_object"}),
+        ResponseFormat::JsonSchema => {
+            body["response_format"] = json!({
+                "type":"json_schema",
+                "json_schema": {
+                    "name":"music_metadata",
+                    "strict":true,
+                    "schema": {
+                        "type":"object",
+                        "additionalProperties":false,
+                        "required":["titles","artists","context_description"],
+                        "properties":{
+                            "titles":{"type":"array","items":{
+                                "type":"object","additionalProperties":false,
+                                "required":["text_language","name"],
+                                "properties":{"text_language":{"type":"string"},"name":{"type":"string"}}
+                            }},
+                            "artists":{"type":"array","items":{"type":"string"}},
+                            "context_description":{"type":"string"}
+                        }
+                    }
+                }
             })
-        })
-        .collect()
+        }
+    }
+    body
 }
 
 #[derive(Deserialize)]
@@ -263,6 +223,12 @@ fn read_count(value: &Value) -> i64 {
 }
 
 fn read_openrouter_usage(data: &Value, usage: &mut Usage) {
+    if let Some(provider) = data["provider"].as_str().filter(|name| !name.is_empty()) {
+        usage.actual_provider = Some(provider.into());
+    }
+    if let Some(model) = data["model"].as_str().filter(|id| !id.is_empty()) {
+        usage.actual_model = Some(model.into());
+    }
     let upstream = &data["usage"];
     usage.prompt_tokens += read_count(&upstream["prompt_tokens"]);
     usage.completion_tokens += read_count(&upstream["completion_tokens"]);
@@ -281,7 +247,11 @@ mod tests {
 
     #[tokio::test]
     async fn extracts_multilingual_titles_from_only_the_linked_video_text() {
-        use axum::{Json, Router, http::HeaderMap, routing::post};
+        use axum::{
+            Json, Router,
+            http::HeaderMap,
+            routing::{get, post},
+        };
 
         let input = VideoText {
             title: "【オリジナル曲】「致川流的无名诗」川への名のなき詩 【Akie秋绘】Carmen Anonymum ad Flumen".into(),
@@ -289,8 +259,18 @@ mod tests {
         };
         let expected_input =
             json!({"raw_title": input.title, "video_description": input.description});
-        let router = Router::new().route(
-            "/chat/completions",
+        let model = Configuration::default().model;
+        let endpoints_url = format!("/models/{model}/endpoints");
+        let router = Router::new()
+            .route("/models", get(move |headers: HeaderMap| async move {
+                assert!(!headers.contains_key("authorization"));
+                Json(json!({"data":[{
+                    "id":model, "architecture":{"input_modalities":["text"],"output_modalities":["text"]},
+                    "endpoints":["/api/v1/chat/completions"]
+                }]}))
+            }))
+            .route(&endpoints_url, get(|| async { Json(json!({"data":{"endpoints":[]}})) }))
+            .route("/chat/completions",
             post(move |headers: HeaderMap, Json(body): Json<Value>| {
                 let expected_input = expected_input.clone();
                 async move {
@@ -314,6 +294,7 @@ mod tests {
                             "artists":["Akie 秋绘","Akie 秋绘"],
                             "context_description":"An original song about time and growth."
                         }).to_string()}}],
+                        "model":"openai/gpt-oss-20b", "provider":"Test provider",
                         "usage":{"prompt_tokens":250,"completion_tokens":900,"cost":0.0002}
                     }))
                 }
@@ -338,6 +319,7 @@ mod tests {
         assert_eq!(proposal.fields.titles[2].text_language, "Latin");
         assert_eq!(proposal.fields.artists[0], "Akie 秋绘");
         assert_eq!(usage.completion_tokens, 900);
+        assert_eq!(usage.actual_provider.as_deref(), Some("Test provider"));
     }
 
     #[test]

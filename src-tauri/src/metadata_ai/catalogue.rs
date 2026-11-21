@@ -10,27 +10,6 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-pub const MODELS: [(&str, &str, &str, &str); 3] = [
-    (
-        "z-ai/glm-5.3-flash",
-        "GLM 5.3 Flash",
-        "relace/fp4",
-        "Relace",
-    ),
-    (
-        "inclusionai/ling-3.0-flash",
-        "Ling 3.0 Flash",
-        "novita",
-        "Novita",
-    ),
-    (
-        "openai/gpt-oss-20b",
-        "GPT-OSS 20B",
-        "akashml/fp4",
-        "AkashML",
-    ),
-];
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Configuration {
@@ -44,9 +23,9 @@ impl Default for Configuration {
     fn default() -> Self {
         Self {
             auto_extract: false,
-            model: MODELS[0].0.into(),
-            provider: MODELS[0].2.into(),
-            reasoning: "low".into(),
+            model: "z-ai/glm-5.3-flash".into(),
+            provider: String::new(),
+            reasoning: "default".into(),
         }
     }
 }
@@ -155,6 +134,10 @@ pub struct Usage {
     pub completion_tokens: i64,
     pub cached_tokens: i64,
     pub cost: Option<f64>,
+    #[serde(skip)]
+    pub actual_provider: Option<String>,
+    #[serde(skip)]
+    pub actual_model: Option<String>,
 }
 
 pub struct Outcome {
@@ -443,7 +426,8 @@ impl Library {
         tx.execute(
             "INSERT INTO metadata_usage(youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens,cost)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![id, work.track.title, config.model, config.provider, now(), usage_status, usage.prompt_tokens,
+            params![id, work.track.title, usage.actual_model.as_deref().unwrap_or(&config.model),
+                usage.actual_provider.as_deref().unwrap_or(if config.provider.is_empty() { "Automatic" } else { &config.provider }), now(), usage_status, usage.prompt_tokens,
                 usage.completion_tokens, usage.cached_tokens, usage.cost]
         ).map_err(err)?;
         if current {
@@ -705,6 +689,7 @@ fn read_usage(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Usage>
         completion_tokens: row.get(offset + 1)?,
         cached_tokens: row.get(offset + 2)?,
         cost: row.get(offset + 3)?,
+        ..Usage::default()
     })
 }
 

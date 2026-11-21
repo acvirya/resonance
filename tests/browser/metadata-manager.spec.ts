@@ -31,6 +31,35 @@ test('retries a pending suggestion in place', async ({ page }) => {
     ]);
 });
 
+test('searches by model ID and restricts reasoning to the selected route', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/collections?tab=metadata');
+  const model = page.getByRole('button', { name: 'Choose OpenRouter model' });
+  await model.click();
+  await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill('gpt-oss-20b');
+  await page.getByRole('button', { name: /GPT OSS 20B/ }).click();
+  const provider = page.getByRole('button', { name: 'Provider', exact: true });
+  await provider.click();
+  await page.getByRole('option', { name: 'AkashML' }).click();
+  const effort = page.getByRole('button', { name: 'Reasoning effort' });
+  await effort.click();
+  await expect(page.getByRole('option', { name: 'Off', exact: true })).toHaveCount(0);
+  await page.getByRole('option', { name: 'Token budget' }).click();
+  const budget = page.getByRole('spinbutton', { name: 'Reasoning token budget' });
+  await budget.fill('5000');
+  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await budget.fill('2000');
+  await page.getByRole('button', { name: 'Save model' }).click();
+  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await model.click();
+  await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill('plain-text:free');
+  await page.getByRole('button', { name: /Plain Text/ }).click();
+  await expect(page.getByText('$0.00', { exact: true })).toHaveCount(2);
+  await expect(effort).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save model' }).click();
+  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+});
+
 test('saves keys without retaining them in the WebView and reviews an explicit AI overwrite', async ({
   page,
 }) => {
@@ -164,7 +193,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await page.goto('/collections?tab=metadata');
     const main = page.getByRole('main');
     await expect(main.getByRole('region', { name: 'Extraction model' })).toBeVisible();
-    await expect(main.getByRole('button', { name: 'Refresh prices' })).toBeEnabled();
+    await expect(main.getByRole('button', { name: 'Refresh catalogue' })).toBeEnabled();
     await expect(main.getByRole('searchbox', { name: 'Search metadata tracks' })).toBeVisible();
     expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
       await main.evaluate((el) => el.clientWidth),

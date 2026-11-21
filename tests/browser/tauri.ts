@@ -245,22 +245,44 @@ export async function installTauriFixture(
                 return;
               case 'metadata_models':
                 return [
+                  { id: 'z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash' },
+                  { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B' },
+                  { id: 'fixture/plain-text:free', name: 'Plain Text (free)' },
+                ];
+              case 'metadata_model_routes': {
+                const plain = args.model === 'fixture/plain-text:free';
+                const required = args.model === 'openai/gpt-oss-20b';
+                const prices = {
+                  promptPrice: plain ? 0 : 0.12,
+                  completionPrice: plain ? 0 : 0.5,
+                  cacheReadPrice: plain ? null : 0.02,
+                  cacheWritePrice: null,
+                };
+                const reasoning = {
+                  efforts: plain ? [] : ['low', 'medium', 'high'],
+                  defaultEffort: plain ? null : 'low',
+                  defaultEnabled: plain ? null : true,
+                  mandatory: required,
+                  canDisable: !plain && !required,
+                  maxBudget: required ? 4095 : null,
+                };
+                return [
                   {
-                    id: 'z-ai/glm-5.3-flash',
-                    name: 'GLM 5.3 Flash',
-                    providers: [
-                      {
-                        id: 'relace/fp4',
-                        name: 'Relace',
-                        supportsReasoning: true,
-                        promptPrice: 0.12,
-                        completionPrice: 0.5,
-                        cacheReadPrice: 0.02,
-                        cacheWritePrice: null,
-                      },
-                    ],
+                    id: '',
+                    name: 'Automatic (OpenRouter)',
+                    prices,
+                    maxCompletionTokens: null,
+                    reasoning,
+                  },
+                  {
+                    id: required ? 'akashml' : 'relace/fp4',
+                    name: required ? 'AkashML' : 'Relace',
+                    prices,
+                    maxCompletionTokens: 16384,
+                    reasoning,
                   },
                 ];
+              }
               case 'metadata_set_model':
                 metadataConfig.model = String(args.model);
                 metadataConfig.provider = String(args.provider);

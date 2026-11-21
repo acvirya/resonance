@@ -18,7 +18,7 @@ pub(super) async fn request(
         let next = request.try_clone().ok_or_else(|| {
             Failure::terminal("Permintaan OpenRouter tidak dapat dikirim ulang".into())
         })?;
-        match send(next, &mut observe).await {
+        match send(next, 2 * 1024 * 1024, &mut observe).await {
             Ok(payload) => return Ok(payload),
             Err(mut failure) => {
                 if !failure.retry || attempts == 1 {
@@ -48,7 +48,15 @@ pub(super) async fn extraction_request(
     request(builder, MAX_ATTEMPTS, observe).await
 }
 
-async fn send(request: RequestBuilder, observe: &mut impl FnMut(&Value)) -> Result<Value, Failure> {
+pub(super) async fn catalogue_request(builder: RequestBuilder) -> Result<Value, Failure> {
+    send(builder, 12 * 1024 * 1024, &mut |_| {}).await
+}
+
+async fn send(
+    request: RequestBuilder,
+    max_bytes: usize,
+    observe: &mut impl FnMut(&Value),
+) -> Result<Value, Failure> {
     let mut response = request.send().await.map_err(|error| transport(&error))?;
     let status = response.status();
     let headers = response.headers().clone();
@@ -60,7 +68,7 @@ async fn send(request: RequestBuilder, observe: &mut impl FnMut(&Value)) -> Resu
             Err(error) if status.is_success() => return Err(transport(&error)),
             Err(_) => break,
         };
-        if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
+        if bytes.len() + chunk.len() > max_bytes {
             if status.is_success() {
                 return Err(Failure::terminal("Respons OpenRouter terlalu besar".into()));
             }

@@ -18,20 +18,33 @@ export interface MetadataSettings {
   retryAt: number | null;
 }
 
-export interface MetadataProvider {
-  id: string;
-  name: string;
-  supportsReasoning: boolean;
+export interface MetadataReasoning {
+  efforts: string[];
+  defaultEffort: string | null;
+  defaultEnabled: boolean | null;
+  mandatory: boolean;
+  canDisable: boolean;
+  maxBudget: number | null;
+}
+
+export interface MetadataPrices {
   promptPrice: number | null;
   completionPrice: number | null;
   cacheReadPrice: number | null;
   cacheWritePrice: number | null;
 }
 
+export interface MetadataRoute {
+  id: string;
+  name: string;
+  prices: MetadataPrices;
+  maxCompletionTokens: number | null;
+  reasoning: MetadataReasoning;
+}
+
 export interface MetadataModel {
   id: string;
   name: string;
-  providers: MetadataProvider[];
 }
 
 export interface LocalizedTitle {
