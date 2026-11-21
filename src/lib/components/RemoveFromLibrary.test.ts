@@ -25,9 +25,12 @@ it('explains all effects, initially focuses Cancel, traps focus and cancels with
   );
   const cancel = screen.getByRole('button', { name: 'Cancel' });
   expect(cancel).toHaveFocus();
-  await fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true });
-  expect(screen.getByRole('button', { name: 'Remove from Collections' })).toHaveFocus();
-  await fireEvent.keyDown(cancel, { key: 'Escape' });
+  const close = screen.getByRole('button', { name: 'Close dialog' });
+  const confirm = screen.getByRole('button', { name: 'Remove from Collections' });
+  close.focus();
+  await fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+  expect(confirm).toHaveFocus();
+  await fireEvent.keyDown(confirm, { key: 'Escape' });
   expect(library.pendingRemoval).toBeNull();
   expect(remove).not.toHaveBeenCalled();
 });
