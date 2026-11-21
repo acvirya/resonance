@@ -51,7 +51,7 @@
     }
   }
   async function submit() {
-    if (!track.youtubeId || saving || !draft.title.trim()) return;
+    if (!track.youtubeId || saving || !draft.titles.some(({ name }) => name.trim())) return;
     saving = true;
     error = '';
     try {
@@ -110,11 +110,18 @@
       class="min-w-0 space-y-4"
     >
       <fieldset class="min-w-0" disabled={saving}>
+        {#if track.album}
+          <dl class="mb-3 text-sm">
+            <dt class="text-zinc-400">Album ? YouTube Music</dt>
+            <dd class="wrap-anywhere">{track.album}</dd>
+          </dl>
+        {/if}
         <MetadataFieldsEditor bind:draft />
       </fieldset>
       <div class="flex flex-wrap gap-2">
-        <button disabled={saving || !draft.title.trim()} class="button-primary"
-          >{saving ? 'Saving...' : 'Save metadata'}</button
+        <button
+          disabled={saving || !draft.titles.some(({ name }) => name.trim())}
+          class="button-primary">{saving ? 'Saving...' : 'Save metadata'}</button
         >
         <button
           class="button-secondary"

@@ -1,13 +1,13 @@
 use super::provider_http;
 use super::{
-    Artist, ArtistRole, Configuration, Failure, Fields, LocalizedTitle, MODELS, Outcome, Proposal,
-    Result, Source, Usage, Work,
+    Configuration, Failure, Fields, LocalizedTitle, MODELS, Outcome, Proposal, Result, Usage, Work,
+    clean, normalize_artists, normalize_titles,
 };
 use crate::online::{Tools, VideoText};
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashSet, time::Duration};
+use std::time::Duration;
 
 type ProviderResult<T> = std::result::Result<T, Failure>;
 const OPENROUTER: &str = "https://openrouter.ai/api/v1";
@@ -107,7 +107,7 @@ impl Providers {
             if text.title.is_empty() {
                 text.title.clone_from(&work.input_title);
             }
-            self.extract_text(id, &text, config, key, &mut usage).await
+            self.extract_text(&text, config, key, &mut usage).await
         }
         .await;
         Outcome { usage, result }
@@ -115,7 +115,6 @@ impl Providers {
 
     async fn extract_text(
         &self,
-        id: &str,
         text: &VideoText,
         config: &Configuration,
         key: &str,
@@ -152,7 +151,7 @@ impl Providers {
         let content = choice["message"]["content"]
             .as_str()
             .ok_or_else(|| failure("OpenRouter tidak mengembalikan metadata"))?;
-        parse_video_proposal(content, id, &text.title)
+        parse_video_proposal(content)
     }
 
     fn post(&self, url: String, key: &str, body: Value) -> RequestBuilder {
@@ -228,7 +227,7 @@ struct VideoExtraction {
     context_description: String,
 }
 
-fn parse_video_proposal(content: &str, id: &str, raw_title: &str) -> ProviderResult<Proposal> {
+fn parse_video_proposal(content: &str) -> ProviderResult<Proposal> {
     let trimmed = content.trim();
     let content = trimmed
         .strip_prefix("```json")
@@ -238,37 +237,8 @@ fn parse_video_proposal(content: &str, id: &str, raw_title: &str) -> ProviderRes
     let extraction: VideoExtraction = serde_json::from_str(content)
         .map_err(|_| failure("Respons metadata model bukan JSON dengan skema yang valid"))?;
 
-    let mut titles_seen = HashSet::new();
-    let titles: Vec<_> = extraction
-        .titles
-        .into_iter()
-        .filter_map(|mut title| {
-            title.name = clean(&title.name, 240)?;
-            title.text_language =
-                clean(&title.text_language, 60).unwrap_or_else(|| "unknown".into());
-            titles_seen
-                .insert((
-                    title.text_language.to_lowercase(),
-                    title.name.to_lowercase(),
-                ))
-                .then_some(title)
-        })
-        .take(20)
-        .collect();
-    let mut artists_seen = HashSet::new();
-    let artists: Vec<_> = extraction
-        .artists
-        .into_iter()
-        .filter_map(|name| {
-            let name = clean(&name, 120)?;
-            artists_seen.insert(name.to_lowercase()).then_some(Artist {
-                name,
-                aliases: vec![],
-                role: ArtistRole::Credited,
-            })
-        })
-        .take(30)
-        .collect();
+    let titles = normalize_titles(extraction.titles);
+    let artists = normalize_artists(extraction.artists);
     let context_description = clean(&extraction.context_description, 4000);
     if titles.is_empty() && artists.is_empty() && context_description.is_none() {
         return Err(failure(
@@ -278,31 +248,11 @@ fn parse_video_proposal(content: &str, id: &str, raw_title: &str) -> ProviderRes
 
     Ok(Proposal {
         fields: Fields {
-            title: titles.first().map(|title| title.name.clone()),
             titles,
-            artists: (!artists.is_empty()).then_some(artists),
+            artists,
             context_description,
-            ..Fields::default()
         },
-        video_only: true,
-        uncertain: false,
-        evidence: Default::default(),
-        sources: vec![Source {
-            id: 1,
-            url: format!("https://www.youtube.com/watch?v={id}"),
-            title: raw_title.into(),
-            text: String::new(),
-        }],
-        uncertain_fields: None,
-        recording_validated: false,
-        recording: None,
-        provenance: None,
     })
-}
-
-fn clean(value: &str, max: usize) -> Option<String> {
-    let value: String = value.trim().chars().take(max).collect();
-    (!value.is_empty()).then_some(value)
 }
 
 fn read_count(value: &Value) -> i64 {
@@ -328,7 +278,6 @@ fn read_openrouter_usage(data: &Value, usage: &mut Usage) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SONG: &str = "abcdefghijk";
 
     #[tokio::test]
     async fn extracts_multilingual_titles_from_only_the_linked_video_text() {
@@ -377,7 +326,6 @@ mod tests {
         let mut usage = Usage::default();
         let proposal = providers
             .extract_text(
-                SONG,
                 &input,
                 &Configuration::default(),
                 "synthetic-key",
@@ -386,26 +334,19 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("{}", error.message));
         server.abort();
-        assert!(proposal.video_only);
-        assert_eq!(proposal.fields.title.as_deref(), Some("致川流的无名诗"));
         assert_eq!(proposal.fields.titles.len(), 3);
         assert_eq!(proposal.fields.titles[2].text_language, "Latin");
-        assert_eq!(proposal.fields.artists.unwrap()[0].name, "Akie 秋绘");
-        assert!(proposal.fields.album.is_none());
+        assert_eq!(proposal.fields.artists[0], "Akie 秋绘");
         assert_eq!(usage.completion_tokens, 900);
-        assert_eq!(usage.tavily_credits, 0);
     }
 
     #[test]
     fn accepts_partial_results_and_rejects_invalid_response_shapes() {
         let proposal = parse_video_proposal(
             r#"{"titles":[],"artists":[],"context_description":"An instrumental recording."}"#,
-            SONG,
-            "Raw",
         )
         .unwrap_or_else(|error| panic!("{}", error.message));
-        assert!(proposal.fields.title.is_none());
-        assert!(proposal.fields.artists.is_none());
+        assert!(proposal.fields.artists.is_empty());
         assert_eq!(
             proposal.fields.context_description.as_deref(),
             Some("An instrumental recording.")
@@ -415,7 +356,7 @@ mod tests {
             r#"{"titles":["Title"],"artists":[],"context_description":"Context"}"#,
             r#"{"titles":[],"artists":[],"context_description":"Context","album":"Unexpected"}"#,
         ] {
-            assert!(parse_video_proposal(invalid, SONG, "Raw").is_err());
+            assert!(parse_video_proposal(invalid).is_err());
         }
     }
 
@@ -469,7 +410,6 @@ mod tests {
             match outcome.result {
                 Ok(proposal) => {
                     row["fields"] = json!(proposal.fields);
-                    row["sources"] = json!(proposal.sources);
                 }
                 Err(error) => row["error"] = json!(error.message),
             }

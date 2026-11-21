@@ -5,17 +5,10 @@ export function normalizeTitleLanguage(language: string): string {
 }
 
 export function localizedTrackTitles(track: Track) {
-  const metadata = track.metadata;
-  return (
-    metadata?.overrides?.titles ??
-    metadata?.ai?.proposal?.fields?.titles ??
-    track.sessionTitles ??
-    []
-  );
+  return track.metadata?.titles ?? track.sessionTitles ?? [];
 }
 
 export function displayTitleVariants(track: Track) {
-  if (track.metadata?.manual?.title && !track.metadata.overrides?.titles) return [];
   return localizedTrackTitles(track);
 }
 

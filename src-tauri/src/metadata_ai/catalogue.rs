@@ -1,6 +1,5 @@
 use super::{
-    MetadataEdits, Proposal, Result, apply_edits, apply_proposal, err, metadata_for, recording,
-    write_track,
+    MetadataEdits, Proposal, Result, apply_edits, apply_proposal, err, migration, write_track,
 };
 use crate::{
     history,
@@ -52,20 +51,32 @@ impl Default for Configuration {
     }
 }
 
-pub(crate) const SCHEMA_VERSION: i64 = 9;
+pub(crate) const SCHEMA_VERSION: i64 = 10;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version >= SCHEMA_VERSION {
+    if version > SCHEMA_VERSION {
+        return Err("Versi katalog dibuat oleh Resonance yang lebih baru".into());
+    }
+    if version == SCHEMA_VERSION {
         return Ok(());
     }
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    // Version 6 also existed with a different queue table and an invalid FTS view.
-    // Remove dependent objects before altering the table so SQLite can reparse the schema.
+    let had_jobs: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='metadata_jobs')",
+        [], |row| row.get(0)
+    ).map_err(err)?;
+    if had_jobs {
+        tx.execute_batch(
+            "CREATE TEMP TABLE pending_metadata AS SELECT youtube_id,created,replace_edits
+             FROM metadata_jobs WHERE manual=1 AND status IN ('queued','running');",
+        )
+        .map_err(err)?;
+    }
     tx.execute_batch(
         "DROP TRIGGER IF EXISTS metadata_member_insert;
          DROP TRIGGER IF EXISTS metadata_member_update;
@@ -73,30 +84,32 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
          DROP TRIGGER IF EXISTS metadata_complete_update;
          DROP TRIGGER IF EXISTS tracks_insert;
          DROP TRIGGER IF EXISTS tracks_update;
+         DROP TRIGGER IF EXISTS tracks_metadata_insert;
+         DROP TRIGGER IF EXISTS tracks_metadata_update;
          DROP VIEW IF EXISTS searchable_tracks;
-         DROP VIEW IF EXISTS metadata_incomplete_tracks;",
+         DROP VIEW IF EXISTS metadata_incomplete_tracks;
+         DROP TABLE IF EXISTS metadata_jobs;
+         DROP TABLE IF EXISTS metadata_usage;
+         DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done','metadata_retry_at');",
     )
     .map_err(err)?;
-    let legacy_generation: bool = tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('metadata_jobs') WHERE name='generation')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(err)?;
-    if legacy_generation {
+    migration::catalogue(&tx)?;
+    tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
+    if had_jobs {
         tx.execute_batch(
-            "ALTER TABLE metadata_jobs DROP COLUMN generation;
-             DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done');",
+            "INSERT INTO metadata_jobs(youtube_id,token,created,manual,replace_edits)
+             SELECT t.youtube_id,lower(hex(randomblob(16))),p.created,1,p.replace_edits
+             FROM pending_metadata p JOIN tracks t USING(youtube_id) WHERE t.in_library=1;
+             DROP TABLE pending_metadata;",
         )
         .map_err(err)?;
     }
-    tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
     tx.execute_batch(
-        "DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done','metadata_retry_at');
-         DELETE FROM metadata_jobs WHERE manual=0 AND status IN ('queued','running','failed')
-           AND youtube_id NOT IN (SELECT youtube_id FROM metadata_incomplete_tracks);",
-    ).map_err(err)?;
+        "DELETE FROM search;
+         INSERT INTO search(rowid,youtube_id,title,artist,album)
+         SELECT rowid,youtube_id,title,artist,album FROM searchable_tracks;",
+    )
+    .map_err(err)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)
@@ -142,7 +155,6 @@ pub struct Usage {
     pub completion_tokens: i64,
     pub cached_tokens: i64,
     pub cost: Option<f64>,
-    pub tavily_credits: i64,
 }
 
 pub struct Outcome {
@@ -429,10 +441,10 @@ impl Library {
             "failed"
         };
         tx.execute(
-            "INSERT INTO metadata_usage(youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens,cost,tavily_credits)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            "INSERT INTO metadata_usage(youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens,cost)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![id, work.track.title, config.model, config.provider, now(), usage_status, usage.prompt_tokens,
-                usage.completion_tokens, usage.cached_tokens, usage.cost, usage.tavily_credits]
+                usage.completion_tokens, usage.cached_tokens, usage.cost]
         ).map_err(err)?;
         if current {
             if let Err(failure) = &outcome.result
@@ -462,7 +474,7 @@ impl Library {
         db.execute(
             "UPDATE metadata_jobs SET status='dismissed',proposal=NULL,error=NULL
              WHERE youtube_id=?1 AND token=?2 AND status IN ('queued','failed','ready')
-             AND token IS NOT (SELECT json_extract(json,'$.metadata.ai.extractionId')
+             AND token IS NOT (SELECT json_extract(json,'$.metadata.extractionId')
                                FROM tracks WHERE youtube_id=?1)",
             params![id, token],
         )
@@ -476,18 +488,18 @@ impl Library {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
-        let (json, edited): (String, bool) = tx
+        let json: String = tx
             .query_row(
-                "SELECT json,edited FROM tracks WHERE youtube_id=?1 AND in_library=1",
+                "SELECT json FROM tracks WHERE youtube_id=?1 AND in_library=1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.get(0),
             )
             .optional()
             .map_err(err)?
             .ok_or("Tambahkan lagu ke Collections sebelum mengedit metadata")?;
         if !edits.is_empty() {
             let mut track = serde_json::from_str(&json).map_err(err)?;
-            apply_edits(&mut track, edits, edited)?;
+            apply_edits(&mut track, edits)?;
             history::begin(&tx, "Edit metadata")?;
             write_track(&tx, &track)?;
             history::finish(&tx)?;
@@ -505,34 +517,19 @@ impl Library {
         id: &str,
         token: &str,
         confirmed_replace: bool,
-        mut edits: MetadataEdits,
+        edits: MetadataEdits,
     ) -> Result<()> {
         validate_youtube_id(id)?;
         let mut db = self.connect()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
-        let (json, edited, proposal, replace) = ready_proposal(&tx, id, token)?;
+        let (json, proposal, replace) = ready_proposal(&tx, id, token)?;
         if replace != confirmed_replace {
             return Err("Konfirmasi penggantian edit diperlukan".into());
         }
         let mut track: Track = serde_json::from_str(&json).map_err(err)?;
-        let mut proposal = read_pending_proposal(&proposal, id)?;
-        if proposal.video_only
-            && let Some(titles) = edits.get("titles")
-        {
-            let titles: Vec<super::LocalizedTitle> =
-                serde_json::from_value(titles.clone()).map_err(err)?;
-            let first = titles.first().map(|title| title.name.clone());
-            if first != proposal.fields.title {
-                if let Some(title) = &first {
-                    edits
-                        .entry("title".into())
-                        .or_insert_with(|| serde_json::json!(title));
-                }
-                proposal.fields.title = first;
-            }
-        }
+        let proposal = serde_json::from_str(&proposal).map_err(err)?;
         history::begin(
             &tx,
             if replace {
@@ -541,8 +538,8 @@ impl Library {
                 "Apply AI metadata"
             },
         )?;
-        apply_proposal(&mut track, token.into(), proposal, edited, replace);
-        apply_edits(&mut track, edits, false)?;
+        apply_proposal(&mut track, token.into(), proposal, replace);
+        apply_edits(&mut track, edits)?;
         write_track(&tx, &track)?;
         history::finish(&tx)?;
         tx.commit().map_err(err)
@@ -554,9 +551,9 @@ impl Library {
         let condition = match category {
             Category::Queue => "m.status IN ('queued','running','failed')",
             Category::Confirmation => {
-                "m.status='ready' AND m.token IS NOT json_extract(t.json,'$.metadata.ai.extractionId')"
+                "m.status='ready' AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')"
             }
-            Category::Extracted => "json_extract(t.json,'$.metadata.ai.extractionId') IS NOT NULL",
+            Category::Extracted => "json_extract(t.json,'$.metadata.extractionId') IS NOT NULL",
         };
         let terms = crate::library::search_terms(search);
         let join = if matches!(category, Category::Extracted) {
@@ -578,7 +575,7 @@ impl Library {
         };
         let mut statement = tx
             .prepare(&format!(
-                "SELECT t.json,m.token,m.status,m.replace_edits,m.error,{proposal},t.edited {common}
+                "SELECT t.json,m.token,m.status,m.replace_edits,m.error,{proposal} {common}
              ORDER BY m.manual DESC,m.created DESC,t.youtube_id LIMIT 30 OFFSET ?2"
             ))
             .map_err(err)?;
@@ -591,23 +588,18 @@ impl Library {
                     r.get::<_, Option<bool>>(3)?,
                     r.get(4)?,
                     r.get::<_, Option<String>>(5)?,
-                    r.get::<_, bool>(6)?,
                 ))
             })
             .map_err(err)?;
         let items = rows
             .map(|row| {
-                let (json, token, status, replace_edits, error, proposal, edited) =
-                    row.map_err(err)?;
-                let mut track: Track = serde_json::from_str(&json).map_err(err)?;
-                if edited && track.metadata.is_none() {
-                    track.metadata = Some(metadata_for(&mut track, true));
-                }
+                let (json, token, status, replace_edits, error, proposal) = row.map_err(err)?;
+                let track = serde_json::from_str(&json).map_err(err)?;
                 let proposal = proposal
                     .as_deref()
-                    .zip(track.youtube_id.as_deref())
-                    .map(|(value, id)| read_pending_proposal(value, id))
-                    .transpose()?;
+                    .map(serde_json::from_str)
+                    .transpose()
+                    .map_err(err)?;
                 Ok(JobRow {
                     track,
                     token,
@@ -638,11 +630,11 @@ impl Library {
         };
         let (total, totals) = tx.query_row(
             &format!("SELECT count(*),coalesce(sum(prompt_tokens),0),coalesce(sum(completion_tokens),0),
-             coalesce(sum(cached_tokens),0),sum(cost),coalesce(sum(tavily_credits),0) FROM metadata_usage {filter}"),
+             coalesce(sum(cached_tokens),0),sum(cost) FROM metadata_usage {filter}"),
             [id], |r| Ok((r.get(0)?,read_usage(r,1)?))
         ).map_err(err)?;
         let mut statement = tx.prepare(&format!(
-            "SELECT id,youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens,cost,tavily_credits
+            "SELECT id,youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens,cost
              FROM metadata_usage {filter} ORDER BY id DESC LIMIT 30 OFFSET ?2"
         )).map_err(err)?;
         let items = statement
@@ -713,35 +705,15 @@ fn read_usage(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Usage>
         completion_tokens: row.get(offset + 1)?,
         cached_tokens: row.get(offset + 2)?,
         cost: row.get(offset + 3)?,
-        tavily_credits: row.get(offset + 4)?,
     })
 }
 
-fn read_pending_proposal(value: &str, id: &str) -> Result<Proposal> {
-    let mut proposal: Proposal = serde_json::from_str(value).map_err(err)?;
-    if !proposal.video_only && !proposal.recording_validated {
-        recording::validate(
-            &mut proposal,
-            recording::Target {
-                id,
-                title: "",
-                artist: None,
-            },
-        );
-    }
-    Ok(proposal)
-}
-
-fn ready_proposal(
-    tx: &Transaction<'_>,
-    id: &str,
-    token: &str,
-) -> Result<(String, bool, String, bool)> {
+fn ready_proposal(tx: &Transaction<'_>, id: &str, token: &str) -> Result<(String, String, bool)> {
     tx.query_row(
-        "SELECT t.json,t.edited,m.proposal,m.replace_edits FROM metadata_jobs m JOIN tracks t USING(youtube_id)
+        "SELECT t.json,m.proposal,m.replace_edits FROM metadata_jobs m JOIN tracks t USING(youtube_id)
          WHERE t.in_library=1 AND m.youtube_id=?1 AND m.token=?2 AND m.status='ready'
-         AND m.token IS NOT json_extract(t.json,'$.metadata.ai.extractionId')",
-        params![id,token], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+         AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')",
+        params![id,token], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional().map_err(err)?.ok_or_else(|| "Usulan metadata sudah berubah atau lagu telah dihapus".into())
 }
 

@@ -1,7 +1,7 @@
 //! Anonymous YouTube Music metadata. Exact video identity is required; never guess another recording.
 use crate::{
     models::Track,
-    online::{Tools, parse_search, video_url},
+    online::{Tools, parse_youtube_results, video_url},
 };
 use serde_json::{Value, json};
 use std::{
@@ -149,10 +149,9 @@ pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
         .unwrap_or(0.);
     let artist = artists.join(", ");
     let entry = json!({"id":id,"title":text(&item["title"]),"artist":artist,"album":album,"duration":duration,"thumbnails":item["thumbnail"]["thumbnails"]});
-    let mut track = parse_search(&json!({"entries":[entry]}).to_string())?
+    let mut track = parse_youtube_results(&json!({"entries":[entry]}).to_string(), true)?
         .pop()
         .ok_or("Metadata YouTube Music tidak lengkap")?;
-    track.music_metadata = true;
     track.music_title_available = Some(true);
     Ok(track)
 }

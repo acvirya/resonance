@@ -10,33 +10,13 @@ const track: Track = {
   title: 'Catalog title',
   duration: 240,
   metadata: {
-    source: { title: 'Catalog title', artist: null, album: null },
-    manual: { title: false, artist: false, album: false },
-    ai: {
-      extractionId: 'fixture',
-      proposal: {
-        videoOnly: true,
-        uncertain: false,
-        evidence: {},
-        sources: [],
-        fields: {
-          title: 'Catalog title',
-          titles: [
-            { textLanguage: 'Japanese', name: '夏色カメラロール - Natsuiro Camera Roll' },
-            { textLanguage: 'English', name: 'Summer-Colored Camera Roll' },
-          ],
-          alternativeTitles: [],
-          versionLabel: null,
-          artists: null,
-          artistGroups: null,
-          album: null,
-          alternativeAlbumTitles: [],
-          releaseYear: null,
-          isCover: null,
-          isInstrumental: null,
-        },
-      },
-    },
+    source: { title: 'Catalog title', artist: null },
+    manual: { titles: false, artists: false, contextDescription: false },
+    extractionId: 'fixture',
+    titles: [
+      { textLanguage: 'Japanese', name: '???????? - Natsuiro Camera Roll' },
+      { textLanguage: 'English', name: 'Summer-Colored Camera Roll' },
+    ],
   },
 };
 
@@ -53,18 +33,17 @@ describe('localized track titles', () => {
   it('honors personal titles, including removal of all AI variants', () => {
     const customized = structuredClone(track);
     customized.title = 'My title';
-    customized.metadata!.manual.title = true;
+    customized.metadata!.manual.titles = true;
+    customized.metadata!.titles = [];
     expect(trackTitle(customized, 'japanese', 'english')).toBe('My title');
-    customized.metadata!.overrides = {
-      titles: [{ textLanguage: 'english', name: 'Personal alias' }],
-    };
+    customized.metadata!.titles = [{ textLanguage: 'english', name: 'Personal alias' }];
     expect(trackTitle(customized, 'japanese', 'english')).toBe('Personal alias');
-    customized.metadata!.overrides.titles = [];
+    customized.metadata!.titles = [];
     expect(trackTitle(customized, 'japanese', 'english')).toBe('My title');
   });
 
   it('serializes edited variants and context, and marks an unspecified language unknown', () => {
-    const fields = track.metadata!.ai!.proposal.fields;
+    const fields = track.metadata!;
     const draft = createMetadataDraft(fields);
     expect(changedMetadata(draft, fields)).toEqual({});
     draft.titles = [{ name: ' Alias ', textLanguage: ' ' }];

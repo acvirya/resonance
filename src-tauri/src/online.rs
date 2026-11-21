@@ -298,11 +298,9 @@ impl Tools {
             if value["id"] != id {
                 return Err("Identitas metadata Music tidak cocok".into());
             }
-            let mut track = parse_search(&serde_json::json!({"entries":[value]}).to_string())?
+            parse_youtube_results(&serde_json::json!({"entries":[value]}).to_string(), true)?
                 .pop()
-                .ok_or("Metadata Music tidak lengkap")?;
-            track.music_metadata = true;
-            Ok(track)
+                .ok_or_else(|| "Metadata Music tidak lengkap".into())
         })
         .await
     }
@@ -548,6 +546,13 @@ fn video_text_validates_identity_and_supports_missing_description() {
 }
 
 pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
+    parse_youtube_results(json, false)
+}
+
+pub(crate) fn parse_youtube_results(
+    json: &str,
+    music_metadata: bool,
+) -> Result<Vec<Track>, String> {
     let value: Value =
         serde_json::from_str(json).map_err(|e| format!("Metadata tidak valid: {e}"))?;
     let entries = value["entries"]
@@ -589,7 +594,7 @@ pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
             source: AudioSource::Youtube,
             title: title.trim().into(),
             raw_title: Some(title.trim().into()),
-            music_metadata: false,
+            music_metadata,
             music_title_available: Some(
                 entry["track"]
                     .as_str()
@@ -612,7 +617,7 @@ pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
                         })
                         .filter(|s| !s.is_empty())
                 }),
-            album: text("album"),
+            album: music_metadata.then(|| text("album")).flatten(),
             duration: entry["duration"].as_f64().unwrap_or(0.).max(0.),
             file_path: None,
             youtube_id: Some(id.into()),

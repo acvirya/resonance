@@ -45,7 +45,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
         )
         .unwrap();
     let sql = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
-    sql.execute_batch("DROP TRIGGER tracks_metadata_insert; DROP TRIGGER tracks_metadata_update; PRAGMA user_version=4;").unwrap();
+    sql.execute_batch("PRAGMA user_version=9;").unwrap();
     let legacy = "UPDATE tracks SET json=json_set(json,'$.albumArtist','Legacy artist','$.genre','Rock','$.year',2020,'$.trackNumber',3,'$.discNumber',1)";
     sql.execute_batch(legacy).unwrap();
     // Record an inverse command containing legacy JSON, as an old release would.
@@ -53,6 +53,14 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     edited.title = "Personal title".into();
     db.remember(edited, "metadata").unwrap();
     sql.execute_batch(legacy).unwrap();
+    sql.execute(
+        "UPDATE tracks SET json=json_set(json,'$.metadata',json(?1))",
+        [r#"{
+        "source":{"title":"Original","artist":"Artist","album":"Album"},
+        "manual":{"title":true,"artist":false,"album":false}
+    }"#],
+    )
+    .unwrap();
     assert_eq!(stored(dir.path())["year"], 2020);
     let history = serde_json::to_value(db.undo_history().unwrap()).unwrap();
     let playlists = serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap();
@@ -96,7 +104,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     assert_eq!(
         sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        9
+        10
     );
     assert_eq!(
         sql.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
@@ -115,6 +123,7 @@ fn legacy_backups_import_without_deprecated_fields_and_exports_remain_clean() {
     db.export_catalogue(&path).unwrap();
     let mut backup: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_clean(&backup["tracks"][0]["track"]);
+    backup["version"] = json!(1);
     for (key, value) in json!({"albumArtist":"Legacy", "genre":"Rock", "year":"unknown", "trackNumber":3, "discNumber":1}).as_object().unwrap() {
         backup["tracks"][0]["track"][key] = value.clone();
     }
@@ -131,4 +140,66 @@ fn legacy_backups_import_without_deprecated_fields_and_exports_remain_clean() {
     restored.export_catalogue(&path).unwrap();
     let exported: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_clean(&exported["tracks"][0]["track"]);
+}
+
+#[test]
+fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(), "favorite").unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute_batch(r#"
+        PRAGMA user_version=9;
+        UPDATE tracks SET title='AI title',artist='AI artist',album='AI release',edited=1,
+          json=json_set(json,'$.title','AI title','$.artist','AI artist','$.album','AI release',
+            '$.metadata',json('{"source":{"title":"Original","artist":"Artist","album":"Album"},
+              "manual":{"title":true,"artist":false,"album":false},
+              "ai":{"extractionId":"obsolete","proposal":{"fields":{"title":"AI title","contextDescription":"Old AI"},"sources":[]}}}'));
+        INSERT INTO metadata_jobs(youtube_id,token,created,manual,status,proposal)
+          VALUES('abcdefghijk','stale',0,1,'ready','{"fields":{"title":"Old proposal"}}');
+        INSERT INTO metadata_usage(youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens,cost)
+          VALUES('abcdefghijk','AI title','z-ai/glm-5.3-flash','relace/fp4',0,'ready',100,50,0,0.01);
+    "#).unwrap();
+    drop(sql);
+    drop(db);
+
+    let db = Library::new(root.path()).unwrap();
+    let restored = db.get("abcdefghijk").unwrap().unwrap();
+    assert_eq!(restored.title, "Original");
+    assert_eq!(restored.artist.as_deref(), Some("Artist"));
+    assert_eq!(restored.album.as_deref(), Some("Album"));
+    assert_eq!(restored.is_favorite, Some(true));
+    assert!(restored.in_library);
+    assert!(restored.metadata.is_none());
+    for category in [
+        tauri_app_lib::metadata_ai::Category::Confirmation,
+        tauri_app_lib::metadata_ai::Category::Extracted,
+    ] {
+        assert_eq!(db.metadata_jobs(category, "", 0).unwrap().total, 0);
+    }
+    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 0);
+    assert_eq!(
+        db.query(tauri_app_lib::library::Query {
+            search: Some("AI title".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        0
+    );
+    assert!(
+        db.local_backups()
+            .unwrap()
+            .iter()
+            .any(|b| b.kind == "pre-migration")
+    );
+    db.enqueue_metadata("abcdefghijk", true).unwrap();
+    drop(db);
+    let db = Library::new(root.path()).unwrap();
+    assert_eq!(
+        db.metadata_jobs(tauri_app_lib::metadata_ai::Category::Queue, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
 }

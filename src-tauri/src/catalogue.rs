@@ -128,7 +128,7 @@ impl Library {
         };
         let backup = Backup {
             format: "resonance-catalogue".into(),
-            version: 1,
+            version: 2,
             tracks,
             playlists,
         };
@@ -253,10 +253,25 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
         return Err("Backup terlalu besar".into());
     }
     let digest = format!("{:x}", Sha256::digest(&bytes));
-    let mut backup: Backup = serde_json::from_slice(&bytes).map_err(err)?;
-    if backup.format != "resonance-catalogue" || backup.version != 1 {
+    let mut document: serde_json::Value = serde_json::from_slice(&bytes).map_err(err)?;
+    if document["format"] != "resonance-catalogue"
+        || !matches!(document["version"].as_u64(), Some(1 | 2))
+    {
         return Err("Format atau versi backup tidak didukung".into());
     }
+    if document["version"] == 1
+        && let Some(rows) = document["tracks"].as_array_mut()
+    {
+        for row in rows {
+            let (track, edited) = crate::metadata_ai::old_track(
+                row["track"].clone(),
+                row["edited"].as_bool().unwrap_or(false),
+            )?;
+            row["track"] = serde_json::to_value(track).map_err(err)?;
+            row["edited"] = edited.into();
+        }
+    }
+    let mut backup: Backup = serde_json::from_value(document).map_err(err)?;
     let mut ids = HashSet::new();
     for item in &mut backup.tracks {
         if item.track.file_path.is_some()

@@ -13,29 +13,23 @@ test('shows a scheduled provider retry on the existing queue job', async ({ page
   await expect(page.getByRole('button', { name: 'Resume queue' })).toHaveCount(0);
 });
 
-for (const metadataLegacy of [false, true]) {
-  test(`refreshes a ${metadataLegacy ? 'legacy' : 'current'} pending suggestion in place`, async ({
-    page,
-  }) => {
-    await installTauriFixture(page, { metadataReady: true, metadataLegacy });
-    await page.goto('/collections?tab=metadata&filter=confirmation');
-    await page.getByText('Review suggested metadata').click();
-    await expect(page.getByText(/older recording checks/)).toHaveCount(metadataLegacy ? 1 : 0);
-    await page.getByRole('button', { name: 'Extract again' }).click();
-    await expect(page.getByText(/older recording checks/)).toHaveCount(0);
-    await expect
-      .poll(() =>
-        page.evaluate(() =>
-          (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls.filter(
-            ({ command }) => command === 'metadata_enqueue',
-          ),
+test('retries a pending suggestion in place', async ({ page }) => {
+  await installTauriFixture(page, { metadataReady: true });
+  await page.goto('/collections?tab=metadata&filter=confirmation');
+  await page.getByText('Review suggested metadata').click();
+  await page.getByRole('button', { name: 'Extract again' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls.filter(
+          ({ command }) => command === 'metadata_enqueue',
         ),
-      )
-      .toEqual([
-        { command: 'metadata_enqueue', args: { youtubeId: 'fixture0001', replaceEdits: true } },
-      ]);
-  });
-}
+      ),
+    )
+    .toEqual([
+      { command: 'metadata_enqueue', args: { youtubeId: 'fixture0001', replaceEdits: true } },
+    ]);
+});
 
 test('saves keys without retaining them in the WebView and reviews an explicit AI overwrite', async ({
   page,
@@ -85,31 +79,18 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(page.getByText('No matching tracks.')).toBeVisible();
   await search.fill('fixture');
   await page.getByText('Review suggested metadata').click();
-  await expect(page.getByText('Recording matched', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Canonical fixture title');
-  await expect(page.getByLabel('Title', { exact: true })).toHaveAccessibleDescription(
-    'Verified [1]',
-  );
-  await expect(page.getByLabel('Release year')).toHaveAccessibleDescription('Tentative [1]');
-  await expect(page.getByLabel('Release title', { exact: true })).toHaveAccessibleDescription(
-    'No evidence',
-  );
+  await expect(page.getByLabel('Artist', { exact: true })).toHaveValue('Fixture performer');
+  await expect(page.getByLabel('Release year')).toHaveCount(0);
   await page.getByLabel('Title', { exact: true }).fill('Reviewed fixture title');
-  await page.getByText('Evidence by value').click();
-  await expect(page.getByText('Fixture performer (vocal)', { exact: false })).toBeVisible();
-  await expect(page.getByText('Fixture performer alias', { exact: false })).toBeVisible();
-  await expect(page.getByText('Verified [1] · Incomplete evidence', { exact: true })).toBeVisible();
-  await expect(page.getByText('Exact recording', { exact: false })).toBeVisible();
-  await page.getByLabel('Release type').selectOption({ label: 'EP' });
-  await page.getByLabel('Release year').fill('2022');
-  await page.getByRole('button', { name: 'Replace all edits' }).click();
+  await page.getByRole('button', { name: 'Apply suggestion' }).click();
   await expect(page.getByText('No matching tracks.')).toBeVisible();
   await page.getByRole('button', { name: 'Extracted', exact: true }).click();
   await expect(page.getByText('Reviewed fixture title', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Usage History' }).click();
   await expect(page.getByText('OpenRouter cost reported')).toBeVisible();
-  await expect(page.getByText('$0.00018', { exact: true })).toBeVisible();
+  await expect(page.getByRole('definition').filter({ hasText: '$0.00018' })).toBeVisible();
   await page.getByRole('button', { name: 'YouTube Fixture', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'YouTube Fixture', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'All tracks' }).click();
@@ -133,7 +114,12 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
         youtubeId: 'fixture0001',
         token: 'test-token',
         replaceEdits: true,
-        edits: { title: 'Reviewed fixture title', releaseType: 'ep', releaseYear: 2022 },
+        edits: {
+          titles: [
+            { name: 'Reviewed fixture title', textLanguage: 'Japanese' },
+            { name: 'English fixture title', textLanguage: 'English' },
+          ],
+        },
       },
     },
   ]);
@@ -142,10 +128,9 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
 test('reviews titles extracted from one video and uses the saved fallback language', async ({
   page,
 }) => {
-  await installTauriFixture(page, { metadataReady: true, metadataVideoOnly: true });
+  await installTauriFixture(page, { metadataReady: true });
   await page.goto('/collections?tab=metadata&filter=confirmation');
   await page.getByText('Review suggested metadata').click();
-  await expect(page.getByText('Source video', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Release title')).toHaveCount(0);
   await expect(page.getByLabel('Language 2')).toHaveValue('English');
   await page.getByRole('textbox', { name: 'Title 2', exact: true }).fill('Localized fixture title');

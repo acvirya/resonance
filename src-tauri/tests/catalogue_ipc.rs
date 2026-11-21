@@ -71,10 +71,10 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
     let edited = invoke(
         "metadata_edit",
         json!({"youtubeId": "abcdefghijk", "edits": {
-            "alternativeTitles": ["A searchable name"], "releaseYear": 2004, "isCover": false
+            "titles": [{"textLanguage": "English", "name": "A searchable name"}], "contextDescription": "An IPC fixture"
         }}),
     );
-    assert_eq!(edited["metadata"]["overrides"]["releaseYear"], 2004);
+    assert_eq!(edited["metadata"]["contextDescription"], "An IPC fixture");
     let aliases = json!({"query": {"scope": "library", "search": "searchable name"}});
     assert_eq!(invoke("library_query", aliases.clone())["total"], 1);
     let history = invoke("undo_history", json!({}));

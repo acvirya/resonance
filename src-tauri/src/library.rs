@@ -39,46 +39,6 @@ pub(crate) fn search_terms(query: &str) -> String {
         .join(" AND ")
 }
 
-fn migrate_track_metadata(db: &mut Connection) -> Result<()> {
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(err)?;
-    let fields = ["albumArtist", "genre", "year", "trackNumber", "discNumber"];
-    let paths = fields.map(|field| format!("'$.{field}'")).join(",");
-    // Old Undo commands contain historical JSON. Enforce the current metadata shape
-    // at the storage boundary too, without discarding the inverse journal.
-    for (name, action) in [("insert", "INSERT"), ("update", "UPDATE OF json")] {
-        let condition = fields
-            .iter()
-            .map(|field| format!("json_type(NEW.json,'$.{field}') IS NOT NULL"))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        tx.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS tracks_metadata_{name} AFTER {action} ON tracks
-             WHEN {condition} BEGIN
-             UPDATE tracks SET json=json_remove(NEW.json,{paths}) WHERE youtube_id=NEW.youtube_id;
-             END;"
-        ))
-        .map_err(err)?;
-    }
-    let version: i64 = tx
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(err)?;
-    if version < 5 {
-        let condition = fields
-            .iter()
-            .map(|field| format!("json_type(json,'$.{field}') IS NOT NULL"))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        tx.execute_batch(&format!(
-            "UPDATE tracks SET json=json_remove(json,{paths}) WHERE {condition};"
-        ))
-        .map_err(err)?;
-        tx.pragma_update(None, "user_version", 5).map_err(err)?;
-    }
-    tx.commit().map_err(err)
-}
-
 pub fn canonical(mut track: Track) -> Result<Track> {
     let id = track
         .youtube_id
@@ -97,6 +57,14 @@ pub fn canonical(mut track: Track) -> Result<Track> {
         .artist
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
+    track.album = if track.music_metadata {
+        track
+            .album
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+    } else {
+        None
+    };
     track.file_path = None;
     track.has_embedded_cover = Some(false);
     track.in_library = false;
@@ -269,7 +237,6 @@ impl Library {
               COMMIT;").map_err(err)?;
         }
         crate::history::install(&mut db)?;
-        migrate_track_metadata(&mut db)?;
         crate::metadata_ai::install(&mut db)?;
         library.recover_pending_undo()?;
         library.retry_cleanup()?;
@@ -418,19 +385,20 @@ impl Library {
         let mut track = canonical(track)?;
         // IPC snapshots are not authoritative for provenance or previous suggestions.
         track.metadata = None;
-        let previous: Option<(String, bool)> = db
+        let previous: Option<String> = db
             .query_row(
-                "SELECT json,edited FROM tracks WHERE youtube_id=?1",
+                "SELECT json FROM tracks WHERE youtube_id=?1",
                 [&track.youtube_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )
             .optional()
             .map_err(err)?;
-        if let Some((json, edited)) = previous {
+        if let Some(json) = previous {
             let mut saved: Track = serde_json::from_str(&json).map_err(err)?;
             let upgrade = track.music_metadata && (refresh || !saved.music_metadata);
             if upgrade {
-                crate::metadata_ai::refresh_source(&mut track, &mut saved, edited);
+                track.album = track.album.or(saved.album.take());
+                crate::metadata_ai::refresh_source(&mut track, &mut saved);
             } else {
                 track.title = saved.title;
                 track.artist = saved.artist;
@@ -544,15 +512,15 @@ impl Library {
             )?;
         }
         let track = if action == "metadata" {
-            let (json, edited): (String, bool) = tx
+            let json: String = tx
                 .query_row(
-                    "SELECT json,edited FROM tracks WHERE youtube_id=?1",
+                    "SELECT json FROM tracks WHERE youtube_id=?1",
                     [&track.youtube_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| r.get(0),
                 )
                 .map_err(err)?;
             let mut current = serde_json::from_str(&json).map_err(err)?;
-            crate::metadata_ai::manual_edit(&mut current, requested, edited);
+            crate::metadata_ai::manual_edit(&mut current, requested);
             current
         } else {
             Self::upsert(&tx, track, action == "remember")?

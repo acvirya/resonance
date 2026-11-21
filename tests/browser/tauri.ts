@@ -19,8 +19,6 @@ export async function installTauriFixture(
     metadataArtist?: string;
     metadataRetryAt?: number;
     metadataReady?: boolean;
-    metadataLegacy?: boolean;
-    metadataVideoOnly?: boolean;
     remoteCoverUrl?: string;
     playbackError?: string;
     playbackDelay?: number;
@@ -86,8 +84,6 @@ export async function installTauriFixture(
       metadataArtist,
       metadataRetryAt,
       metadataReady,
-      metadataLegacy,
-      metadataVideoOnly,
       remoteCoverUrl,
       playbackError,
       playbackDelay,
@@ -199,87 +195,14 @@ export async function installTauriFixture(
           : 'none';
       const proposal: MetadataProposal = {
         fields: {
-          title: 'Canonical fixture title',
-          alternativeTitles: ['Fixture alias'],
-          versionLabel: null,
-          artists: [{ name: 'Fixture performer', aliases: [], role: 'vocal' }],
-          artistGroups: null,
-          album: null,
-          alternativeAlbumTitles: [],
-          releaseYear: 2021,
-          isCover: false,
-          isInstrumental: null,
+          titles: [
+            { textLanguage: 'Japanese', name: 'Canonical fixture title' },
+            { textLanguage: 'English', name: 'English fixture title' },
+          ],
+          artists: ['Fixture performer'],
+          contextDescription: 'Description from the linked video.',
         },
-        uncertain: metadataLegacy,
-        recordingValidated: !metadataLegacy,
-        evidence: { title: [1], releaseYear: [1], artists: [1] },
-        uncertainFields: ['releaseYear'],
-        sources: [
-          {
-            id: 1,
-            url: 'https://example.org/release',
-            title: 'Official credits',
-            text: 'Credits excerpt',
-          },
-        ],
-        ...(!metadataLegacy &&
-          !metadataVideoOnly && {
-            recording: {
-              matched: true,
-              sources: { 1: { relationship: 'exact_recording' as const } },
-            },
-            provenance: {
-              title: {
-                status: 'verified' as const,
-                partial: false,
-                claims: [
-                  { value: 'Canonical fixture title', status: 'verified' as const, sources: [1] },
-                ],
-              },
-              artists: {
-                status: 'verified' as const,
-                partial: true,
-                claims: [
-                  {
-                    value: { name: 'Fixture performer', role: 'vocal' as const },
-                    status: 'verified' as const,
-                    sources: [1],
-                    aliases: [
-                      {
-                        value: 'Fixture performer alias',
-                        status: 'tentative' as const,
-                        sources: [1],
-                      },
-                    ],
-                  },
-                ],
-              },
-              releaseYear: {
-                status: 'tentative' as const,
-                partial: false,
-                claims: [{ value: 2021, status: 'tentative' as const, sources: [1] }],
-              },
-              album: { status: 'missing' as const, partial: false, claims: [] },
-            },
-          }),
       };
-      if (metadataVideoOnly) {
-        proposal.videoOnly = true;
-        proposal.recordingValidated = false;
-        proposal.fields.titles = [
-          { textLanguage: 'Japanese', name: 'Canonical fixture title' },
-          { textLanguage: 'English', name: 'English fixture title' },
-        ];
-        proposal.fields.contextDescription = 'Description from the linked video.';
-        proposal.sources = [
-          {
-            id: 1,
-            url: 'https://www.youtube.com/watch?v=fixture0001',
-            title: 'YouTube Fixture',
-            text: '',
-          },
-        ];
-      }
       let nextId = 1;
       let playing = false;
       let loaded: string | null = null;
@@ -345,8 +268,6 @@ export async function installTauriFixture(
                 return;
               case 'metadata_enqueue':
                 metadataState = 'ready';
-                proposal.uncertain = false;
-                proposal.recordingValidated = true;
                 return;
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
@@ -377,33 +298,28 @@ export async function installTauriFixture(
                 const approving = command === 'metadata_approve';
                 const previous = all().find((item) => item.youtubeId === args.youtubeId)!;
                 const edits = args.edits as MetadataEdits;
-                const names = (credits: MetadataEdits['artists']) =>
-                  credits?.map(({ name }) => name).join(', ') ?? '';
+                const fields = {
+                  ...previous.metadata,
+                  ...(approving ? proposal.fields : {}),
+                  ...edits,
+                };
                 const track = {
                   ...previous,
-                  title: edits.title ?? (approving ? proposal.fields.title! : previous.title),
-                  artist:
-                    edits.artists === undefined
-                      ? approving
-                        ? names(proposal.fields.artists)
-                        : previous.artist
-                      : names(edits.artists),
+                  title: fields.titles?.[0]?.name ?? previous.title,
+                  artist: fields.artists?.join(', ') ?? previous.artist,
                   edited: true,
                   metadata: {
+                    ...fields,
                     source: previous.metadata?.source ?? {
                       title: previous.title,
-                      artist: previous.artist,
-                      album: null,
+                      artist: previous.artist ?? null,
                     },
                     manual: {
-                      title: edits.title !== undefined,
-                      artist: edits.artists !== undefined,
-                      album: edits.album !== undefined,
+                      titles: edits.titles !== undefined,
+                      artists: edits.artists !== undefined,
+                      contextDescription: edits.contextDescription !== undefined,
                     },
-                    overrides: { ...previous.metadata?.overrides, ...edits },
-                    ai: approving
-                      ? { extractionId: 'test-token', proposal }
-                      : (previous.metadata?.ai ?? null),
+                    extractionId: approving ? 'test-token' : previous.metadata?.extractionId,
                   },
                 };
                 db.records[track.id] = track;
@@ -417,7 +333,6 @@ export async function installTauriFixture(
                   completionTokens: 80,
                   cachedTokens: 40,
                   cost: 0.00018,
-                  tavilyCredits: 2,
                 };
                 if (metadataState === 'none')
                   return { total: 0, items: [], totals: { ...totals, cost: null } };
@@ -923,8 +838,6 @@ export async function installTauriFixture(
       metadataArtist: options.metadataArtist,
       metadataRetryAt: options.metadataRetryAt,
       metadataReady: options.metadataReady ?? false,
-      metadataLegacy: options.metadataLegacy ?? false,
-      metadataVideoOnly: options.metadataVideoOnly ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,

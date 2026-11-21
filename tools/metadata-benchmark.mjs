@@ -81,7 +81,11 @@ export function score(cases, rows) {
   const errors = [];
   for (const { youtubeId, expected } of casesById.values()) {
     const prediction = predictions.get(youtubeId);
-    const actual = prediction?.fields ?? {};
+    const extracted = prediction?.fields;
+    const actual =
+      videoOnly && extracted
+        ? { ...extracted, title: extracted.titles?.[0]?.name ?? extracted.title }
+        : (extracted ?? {});
     const misses = {};
     for (const key of scalarFields) {
       if (expected[key] === undefined) continue;

@@ -24,18 +24,17 @@ CREATE TABLE IF NOT EXISTS metadata_usage (
     prompt_tokens INTEGER NOT NULL,
     completion_tokens INTEGER NOT NULL,
     cached_tokens INTEGER NOT NULL,
-    cost REAL,
-    tavily_credits INTEGER NOT NULL
+    cost REAL
 );
 CREATE INDEX IF NOT EXISTS metadata_usage_track ON metadata_usage(youtube_id,id DESC);
 
 CREATE VIEW metadata_incomplete_tracks AS
 SELECT youtube_id FROM tracks
-WHERE in_library=1 AND json_extract(json,'$.metadata.ai.extractionId') IS NULL
+WHERE in_library=1 AND json_extract(json,'$.metadata.extractionId') IS NULL
   AND (
-    (NOT coalesce(json_extract(json,'$.metadata.manual.title'),edited)
+    (NOT coalesce(json_extract(json,'$.metadata.manual.titles'),edited)
       AND NOT coalesce(json_extract(json,'$.musicTitleAvailable'),json_extract(json,'$.musicMetadata'),0))
-    OR (trim(artist)='' AND NOT coalesce(json_extract(json,'$.metadata.manual.artist'),edited))
+    OR (trim(artist)='' AND NOT coalesce(json_extract(json,'$.metadata.manual.artists'),edited))
   );
 
 CREATE TRIGGER metadata_member_insert AFTER INSERT ON tracks
@@ -69,20 +68,12 @@ BEGIN
     DELETE FROM metadata_jobs WHERE youtube_id=OLD.youtube_id;
 END;
 
--- FTS keeps its existing layout. Accepted aliases and group credits participate in search.
+-- Include multilingual titles in the existing FTS index.
 CREATE VIEW searchable_tracks AS
 SELECT t.rowid,t.youtube_id,
-    t.title || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(
-        coalesce(t.json -> '$.metadata.overrides.alternativeTitles', t.json -> '$.metadata.ai.proposal.fields.alternativeTitles'))),'')
-    || ' ' || coalesce((SELECT group_concat(json_extract(value,'$.name'),' ') FROM json_each(
-        coalesce(t.json -> '$.metadata.overrides.titles', t.json -> '$.metadata.ai.proposal.fields.titles'))),'') AS title,
-    t.artist || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(
-        coalesce(t.json -> '$.metadata.overrides.artistGroups', t.json -> '$.metadata.ai.proposal.fields.artistGroups'))),'')
-           || ' ' || coalesce((SELECT group_concat(alias.value,' ') FROM json_each(
-                               coalesce(t.json -> '$.metadata.overrides.artists', t.json -> '$.metadata.ai.proposal.fields.artists')) a,
-                               json_each(a.value,'$.aliases') alias WHERE a.type='object'),'') AS artist,
-    t.album || ' ' || coalesce((SELECT group_concat(value,' ') FROM json_each(
-        coalesce(t.json -> '$.metadata.overrides.alternativeAlbumTitles', t.json -> '$.metadata.ai.proposal.fields.alternativeAlbumTitles'))),'') AS album
+    t.title || ' ' || coalesce((SELECT group_concat(json_extract(value,'$.name'),' ')
+        FROM json_each(t.json,'$.metadata.titles')),'') AS title,
+    t.artist, t.album
 FROM tracks t;
 CREATE TRIGGER IF NOT EXISTS tracks_insert AFTER INSERT ON tracks BEGIN
     INSERT INTO search(rowid,youtube_id,title,artist,album)
@@ -90,8 +81,7 @@ CREATE TRIGGER IF NOT EXISTS tracks_insert AFTER INSERT ON tracks BEGIN
 END;
 CREATE TRIGGER IF NOT EXISTS tracks_update AFTER UPDATE OF json,title,artist,album ON tracks
 WHEN OLD.title IS NOT NEW.title OR OLD.artist IS NOT NEW.artist OR OLD.album IS NOT NEW.album
-     OR json_extract(OLD.json,'$.metadata.ai.extractionId') IS NOT json_extract(NEW.json,'$.metadata.ai.extractionId')
-     OR json_extract(OLD.json,'$.metadata.overrides') IS NOT json_extract(NEW.json,'$.metadata.overrides')
+     OR json_extract(OLD.json,'$.metadata.titles') IS NOT json_extract(NEW.json,'$.metadata.titles')
 BEGIN
     DELETE FROM search WHERE rowid=OLD.rowid;
     INSERT INTO search(rowid,youtube_id,title,artist,album)

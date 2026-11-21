@@ -158,9 +158,9 @@
 
 {#snippet currentMetadata(job: MetadataJob)}
   {@const meta = job.track.metadata}
-  {@const fields = meta?.ai?.proposal.fields}
+  {@const fields = meta?.extractionId ? meta : undefined}
   <dl class="grid gap-2 text-xs sm:grid-cols-3">
-    {#each [['Title', job.track.title, meta?.manual.title, fields?.title], ['Artist', job.track.artist || 'Unknown Artist', meta?.manual.artist, fields?.artists], ['Album', job.track.album || '—', meta?.manual.album, fields?.album]] as [label, value, manual, ai] (label)}
+    {#each [['Title', job.track.title, meta?.manual.titles, fields?.titles?.length], ['Artist', job.track.artist || 'Unknown Artist', meta?.manual.artists, fields?.artists?.length], ['Album', job.track.album || '—', false, false]] as [label, value, manual, ai] (label)}
       <div class="min-w-0">
         <dt class="text-zinc-400">{label} · {manual ? 'Manual' : ai != null ? 'AI' : 'YouTube'}</dt>
         <dd class="mt-1 wrap-anywhere text-zinc-200">{value}</dd>
@@ -250,7 +250,7 @@
         {#each jobs?.items ?? [] as job (job.track.id)}
           {@const id = job.track.youtubeId}
           {@const token = job.token}
-          {@const proposal = job.proposal ?? job.track.metadata?.ai?.proposal}
+          {@const proposal = job.proposal}
           {@const detailsId = `${category.id}:${job.track.id}:${token ?? ''}`}
           <article class="min-w-0 space-y-3 rounded-xl border border-zinc-800 p-3">
             <div class="flex min-w-0 flex-wrap items-center gap-3">
@@ -288,7 +288,7 @@
                 {/if}
               </div>
             </div>
-            {#if proposal && (job.status === 'ready' || job.status === 'extracted')}
+            {#if (proposal && job.status === 'ready') || (job.track.metadata && job.status === 'extracted')}
               <details
                 class="space-y-3 rounded-lg border border-zinc-800 p-3 text-sm"
                 open={expanded === detailsId}
@@ -300,11 +300,11 @@
                 <summary class="cursor-pointer font-medium"
                   >{job.status === 'ready'
                     ? 'Review suggested metadata'
-                    : 'View AI metadata and sources'}</summary
+                    : 'View extracted metadata'}</summary
                 >
                 {#if expanded === detailsId}
                   {@render currentMetadata(job)}
-                  {#if id && token && job.status === 'ready'}
+                  {#if id && token && proposal && job.status === 'ready'}
                     {#key token}
                       <MetadataReview
                         {proposal}
@@ -317,8 +317,8 @@
                           void act(id, () => metadataAi.enqueue(id, job.replaceEdits))}
                       />
                     {/key}
-                  {:else}
-                    <MetadataProposal {proposal} />
+                  {:else if job.track.metadata}
+                    <MetadataProposal fields={job.track.metadata} />
                   {/if}
                 {/if}
               </details>

@@ -17,14 +17,12 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel(/album artist|genre|track number|disc number/i)).toHaveCount(0);
   await dialog.getByLabel('Title', { exact: true }).fill('Edited Song');
-  await dialog.getByLabel('Alternative titles', { exact: true }).fill('Alternative\n別名');
-  await dialog.getByLabel('Version', { exact: true }).fill('Live');
-  await dialog.getByLabel('Artist aliases').fill('Alternative name');
-  await dialog.getByLabel('Artist groups').fill('Official group');
-  await dialog.getByLabel('Alternative release titles').fill('別アルバム');
-  await dialog.getByLabel('Release year').fill('2020');
-  await dialog.getByLabel('Recording').selectOption({ label: 'Original' });
-  await dialog.getByLabel('Vocals').selectOption({ label: 'Instrumental' });
+  await dialog.getByRole('button', { name: 'Add title' }).click();
+  await dialog.getByLabel('Title 2', { exact: true }).fill('Alternative');
+  await dialog.getByLabel('Language 2').fill('English');
+  await dialog.getByLabel('Artist', { exact: true }).fill('Edited artist');
+  await dialog.getByLabel('Context description').fill('From the video');
+  await expect(dialog.getByLabel('Release year')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Save metadata' }).click();
   await expect(dialog).not.toBeVisible();
   await page.getByLabel('Clear search').click();
@@ -57,10 +55,13 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
     .getByRole('row', { name: 'Resume Edited Song', exact: true })
     .click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
-  await expect(page.getByRole('dialog').getByLabel('Artist aliases')).toHaveValue(
-    'Alternative name',
+  await expect(page.getByRole('dialog').getByLabel('Artist', { exact: true })).toHaveValue(
+    'Edited artist',
   );
-  await expect(page.getByRole('dialog').getByLabel('Release year')).toHaveValue('2020');
+  await expect(page.getByRole('dialog').getByLabel('Title 2', { exact: true })).toHaveValue('Alternative');
+  await expect(page.getByRole('dialog').getByLabel('Context description')).toHaveValue(
+    'From the video',
+  );
 });
 
 test('Music titles stay separate from protected source titles across edits and reloads', async ({
@@ -81,7 +82,7 @@ test('Music titles stay separate from protected source titles across edits and r
   await page.getByRole('menuitem', { name: 'Edit Metadata', exact: true }).click();
   const editor = page.getByRole('dialog');
   await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('Music Source Title');
-  await expect(editor.getByLabel('Artist', { exact: true })).toHaveValue('');
+  await expect(editor.getByLabel('Artist', { exact: true })).toHaveCount(0);
   await expect(editor.getByLabel(/raw|uploader/i)).toHaveCount(0);
   await editor.getByLabel('Title', { exact: true }).fill('My Music Title');
   await editor.getByRole('button', { name: 'Save metadata' }).click();

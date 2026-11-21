@@ -80,15 +80,8 @@ it('restores the preferred display title without persisting the AI proposal', ()
   const saved = sessionTrack({
     ...track,
     metadata: {
-      manual: { title: false },
-      ai: {
-        proposal: {
-          fields: {
-            titles: [{ textLanguage: 'French', name: 'Chanson' }, null],
-            contextDescription: 'Not needed for playback',
-          },
-        },
-      },
+      titles: [{ textLanguage: 'French', name: 'Chanson' }, null],
+      contextDescription: 'Not needed for playback',
     },
   });
   expect(saved).not.toHaveProperty('metadata');

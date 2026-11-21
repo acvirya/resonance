@@ -29,7 +29,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 - [x] Metadata YouTube Music berdasarkan ID video yang sama; pengayaan hasil Explore secara progresif.
 - [x] Judul sumber (`rawTitle`) terpisah dari judul musik yang dapat diedit; judul Music diprioritaskan, dengan fallback judul video. Uploader/channel tidak disimpan atau dijadikan artist. Artist kosong ditampilkan sebagai Unknown Artist. Migrasi menjaga edit pribadi dan pencarian terindeks.
-- [x] Editor metadata katalog hanya untuk anggota Collections, dengan validasi native dan tiga field: judul musik, artist dan album. Album Artist, Genre, Year, Track Number dan Disc Number tidak disimpan; migrasi membersihkan data lama, impor dan Undo tetap kompatibel. Perubahan hanya di database, tidak menulis tag atau mengubah SHA audio.
+- [x] Editor metadata katalog hanya untuk anggota Collections. Judul per bahasa, artis, dan deskripsi konteks dapat diedit. Album bersumber dari YouTube Music. Perubahan disimpan di database tanpa menulis tag audio atau mengubah SHA aset.
 - [x] Cover offline sebagai sidecar di folder aset yang sama.
 - [x] Global media keys, tray, mini player always-on-top dan notifikasi saat tidak fokus.
 - [x] Title bar custom dengan menu mini/full, minimize/maximize/restore/close, drag dan double-click maximize.

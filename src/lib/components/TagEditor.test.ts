@@ -32,7 +32,7 @@ it('saves a typed edit over IPC and closes only after success', async () => {
   await fireEvent.click(screen.getByText('Save metadata'));
   expect(invoke).toHaveBeenCalledWith('metadata_edit', {
     youtubeId: 'abcdefghijk',
-    edits: { title: 'New' },
+    edits: { titles: [{ name: 'New', textLanguage: 'unknown' }] },
   });
   await vi.waitFor(() => expect(editor.track).toBeNull());
   expect(playlists.items[0].tracks[0].title).toBe('New');
