@@ -588,12 +588,11 @@
 {#if restore}
   <Drawer
     label="Restore catalogue"
-    onclose={() => {
-      if (!catalogueBusy) restore = null;
-    }}
+    heading="Pratinjau pemulihan"
+    busy={catalogueBusy}
+    onclose={() => (restore = null)}
   >
-    <div class="space-y-5 p-5">
-      <h2 class="text-xl font-semibold">Pratinjau pemulihan</h2>
+    <div class="min-h-0 space-y-5 overflow-y-auto px-5 pt-2 pb-5">
       <p class="text-sm text-zinc-400">
         Audio tidak disertakan. Isi backup digabungkan dengan katalog saat ini. Metadata, favorit,
         dan playlist dengan ID yang sama akan mengikuti backup. Perubahan ini dapat di-Undo.
@@ -608,8 +607,11 @@
       </dl>
       <p class="text-xs text-zinc-400">Backup katalog saat ini dibuat sebelum pemulihan.</p>
       <div class="flex flex-wrap gap-3">
-        <button class="button-secondary" disabled={catalogueBusy} onclick={() => (restore = null)}
-          >Cancel</button
+        <button
+          class="button-secondary"
+          data-drawer-focus
+          disabled={catalogueBusy}
+          onclick={() => (restore = null)}>Cancel</button
         >
         <button
           class="button-primary"

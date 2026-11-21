@@ -22,7 +22,8 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
-    await review.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await review.getByRole('button', { name: 'Close dialog', exact: true }).click();
+    await expect(review).not.toBeVisible();
     expect(await page.evaluate(() => (window as any).__installedOffer)).toBeUndefined();
     await page.getByRole('button', { name: 'Review 0.2.0', exact: true }).click();
     await review.getByRole('button', { name: 'Verify and install', exact: true }).click();

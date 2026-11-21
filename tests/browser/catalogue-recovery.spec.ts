@@ -12,6 +12,7 @@ test('diagnostics can be exported from settings', async ({ page }) => {
 });
 
 test('automatic backup restore requires a preview and explicit confirmation', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 640 });
   await installTauriFixture(page);
   await page.goto('/settings');
   const section = page.getByRole('region', { name: 'Catalogue backup and recovery' });
@@ -21,7 +22,13 @@ test('automatic backup restore requires a preview and explicit confirmation', as
   const drawer = page.getByRole('dialog', { name: 'Restore catalogue' });
   await expect(drawer).toContainText('Edit metadata');
   expect(await page.evaluate(() => (window as any).__restoredCatalogue)).toBeUndefined();
-  await drawer.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await expect(drawer).not.toBeVisible();
+  expect(await page.evaluate(() => (window as any).__restoredCatalogue)).toBeUndefined();
+  await section.getByRole('button', { name: 'Preview restore' }).click();
+  await page.getByRole('button', { name: 'Dismiss restore catalogue', exact: true }).click({
+    position: { x: 10, y: 10 },
+  });
   await expect(drawer).not.toBeVisible();
   expect(await page.evaluate(() => (window as any).__restoredCatalogue)).toBeUndefined();
   await section.getByRole('button', { name: 'Preview restore' }).click();

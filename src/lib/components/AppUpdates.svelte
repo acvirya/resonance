@@ -102,14 +102,11 @@
 {#if confirm && status?.offer}
   <Drawer
     label="Application update"
-    onclose={() => {
-      if (!busy) confirm = false;
-    }}
+    heading={`${status.offer.rollback ? 'Rollback' : 'Update'} Resonance ${status.offer.version}`}
+    {busy}
+    onclose={() => (confirm = false)}
   >
-    <div class="space-y-5 p-5">
-      <h2 class="text-xl font-semibold">
-        {status.offer.rollback ? 'Rollback' : 'Update'} Resonance {status.offer.version}
-      </h2>
+    <div class="min-h-0 space-y-5 overflow-y-auto px-5 pt-2 pb-5">
       <p class="text-sm text-zinc-400">
         Aplikasi akan ditutup untuk mengganti aplikasi dan extractor. Katalog saat ini dibackup
         sebelum pemasangan.
@@ -129,8 +126,11 @@
             : `Mengunduh pembaruan: ${(progress.received / 1024 ** 2).toFixed(1)} MB${progress.total ? ` / ${(progress.total / 1024 ** 2).toFixed(1)} MB` : ''}`}
         </p>{/if}
       <div class="flex flex-wrap gap-3">
-        <button class="button-secondary" disabled={busy} onclick={() => (confirm = false)}
-          >Cancel</button
+        <button
+          class="button-secondary"
+          data-drawer-focus
+          disabled={busy}
+          onclick={() => (confirm = false)}>Cancel</button
         >
         <button class="button-primary" disabled={busy} onclick={() => void install()}
           >{busy ? 'Memproses…' : 'Verify and install'}</button
