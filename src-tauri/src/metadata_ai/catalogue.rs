@@ -34,7 +34,7 @@ impl Default for Configuration {
     }
 }
 
-pub(crate) const SCHEMA_VERSION: i64 = 15;
+pub(crate) const SCHEMA_VERSION: i64 = 17;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
@@ -66,6 +66,36 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
     ).map_err(err)? {
         tx.execute_batch("ALTER TABLE metadata_jobs ADD COLUMN discard_result INTEGER NOT NULL DEFAULT 0;")
             .map_err(err)?;
+    }
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('metadata_jobs') WHERE name='cancelled_seed_generation')",
+        [],
+        |row| row.get::<_, bool>(0),
+    ).map_err(err)? {
+        tx.execute_batch(
+            "ALTER TABLE metadata_jobs DROP COLUMN cancelled_seed_generation;
+             DELETE FROM settings WHERE key='metadata_seed_generation';",
+        )
+        .map_err(err)?;
+    }
+    // Older releases used 'dismissed' for both removed jobs and rejected results.
+    let removed = tx
+        .execute(
+            "DELETE FROM metadata_jobs
+         WHERE status='dismissed' AND discard_result=0 AND batch_configuration IS NULL
+           AND (attempt=0 OR EXISTS(SELECT 1 FROM metadata_usage u
+               WHERE u.youtube_id=metadata_jobs.youtube_id AND u.status='failed'))
+           AND NOT EXISTS(SELECT 1 FROM metadata_usage u
+               WHERE u.youtube_id=metadata_jobs.youtube_id AND u.status='completed')",
+            [],
+        )
+        .map_err(err)?;
+    if removed > 0 {
+        tx.execute(
+            "DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done')",
+            [],
+        )
+        .map_err(err)?;
     }
     if version < 13 {
         install_eligibility_index(&tx)?;
@@ -621,12 +651,21 @@ impl Library {
         tx.commit().map_err(err)
     }
 
+    pub fn remove_metadata_job(&self, id: &str, token: &str) -> Result<()> {
+        validate_youtube_id(id)?;
+        self.connect()?.execute(
+            "DELETE FROM metadata_jobs WHERE youtube_id=?1 AND token=?2 AND status IN ('queued','failed')",
+            params![id, token],
+        ).map_err(err)?;
+        Ok(())
+    }
+
     pub fn dismiss_metadata(&self, id: &str, token: &str) -> Result<()> {
         validate_youtube_id(id)?;
         let db = self.connect()?;
         db.execute(
             "UPDATE metadata_jobs SET status='dismissed',proposal=NULL,error=NULL
-             WHERE youtube_id=?1 AND token=?2 AND status IN ('queued','failed','ready')
+             WHERE youtube_id=?1 AND token=?2 AND status='ready'
              AND token IS NOT (SELECT json_extract(json,'$.metadata.extractionId')
                                FROM tracks WHERE youtube_id=?1)",
             params![id, token],
@@ -690,8 +729,8 @@ impl Library {
             .map_err(err)?;
             if previously_extracted {
                 tx.execute(
-                    "INSERT INTO metadata_jobs(youtube_id,token,created,status)
-                     VALUES(?1,?2,?3,'dismissed') ON CONFLICT(youtube_id) DO NOTHING",
+                    "INSERT INTO metadata_jobs(youtube_id,token,created,status,discard_result)
+                     VALUES(?1,?2,?3,'dismissed',1) ON CONFLICT(youtube_id) DO NOTHING",
                     params![id, new_token(), now()],
                 )
                 .map_err(err)?;

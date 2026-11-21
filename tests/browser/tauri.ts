@@ -320,6 +320,9 @@ export async function installTauriFixture(
               case 'metadata_enqueue':
                 metadataState = 'ready';
                 return;
+              case 'metadata_remove_job':
+                if (metadataState === 'queued') metadataState = 'none';
+                return;
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
                 const current =

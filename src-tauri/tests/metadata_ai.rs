@@ -334,6 +334,122 @@ fn enabling_both_scan_settings_reuses_existing_jobs_across_policy_changes() {
 }
 
 #[test]
+fn removed_jobs_leave_no_record_and_rescan_only_queues_one_job_per_track() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(missing_title(OTHER), "add").unwrap();
+    db.enqueue_metadata(OTHER, true).unwrap();
+    let reviewed = db.claim_metadata().unwrap().unwrap();
+    db.finish_metadata(&reviewed, &db.metadata_configuration().unwrap(), &success())
+        .unwrap();
+    db.remove_metadata_job(OTHER, &reviewed.token).unwrap();
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
+    db.dismiss_metadata(OTHER, &reviewed.token).unwrap();
+
+    db.remember(missing_title(SONG), "add").unwrap();
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    let queue = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    let old_token = queue.items[0].token.as_deref().unwrap();
+    db.remove_metadata_job(SONG, old_token).unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    let has_job = || {
+        sql.query_row(
+            "SELECT EXISTS(SELECT 1 FROM metadata_jobs WHERE youtube_id=?1)",
+            [SONG],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()
+    };
+    assert!(!has_job());
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert!(db.claim_metadata().unwrap().is_none());
+
+    let db = Library::new(root.path()).unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert!(db.claim_metadata().unwrap().is_none());
+    db.configure_metadata(|config| config.override_youtube_music = true)
+        .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+    db.remove_metadata_job(SONG, old_token).unwrap();
+    let resumed = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(resumed.total, 1);
+    assert_ne!(resumed.items[0].token.as_deref(), Some(old_token));
+    assert_eq!(resumed.items[0].track.youtube_id.as_deref(), Some(SONG));
+
+    db.configure_metadata(|config| config.auto_extract = false)
+        .unwrap();
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
+    let work = db.claim_metadata().unwrap().unwrap();
+    assert_eq!(Some(&work.token), resumed.items[0].token.as_ref());
+    assert_eq!(work.attempt, 1);
+    db.remove_metadata_job(SONG, &work.token).unwrap();
+    assert!(has_job());
+    let failure = Outcome {
+        usage: Usage::default(),
+        result: Err(Failure {
+            message: "Unavailable".into(),
+            retry: false,
+            pause: false,
+            retry_after: None,
+        }),
+    };
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &failure)
+        .unwrap();
+    db.remove_metadata_job(SONG, &work.token).unwrap();
+    assert!(!has_job());
+    assert!(db.claim_metadata().unwrap().is_none());
+    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 2);
+}
+
+#[test]
+fn older_queue_migration_recovers_removed_jobs_without_reopening_rejected_results() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(missing_title(SONG), "add").unwrap();
+    db.remember(missing_title(OTHER), "add").unwrap();
+    db.remember(missing_title(PLAYBACK), "add").unwrap();
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(3));
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    drop(db);
+
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute_batch(
+        "ALTER TABLE metadata_jobs ADD COLUMN cancelled_seed_generation INTEGER;
+         INSERT INTO settings(key,value) VALUES('metadata_seed_generation','1');
+         UPDATE metadata_jobs SET status='dismissed';
+         UPDATE metadata_jobs SET attempt=1 WHERE youtube_id='lmnopqrstuv';
+         INSERT INTO metadata_usage(youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens)
+         VALUES('lmnopqrstuv','Track','example/model','example',0,'failed',0,0,0),
+               ('zyxwvutsrqp','Track','example/model','example',0,'completed',10,10,0);
+         PRAGMA user_version=16;",
+    )
+    .unwrap();
+    drop(sql);
+
+    let db = Library::new(root.path()).unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(2));
+    for id in [SONG, OTHER] {
+        let work = db.claim_metadata().unwrap().unwrap();
+        assert_eq!(work.track.youtube_id.as_deref(), Some(id));
+        assert_eq!(work.attempt, 1);
+    }
+    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 2);
+    assert!(db.claim_metadata().unwrap().is_none());
+}
+
+#[test]
 fn album_only_edit_invalidates_in_flight_auto_result_and_explicit_extraction_still_works() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();
@@ -491,6 +607,35 @@ fn reset_discards_pending_ai_and_can_restore_a_legacy_album_without_guessing() {
     .unwrap();
     assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
     assert!(db.claim_metadata().unwrap().is_none());
+}
+
+#[test]
+fn reset_keeps_extracted_tracks_without_a_local_job_out_of_future_automatic_scans() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(missing_title(SONG), "add").unwrap();
+    db.enqueue_metadata(SONG, false).unwrap();
+    let job = db.claim_metadata().unwrap().unwrap();
+    db.finish_metadata(&job, &db.metadata_configuration().unwrap(), &success())
+        .unwrap();
+    db.approve_metadata(SONG, &job.token, false).unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute("DELETE FROM metadata_jobs WHERE youtube_id=?1", [SONG])
+        .unwrap();
+    db.reset_metadata(SONG, None).unwrap();
+
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
+    assert!(db.claim_metadata().unwrap().is_none());
+    let discarded: bool = sql
+        .query_row(
+            "SELECT discard_result FROM metadata_jobs WHERE youtube_id=?1",
+            [SONG],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(discarded);
 }
 
 #[test]

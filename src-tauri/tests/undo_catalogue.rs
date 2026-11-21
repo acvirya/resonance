@@ -275,7 +275,7 @@ fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_histo
         assert_eq!(
             sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            15
+            17
         );
         assert!(sql.prepare("SELECT id,moves FROM undo_attempts").is_ok());
         assert!(

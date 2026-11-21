@@ -421,6 +421,20 @@ pub async fn metadata_enqueue(
 }
 
 #[tauri::command]
+pub async fn metadata_remove_job(
+    app: AppHandle,
+    library: State<'_, Library>,
+    youtube_id: String,
+    token: String,
+) -> Result<()> {
+    library
+        .run(move |library| library.remove_metadata_job(&youtube_id, &token))
+        .await?;
+    let _ = app.emit(CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn metadata_dismiss(
     app: AppHandle,
     library: State<'_, Library>,

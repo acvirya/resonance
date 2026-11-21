@@ -107,6 +107,7 @@ pub fn run() {
             metadata_ai::metadata_resume,
             metadata_ai::metadata_jobs,
             metadata_ai::metadata_enqueue,
+            metadata_ai::metadata_remove_job,
             metadata_ai::metadata_dismiss,
             metadata_ai::metadata_approve,
             metadata_ai::metadata_edit,

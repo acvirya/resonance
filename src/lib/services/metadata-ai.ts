@@ -42,6 +42,8 @@ export const metadataAi = {
     invoke<MetadataPage<MetadataJob>>('metadata_jobs', { category, search, offset }),
   enqueue: (youtubeId: string, replaceEdits: boolean) =>
     invoke<void>('metadata_enqueue', { youtubeId, replaceEdits }),
+  removeJob: (youtubeId: string, token: string) =>
+    invoke<void>('metadata_remove_job', { youtubeId, token }),
   dismiss: (youtubeId: string, token: string) =>
     invoke<void>('metadata_dismiss', { youtubeId, token }),
   edit: (youtubeId: string, edits: MetadataEdits) =>

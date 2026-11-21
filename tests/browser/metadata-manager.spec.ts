@@ -31,6 +31,21 @@ test('retries a pending suggestion in place', async ({ page }) => {
     ]);
 });
 
+test('removes a queued extraction through the queue action', async ({ page }) => {
+  await installTauriFixture(page, { metadataRetryAt: Date.now() + 60_000 });
+  await page.goto('/collections?tab=metadata');
+  await page.getByRole('button', { name: 'Remove from queue' }).click();
+  await expect(page.getByText('There are no jobs in the queue.')).toBeVisible();
+  const writes = await page.evaluate(() =>
+    (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls.filter(
+      ({ command }) => command === 'metadata_remove_job' || command === 'metadata_dismiss',
+    ),
+  );
+  expect(writes).toEqual([
+    { command: 'metadata_remove_job', args: { youtubeId: 'fixture0001', token: 'test-token' } },
+  ]);
+});
+
 test('saves model, provider and valid reasoning automatically across tabs and reloads', async ({
   page,
 }) => {
@@ -102,6 +117,7 @@ test('confirms both scan scopes and retains override when automatic extraction i
 
   await auto.click();
   await expect(scan).toContainText('missing a music title or artist');
+  await expect(scan).toContainText('Eligible tracks removed from the queue can be queued again.');
   await expect(cancel).toBeFocused();
   const titleBar = await page.getByRole('banner', { name: 'Title bar' }).boundingBox();
   const backdrop = await page.getByRole('button', { name: 'Cancel dialog' }).boundingBox();

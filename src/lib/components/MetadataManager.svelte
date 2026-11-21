@@ -286,7 +286,7 @@
                   <button
                     class="button-secondary"
                     disabled={!!mutation}
-                    onclick={() => void act(id, () => metadataAi.dismiss(id, token))}
+                    onclick={() => void act(id, () => metadataAi.removeJob(id, token))}
                     >Remove from queue</button
                   >
                 {/if}

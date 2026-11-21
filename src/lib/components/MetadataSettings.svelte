@@ -160,6 +160,7 @@
         {pendingScan === 'overrideYoutubeMusic' || settings?.configuration.overrideYoutubeMusic
           ? 'This includes tracks that already have a YouTube Music title and artist.'
           : 'This includes tracks missing a music title or artist.'}
+        Eligible tracks removed from the queue can be queued again.
         Processing the queue can use OpenRouter credits.
       </p>
       <div class="flex flex-wrap justify-end gap-2">
