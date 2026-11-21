@@ -140,7 +140,7 @@
 <div
   class="flex h-dvh w-full min-w-0 flex-col overflow-hidden bg-zinc-950 font-sans text-zinc-100 antialiased selection:bg-emerald-500/30"
 >
-  <div inert={playerExpanded}><TitleBar /></div>
+  <div inert={playerExpanded && !editor.track && !library.pendingRemoval}><TitleBar /></div>
   {#if !desktop.mini}<div
       inert={playerExpanded || queue.isDrawerOpen}
       class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
@@ -165,9 +165,8 @@
     <div class="contents" inert={queue.isDrawerOpen}><BottomNavigation /></div>
   {/if}
 
-  <!-- Mount Custom Context Menu -->
-  <ContextMenu />
   <Toasts />
   {#if library.pendingRemoval}{#key library.pendingRemoval.id}<RemoveFromLibrary />{/key}{/if}
   {#if editor.track}{#key editor.track.id}<TagEditor />{/key}{/if}
+  <ContextMenu />
 </div>

@@ -25,12 +25,16 @@
 
   $effect(() => {
     if (!contextMenu.isOpen || !menuElement) return;
+    const menu = menuElement;
     const previous = document.activeElement;
-    menuElement
-      .querySelector<HTMLButtonElement>('button:not(:disabled)')
-      ?.focus({ preventScroll: true });
+    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected)
+      const active = document.activeElement;
+      if (
+        (active === document.body || menu.contains(active)) &&
+        previous instanceof HTMLElement &&
+        previous.isConnected
+      )
         previous.focus({ preventScroll: true });
     };
   });

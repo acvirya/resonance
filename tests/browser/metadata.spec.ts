@@ -9,19 +9,32 @@ test('dismisses catalogue dialogs by their close button or backdrop without savi
   await installTauriFixture(page);
   await page.goto('/collections');
   const row = page.getByRole('row', { name: 'Play YouTube Fixture', exact: true });
+  const titleBar = page.locator('header[aria-label="Title bar"]');
+  const backdrop = page.getByRole('button', { name: 'Cancel dialog' });
+  const belowTitleBar = async () => {
+    const barBounds = (await titleBar.boundingBox())!;
+    expect((await backdrop.boundingBox())!.y).toBe(barBounds.y + barBounds.height);
+    const windowMenu = titleBar.getByRole('button', { name: 'Resonance menu' });
+    await windowMenu.click();
+    await page.getByRole('menuitem', { name: 'Mini player' }).click({ trial: true });
+    await windowMenu.click();
+    await titleBar.getByRole('button', { name: 'Minimize', exact: true }).click();
+  };
   for (const closeWith of ['button', 'backdrop']) {
     await row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Metadata' });
     const title = dialog.getByLabel('Title', { exact: true });
     await expect(title).toBeFocused();
+    await belowTitleBar();
+    await expect(dialog).toBeVisible();
     await title.fill('Discard this title');
     const description = dialog.getByLabel('Context description');
     const extract = dialog.getByRole('button', { name: 'Extract with AI' });
     await description.scrollIntoViewIfNeeded();
     expect((await extract.boundingBox())!.y).toBeGreaterThan((await description.boundingBox())!.y);
     if (closeWith === 'button') await dialog.getByRole('button', { name: 'Close dialog' }).click();
-    else await page.mouse.click(3, 3);
+    else await backdrop.click({ position: { x: 3, y: 3 } });
     await expect(dialog).toBeHidden();
     await expect(row).toBeVisible();
   }
@@ -30,7 +43,9 @@ test('dismisses catalogue dialogs by their close button or backdrop without savi
   await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
   const removal = page.getByRole('alertdialog', { name: 'Remove from Collections?' });
   await expect(removal.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
-  await page.mouse.click(3, 3);
+  await belowTitleBar();
+  await expect(removal).toBeVisible();
+  await backdrop.click({ position: { x: 3, y: 3 } });
   await expect(removal).toBeHidden();
   await expect(row).toBeVisible();
 });
