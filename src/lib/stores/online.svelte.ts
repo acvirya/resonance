@@ -8,6 +8,7 @@ export class OnlineStore {
   error = $state('');
   searched = $state(false);
   resultVersion = $state(0);
+  query = $state('');
   private revision = 0;
   replaceTrack(track: Track): void {
     this.results = this.results.map((item) =>
@@ -38,7 +39,8 @@ export class OnlineStore {
   }
   async search(query: string): Promise<void> {
     const revision = ++this.revision;
-    if (!query.trim()) {
+    this.query = query.trim();
+    if (!this.query) {
       this.results = [];
       this.error = '';
       this.loading = false;
@@ -49,7 +51,7 @@ export class OnlineStore {
     this.error = '';
     this.searched = true;
     try {
-      const results = await invoke<Track[]>('search_online', { query: query.trim() });
+      const results = await invoke<Track[]>('search_online', { query: this.query });
       connectivity.succeeded();
       if (revision === this.revision) {
         this.resultVersion = revision;

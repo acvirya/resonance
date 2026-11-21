@@ -2,6 +2,80 @@ import { navigate } from './navigation';
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('switches Explore results, opens an artist catalogue, and returns to the same search', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.goto('/explore');
+  const search = page.getByRole('searchbox', { name: 'Search online' });
+  const tabs = page.getByRole('tablist', { name: 'Explore results' });
+  const tracks = tabs.getByRole('tab', { name: 'Tracks' });
+  const artists = tabs.getByRole('tab', { name: 'Artists' });
+  await expect(tabs.getByRole('tab')).toHaveCount(2);
+  await expect(tracks).toHaveAttribute('aria-selected', 'true');
+  await search.fill('fixture artist');
+  await search.press('Enter');
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+  await tracks.focus();
+  await tracks.press('ArrowRight');
+  await expect(artists).toBeFocused();
+  await expect(artists).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('link', { name: 'Fixture Artist YouTube Music' }).click();
+  await expect(page.getByRole('heading', { name: 'Fixture Artist' })).toBeVisible();
+  await page.getByRole('row', { name: 'Play Online Fixture' }).click();
+  await expect(page.getByRole('row', { name: 'Pause Online Fixture' })).toBeVisible();
+  await page.getByRole('link', { name: 'Next' }).click();
+  await expect(page.getByRole('row', { name: 'Play Second catalogue page' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Previous' })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to artists' }).click();
+  await expect(search).toHaveValue('fixture artist');
+  await expect(artists).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('link', { name: 'Fixture Artist YouTube Music' })).toBeVisible();
+  await tracks.click();
+  await expect(page.getByRole('row', { name: 'Pause Online Fixture' })).toBeVisible();
+  const calls = await page.evaluate(
+    () => (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls,
+  );
+  expect(calls.filter(({ command }) => command === 'search_online_artists')).toEqual([
+    { command: 'search_online_artists', args: { query: 'fixture artist' } },
+  ]);
+  expect(calls.filter(({ command }) => command === 'online_artist_tracks')).toContainEqual({
+    command: 'online_artist_tracks',
+    args: { channelId: 'UC1234567890123456789012', offset: 30, source: 'youtubeMusic' },
+  });
+});
+
+test('opens Artists directly and keeps the search and catalogue within a 320px viewport', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await installTauriFixture(page);
+  await page.goto('/explore?tab=artists');
+  const search = page.getByLabel('Search online');
+  await search.fill('offline');
+  await search.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Artist catalogue network unavailable');
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await search.fill('fixture channel');
+  await search.press('Enter');
+  const artist = page.getByRole('link', { name: 'Fixture Artist YouTube Music' });
+  const channel = page.getByRole('link', { name: 'Fixture Channel YouTube' });
+  await expect(channel).toBeVisible();
+  const main = page.locator('main');
+  const overflow = () => main.evaluate((element) => element.scrollWidth - element.clientWidth);
+  expect(await overflow()).toBe(0);
+  await artist.click();
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+  expect(await overflow()).toBe(0);
+  await page.goBack();
+  await expect(channel).toBeVisible();
+  await channel.click();
+  await expect(page.getByText('Tidak ada video', { exact: true })).toBeVisible();
+  expect(await overflow()).toBe(0);
+  await page.goBack();
+  await expect(channel).toBeVisible();
+});
+
 test('searches Music, plays real browser audio, favorites and downloads into the library', async ({
   page,
 }) => {

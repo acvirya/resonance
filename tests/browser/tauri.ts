@@ -732,6 +732,42 @@ export async function installTauriFixture(
                     coverUrl: '/cover.png',
                   }));
                 return [remote];
+              case 'search_online_artists':
+                if (args.query === 'offline') throw 'Artist catalogue network unavailable';
+                return [
+                  {
+                    id: 'UC1234567890123456789012',
+                    name: 'Fixture Artist',
+                    source: 'youtubeMusic',
+                  },
+                  { id: 'UC0000000000000000000000', name: 'Fixture Channel', source: 'youtube' },
+                ];
+              case 'online_artist_tracks':
+                if (args.channelId !== 'UC1234567890123456789012')
+                  return {
+                    name: 'Fixture Channel',
+                    source: 'youtube',
+                    tracks: [],
+                    nextOffset: null,
+                    previousOffset: null,
+                  };
+                return {
+                  name: 'Fixture Artist',
+                  source: 'youtubeMusic',
+                  tracks:
+                    args.offset === 0
+                      ? [remote]
+                      : [
+                          {
+                            ...remote,
+                            id: 'youtube:00000000031',
+                            youtubeId: '00000000031',
+                            title: 'Second catalogue page',
+                          },
+                        ],
+                  nextOffset: args.offset === 0 ? 30 : null,
+                  previousOffset: args.offset === 30 ? 0 : null,
+                };
               case 'cancel_prepared_stream':
               case 'consume_prepared_stream':
                 return;

@@ -1,22 +1,83 @@
 <script lang="ts">
-  import { toasts } from '$lib/stores/toasts.svelte';
+  import { beforeNavigate, goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import { untrack } from 'svelte';
   import { online } from '$lib/stores/online.svelte';
-  import { downloads } from '$lib/stores/downloads.svelte';
+  import { artistSearch } from '$lib/stores/artist-search.svelte';
+  import { toasts } from '$lib/stores/toasts.svelte';
   import SearchField from '$lib/components/SearchField.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
-  import { LoaderCircle, Search } from 'lucide-svelte';
+  import ArtworkImage from '$lib/components/ArtworkImage.svelte';
+  import { ChevronRight, LoaderCircle, Search, UserRound } from 'lucide-svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
-  import type { Track } from '$lib/types/music';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
+
+  const tabs = ['tracks', 'artists'] as const;
+  type Tab = (typeof tabs)[number];
   const view = pageMemory.get('/explore');
+  const submitted = pageMemory.get('/explore:submitted');
+  const artistView = pageMemory.get('/explore:artists');
+  const tab = $derived(page.url.searchParams.get('tab') === 'artists' ? 'artists' : 'tracks');
+  const active = $derived(tab === 'artists' ? artistSearch : online);
+
   $effect(() => pageMemory.save(view));
-  async function download(track: Track) {
-    try {
-      await downloads.start(track);
-    } catch (error) {
-      toasts.show(error);
+  $effect(() => pageMemory.save(submitted));
+  $effect(() => {
+    const query = submitted.search;
+    const result = active;
+    untrack(() => {
+      if (query && result.query !== query) void result.search(query);
+    });
+  });
+  $effect(() => {
+    if (tab === 'artists' && artistSearch.query === submitted.search && artistSearch.error)
+      toasts.show(artistSearch.error);
+  });
+
+  beforeNavigate(() => {
+    if (tab === 'artists' && artistSearch.results.length) {
+      artistView.scroll = document.querySelector('main')?.scrollTop ?? 0;
+      pageMemory.save(artistView);
     }
+  });
+
+  function selectTab(next: Tab) {
+    if (next === tab) return;
+    const url = new URL(page.url);
+    if (next === 'artists') url.searchParams.set('tab', 'artists');
+    else url.searchParams.delete('tab');
+    void goto(url, { keepFocus: true, noScroll: true, replaceState: true });
+  }
+
+  function tabKey(event: KeyboardEvent) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next =
+      event.key === 'Home'
+        ? 'tracks'
+        : event.key === 'End'
+          ? 'artists'
+          : tab === 'artists'
+            ? 'tracks'
+            : 'artists';
+    selectTab(next);
+    document.getElementById(`explore-tab-${next}`)?.focus();
+  }
+
+  function submit() {
+    const query = view.search.trim();
+    if (!query) return;
+    artistView.scroll = 0;
+    if (query === submitted.search) void active.search(query);
+    else submitted.search = query;
+  }
+
+  function restoreArtistScroll(list: HTMLElement) {
+    const frame = requestAnimationFrame(() => {
+      list.closest('main')?.scrollTo({ top: artistView.scroll });
+    });
+    return { destroy: () => cancelAnimationFrame(frame) };
   }
 </script>
 
@@ -26,7 +87,7 @@
       class="flex items-stretch gap-2"
       onsubmit={(e) => {
         e.preventDefault();
-        void online.search(view.search);
+        submit();
       }}
     >
       <SearchField
@@ -39,9 +100,9 @@
         type="submit"
         class="button-primary min-h-12 min-w-12 px-0 sm:px-4"
         aria-label="Search"
-        aria-busy={online.loading}
-        disabled={online.loading || !view.search.trim()}
-        >{#if online.loading}<LoaderCircle
+        aria-busy={active.loading}
+        disabled={active.loading || !view.search.trim()}
+        >{#if active.loading}<LoaderCircle
             class="h-4 w-4 animate-spin"
             aria-hidden="true"
           />{:else}<Search class="h-4 w-4" aria-hidden="true" />{/if}<span class="hidden sm:inline"
@@ -49,25 +110,77 @@
         ></button
       >
     </form>
+    <div role="tablist" aria-label="Explore results" class="flex flex-wrap gap-2">
+      {#each tabs as item (item)}
+        <button
+          type="button"
+          role="tab"
+          id={`explore-tab-${item}`}
+          aria-controls="explore-results"
+          aria-selected={tab === item}
+          tabindex={tab === item ? 0 : -1}
+          onkeydown={tabKey}
+          onclick={() => selectTab(item)}
+          class="inline-flex min-h-11 items-center rounded-full border px-4 text-sm font-medium transition-colors {tab ===
+          item
+            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+            : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-600 hover:text-white'}"
+          >{item === 'tracks' ? 'Tracks' : 'Artists'}</button
+        >
+      {/each}
+    </div>
     <p role="status" class="sr-only">
-      {online.loading ? 'Mencari di YouTube dan YouTube Music…' : ''}
+      {active.loading ? 'Mencari di YouTube dan YouTube Music…' : ''}
     </p>
   </PageHeader>
-  {#if online.results.length}
-    <TrackTable
-      tracks={online.results}
-      resetKey={online.resultVersion}
-      onDownload={(track) => void download(track)}
-    />
-  {:else if online.searched && !online.loading && !online.error}
-    <EmptyState
-      title="Tidak ada hasil ditemukan"
-      description="Coba judul lagu, artis, atau kata kunci yang berbeda."
-    />
-  {:else if !online.searched}
-    <EmptyState
-      title="Musik berikutnya menanti Anda"
-      description="Satu pencarian untuk dua katalog. Mulai dengan nama artis atau lagu yang ingin Anda dengar."
-    />
-  {/if}
+  <div id="explore-results" role="tabpanel" aria-labelledby={`explore-tab-${tab}`} tabindex="0">
+    {#if !submitted.search}
+      <EmptyState title="Jelajahi musik" description="Masukkan judul lagu atau nama artis." />
+    {:else if active.query === submitted.search}
+      {#if tab === 'tracks' && online.results.length}
+        <TrackTable tracks={online.results} resetKey={online.resultVersion} />
+      {:else if tab === 'artists' && artistSearch.results.length}
+        <ul use:restoreArtistScroll class="grid min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-3">
+          {#each artistSearch.results as artist (artist.id)}
+            <li class="min-w-0">
+              <a
+                href={`/explore/artist/${artist.id}${artist.source === 'youtubeMusic' ? '?source=music' : ''}`}
+                class="flex min-w-0 items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 hover:border-zinc-600 hover:bg-zinc-900"
+              >
+                <span
+                  class="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800 text-zinc-400"
+                >
+                  <ArtworkImage sources={[artist.avatarUrl]} alt="">
+                    <UserRound class="size-5" aria-hidden="true" />
+                  </ArtworkImage>
+                </span>
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-sm font-medium" title={artist.name}
+                    >{artist.name}</span
+                  >
+                  <span class="block text-xs text-zinc-400"
+                    >{artist.source === 'youtubeMusic' ? 'YouTube Music' : 'YouTube'}</span
+                  >
+                </span>
+                <ChevronRight class="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
+              </a>
+            </li>
+          {/each}
+        </ul>
+      {:else if !active.loading && active.error}
+        <EmptyState title="Pencarian gagal" description="Coba muat kembali hasil pencarian.">
+          <button
+            type="button"
+            class="button-secondary"
+            onclick={() => void active.search(submitted.search)}>Retry</button
+          >
+        </EmptyState>
+      {:else if !active.loading}
+        <EmptyState
+          title={tab === 'artists' ? 'Artis tidak ditemukan' : 'Trek tidak ditemukan'}
+          description="Coba kata kunci yang berbeda."
+        />
+      {/if}
+    {/if}
+  </div>
 </div>
