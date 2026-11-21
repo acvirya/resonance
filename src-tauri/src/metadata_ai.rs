@@ -35,6 +35,19 @@ pub struct TrackMetadata {
 struct SourceMetadata {
     title: String,
     artist: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_album"
+    )]
+    album: Option<Option<String>>,
+}
+
+// An absent snapshot can belong to a legacy manual edit. Null records a known absence.
+fn known_album<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 impl SourceMetadata {
@@ -42,6 +55,7 @@ impl SourceMetadata {
         Self {
             title: track.title.clone(),
             artist: track.artist.clone(),
+            album: Some(track.album.clone()),
         }
     }
 }
@@ -98,6 +112,14 @@ impl Track {
         self.metadata
             .as_ref()
             .is_some_and(|metadata| metadata.manual.album)
+    }
+
+    fn needs_source_album(&self) -> bool {
+        self.music_metadata
+            && self
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.manual.album && metadata.source.album.is_none())
     }
 }
 
@@ -260,10 +282,45 @@ fn apply_edits(track: &mut Track, mut edits: MetadataEdits) -> Result<()> {
 }
 
 pub(crate) fn refresh_source(track: &mut Track, saved: &mut Track) {
+    let previous_source_album = match saved.metadata.as_ref() {
+        Some(metadata) if metadata.manual.album => metadata.source.album.clone(),
+        _ => Some(saved.album.clone()),
+    };
+    let source_album = track
+        .album
+        .take()
+        .or_else(|| previous_source_album.clone().flatten());
+    track.album = source_album.clone();
     if let Some(mut metadata) = saved.metadata.take() {
         metadata.source = SourceMetadata::from_track(track);
+        if source_album.is_none()
+            && previous_source_album.is_none()
+            && !track.music_metadata_resolved
+        {
+            metadata.source.album = None;
+        }
+        if metadata.manual.album {
+            track.album = saved.album.take();
+        }
         project(track, metadata);
     }
+}
+
+fn restore_source(track: &mut Track, recovered_album: Option<Option<String>>) -> Result<()> {
+    let needs_album = track.needs_source_album();
+    if needs_album && recovered_album.is_none() {
+        return Err(
+            "Album sumber belum tersedia. Coba reset lagi saat terhubung ke internet.".into(),
+        );
+    }
+    if let Some(metadata) = track.metadata.take() {
+        track.title = metadata.source.title;
+        track.artist = metadata.source.artist;
+        if metadata.manual.album {
+            track.album = metadata.source.album.or(recovered_album).flatten();
+        }
+    }
+    Ok(())
 }
 
 fn apply_proposal(

@@ -87,11 +87,12 @@ pub(crate) fn old_track(mut json: Value, edited: bool) -> Result<(Track, bool)> 
             .filter(|text| !text.trim().is_empty())
             .map(str::to_owned)
     };
-    let source = SourceMetadata {
+    let mut source = SourceMetadata {
         title: string("/source/title")
             .or_else(|| track.raw_title.clone())
             .unwrap_or_else(|| track.title.clone()),
         artist: string("/source/artist"),
+        album: None,
     };
     if !track.music_metadata {
         track.album = None;
@@ -101,6 +102,7 @@ pub(crate) fn old_track(mut json: Value, edited: bool) -> Result<(Track, bool)> 
         // A legacy edit predating source snapshots does not prove album provenance.
         track.album = None;
     }
+    source.album = Some(track.album.clone());
 
     if field("/ai").is_some_and(|ai| !ai.is_null()) {
         track.title = source.title;

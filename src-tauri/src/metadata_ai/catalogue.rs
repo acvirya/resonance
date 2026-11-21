@@ -1,6 +1,6 @@
 use super::{
     MetadataEditState, MetadataEdits, Proposal, Result, apply_edits, apply_proposal, err,
-    migration, write_track,
+    migration, restore_source, write_track,
 };
 use crate::{
     history,
@@ -34,7 +34,7 @@ impl Default for Configuration {
     }
 }
 
-pub(crate) const SCHEMA_VERSION: i64 = 13;
+pub(crate) const SCHEMA_VERSION: i64 = 14;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
@@ -59,13 +59,23 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
         )
         .map_err(err)?;
     }
-    install_eligibility_index(&tx)?;
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('metadata_jobs') WHERE name='discard_result')",
+        [],
+        |row| row.get::<_, bool>(0),
+    ).map_err(err)? {
+        tx.execute_batch("ALTER TABLE metadata_jobs ADD COLUMN discard_result INTEGER NOT NULL DEFAULT 0;")
+            .map_err(err)?;
+    }
+    if version < 13 {
+        install_eligibility_index(&tx)?;
+        tx.execute_batch(
+            "DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done');",
+        )
+        .map_err(err)?;
+    }
     tx.execute_batch(include_str!("eligibility.sql"))
         .map_err(err)?;
-    tx.execute_batch(
-        "DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done');",
-    )
-    .map_err(err)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)
@@ -312,6 +322,7 @@ impl Library {
             .execute(
                 "UPDATE metadata_jobs
                  SET status=CASE WHEN batch_id IS NOT NULL THEN 'submitted'
+                                 WHEN discard_result=1 AND batch_configuration IS NULL THEN 'dismissed'
                                  WHEN batch_configuration IS NOT NULL THEN 'failed'
                                  ELSE 'queued' END,
                      error=CASE WHEN batch_configuration IS NOT NULL AND batch_id IS NULL
@@ -390,7 +401,7 @@ impl Library {
              SELECT youtube_id,?2,?3,1,?4 FROM tracks WHERE youtube_id=?1 AND in_library=1
              ON CONFLICT(youtube_id) DO UPDATE SET token=excluded.token,created=excluded.created,
              manual=1,replace_edits=excluded.replace_edits,attempt=0,due=0,
-             status='queued',proposal=NULL,error=NULL,batch_id=NULL,batch_configuration=NULL
+             status='queued',proposal=NULL,error=NULL,batch_id=NULL,batch_configuration=NULL,discard_result=0
              WHERE metadata_jobs.status NOT IN ('queued','running','submitted')
              OR metadata_jobs.manual=0 AND metadata_jobs.status='queued'",
                 params![id, new_token(), now(), replace],
@@ -478,7 +489,8 @@ impl Library {
         self.connect()?
             .execute(
                 "UPDATE metadata_jobs SET batch_configuration=?3
-             WHERE youtube_id=?1 AND token=?2 AND status='running' AND batch_configuration IS NULL",
+             WHERE youtube_id=?1 AND token=?2 AND status='running' AND batch_configuration IS NULL
+             AND discard_result=0",
                 params![
                     work.track.youtube_id,
                     work.token,
@@ -548,7 +560,7 @@ impl Library {
         let current = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM metadata_jobs
-             WHERE youtube_id=?1 AND token=?2 AND status='running' AND
+             WHERE youtube_id=?1 AND token=?2 AND status='running' AND discard_result=0 AND
                (manual=1 OR EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=?1)))",
                 params![id, work.token],
                 |r| r.get::<_, bool>(0),
@@ -588,6 +600,12 @@ impl Library {
                 params![id,work.token,status,proposal,error,due]
             ).map_err(err)?;
         } else {
+            tx.execute(
+                "UPDATE metadata_jobs SET status='dismissed',batch_id=NULL,batch_configuration=NULL
+                 WHERE youtube_id=?1 AND token=?2 AND status='running' AND discard_result=1",
+                params![id, work.token],
+            )
+            .map_err(err)?;
             tx.execute("DELETE FROM metadata_jobs WHERE youtube_id=?1 AND token=?2 AND status='running' AND manual=0", params![id, work.token]).map_err(err)?;
         }
         tx.commit().map_err(err)
@@ -626,6 +644,48 @@ impl Library {
             let mut track = serde_json::from_str(&json).map_err(err)?;
             apply_edits(&mut track, edits)?;
             history::begin(&tx, "Edit metadata")?;
+            write_track(&tx, &track)?;
+            history::finish(&tx)?;
+        }
+        tx.commit().map_err(err)
+    }
+
+    pub fn reset_metadata(&self, id: &str, recovered_album: Option<Option<String>>) -> Result<()> {
+        validate_youtube_id(id)?;
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let json: String = tx
+            .query_row(
+                "SELECT json FROM tracks WHERE youtube_id=?1 AND in_library=1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(err)?
+            .ok_or("Tambahkan lagu ke Collections sebelum mereset metadata")?;
+        let mut track: Track = serde_json::from_str(&json).map_err(err)?;
+        if track.metadata.is_some() {
+            let previously_extracted = track.has_extracted_metadata();
+            restore_source(&mut track, recovered_album)?;
+            history::begin(&tx, "Reset metadata")?;
+            // Keep paid work identifiable until its response can be accounted for.
+            tx.execute(
+                "UPDATE metadata_jobs SET discard_result=1,proposal=NULL,error=NULL,
+                 status=CASE WHEN status IN ('running','submitted') THEN status ELSE 'dismissed' END
+                 WHERE youtube_id=?1",
+                [id],
+            )
+            .map_err(err)?;
+            if previously_extracted {
+                tx.execute(
+                    "INSERT INTO metadata_jobs(youtube_id,token,created,status)
+                     VALUES(?1,?2,?3,'dismissed') ON CONFLICT(youtube_id) DO NOTHING",
+                    params![id, new_token(), now()],
+                )
+                .map_err(err)?;
+            }
             write_track(&tx, &track)?;
             history::finish(&tx)?;
         }
@@ -680,7 +740,7 @@ impl Library {
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
         let condition = match category {
-            Category::Queue => "m.status IN ('queued','running','submitted','failed')
+            Category::Queue => "m.status IN ('queued','running','submitted','failed') AND m.discard_result=0
                 AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_auto_tracks WHERE youtube_id=t.youtube_id))",
             Category::Confirmation => {
                 "m.status='ready' AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')

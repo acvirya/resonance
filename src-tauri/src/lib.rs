@@ -110,6 +110,7 @@ pub fn run() {
             metadata_ai::metadata_dismiss,
             metadata_ai::metadata_approve,
             metadata_ai::metadata_edit,
+            metadata_ai::metadata_reset,
             metadata_ai::metadata_usage,
             diagnostics::diagnostics_export,
             updates::update_status,

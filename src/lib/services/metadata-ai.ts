@@ -46,6 +46,7 @@ export const metadataAi = {
     invoke<void>('metadata_dismiss', { youtubeId, token }),
   edit: (youtubeId: string, edits: MetadataEdits) =>
     invoke<Track>('metadata_edit', { youtubeId, edits }),
+  reset: (youtubeId: string) => invoke<Track>('metadata_reset', { youtubeId }),
   approve: (youtubeId: string, token: string, replaceEdits: boolean, edits: MetadataEdits) =>
     invoke<Track>('metadata_approve', { youtubeId, token, replaceEdits, edits }),
   resume: () => invoke<void>('metadata_resume'),

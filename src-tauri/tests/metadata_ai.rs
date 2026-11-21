@@ -320,6 +320,122 @@ fn album_only_edit_invalidates_in_flight_auto_result_and_explicit_extraction_sti
 }
 
 #[test]
+fn reset_recovers_the_source_snapshot_after_playback_upgrade_and_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let mut shallow = track(SONG);
+    shallow.title = "Video title".into();
+    shallow.artist = None;
+    shallow.album = None;
+    shallow.music_metadata = false;
+    db.remember(shallow, "add").unwrap();
+    db.edit_metadata(
+        SONG,
+        serde_json::from_value(json!({
+            "titles": [{"name": "My title", "textLanguage": "English"}],
+            "artists": ["My artist"], "album": "My album", "contextDescription": "My context"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    db.remember(track(SONG), "remember").unwrap();
+    drop(db);
+
+    let db = Library::new(root.path()).unwrap();
+    db.reset_metadata(SONG, None).unwrap();
+    let reset = db.get(SONG).unwrap().unwrap();
+    assert_eq!(reset.title, "Music title");
+    assert_eq!(reset.raw_title.as_deref(), Some("Official lookup title"));
+    assert_eq!(reset.artist.as_deref(), Some("Source artist"));
+    assert_eq!(reset.album.as_deref(), Some("Source album"));
+    assert!(reset.metadata.is_none());
+    assert_eq!(reset.metadata_edit_state(), MetadataEditState::Youtube);
+    let undo = &db.undo_history().unwrap()[0];
+    assert_eq!(undo.label, "Reset metadata");
+    db.undo_change(&undo.id).unwrap();
+    let restored = db.get(SONG).unwrap().unwrap();
+    assert_eq!(restored.title, "My title");
+    assert_eq!(restored.album.as_deref(), Some("My album"));
+    assert_eq!(restored.metadata_edit_state(), MetadataEditState::User);
+    assert_eq!(
+        restored
+            .metadata
+            .unwrap()
+            .fields
+            .context_description
+            .as_deref(),
+        Some("My context")
+    );
+}
+
+#[test]
+fn reset_discards_pending_ai_and_can_restore_a_legacy_album_without_guessing() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.edit_metadata(SONG, [("album".into(), json!("Manual album"))].into())
+        .unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute(
+        "UPDATE tracks SET json=json_remove(json,'$.metadata.source.album') WHERE youtube_id=?1",
+        [SONG],
+    )
+    .unwrap();
+    assert!(db.reset_metadata(SONG, None).is_err());
+    assert_eq!(
+        db.get(SONG).unwrap().unwrap().album.as_deref(),
+        Some("Manual album")
+    );
+
+    db.enqueue_metadata(SONG, true).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    db.reset_metadata(SONG, Some(Some("Recovered album".into())))
+        .unwrap();
+    assert!(db.enqueue_metadata(SONG, true).is_err());
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &success())
+        .unwrap();
+    assert_eq!(
+        db.get(SONG).unwrap().unwrap().album.as_deref(),
+        Some("Recovered album")
+    );
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        0
+    );
+    assert!(db.approve_metadata(SONG, &work.token, true).is_err());
+    assert_eq!(
+        serde_json::to_value(db.metadata_usage(None, 0).unwrap()).unwrap()["items"][0]["status"],
+        "discarded"
+    );
+    db.enqueue_metadata(SONG, true).unwrap();
+    let next = db.claim_metadata().unwrap().unwrap();
+    assert_ne!(next.token, work.token);
+    db.finish_metadata(&next, &db.metadata_configuration().unwrap(), &success())
+        .unwrap();
+    db.approve_metadata(SONG, &next.token, true).unwrap();
+    db.reset_metadata(SONG, None).unwrap();
+    assert_eq!(
+        db.get(SONG).unwrap().unwrap().metadata_edit_state(),
+        MetadataEditState::Youtube
+    );
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        0
+    );
+    db.configure_metadata(|config| {
+        config.auto_extract = true;
+        config.override_youtube_music = true;
+    })
+    .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
+    assert!(db.claim_metadata().unwrap().is_none());
+}
+
+#[test]
 fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();

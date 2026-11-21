@@ -62,6 +62,37 @@ it('focuses the editor, traps keyboard focus and dismisses on Escape', async () 
   expect(editor.track).toBeNull();
 });
 
+it('resets saved metadata without submitting the unsaved draft', async () => {
+  const track = {
+    id: 'youtube:abcdefghijk',
+    title: 'Personal title',
+    album: 'Personal album',
+    youtubeId: 'abcdefghijk',
+    source: 'youtube' as const,
+    duration: 1,
+    metadata: {
+      manual: { titles: false, artists: false, contextDescription: false, album: true },
+      source: { title: 'Original title', artist: null, album: 'Original album' },
+    },
+  };
+  editor.track = track;
+  vi.mocked(invoke)
+    .mockClear()
+    .mockResolvedValue({
+      ...track,
+      title: 'Original title',
+      album: 'Original album',
+      metadata: undefined,
+    });
+  render(TagEditor);
+  expect(screen.queryByDisplayValue('Original album')).toBeNull();
+  await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'Draft only' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Reset metadata' }));
+  expect(invoke).toHaveBeenCalledWith('metadata_reset', { youtubeId: 'abcdefghijk' });
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'metadata_edit')).toBe(false);
+  await vi.waitFor(() => expect(editor.track).toBeNull());
+});
+
 it('requires explicit queue confirmation and keeps the editor open on failure', async () => {
   editor.track = {
     id: 'youtube:abcdefghijk',

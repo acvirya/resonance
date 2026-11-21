@@ -157,4 +157,14 @@ test('Music titles stay separate from protected source titles across edits and r
     artist: '',
   });
   expect(saved).not.toHaveProperty('uploader');
+  await page.getByRole('row', { name: /My Music Title/ }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit Metadata', exact: true }).click();
+  await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('My Music Title');
+  await expect(editor.getByText('Music Source Title', { exact: true })).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Reset metadata' }).click();
+  await expect(editor).toBeHidden();
+  await expect(page.getByRole('row', { name: /Music Source Title/ })).toBeVisible();
+  await expect(player.getByText('Music Source Title', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('row', { name: /Music Source Title/ })).toBeVisible();
 });

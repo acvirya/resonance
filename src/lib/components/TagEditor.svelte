@@ -55,6 +55,21 @@
       saving = false;
     }
   }
+  async function reset() {
+    if (!track.youtubeId || saving) return;
+    saving = true;
+    error = '';
+    try {
+      replaceCatalogueTrack(await metadataAi.reset(track.youtubeId));
+      void undo.refresh();
+      toasts.show('Metadata YouTube dipulihkan. Perubahan ini bisa di-Undo.', 'info');
+      close();
+    } catch (failure) {
+      error = String(failure);
+    } finally {
+      saving = false;
+    }
+  }
   async function toggleAiConfirmation(show: boolean) {
     confirmAi = show;
     await tick();
@@ -112,7 +127,7 @@
         {/if}
       </div>
     {/if}
-    <div class="flex flex-wrap gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <button
         disabled={saving || !draft.titles.some(({ name }) => name.trim())}
         class="button-primary">{saving ? 'Saving...' : 'Save metadata'}</button
@@ -120,6 +135,16 @@
       <button class="button-secondary" type="button" disabled={saving} onclick={close}>
         Cancel
       </button>
+      {#if track.youtubeId && track.metadata}
+        <button
+          class="button-secondary"
+          type="button"
+          disabled={saving}
+          onclick={() => void reset()}
+        >
+          Reset metadata
+        </button>
+      {/if}
     </div>
   </form>
 </Modal>

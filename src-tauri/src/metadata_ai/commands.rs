@@ -7,7 +7,7 @@ use super::{
 };
 use crate::library::Library;
 use crate::models::Track;
-use crate::online::Tools;
+use crate::online::{OnlineState, Tools};
 use serde::Serialize;
 use std::{
     sync::{
@@ -473,6 +473,46 @@ pub async fn metadata_edit<R: tauri::Runtime>(
                 .ok_or_else(|| "Trek sudah tidak tersedia".into())
         })
         .await?;
+    let _ = app.emit(CHANGED, ());
+    Ok(track)
+}
+
+#[tauri::command]
+pub async fn metadata_reset(
+    app: AppHandle,
+    library: State<'_, Library>,
+    online: State<'_, OnlineState>,
+    ai: State<'_, MetadataAi>,
+    youtube_id: String,
+) -> Result<Track> {
+    let id = youtube_id.clone();
+    let needs_album = library
+        .run(move |library| {
+            Ok(library
+                .get(&id)?
+                .is_some_and(|track| track.in_library && track.needs_source_album()))
+        })
+        .await?;
+    let recovered_album = if needs_album {
+        Some(
+            online
+                .metadata
+                .fetch(&youtube_id, &online.tools)
+                .await?
+                .album,
+        )
+    } else {
+        None
+    };
+    let track = library
+        .run(move |library| {
+            library.reset_metadata(&youtube_id, recovered_album)?;
+            library
+                .get(&youtube_id)?
+                .ok_or_else(|| "Trek sudah tidak tersedia".into())
+        })
+        .await?;
+    ai.wake.notify_one();
     let _ = app.emit(CHANGED, ());
     Ok(track)
 }

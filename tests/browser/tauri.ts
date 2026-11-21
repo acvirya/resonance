@@ -352,6 +352,21 @@ export async function installTauriFixture(
                     }
                   : { total: 0, items: [] };
               }
+              case 'metadata_reset': {
+                const previous = all().find((item) => item.youtubeId === args.youtubeId)!;
+                const source = previous.metadata?.source;
+                const track = {
+                  ...previous,
+                  title: source?.title ?? previous.title,
+                  artist: source ? (source.artist ?? undefined) : previous.artist,
+                  album: source ? (source.album ?? undefined) : previous.album,
+                  edited: false,
+                  metadata: undefined,
+                };
+                db.records[track.id] = track;
+                persist();
+                return track;
+              }
               case 'metadata_edit':
               case 'metadata_approve': {
                 const approving = command === 'metadata_approve';
@@ -373,6 +388,7 @@ export async function installTauriFixture(
                     source: previous.metadata?.source ?? {
                       title: previous.title,
                       artist: previous.artist ?? null,
+                      album: previous.album ?? null,
                     },
                     manual: {
                       titles: edits.titles !== undefined || !!previous.metadata?.manual.titles,

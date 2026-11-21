@@ -399,11 +399,6 @@ impl Library {
                 && !saved.has_extracted_metadata()
                 && ((!saved.music_metadata_resolved && refresh) || !saved.music_metadata);
             if upgrade {
-                track.album = if saved.has_manual_album() {
-                    saved.album.take()
-                } else {
-                    track.album.or(saved.album.take())
-                };
                 crate::metadata_ai::refresh_source(&mut track, &mut saved);
             } else {
                 track.title = saved.title;

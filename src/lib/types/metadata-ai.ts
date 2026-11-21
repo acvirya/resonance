@@ -67,7 +67,7 @@ export interface MetadataProposal {
 export type MetadataEdits = MetadataFields & { album?: string | null };
 
 export interface TrackMetadata extends MetadataFields {
-  source: { title: string; artist: string | null };
+  source: { title: string; artist: string | null; album?: string | null };
   manual: { titles: boolean; artists: boolean; contextDescription: boolean; album?: boolean };
   extractionId?: string;
 }
