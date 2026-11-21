@@ -723,13 +723,7 @@ impl Library {
                 "Apply AI metadata"
             },
         )?;
-        apply_proposal(
-            &mut track,
-            token.into(),
-            proposal,
-            replace,
-            has_setting(&tx, "metadata_override_youtube_music")?,
-        );
+        apply_proposal(&mut track, token.into(), proposal);
         apply_edits(&mut track, edits)?;
         write_track(&tx, &track)?;
         history::finish(&tx)?;

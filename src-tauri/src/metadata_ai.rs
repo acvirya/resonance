@@ -323,47 +323,23 @@ fn restore_source(track: &mut Track, recovered_album: Option<Option<String>>) ->
     Ok(())
 }
 
-fn apply_proposal(
-    track: &mut Track,
-    extraction_id: String,
-    proposal: Proposal,
-    replace: bool,
-    override_youtube_music: bool,
-) {
+fn apply_proposal(track: &mut Track, extraction_id: String, proposal: Proposal) {
     let mut metadata = metadata_for(track);
     let Fields {
-        mut titles,
+        titles,
         artists,
         context_description,
     } = proposal.fields;
-    if !titles.is_empty() && (replace || !metadata.manual.titles) {
-        let has_music_title = track.music_title_available.unwrap_or(track.music_metadata);
-        if !replace
-            && !override_youtube_music
-            && has_music_title
-            && titles[0].name != metadata.source.title
-        {
-            let canonical = titles
-                .iter()
-                .position(|title| title.name == metadata.source.title)
-                .map(|index| titles.remove(index))
-                .unwrap_or_else(|| LocalizedTitle::source(metadata.source.title.clone()));
-            titles.insert(0, canonical);
-            titles.truncate(20);
-        }
+    if !titles.is_empty() {
         metadata.fields.titles = titles;
         metadata.manual.titles = false;
     }
-    if !artists.is_empty()
-        && (replace
-            || (!metadata.manual.artists
-                && (override_youtube_music || metadata.source.artist.is_none())))
-    {
+    if !artists.is_empty() {
         metadata.fields.artists = artists;
         metadata.manual.artists = false;
     }
-    if context_description.is_some() && (replace || !metadata.manual.context_description) {
-        metadata.fields.context_description = context_description;
+    if let Some(context) = optional_text(context_description) {
+        metadata.fields.context_description = Some(context);
         metadata.manual.context_description = false;
     }
     metadata.extraction_id = Some(extraction_id);

@@ -169,6 +169,15 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(
     page.getByRole('row', { name: 'Play Reviewed fixture title', exact: true }),
   ).toBeVisible();
+  await page
+    .getByRole('row', { name: 'Play Reviewed fixture title', exact: true })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('Reviewed fixture title');
+  await expect(editor.getByLabel('Title 2', { exact: true })).toHaveValue('English fixture title');
+  await expect(editor.getByLabel('Title 3', { exact: true })).toHaveCount(0);
+  await expect(editor.getByLabel('Album', { exact: true })).toHaveValue('My album');
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   const relevant = await page.evaluate(() => {
     const { __calls } = window as unknown as { __calls: { command: string; args: unknown }[] };

@@ -478,7 +478,7 @@ fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
 }
 
 #[test]
-fn approval_preserves_or_replaces_manual_values_and_remains_undoable_and_searchable() {
+fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(&root.path().join("profile")).unwrap();
     db.remember(track(SONG), "add").unwrap();
@@ -506,11 +506,11 @@ fn approval_preserves_or_replaces_manual_values_and_remains_undoable_and_searcha
     db.approve_metadata_with_edits(SONG, &request.token, false, Default::default())
         .unwrap();
     let applied = db.get(SONG).unwrap().unwrap();
-    assert_eq!(applied.title, "User title");
-    assert_eq!(applied.artist.as_deref(), Some("Source artist"));
+    assert_eq!(applied.title, "AI title");
+    assert_eq!(applied.artist.as_deref(), Some("Performer"));
     assert_eq!(applied.album.as_deref(), Some("Personal album"));
     assert_eq!(
-        db.metadata_jobs(Category::Extracted, "Source artist", 0)
+        db.metadata_jobs(Category::Extracted, "Performer", 0)
             .unwrap()
             .total,
         1
@@ -530,7 +530,7 @@ fn approval_preserves_or_replaces_manual_values_and_remains_undoable_and_searcha
         .unwrap()
         .total
     };
-    assert_eq!(query_alias(&db), 0);
+    assert_eq!(query_alias(&db), 1);
     db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
     assert_eq!(query_alias(&db), 0);
     assert_eq!(
@@ -593,6 +593,55 @@ fn approval_preserves_or_replaces_manual_values_and_remains_undoable_and_searcha
     let previous = db.get(SONG).unwrap().unwrap();
     assert_eq!(previous.title, "User title");
     assert_eq!(previous.album.as_deref(), Some("Personal album"));
+}
+
+#[test]
+fn automatic_approval_replaces_the_source_title_and_partial_extraction_preserves_other_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let mut lacking_artist = track(SONG);
+    lacking_artist.artist = None;
+    db.remember(lacking_artist, "add").unwrap();
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    db.seed_metadata_jobs().unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    let config = db.metadata_configuration().unwrap();
+    assert!(!config.override_youtube_music);
+    db.finish_metadata(&work, &config, &success()).unwrap();
+    db.approve_metadata(SONG, &work.token, false).unwrap();
+    let applied = db.get(SONG).unwrap().unwrap();
+    let metadata = serde_json::to_value(applied.metadata).unwrap();
+    assert_eq!(applied.title, "AI title");
+    assert_eq!(metadata["titles"].as_array().unwrap().len(), 2);
+    assert_eq!(metadata["source"]["title"], "Music title");
+
+    db.edit_metadata(SONG, [("artists".into(), json!(["My performer"]))].into())
+        .unwrap();
+    db.enqueue_metadata(SONG, true).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    let proposal = serde_json::from_value(json!({
+        "fields": {"titles": [{"name": "Replacement", "textLanguage": "English"}], "artists": []}
+    }))
+    .unwrap();
+    db.finish_metadata(
+        &work,
+        &config,
+        &Outcome {
+            usage: Usage::default(),
+            result: Ok(proposal),
+        },
+    )
+    .unwrap();
+    db.approve_metadata(SONG, &work.token, true).unwrap();
+    let updated = db.get(SONG).unwrap().unwrap();
+    let metadata = serde_json::to_value(&updated.metadata).unwrap();
+    assert_eq!(updated.title, "Replacement");
+    assert_eq!(metadata["titles"].as_array().unwrap().len(), 1);
+    assert_eq!(updated.artist.as_deref(), Some("My performer"));
+    assert_eq!(updated.album.as_deref(), Some("Source album"));
+    assert_eq!(metadata["contextDescription"], "Context about the song.");
+    assert_eq!(updated.metadata_edit_state(), MetadataEditState::User);
 }
 
 #[test]

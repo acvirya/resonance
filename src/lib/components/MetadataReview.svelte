@@ -6,14 +6,12 @@
 
   let {
     proposal,
-    replace,
     busy,
     onapply,
     ondismiss,
     onreextract,
   }: {
     proposal: Proposal;
-    replace: boolean;
     busy: boolean;
     onapply: (edits: MetadataEdits) => void;
     ondismiss: () => void;
@@ -33,10 +31,8 @@
     <MetadataFieldsEditor bind:draft />
   </fieldset>
   <p class="text-zinc-400">
-    {replace
-      ? 'Applying can replace previous edits to titles, artists, and context when a suggestion is available.'
-      : 'Applying keeps previous manual edits unless you edit those fields here.'}
-    Fields you change here are saved as manual edits.
+    Each populated suggestion replaces the current field. Empty suggestions keep the current value.
+    Fields you edit here are saved as manual edits.
   </p>
   <div class="flex flex-wrap gap-2">
     <button class="button-primary" disabled={busy}> Apply suggestion </button>

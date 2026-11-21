@@ -312,7 +312,6 @@
                     {#key token}
                       <MetadataReview
                         {proposal}
-                        replace={job.replaceEdits}
                         busy={!!mutation}
                         onapply={(edits) =>
                           void act(id, () => approve(id, token, job.replaceEdits, edits))}
