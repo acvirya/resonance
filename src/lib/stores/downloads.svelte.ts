@@ -8,6 +8,11 @@ import { undo } from './undo.svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { connectivity } from './connectivity.svelte';
 import { sourceFailure } from '$lib/services/source-failure';
+import {
+  matchesDownloadScope,
+  type AutomaticDownloadMode,
+  type AutomaticDownloadScope,
+} from '$lib/types/automatic-download';
 
 interface Progress {
   jobId: string;
@@ -15,6 +20,7 @@ interface Progress {
   stage: string;
 }
 export interface DownloadJob extends Progress {
+  automatic?: true;
   undoGroupId?: string;
   cancelledByChange?: { id: string; at: number };
   title: string;
@@ -28,6 +34,12 @@ export class DownloadStore {
   private order = $state.raw<string[]>([]);
   private index = new SvelteMap<string, DownloadJob>();
   private waiting = new Set<string>();
+  private automaticWaiting = new Set<string>();
+  private sources = new Map<string, Set<string>>();
+  private automaticScope?: AutomaticDownloadMode;
+  private automaticRevision = 0;
+  private automaticScan: Promise<void> = Promise.resolve();
+  automaticPaused = $state(false);
   private connectionWaiting = new Set<string>();
   private wakeTimer?: ReturnType<typeof setTimeout>;
   connectConnectivity(): () => void {
@@ -106,6 +118,11 @@ export class DownloadStore {
   private put(job: DownloadJob, dirty = true): void {
     const previous = this.index.get(job.jobId);
     if (previous === job) return;
+    if (!previous && job.track.youtubeId) {
+      const ids = this.sources.get(job.track.youtubeId) ?? new Set<string>();
+      ids.add(job.jobId);
+      this.sources.set(job.track.youtubeId, ids);
+    }
     if (previous?.cancelledByChange?.id !== job.cancelledByChange?.id)
       this.releaseCancellation(previous);
     this.active += Number(!this.terminal(job)) - Number(!!previous && !this.terminal(previous));
@@ -113,8 +130,11 @@ export class DownloadStore {
       Number(job.stage === 'interrupted') - Number(previous?.stage === 'interrupted');
     this.index.set(job.jobId, job);
     if (job.cancelledByChange) this.retainCancellation(job);
-    if (job.stage === 'queued') this.waiting.add(job.jobId);
+    const queued = job.stage === 'queued';
+    if (queued && !job.automatic) this.waiting.add(job.jobId);
     else this.waiting.delete(job.jobId);
+    if (queued && job.automatic) this.automaticWaiting.add(job.jobId);
+    else this.automaticWaiting.delete(job.jobId);
     if (job.stage === 'waiting') {
       this.connectionWaiting.add(job.jobId);
       this.scheduleWake();
@@ -136,7 +156,13 @@ export class DownloadStore {
     if (!this.terminal(job)) this.active--;
     if (job.stage === 'interrupted') this.interrupted--;
     this.index.delete(id);
+    if (job.track.youtubeId) {
+      const ids = this.sources.get(job.track.youtubeId);
+      ids?.delete(id);
+      if (ids?.size === 0) this.sources.delete(job.track.youtubeId);
+    }
     this.waiting.delete(id);
+    this.automaticWaiting.delete(id);
     this.connectionWaiting.delete(id);
     this.history.delete(id);
     this.dirty.delete(id);
@@ -217,7 +243,7 @@ export class DownloadStore {
         this.restored = true;
       }
       await this.reconcile();
-      if (this.hasInterrupted)
+      if (this.jobs.some((job) => job.stage === 'interrupted' && !job.automatic))
         toasts.show(
           'Download queue restored. Choose Resume to restart interrupted transfers.',
           'info',
@@ -275,21 +301,25 @@ export class DownloadStore {
   }
   async resumeInterrupted(): Promise<void> {
     if (this.repository) await this.initialize();
+    this.pruneAutomatic();
     const jobs = this.jobs.filter((job) => job.stage === 'interrupted');
     if (jobs.length) this.rememberChange('Resume downloads');
+    this.automaticPaused = false;
     const revision = this.batchRevision;
     for (let offset = 0; offset < jobs.length && revision === this.batchRevision; offset += 100) {
       const batch: DownloadJob[] = [];
       for (const previous of jobs.slice(offset, offset + 100)) {
         const job = this.index.get(previous.jobId);
         if (!job || job.stage !== 'interrupted') continue;
-        this.queueRetry(job, true);
+        this.queueRetry(job, true, job.automatic);
         batch.push(this.index.get(job.jobId)!);
       }
       await this.persistQueued(batch);
       this.pump();
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
+    await this.persist();
+    this.pump();
   }
   get activeCount(): number {
     return this.active;
@@ -305,6 +335,7 @@ export class DownloadStore {
     track: Track,
     batch: DownloadJob[],
     undoGroupId?: string,
+    automatic?: true,
   ): Promise<void> | undefined {
     if (
       !track.youtubeId ||
@@ -321,8 +352,114 @@ export class DownloadStore {
     });
     this.completions.set(jobId, { promise, done });
     this.activeSources.set(track.youtubeId, jobId);
-    batch.push({ jobId, title: track.title, track, percent: null, stage: 'queued', undoGroupId });
+    batch.push({
+      jobId,
+      title: track.title,
+      track,
+      percent: null,
+      stage: 'queued',
+      undoGroupId,
+      automatic,
+    });
     return promise;
+  }
+  configureAutomatic(scope: AutomaticDownloadMode): Promise<void> {
+    if (scope === this.automaticScope) return Promise.resolve();
+    this.automaticScope = scope;
+    this.automaticPaused = false;
+    this.pruneAutomatic();
+    this.pump();
+    return this.scanAutomatic();
+  }
+  scanAutomatic(): Promise<void> {
+    const scope = this.automaticScope;
+    const revision = ++this.automaticRevision;
+    const scan = this.automaticScan
+      .catch(() => {})
+      .then(async () => {
+        await this.initialize();
+        if (revision !== this.automaticRevision) return;
+        this.pruneAutomatic();
+        await this.persist();
+        if (!scope || scope === 'off') return;
+        let after: string | undefined;
+        while (revision === this.automaticRevision) {
+          const tracks = await invoke<Track[]>('automatic_download_candidates', { scope, after });
+          if (revision !== this.automaticRevision || !tracks?.length) break;
+          await this.enqueueAutomatic(tracks, scope);
+          after = tracks.at(-1)!.youtubeId;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+      });
+    this.automaticScan = scan;
+    return scan;
+  }
+  async updateAutomaticMembership(tracks: Track[]): Promise<void> {
+    const scope = this.automaticScope;
+    if (!scope || scope === 'off') return;
+    const revision = this.automaticRevision;
+    await this.initialize();
+    if (scope !== this.automaticScope || revision !== this.automaticRevision) return;
+    const pending = new Set<string>();
+    for (const track of tracks) {
+      for (const id of this.sources.get(track.youtubeId ?? '') ?? []) {
+        const job = this.index.get(id)!;
+        if (!job.automatic || this.running.has(id)) continue;
+        if (this.terminal(job) && job.stage !== 'interrupted') continue;
+        if (!matchesDownloadScope(track, scope)) pending.add(id);
+        else this.update(id, { track });
+      }
+    }
+    this.dropAutomatic(pending);
+    await this.enqueueAutomatic(tracks, scope);
+  }
+  private pruneAutomatic(): void {
+    const pending = new Set<string>();
+    for (const id of this.order) {
+      const job = this.index.get(id)!;
+      if (
+        job.automatic &&
+        !this.running.has(id) &&
+        (!this.terminal(job) || job.stage === 'interrupted') &&
+        !matchesDownloadScope(library.snapshot(job.track), this.automaticScope ?? 'off')
+      )
+        pending.add(id);
+    }
+    this.dropAutomatic(pending);
+  }
+  private dropAutomatic(pending: Set<string>): void {
+    if (!pending.size) return;
+    for (const id of pending) {
+      const source = this.index.get(id)?.track.youtubeId;
+      if (source && this.activeSources.get(source) === id) this.activeSources.delete(source);
+      this.completions.get(id)?.done();
+      this.completions.delete(id);
+      this.drop(id);
+    }
+    this.order = this.order.filter((id) => !pending.has(id));
+  }
+  private async enqueueAutomatic(tracks: Track[], scope: AutomaticDownloadScope): Promise<void> {
+    const batch: DownloadJob[] = [];
+    const resumed: DownloadJob[] = [];
+    for (const candidate of tracks) {
+      const track = library.snapshot(candidate);
+      if (!track.youtubeId || track.downloaded || !matchesDownloadScope(track, scope)) continue;
+      const existing = this.sources.get(track.youtubeId);
+      if (existing?.size) {
+        for (const id of existing) {
+          const job = this.index.get(id)!;
+          if (job.automatic && job.stage === 'interrupted' && !this.automaticPaused) {
+            this.update(id, { track });
+            if (this.queueRetry(this.index.get(id)!, true, true)) resumed.push(this.index.get(id)!);
+          }
+        }
+      } else {
+        this.enqueue(track, batch, undefined, true);
+      }
+    }
+    this.append(batch);
+    await this.persistQueued([...batch, ...resumed]);
+    this.pump();
   }
   private async persistQueued(batch: DownloadJob[]): Promise<void> {
     if (!this.repository) return;
@@ -464,7 +601,11 @@ export class DownloadStore {
       void this.restart(job).catch((error) => toasts.show(error));
     }
   }
-  private queueRetry(job: DownloadJob, preserveGroup = false): Promise<void> | undefined {
+  private queueRetry(
+    job: DownloadJob,
+    preserveGroup = false,
+    automatic?: true,
+  ): Promise<void> | undefined {
     const source = job.track.youtubeId;
     if (
       !source ||
@@ -485,6 +626,7 @@ export class DownloadStore {
     this.activeSources.set(source, job.jobId);
     this.update(job.jobId, {
       stage: 'queued',
+      automatic,
       percent: null,
       error: undefined,
       filePath: undefined,
@@ -510,11 +652,17 @@ export class DownloadStore {
   }
   private pump(): void {
     if (this.suspended) return;
+    this.pumpWaiting(this.waiting);
+    if (!this.automaticPaused && this.automaticScope && this.automaticScope !== 'off')
+      this.pumpWaiting(this.automaticWaiting, this.automaticScope);
+  }
+  private pumpWaiting(waiting: Set<string>, scope?: AutomaticDownloadScope): void {
+    if (scope && [...this.running].some((id) => this.index.get(id)?.automatic)) return;
     let moved = 0;
-    for (const id of this.waiting) {
+    for (const id of waiting) {
       const job = this.index.get(id)!;
       if (this.running.size >= this.concurrency) break;
-      if (job.stage !== 'queued') continue;
+      if (job.stage !== 'queued' || this.running.has(id)) continue;
       if (this.blockedSources.has(job.track.youtubeId!)) continue;
       if (!connectivity.online) {
         this.update(id, { stage: 'waiting', error: 'Your device is offline.', retryAt: undefined });
@@ -526,10 +674,11 @@ export class DownloadStore {
       }
       this.running.add(job.jobId);
       this.update(job.jobId, { stage: 'preparing' });
-      void this.transfer(job);
+      void this.transfer(job, scope);
+      if (scope) break;
     }
   }
-  private async transfer(job: DownloadJob): Promise<void> {
+  private async transfer(job: DownloadJob, automaticScope?: AutomaticDownloadScope): Promise<void> {
     const { jobId, track } = job;
     let unlisten: (() => void) | undefined;
     try {
@@ -554,16 +703,37 @@ export class DownloadStore {
         youtubeId: track.youtubeId,
         metadataSnapshot: track,
         undoGroupId: job.undoGroupId,
+        automaticScope,
       });
       library.applyTrack(downloaded);
-      await undo.refresh();
+      if (!automaticScope) await undo.refresh();
       this.update(jobId, { stage: 'completed', percent: 100, filePath: downloaded.filePath });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const cancelled = this.cancelled.has(jobId) || message.startsWith('Download cancelled');
+      const continueAutomatic =
+        automaticScope &&
+        matchesDownloadScope(library.snapshot(track), this.automaticScope ?? 'off');
       if (!cancelled) connectivity.failed(e);
       const retries = this.index.get(jobId)?.networkRetries ?? 0;
-      if (!cancelled && sourceFailure(e).retryable && retries < 3) {
+      if (
+        !cancelled &&
+        continueAutomatic &&
+        /disk space is low|disk (?:is )?full|not enough space on the disk|os error 112|no space left on device/i.test(
+          message,
+        )
+      ) {
+        this.automaticPaused = true;
+        this.update(jobId, { stage: 'interrupted', error: message, retryAt: undefined });
+        toasts.show(
+          'Automatic downloads paused. Free up disk space, then choose Resume in Downloads.',
+        );
+      } else if (
+        !cancelled &&
+        sourceFailure(e).retryable &&
+        retries < 3 &&
+        (!automaticScope || continueAutomatic)
+      ) {
         this.update(jobId, {
           stage: 'waiting',
           error: sourceFailure(e).message,
@@ -640,6 +810,7 @@ export class DownloadStore {
   async cancelAll(): Promise<void> {
     if (this.activeCount) this.rememberChange('Cancel all downloads');
     this.batchRevision++;
+    this.automaticRevision++;
     this.suspended = true;
     try {
       const cancellations: Promise<void>[] = [];

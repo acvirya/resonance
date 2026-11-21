@@ -18,6 +18,88 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('discards stale scan results and deduplicates current and restored jobs across policy changes', async () => {
+  const favorite = { ...track, inLibrary: true, isFavorite: true };
+  const other = {
+    ...track,
+    id: 'youtube:12345678901',
+    youtubeId: '12345678901',
+    inLibrary: true,
+    isFavorite: false,
+  };
+  library.remember(favorite);
+  library.remember(other);
+  const repo = {
+    read: async () => [
+      { jobId: 'manual', title: other.title, track: other, stage: 'interrupted', percent: null },
+    ],
+    apply: vi.fn(async () => {}),
+  };
+  const store = new DownloadStore(repo);
+  let resolveStale!: (tracks: Track[]) => void;
+  vi.mocked(invoke).mockImplementation(async (command, input) => {
+    const args = input as { after?: string; scope?: string } | undefined;
+    if (command !== 'automatic_download_candidates' || args?.after) return [];
+    if (args?.scope === 'favorites') return new Promise((resolve) => (resolveStale = resolve));
+    return [favorite, other];
+  });
+  connectivity.online = false;
+  try {
+    const stale = store.configureAutomatic('favorites');
+    await vi.waitFor(() => expect(resolveStale).toBeTypeOf('function'));
+    const off = store.configureAutomatic('off');
+    const latest = store.configureAutomatic('collections');
+    resolveStale([favorite]);
+    await Promise.all([stale, off, latest]);
+    const id = store.jobIds[1];
+    expect(store.jobIds).toEqual(['manual', id]);
+    expect(store.getJob(id)).toMatchObject({ automatic: true, track: favorite });
+    await store.updateAutomaticMembership([favorite, other]);
+    await store.scanAutomatic();
+    expect(store.jobIds).toEqual(['manual', id]);
+    await store.configureAutomatic('off');
+    expect(store.jobIds).toEqual(['manual']);
+    expect(invoke).not.toHaveBeenCalledWith('download_track', expect.anything());
+  } finally {
+    connectivity.online = true;
+  }
+});
+
+it('pauses automatic transfers on simulated low disk and reuses the same job on resume', async () => {
+  const favorite = { ...track, inLibrary: true, isFavorite: true };
+  const other = {
+    ...favorite,
+    id: 'youtube:22345678901',
+    youtubeId: '22345678901',
+  };
+  library.remember(favorite);
+  library.remember(other);
+  connectivity.online = true;
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  const transfer = vi.fn(async (snapshot: Track) => ({ ...snapshot, downloaded: true }));
+  transfer.mockRejectedValueOnce(
+    new Error('Disk space is low. Free up space to continue downloading.'),
+  );
+  vi.mocked(invoke).mockImplementation(async (command, input) => {
+    const args = input as { after?: string; metadataSnapshot?: Track } | undefined;
+    if (command === 'automatic_download_candidates') return args?.after ? [] : [favorite, other];
+    if (command === 'download_track') return transfer(args?.metadataSnapshot as Track);
+    return [];
+  });
+  const store = new DownloadStore();
+  await store.configureAutomatic('favorites');
+  expect(transfer).toHaveBeenCalledTimes(1);
+  expect(store.automaticPaused).toBe(true);
+  expect(store.jobs.map((job) => job.stage)).toEqual(['interrupted', 'queued']);
+  const ids = [...store.jobIds];
+  await store.resumeInterrupted();
+  await vi.waitFor(() =>
+    expect(store.jobs.map((job) => job.stage)).toEqual(['completed', 'completed']),
+  );
+  expect(store.jobIds).toEqual(ids);
+  expect(store.automaticPaused).toBe(false);
+  expect(transfer).toHaveBeenCalledTimes(3);
+});
 it('only actual network transfer progress can clear a source outage, not cache promotion', async () => {
   connectivity.online = true;
   connectivity.source = 'unreachable';

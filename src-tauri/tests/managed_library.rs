@@ -1,11 +1,90 @@
 use sha2::{Digest, Sha256};
 use tauri_app_lib::{
     audio_cache::{AudioCache, CacheOptions},
-    library::{ImportTrack, Library, Query, source_key},
+    library::{AutomaticDownloadScope, ImportTrack, Library, Query, source_key},
     models::Track,
 };
 fn track(id: &str, title: &str) -> Track {
     serde_json::from_value(serde_json::json!({"id":"legacy","source":"youtube","youtubeId":id,"title":title,"duration":120})).unwrap()
+}
+#[tokio::test]
+async fn automatic_download_pages_skip_pinned_audio_and_require_current_membership() {
+    use AutomaticDownloadScope::{Collections, Favorites};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(dir.path()).unwrap();
+    let db = &cache.library;
+    for i in 0..102 {
+        let id = format!("{i:011}");
+        db.remember(track(&id, "Same title"), "add").unwrap();
+    }
+    let favorite = "00000000101";
+    db.remember(track(favorite, "Same title"), "favorite")
+        .unwrap();
+    db.remember(track("abcdefghijk", "Recent only"), "recent")
+        .unwrap();
+    let id = "00000000000";
+    let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
+    writer.write(b"data").await.unwrap();
+    writer.finish().await.unwrap();
+    let cached = cache.lookup(id, None).await.unwrap();
+    let prior: Vec<_> = db
+        .undo_history()
+        .unwrap()
+        .into_iter()
+        .map(|change| change.id)
+        .collect();
+    db.clone()
+        .for_automatic_download()
+        .publish(
+            id,
+            &cached.path,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.prepare_automatic_download(id, Collections).unwrap(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        db.undo_history()
+            .unwrap()
+            .into_iter()
+            .map(|change| change.id)
+            .collect::<Vec<_>>(),
+        prior
+    );
+    let page = db.automatic_download_candidates(Collections, None).unwrap();
+    assert_eq!(page.len(), 100);
+    assert_eq!(page[0].youtube_id.as_deref(), Some("00000000001"));
+    let rest = db
+        .automatic_download_candidates(Collections, page.last().unwrap().youtube_id.clone())
+        .unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].youtube_id.as_deref(), Some(favorite));
+    assert_eq!(
+        db.automatic_download_candidates(Favorites, None)
+            .unwrap()
+            .len(),
+        1
+    );
+    let prior = db.undo_history().unwrap().len();
+    assert_eq!(
+        db.prepare_automatic_download(favorite, Favorites).unwrap(),
+        db.generation(favorite).unwrap().unwrap()
+    );
+    assert_eq!(db.undo_history().unwrap().len(), prior);
+    db.remember(track(favorite, "Same title"), "favorite")
+        .unwrap();
+    assert!(db.prepare_automatic_download(favorite, Favorites).is_err());
+    db.remove(favorite).unwrap();
+    assert!(
+        db.prepare_automatic_download(favorite, Collections)
+            .is_err()
+    );
+    assert!(
+        db.prepare_automatic_download("abcdefghijk", Collections)
+            .is_err()
+    );
 }
 #[tokio::test]
 async fn offline_filter_is_paged_and_availability_checks_actual_files_including_cache() {

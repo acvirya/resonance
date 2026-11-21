@@ -33,6 +33,7 @@ it('recovers invalid individual preferences without losing valid ones', () => {
       sortField: 'invalid',
       cacheLimit: -1,
       closeBehavior: 'invalid',
+      automaticDownload: 'invalid',
     }),
   );
   const store = new PreferencesStore();
@@ -41,7 +42,20 @@ it('recovers invalid individual preferences without losing valid ones', () => {
     sortField: 'title',
     cacheLimit: 500,
     closeBehavior: 'tray',
+    automaticDownload: 'off',
   });
+});
+it('persists consent only from the dedicated automatic-download setting', () => {
+  const store = new PreferencesStore();
+  store.restore();
+  expect(store.value.automaticDownload).toBe('off');
+  store.setAutomaticDownload('favorites');
+  const restored = new PreferencesStore();
+  restored.restore();
+  expect(restored.value.automaticDownload).toBe('favorites');
+  restored.setAutomaticDownload('off');
+  store.restore();
+  expect(store.value.automaticDownload).toBe('off');
 });
 
 it('refreshes storage usage after queued cache configuration completes', async () => {

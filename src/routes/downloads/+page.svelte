@@ -83,8 +83,13 @@
         >
           YouTube is unreachable. Downloads will retry up to three times with increasing delays.
         </p>{/if}
+      {#if downloads.automaticPaused}
+        <p role="status" class="text-sm text-amber-300">
+          Automatic downloads are paused. Free up disk space, then resume interrupted downloads.
+        </p>
+      {/if}
       <div class="flex flex-wrap gap-2">
-        {#if downloads.hasInterrupted}<button
+        {#if downloads.hasInterrupted || downloads.automaticPaused}<button
             class="button-secondary"
             onclick={() => void downloads.resumeInterrupted().catch((error) => toasts.show(error))}
             >Resume interrupted downloads</button

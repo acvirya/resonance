@@ -86,6 +86,7 @@ fn legacy_metadata(mut track: Track) -> Track {
 pub struct Library {
     root: Arc<PathBuf>,
     download_group: Option<String>,
+    automatic_download: bool,
     // Serializes asset publication, deletion and generation checks across cache/downloads.
     pub(crate) assets: Arc<Mutex<()>>,
     pub(crate) audit: Arc<Mutex<Option<crate::storage_audit::AuditJob>>>,
@@ -101,6 +102,20 @@ pub struct Query {
     pub offset: Option<u32>,
     pub limit: Option<u32>,
     pub offline_only: Option<bool>,
+}
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutomaticDownloadScope {
+    Favorites,
+    Collections,
+}
+impl AutomaticDownloadScope {
+    fn condition(self) -> &'static str {
+        match self {
+            Self::Favorites => "in_library=1 AND favorite=1",
+            Self::Collections => "in_library=1",
+        }
+    }
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,6 +178,7 @@ impl Library {
         let library = Self {
             root: Arc::new(root.to_path_buf()),
             download_group: None,
+            automatic_download: false,
             assets: Arc::default(),
             audit: Arc::default(),
         };
@@ -180,6 +196,8 @@ impl Library {
           CREATE INDEX IF NOT EXISTS library_album ON tracks(in_library,album COLLATE NOCASE,youtube_id);
           CREATE INDEX IF NOT EXISTS library_duration ON tracks(in_library,duration,youtube_id);
           CREATE INDEX IF NOT EXISTS favorites_title ON tracks(favorite,title COLLATE NOCASE,youtube_id);
+          CREATE INDEX IF NOT EXISTS collection_sources ON tracks(youtube_id) WHERE in_library=1;
+          CREATE INDEX IF NOT EXISTS favorite_sources ON tracks(youtube_id) WHERE in_library=1 AND favorite=1;
           CREATE INDEX IF NOT EXISTS recent_tracks ON tracks(recent DESC);
           CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(youtube_id UNINDEXED,title,artist,album,tokenize='unicode61 remove_diacritics 2');
           CREATE TRIGGER IF NOT EXISTS tracks_insert AFTER INSERT ON tracks BEGIN
@@ -452,6 +470,10 @@ impl Library {
         }
         self.download_group = group;
         Ok(self)
+    }
+    pub fn for_automatic_download(mut self) -> Self {
+        self.automatic_download = true;
+        self
     }
     fn check_download_group(&self, db: &Connection) -> Result<()> {
         if let Some(id) = &self.download_group
@@ -735,6 +757,66 @@ impl Library {
             offset,
         })
     }
+    pub fn automatic_download_candidates(
+        &self,
+        scope: AutomaticDownloadScope,
+        after: Option<String>,
+    ) -> Result<Vec<Track>> {
+        if let Some(id) = &after {
+            crate::models::validate_youtube_id(id)?;
+        }
+        let db = self.connect()?;
+        let mut statement = db
+            .prepare(&format!(
+                "SELECT json,favorite,added FROM tracks
+             WHERE {} AND youtube_id>?1 AND NOT EXISTS(
+                 SELECT 1 FROM assets WHERE assets.youtube_id=tracks.youtube_id AND pinned=1
+             )
+             ORDER BY youtube_id LIMIT 100",
+                scope.condition()
+            ))
+            .map_err(err)?;
+        let rows = statement
+            .query_map([after.unwrap_or_default()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(err)?;
+        rows.map(|row| {
+            let (json, favorite, added) = row.map_err(err)?;
+            // The transfer resolves cache reuse itself. The scan needs only catalogue data.
+            let mut track: Track = serde_json::from_str(&json).map_err(err)?;
+            track.in_library = true;
+            track.is_favorite = Some(favorite);
+            track.date_added = Some(added);
+            Ok(track)
+        })
+        .collect()
+    }
+    pub fn prepare_automatic_download(
+        &self,
+        id: &str,
+        scope: AutomaticDownloadScope,
+    ) -> Result<i64> {
+        self.connect()?
+            .query_row(
+                &format!(
+                    "SELECT generation FROM tracks WHERE youtube_id=?1 AND {}",
+                    scope.condition()
+                ),
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(err)?
+            .ok_or_else(|| {
+                "Download cancelled because the track is outside the automatic download scope"
+                    .into()
+            })
+    }
     pub fn asset_dir(&self, id: &str) -> PathBuf {
         let key = source_key(id);
         self.root
@@ -1016,7 +1098,7 @@ impl Library {
                     [group],
                 )
                 .map_err(err)?;
-            } else {
+            } else if !self.automatic_download {
                 crate::history::begin(&tx, "Download track")?;
             }
         }

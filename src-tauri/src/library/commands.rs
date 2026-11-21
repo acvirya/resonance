@@ -1,4 +1,7 @@
-use super::{ImportTrack, Library, Page, Playlist, PlaylistSummary, Query, Result, err};
+use super::{
+    AutomaticDownloadScope, ImportTrack, Library, Page, Playlist, PlaylistSummary, Query, Result,
+    err,
+};
 use crate::models::Track;
 use std::{fs, path::Path};
 
@@ -45,6 +48,16 @@ pub async fn playlist_memberships(
 #[tauri::command]
 pub async fn library_query(state: tauri::State<'_, Library>, query: Query) -> Result<Page> {
     state.run(move |db| db.query(query)).await
+}
+#[tauri::command]
+pub async fn automatic_download_candidates(
+    state: tauri::State<'_, Library>,
+    scope: AutomaticDownloadScope,
+    after: Option<String>,
+) -> Result<Vec<Track>> {
+    state
+        .run(move |db| db.automatic_download_candidates(scope, after))
+        .await
 }
 #[tauri::command]
 pub async fn available_audio_ids(

@@ -134,6 +134,7 @@ pub fn run() {
             library::commands::playlist_mutate,
             library::commands::playlist_memberships,
             library::commands::library_query,
+            library::commands::automatic_download_candidates,
             library::commands::available_audio_ids,
             library::commands::library_action,
             library::commands::library_import,

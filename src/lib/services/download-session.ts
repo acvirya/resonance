@@ -77,11 +77,16 @@ export function openDownloads(): Promise<IDBDatabase> {
   });
 }
 function portableJob(job: DownloadJob) {
+  const track = sessionTrack(job.track);
   return {
     jobId: job.jobId,
     undoGroupId: job.undoGroupId,
     cancelledByChange: job.cancelledByChange,
-    track: sessionTrack(job.track),
+    automatic: job.automatic,
+    track:
+      track && job.automatic
+        ? { ...track, inLibrary: job.track.inLibrary, isFavorite: job.track.isFavorite }
+        : track,
     stage: job.stage,
     error: job.error,
     percent: Number.isFinite(job.percent) ? job.percent : null,
@@ -118,7 +123,15 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
         ...(typeof job.undoGroupId === 'string' && /^[a-f0-9-]{36}$/i.test(job.undoGroupId)
           ? { undoGroupId: job.undoGroupId }
           : {}),
-        track,
+        ...(job.automatic === true ? { automatic: true } : {}),
+        track:
+          job.automatic === true
+            ? {
+                ...track,
+                inLibrary: job.track.inLibrary === true,
+                isFavorite: job.track.isFavorite === true,
+              }
+            : track,
         title: track.title,
         ...(job.cancelledByChange &&
         /^[a-f0-9-]{36}$/i.test(job.cancelledByChange.id) &&

@@ -738,6 +738,15 @@ export async function installTauriFixture(
                   offset,
                 };
               }
+              case 'automatic_download_candidates':
+                return all()
+                  .filter((track) =>
+                    track.inLibrary && !track.downloaded &&
+                    (args.scope !== 'favorites' || track.isFavorite) &&
+                    track.youtubeId > String(args.after ?? ''),
+                  )
+                  .sort((a, b) => a.youtubeId < b.youtubeId ? -1 : a.youtubeId === b.youtubeId ? 0 : 1)
+                  .slice(0, 100);
               case 'available_audio_ids':
                 return all()
                   .filter(

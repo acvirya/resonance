@@ -989,6 +989,7 @@ pub async fn download_track(
     youtube_id: String,
     metadata_snapshot: Track,
     undo_group_id: Option<String>,
+    automatic_scope: Option<crate::library::AutomaticDownloadScope>,
 ) -> Result<Track, String> {
     download_managed_grouped(
         &state,
@@ -996,6 +997,7 @@ pub async fn download_track(
         youtube_id,
         metadata_snapshot,
         undo_group_id,
+        automatic_scope,
         |event| {
             let _ = app.emit("download-progress", event);
         },
@@ -1011,7 +1013,16 @@ pub async fn download_managed(
     metadata_snapshot: Track,
     progress: impl Fn(DownloadProgress),
 ) -> Result<Track, String> {
-    download_managed_grouped(state, job_id, youtube_id, metadata_snapshot, None, progress).await
+    download_managed_grouped(
+        state,
+        job_id,
+        youtube_id,
+        metadata_snapshot,
+        None,
+        None,
+        progress,
+    )
+    .await
 }
 async fn download_managed_grouped(
     state: &OnlineState,
@@ -1019,6 +1030,7 @@ async fn download_managed_grouped(
     youtube_id: String,
     metadata_snapshot: Track,
     undo_group_id: Option<String>,
+    automatic_scope: Option<crate::library::AutomaticDownloadScope>,
     progress: impl Fn(DownloadProgress),
 ) -> Result<Track, String> {
     video_url(&youtube_id)?;
@@ -1042,10 +1054,19 @@ async fn download_managed_grouped(
         percent: None,
     });
     let result=async {
-        let library=state.library()?.clone().with_download_group(undo_group_id)?;
+        let library=state.library()?.clone();
+        let library=if automatic_scope.is_some() {
+            library.for_automatic_download()
+        } else {
+            library.with_download_group(undo_group_id)?
+        };
         let snapshot=metadata_snapshot.clone();
+        let source=youtube_id.clone();
         let preparation_cancel=receiver.clone();
-        let generation=library.run(move|db|db.prepare_download(snapshot,&preparation_cancel)).await?;
+        let generation=library.run(move|db|match automatic_scope {
+            Some(scope) => db.prepare_automatic_download(&source, scope),
+            None => db.prepare_download(snapshot,&preparation_cancel),
+        }).await?;
         let source_lock={
             let mut locks=state.source_locks.lock().await;
             locks.retain(|_,lock|lock.strong_count()>0);
@@ -1061,6 +1082,13 @@ async fn download_managed_grouped(
         let existing=library.run(move|db|{
             Ok(db.asset(&id)?.filter(|a|std::fs::metadata(db.asset_dir(&id).join(format!("{}.{}",a.sha256,a.extension))).is_ok_and(|m|m.is_file()&&m.len()==a.bytes)))
         }).await?;
+        if automatic_scope.is_some() && existing.as_ref().is_some_and(|asset| asset.pinned) {
+            let id=youtube_id.clone();
+            return library.run(move|db|db.get(&id)?.ok_or("Track not found".into())).await;
+        }
+        if automatic_scope.is_some() && existing.is_none() {
+            library.run(|db|crate::storage_usage::ensure_space(db.root(), 0)).await?;
+        }
         let cover_url=metadata_snapshot.cover_url.clone().unwrap_or_else(||format!("https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"));
         let cover_future=crate::downloads::fetch_artwork(&cover_url);
         let audio_future=async {

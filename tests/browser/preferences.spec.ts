@@ -96,6 +96,82 @@ test('clear cache reports progress and preserves downloaded tracks and playback'
   await expect(page.getByRole('heading', { name: 'Collections', exact: true })).toBeVisible();
 });
 
+test('automatic downloads require confirmation, follow scope changes and persist without duplicates', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 3, holdDownloads: true });
+  const calls = (command: string) =>
+    page.evaluate((command) => {
+      const scope = window as unknown as {
+        __calls: { command: string; args: { youtubeId?: string; automaticScope?: string } }[];
+      };
+      return scope.__calls.filter((call) => call.command === command).map((call) => call.args);
+    }, command);
+  const finishTransfers = () =>
+    page.evaluate(() =>
+      (window as unknown as { __finishFixtureDownloads: () => void }).__finishFixtureDownloads(),
+    );
+  await page.goto('/collections');
+  await page.getByRole('button', { name: 'Add Song 00001 to favorites' }).click();
+  await expect(page.getByRole('button', { name: 'Remove Song 00001 from favorites' })).toBeVisible();
+  await navigate(page, 'Settings');
+  const dropdown = page.getByRole('button', { name: 'Automatic downloads', exact: true });
+  const choose = async (option: string) => {
+    await dropdown.click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  const dialog = page.getByRole('alertdialog');
+  const confirm = () => dialog.getByRole('button', { name: 'Confirm automatic downloads' }).click();
+  await expect(dropdown).toHaveText('Off');
+  await choose('All Favorites');
+  await expect(dialog).toContainText('bandwidth and disk space');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dropdown).toHaveText('Off');
+  expect(await calls('automatic_download_candidates')).toHaveLength(0);
+
+  await choose('All Favorites');
+  await confirm();
+  await expect.poll(() => calls('download_track')).toMatchObject([
+    { youtubeId: '00000000001', automaticScope: 'favorites' },
+  ]);
+  await finishTransfers();
+  await navigate(page, 'Collections');
+  await expect(page.getByRole('row', { name: 'Play Song 00001', exact: true })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Available offline' })).toHaveCount(1);
+
+  await navigate(page, 'Settings');
+  await choose('All Collections');
+  await expect(dialog).toContainText('tracks in Collections');
+  await confirm();
+  await expect.poll(() => calls('download_track')).toMatchObject([
+    { youtubeId: '00000000001' },
+    { youtubeId: '00000000000', automaticScope: 'collections' },
+  ]);
+  await choose('All Favorites');
+  await expect(dialog).toBeVisible();
+  await confirm();
+  await finishTransfers();
+  await navigate(page, 'Downloads');
+  await page.getByRole('tab', { name: 'Download History' }).click();
+  const jobs = page.getByRole('list', { name: 'Download jobs' }).getByRole('listitem');
+  await expect(jobs).toHaveCount(2);
+  await expect(jobs.last()).toContainText('completed');
+  expect(await calls('download_track')).toHaveLength(2);
+
+  await navigate(page, 'Settings');
+  await page.reload();
+  await expect(dropdown).toHaveText('All Favorites');
+  await navigate(page, 'Collections');
+  await page.getByRole('button', { name: 'Add Song 00002 to favorites' }).click();
+  await expect.poll(() => calls('download_track')).toMatchObject([
+    { youtubeId: '00000000002', automaticScope: 'favorites' },
+  ]);
+  await navigate(page, 'Settings');
+  await choose('Off');
+  await expect(dropdown).toHaveText('Off');
+  await finishTransfers();
+});
+
 test('clear cache errors use a toast and allow retry without clearing displayed usage', async ({
   page,
 }) => {

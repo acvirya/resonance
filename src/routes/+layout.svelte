@@ -1,6 +1,6 @@
 <script lang="ts">
   import '../app.css';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { pushState } from '$app/navigation';
   import { page } from '$app/state';
   import { preferences } from '$lib/stores/preferences.svelte';
@@ -56,14 +56,25 @@
     });
     return closingPlayer;
   }
+  const cacheEnabled = $derived(preferences.value.cacheEnabled);
+  const cacheLimit = $derived(preferences.value.cacheLimit);
+  const cacheGB = $derived(preferences.value.cacheGB);
+  const automaticDownload = $derived(preferences.value.automaticDownload);
   $effect(() => {
     if (preferencesReady && isTauri())
-      void preferences.syncCache().catch((error) => toasts.show(error));
+      void preferences.syncCache({ cacheEnabled, cacheLimit, cacheGB }).catch((error) =>
+        toasts.show(error),
+      );
   });
   $effect(() => {
     const behavior = preferences.value.closeBehavior;
     if (preferencesReady && isTauri())
       void invoke('set_close_behavior', { behavior }).catch((error) => toasts.show(error));
+  });
+  $effect(() => {
+    const scope = automaticDownload;
+    if (preferencesReady && library.ready && isTauri())
+      void untrack(() => downloads.configureAutomatic(scope)).catch((error) => toasts.show(error));
   });
   $effect(() => {
     if (
@@ -84,6 +95,9 @@
   onMount(() => {
     const releaseConnectivity = connectivity.connect();
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
+    const releaseDownloadMembership = library.subscribeDownloadMembership((tracks) => {
+      void downloads.updateAutomaticMembership(tracks).catch((error) => toasts.show(error));
+    });
     const releasePlayback = connectPlaybackSession();
     const releasePreparation = connectPlaybackPreparation();
     preferences.restore();
@@ -105,6 +119,7 @@
       releasePreparation();
       releaseConnectivity();
       releaseDownloadsConnectivity();
+      releaseDownloadMembership();
       disposed = true;
       release();
     };

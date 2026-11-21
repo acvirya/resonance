@@ -39,3 +39,15 @@ it('retains recent grouped cancellation for Undo but discards expired or malform
   expect(jobs[1]).not.toHaveProperty('cancelledByChange');
   expect(jobs[2]).not.toHaveProperty('cancelledByChange');
 });
+it('preserves automatic job identity and membership when recovering interrupted transfers', () => {
+  const [job] = recoverJobs([
+    { jobId: 'auto', track: { ...track, inLibrary: true, isFavorite: true }, automatic: true, stage: 'queued' },
+  ]);
+  expect(job).toMatchObject({
+    jobId: 'auto',
+    automatic: true,
+    stage: 'interrupted',
+    track: { inLibrary: true, isFavorite: true },
+  });
+  expect(job.track.filePath).toBeUndefined();
+});

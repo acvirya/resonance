@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { SortField, SortOrder } from '$lib/services/catalogue-query';
 import { normalizeTitleLanguage, trackTitle } from '$lib/services/track-titles';
 import type { Track } from '$lib/types/music';
+import type { AutomaticDownloadMode } from '$lib/types/automatic-download';
 import { undo } from './undo.svelte';
 
 interface Preferences {
@@ -14,6 +15,7 @@ interface Preferences {
   cacheLimit: number;
   cacheGB: number;
   closeBehavior: 'tray' | 'quit';
+  automaticDownload: AutomaticDownloadMode;
 }
 const defaults: Preferences = {
   sortField: 'title',
@@ -24,6 +26,7 @@ const defaults: Preferences = {
   cacheLimit: 500,
   cacheGB: 5,
   closeBehavior: 'tray',
+  automaticDownload: 'off',
 };
 export class PreferencesStore {
   cacheStatus = $state<{
@@ -60,11 +63,13 @@ export class PreferencesStore {
     this.cacheTail = result;
     return result;
   }
-  syncCache(): Promise<unknown> {
+  syncCache(
+    settings: Pick<Preferences, 'cacheEnabled' | 'cacheLimit' | 'cacheGB'> = this.value,
+  ): Promise<unknown> {
     const options = {
-      enabled: this.value.cacheEnabled,
-      limit: this.value.cacheLimit,
-      maxBytes: Math.round(this.value.cacheGB * 1024 ** 3),
+      enabled: settings.cacheEnabled,
+      limit: settings.cacheLimit,
+      maxBytes: Math.round(settings.cacheGB * 1024 ** 3),
     };
     const result = this.cacheTail
       .catch(() => {})
@@ -97,6 +102,9 @@ export class PreferencesStore {
       ...(saved.sortOrder === 'desc' ? { sortOrder: 'desc' as const } : {}),
       ...(typeof saved.cacheEnabled === 'boolean' ? { cacheEnabled: saved.cacheEnabled } : {}),
       ...(saved.closeBehavior === 'quit' ? { closeBehavior: 'quit' as const } : {}),
+      ...(saved.automaticDownload === 'favorites' || saved.automaticDownload === 'collections'
+        ? { automaticDownload: saved.automaticDownload }
+        : {}),
       ...(Number.isSafeInteger(saved.cacheLimit) && saved.cacheLimit! >= 0
         ? { cacheLimit: saved.cacheLimit! }
         : {}),
@@ -111,8 +119,13 @@ export class PreferencesStore {
   displayTitle(track: Track): string {
     return trackTitle(track, this.value.titleLanguage, this.value.titleFallbackLanguage);
   }
+  setAutomaticDownload(mode: AutomaticDownloadMode): void {
+    const next = { ...this.value, automaticDownload: mode };
+    save('preferences', next);
+    this.value = next;
+  }
 
-  update(changes: Partial<Preferences>): void {
+  update(changes: Partial<Omit<Preferences, 'automaticDownload'>>): void {
     if (
       changes.cacheGB !== undefined &&
       (!Number.isFinite(changes.cacheGB) || changes.cacheGB < 0 || changes.cacheGB > 1024)
@@ -135,8 +148,10 @@ export class PreferencesStore {
     if (JSON.stringify(next) === JSON.stringify(this.value)) return;
     const previous = this.value;
     undo.record('Change settings', () => {
-      save('preferences', previous);
-      this.value = previous;
+      // Bulk transfer consent only changes from the dedicated Settings control.
+      const restored = { ...previous, automaticDownload: this.value.automaticDownload };
+      save('preferences', restored);
+      this.value = restored;
     });
     save('preferences', next);
     this.value = next;

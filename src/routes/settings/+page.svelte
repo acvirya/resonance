@@ -1,6 +1,7 @@
 <script lang="ts">
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MetadataSettings from '$lib/components/MetadataSettings.svelte';
+  import AutomaticDownloadSettings from '$lib/components/AutomaticDownloadSettings.svelte';
   import { version as appVersion } from '../../../package.json';
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
@@ -14,6 +15,7 @@
   import { player } from '$lib/stores/player.svelte';
   import { open, save } from '@tauri-apps/plugin-dialog';
   import { undo } from '$lib/stores/undo.svelte';
+  import { downloads } from '$lib/stores/downloads.svelte';
   import { refreshCatalogue } from '$lib/services/catalogue';
   import { listen } from '@tauri-apps/api/event';
   import Drawer from '$lib/components/Drawer.svelte';
@@ -57,6 +59,7 @@
       restore = null;
       await undo.refresh();
       await refreshCatalogue();
+      void downloads.scanAutomatic().catch((error) => toasts.show(error));
       await loadBackups();
       toasts.show(
         `Catalogue restored (${summary.tracks} tracks, ${summary.playlists} playlists).`,
@@ -414,6 +417,7 @@
       </div>
     {/if}
   </section>
+  <AutomaticDownloadSettings />
   <section class="panel space-y-4" aria-label="Online audio cache">
     <h3 class="text-sm font-semibold">Online audio cache</h3>
     <label class="flex min-h-11 items-center justify-between gap-4 text-sm"

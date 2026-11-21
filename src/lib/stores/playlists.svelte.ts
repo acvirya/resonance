@@ -96,7 +96,10 @@ export class PlaylistStore {
         const track = args.track as Track | undefined;
         if (track) {
           const saved = track.youtubeId ? await lookupCatalogue([track.youtubeId]) : [];
-          if (saved?.[0]) library.applyTrack(saved[0]);
+          if (saved?.[0]) {
+            library.applyTrack(saved[0]);
+            library.publishDownloadMembership(saved);
+          }
         }
         this.revision++;
         await undo.refresh();
