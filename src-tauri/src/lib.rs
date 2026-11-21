@@ -146,6 +146,8 @@ pub fn run() {
             desktop::hide_to_tray,
             desktop::notify_track,
             online::search_online,
+            online::artists::search_online_artists,
+            online::artists::online_artist_tracks,
             online::resolve_stream,
             online::prepare_stream,
             online::cancel_prepared_stream,

@@ -1,4 +1,6 @@
 //! Bundled extractors, with no API key or official Data API.
+pub mod artists;
+
 use crate::models::{AudioSource, Track};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -127,10 +129,7 @@ impl Tools {
     }
 
     pub async fn search(&self, query: &str, music: bool) -> Result<Vec<Track>, String> {
-        let query = query.trim();
-        if query.is_empty() || query.len() > 500 {
-            return Err("Pencarian harus berisi 1–500 karakter".into());
-        }
+        let query = search_query(query)?;
         fallback(None, |provider| async move {
             crate::diagnostics::measured(
                 provider.name(),
@@ -479,6 +478,14 @@ async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|v| (*v).to_owned()).collect()
 }
+fn search_query(query: &str) -> Result<&str, String> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 500 || query.contains('\0') {
+        return Err("Pencarian harus berisi 1–500 karakter".into());
+    }
+    Ok(query)
+}
+
 fn base_args() -> Vec<String> {
     strings(&[
         "--ignore-config",
@@ -558,8 +565,12 @@ pub(crate) fn parse_youtube_results(
     let entries = value["entries"]
         .as_array()
         .ok_or("Respons pencarian tidak memiliki entries")?;
+    Ok(parse_youtube_entries(entries, music_metadata, 20))
+}
+
+fn parse_youtube_entries(entries: &[Value], music_metadata: bool, limit: usize) -> Vec<Track> {
     let mut tracks = Vec::new();
-    for entry in entries.iter().take(20) {
+    for entry in entries.iter().take(limit) {
         let Some(id) = entry["id"].as_str().filter(|id| video_url(id).is_ok()) else {
             continue;
         };
@@ -631,7 +642,7 @@ pub(crate) fn parse_youtube_results(
             date_added: None,
         });
     }
-    Ok(tracks)
+    tracks
 }
 
 pub struct StreamInfo {
@@ -708,25 +719,32 @@ pub async fn search_online(
     state: tauri::State<'_, OnlineState>,
     query: String,
 ) -> Result<Vec<Track>, String> {
-    let tracks = state.tools.search_all(&query).await?;
-    match state.library() {
-        Ok(library) => {
-            library
-                .run(move |db| {
-                    let saved = db.lookup(
-                        tracks
-                            .iter()
-                            .map(|track| track.youtube_id.as_deref().unwrap_or("")),
-                    )?;
-                    Ok(tracks
-                        .into_iter()
-                        .zip(saved)
-                        .map(|(track, saved)| saved.unwrap_or(track))
-                        .collect())
-                })
-                .await
+    state
+        .with_saved_tracks(state.tools.search_all(&query).await?)
+        .await
+}
+
+impl OnlineState {
+    async fn with_saved_tracks(&self, tracks: Vec<Track>) -> Result<Vec<Track>, String> {
+        match self.library() {
+            Ok(library) => {
+                library
+                    .run(move |db| {
+                        let saved = db.lookup(
+                            tracks
+                                .iter()
+                                .map(|track| track.youtube_id.as_deref().unwrap_or("")),
+                        )?;
+                        Ok(tracks
+                            .into_iter()
+                            .zip(saved)
+                            .map(|(track, saved)| saved.unwrap_or(track))
+                            .collect())
+                    })
+                    .await
+            }
+            Err(_) => Ok(tracks),
         }
-        Err(_) => Ok(tracks),
     }
 }
 #[tauri::command]

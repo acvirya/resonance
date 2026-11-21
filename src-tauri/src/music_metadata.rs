@@ -22,12 +22,20 @@ impl Default for MusicMetadata {
                 .timeout(Duration::from_secs(12))
                 .build()
                 .expect("HTTP client"),
-            endpoint: "https://music.youtube.com/youtubei/v1/next?prettyPrint=false".into(),
+            endpoint: "https://music.youtube.com/youtubei/v1/".into(),
             cache: Mutex::default(),
         }
     }
 }
 impl MusicMetadata {
+    #[cfg(test)]
+    pub(crate) fn for_test(endpoint: String) -> Self {
+        Self {
+            endpoint,
+            ..Self::default()
+        }
+    }
+
     pub fn cached(&self, id: &str) -> Option<Track> {
         let cache = self.cache.lock().ok()?;
         let (added, track) = cache.get(id)?;
@@ -67,10 +75,19 @@ impl MusicMetadata {
         Ok(track)
     }
     async fn fetch_music(&self, id: &str) -> Result<Track, String> {
-        let body = json!({"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261109.01.00","hl":"en","gl":"US"}},"videoId":id,"isAudioOnly":true});
+        let body = json!({"videoId":id,"isAudioOnly":true});
+        parse_music_next(&self.request("next", body).await?, id)
+    }
+
+    pub(crate) async fn browse(&self, body: Value) -> Result<Value, String> {
+        serde_json::from_str(&self.request("browse", body).await?).map_err(|e| e.to_string())
+    }
+
+    async fn request(&self, action: &str, mut body: Value) -> Result<String, String> {
+        body["context"] = json!({"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261109.01.00","hl":"en","gl":"US"}});
         let mut response = self
             .client
-            .post(&self.endpoint)
+            .post(format!("{}{action}?prettyPrint=false", self.endpoint))
             .header("Content-Type", "application/json")
             .header("User-Agent", "Mozilla/5.0")
             .body(body.to_string())
@@ -86,10 +103,10 @@ impl MusicMetadata {
             }
             bytes.extend_from_slice(&chunk);
         }
-        parse_music_next(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?, id)
+        String::from_utf8(bytes).map_err(|e| e.to_string())
     }
 }
-fn text(value: &Value) -> String {
+pub(crate) fn text(value: &Value) -> String {
     value["runs"]
         .as_array()
         .map(|runs| {
@@ -190,7 +207,7 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let server_count = count.clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}/next", listener.local_addr().unwrap());
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
             axum::serve(
                 listener,

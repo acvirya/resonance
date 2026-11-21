@@ -1,7 +1,8 @@
 #![cfg(feature = "test-tools")]
 use std::{path::PathBuf, sync::Mutex};
 use tauri_app_lib::online::{
-    Provider, Tools, fallback, merge_search, parse_search, validate_stream_url, video_url,
+    Provider, Tools, artists::ArtistSource, fallback, merge_search, parse_search,
+    validate_stream_url, video_url,
 };
 
 fn tools() -> Tools {
@@ -67,6 +68,69 @@ fn bundled_tools() -> (tempfile::TempDir, Tools) {
     }
     let tools = Tools::bundled(directory.path());
     (directory, tools)
+}
+
+#[tokio::test]
+async fn artist_search_uses_both_filters_and_keeps_available_results() {
+    let (_bundle, tools) = bundled_tools();
+    let artists = tools.search_artists("fixture").await.unwrap();
+    assert_eq!(artists.len(), 2);
+    assert_eq!(artists[0].name, "Fixture Artist");
+    assert_eq!(artists[0].source, ArtistSource::YoutubeMusic);
+    assert_eq!(
+        artists[0].avatar_url.as_deref(),
+        Some("https://yt3.googleusercontent.com/avatar")
+    );
+    assert_eq!(artists[1].name, "Fixture Channel");
+    let partial = tools.search_artists("partial").await.unwrap();
+    assert_eq!(partial.len(), 2);
+    assert!(
+        partial
+            .iter()
+            .all(|artist| artist.source == ArtistSource::Youtube)
+    );
+    assert!(tools.search_artists("bothfail").await.is_err());
+    assert!(tools.search_artists(" ").await.is_err());
+}
+
+#[tokio::test]
+async fn channel_catalogue_paginates_and_uses_backup_if_identity_does_not_match() {
+    let (_bundle, tools) = bundled_tools();
+    let music = tauri_app_lib::music_metadata::MusicMetadata::default();
+    let id = "UC0000000000000000000000";
+    let page = tools
+        .artist_tracks(id, 0, ArtistSource::Youtube, &music)
+        .await
+        .unwrap();
+    assert_eq!(page.name, "Fixture Channel");
+    assert_eq!(page.tracks.len(), 30);
+    assert_eq!(page.next_offset, Some(30));
+    assert_eq!(page.previous_offset, None);
+    assert!(page.tracks[0].artist.is_none());
+    let next = tools
+        .artist_tracks(id, 30, page.source, &music)
+        .await
+        .unwrap();
+    assert_eq!(next.previous_offset, Some(0));
+    assert_eq!(next.next_offset, None);
+    assert_eq!(next.tracks[0].title, "Video 31");
+    let backup = tools
+        .artist_tracks("UC1111111111111111111111", 0, ArtistSource::Youtube, &music)
+        .await
+        .unwrap();
+    assert_eq!(backup.tracks[0].title, "Backup catalogue video");
+    assert!(
+        tools
+            .artist_tracks(id, 1, ArtistSource::Youtube, &music)
+            .await
+            .is_err()
+    );
+    assert!(
+        tools
+            .artist_tracks("--unsafearguments", 0, ArtistSource::Youtube, &music)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

@@ -1,5 +1,9 @@
 //! Deterministic executable fixture, excluded from normal application builds.
 use std::{io::Write, path::PathBuf};
+const ARTIST: &str = "UC1234567890123456789012";
+const CHANNEL: &str = "UC0000000000000000000000";
+const BACKUP_CHANNEL: &str = "UC1111111111111111111111";
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(index) = args.iter().position(|s| s == "ResonanceBridge") {
@@ -13,6 +17,31 @@ fn main() {
                 println!(
                     "{}",
                     serde_json::json!({"entries":[{"id":"abcdefghijk","title":"NewPipe Song","uploader":"Uploader Channel","duration":1}]})
+                );
+            }
+            "search-artists" => {
+                let query = &args[index + 2];
+                let music = args[index + 3] == "music";
+                if query == "bothfail" || (query == "partial" && music) {
+                    eprintln!("Artist search unavailable");
+                    std::process::exit(1);
+                }
+                let entries = if music {
+                    serde_json::json!([{"name":"Fixture Artist","url":format!("https://music.youtube.com/browse/{ARTIST}"),"thumbnail":"https://yt3.googleusercontent.com/avatar"}])
+                } else {
+                    serde_json::json!([
+                        {"name":"Fixture Artist - Topic","url":format!("https://www.youtube.com/channel/{ARTIST}")},
+                        {"name":"Fixture Channel","url":format!("https://www.youtube.com/channel/{CHANNEL}")},
+                        {"name":"Wrong Host","url":format!("https://youtube.test/channel/{CHANNEL}")}
+                    ])
+                };
+                println!("{}", serde_json::json!({"entries":entries}));
+            }
+            "channel-videos" => {
+                assert_eq!(&args[index + 2..], [BACKUP_CHANNEL, "0", "30"]);
+                println!(
+                    "{}",
+                    serde_json::json!({"channel_id":BACKUP_CHANNEL,"channel":"Backup Channel","entries":[{"id":"abcdefghijk","title":"Backup catalogue video"}]})
                 );
             }
             "resolve" => {
@@ -58,6 +87,32 @@ fn main() {
         std::process::exit(1);
     }
     if args.iter().any(|v| v == "--flat-playlist") {
+        if target == &format!("https://www.youtube.com/channel/{BACKUP_CHANNEL}/videos") {
+            println!(
+                "{}",
+                serde_json::json!({"channel_id":CHANNEL, "entries":[]})
+            );
+            return;
+        }
+        if target == &format!("https://www.youtube.com/channel/{CHANNEL}/videos") {
+            let range = &args[args
+                .iter()
+                .position(|arg| arg == "--playlist-items")
+                .unwrap()
+                + 1];
+            let entries: Vec<_> = match range.as_str() {
+                "1:31" => 1..32,
+                "31:61" => 31..33,
+                _ => panic!("unexpected range {range}"),
+            }
+            .map(|n| serde_json::json!({"id":format!("{n:011}"),"title":format!("Video {n}"),"uploader":"Fixture Channel"}))
+            .collect();
+            println!(
+                "{}",
+                serde_json::json!({"channel_id":CHANNEL,"channel":"Fixture Channel","entries":entries})
+            );
+            return;
+        }
         println!(
             "{}",
             serde_json::json!({"entries": [

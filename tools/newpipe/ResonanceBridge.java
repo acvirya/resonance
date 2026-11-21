@@ -8,8 +8,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import org.schabi.newpipe.extractor.*;
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem;
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs;
 import org.schabi.newpipe.extractor.downloader.*;
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory;
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory;
 import org.schabi.newpipe.extractor.stream.*;
 
 public final class ResonanceBridge {
@@ -19,7 +22,7 @@ public final class ResonanceBridge {
     public static void main(String[] args) {
         try {
             if (args.length == 1 && args[0].equals("version")) {
-                System.out.println("NewPipeExtractor 0.27.1 / Resonance bridge 1"); return;
+                System.out.println("NewPipeExtractor 0.27.1 / Resonance bridge 2"); return;
             }
             if (args.length < 2) throw new IllegalArgumentException("Missing operation/input");
             NewPipe.init(new Downloader() {
@@ -40,6 +43,8 @@ public final class ResonanceBridge {
             });
             switch (args[0]) {
                 case "search": search(args[1], args.length < 3 || args[2].equals("music")); break;
+                case "search-artists": searchArtists(args[1], args[2].equals("music")); break;
+                case "channel-videos": channelVideos(args[1], Integer.parseInt(args[2]), Integer.parseInt(args[3])); break;
                 case "resolve": resolve(args[1]); break;
                 case "metadata": metadata(args[1]); break;
                 case "video-text": videoText(args[1]); break;
@@ -57,14 +62,64 @@ public final class ResonanceBridge {
         List<Map<String,Object>> entries = new ArrayList<>();
         for (var item : extractor.getInitialPage().getItems()) {
             if (!(item instanceof StreamInfoItem stream)) continue;
-            String id = org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory.getInstance().getId(stream.getUrl());
-            Map<String,Object> entry = new LinkedHashMap<>();
-            entry.put("id", id); entry.put("title", stream.getName());
-            entry.put("duration", Math.max(0, stream.getDuration()));
-            entry.put("thumbnail", stream.getThumbnails().isEmpty() ? null : stream.getThumbnails().get(0).getUrl());
-            entries.add(entry); if (entries.size() == 20) break;
+            entries.add(videoEntry(stream));
+            if (entries.size() == 20) break;
         }
         System.out.println(JsonWriter.string(Map.of("entries", entries)));
+    }
+    private static Map<String,Object> videoEntry(StreamInfoItem stream) throws Exception {
+        String id = YoutubeStreamLinkHandlerFactory.getInstance().getId(stream.getUrl());
+        Map<String,Object> entry = new LinkedHashMap<>();
+        entry.put("id", id);
+        entry.put("title", stream.getName());
+        entry.put("duration", Math.max(0, stream.getDuration()));
+        entry.put("thumbnail", thumbnail(stream));
+        return entry;
+    }
+    private static String thumbnail(InfoItem item) {
+        return item.getThumbnails().isEmpty() ? null : item.getThumbnails().get(0).getUrl();
+    }
+    private static void searchArtists(String query, boolean music) throws Exception {
+        var extractor = ServiceList.YouTube.getSearchExtractor(query,
+            List.of(music ? YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS : YoutubeSearchQueryHandlerFactory.CHANNELS), "");
+        extractor.fetchPage();
+        List<Map<String,Object>> entries = new ArrayList<>();
+        for (var item : extractor.getInitialPage().getItems()) {
+            if (!(item instanceof ChannelInfoItem channel)) continue;
+            Map<String,Object> entry = new LinkedHashMap<>();
+            entry.put("name", channel.getName());
+            entry.put("url", channel.getUrl());
+            entry.put("thumbnail", thumbnail(channel));
+            entries.add(entry);
+            if (entries.size() == 20) break;
+        }
+        System.out.println(JsonWriter.string(Map.of("entries", entries)));
+    }
+    private static void channelVideos(String id, int offset, int limit) throws Exception {
+        if (!id.matches("UC[a-zA-Z0-9_-]{22}") || offset < 0 || offset > 30000 || limit != 30)
+            throw new IllegalArgumentException("Invalid YouTube channel or page");
+        var channel = ServiceList.YouTube.getChannelExtractor("https://www.youtube.com/channel/" + id);
+        channel.fetchPage();
+        if (!channel.getId().equals(id)) throw new IOException("Channel identity changed");
+        List<Map<String,Object>> entries = new ArrayList<>();
+        for (var tab : channel.getTabs()) {
+            if (!tab.getContentFilters().contains(ChannelTabs.VIDEOS)) continue;
+            var extractor = ServiceList.YouTube.getChannelTabExtractor(tab);
+            extractor.fetchPage();
+            var page = extractor.getInitialPage();
+            int skipped = 0;
+            while (true) {
+                for (var item : page.getItems()) {
+                    if (!(item instanceof StreamInfoItem stream) || skipped++ < offset) continue;
+                    entries.add(videoEntry(stream));
+                    if (entries.size() > limit) break;
+                }
+                if (entries.size() > limit || !page.hasNextPage()) break;
+                page = extractor.getPage(page.getNextPage());
+            }
+            break;
+        }
+        System.out.println(JsonWriter.string(Map.of("channel_id", id, "channel", channel.getName(), "entries", entries)));
     }
     private static void resolve(String id) throws Exception {
         if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IllegalArgumentException("Invalid video ID");

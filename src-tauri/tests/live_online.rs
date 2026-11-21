@@ -3,6 +3,34 @@ use tauri_app_lib::{online::Tools, stream_proxy::StreamProxy};
 
 #[tokio::test]
 #[ignore = "requires prepared bundle and access to YouTube"]
+async fn searches_artists_and_opens_real_channel_and_music_topic_catalogues() {
+    use tauri_app_lib::{music_metadata::MusicMetadata, online::artists::ArtistSource};
+    let tools = Tools::default();
+    let music = MusicMetadata::default();
+    let artists = tools.search_artists("Ado").await.unwrap();
+    for (id, source) in [
+        ("UC5DHwv9N4OQ9AWtKr8YSefw", ArtistSource::YoutubeMusic),
+        ("UCln9P4Qm3-EAY4aiEPmRwEA", ArtistSource::Youtube),
+    ] {
+        let artist = artists.iter().find(|artist| artist.id == id).unwrap();
+        assert_eq!(artist.source, source);
+        let first = tools.artist_tracks(id, 0, source, &music).await.unwrap();
+        assert_eq!(first.source, source);
+        assert_eq!(first.tracks.len(), 30);
+        let next = tools
+            .artist_tracks(id, first.next_offset.unwrap(), source, &music)
+            .await
+            .unwrap();
+        assert!(
+            next.tracks
+                .iter()
+                .all(|track| !first.tracks.iter().any(|first| track.id == first.id))
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires prepared bundle and access to YouTube"]
 async fn searches_youtube_and_music_and_streams_real_audio_bytes() {
     let tools = Tools::default();
     let query = std::env::var("RESONANCE_LIVE_QUERY").unwrap_or("yt-dlp test video".into());
