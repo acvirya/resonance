@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { metadataAi, metadataPrice, reasoningOptions } from '$lib/services/metadata-ai';
-  import { toasts } from '$lib/stores/toasts.svelte';
   import type { MetadataConfiguration, MetadataModel, MetadataRoute } from '$lib/types/metadata-ai';
   import SearchField from './SearchField.svelte';
   import SelectField from './SelectField.svelte';
@@ -23,6 +22,8 @@
   let refreshRoutes = $state(0);
   let appliedRefresh = 0;
   let saving = $state(false);
+  let saveError = $state('');
+  let saveRequest = 0;
   let choosing = $state(false);
   let modelSearch = $state('');
   let visibleModels = $state(20);
@@ -116,21 +117,23 @@
 
   function chooseModel(id: string) {
     if (selection.model !== id)
-      draft = { ...selection, model: id, provider: '', reasoning: 'default' };
+      void save({ ...selection, model: id, provider: '', reasoning: 'default' });
     choosing = false;
     modelChooser?.focus();
   }
 
-  async function save() {
+  async function save(next: MetadataConfiguration) {
+    const request = ++saveRequest;
+    draft = next;
     saving = true;
+    saveError = '';
     try {
-      await metadataAi.setModel(selection);
-      onsaved();
-      toasts.show('Model settings saved', 'info');
+      await metadataAi.setModel(next);
+      if (request === saveRequest) onsaved();
     } catch (error) {
-      toasts.show(error);
+      if (request === saveRequest) saveError = String(error);
     } finally {
-      saving = false;
+      if (request === saveRequest) saving = false;
     }
   }
 </script>
@@ -145,7 +148,7 @@
         class="field min-w-0 text-left text-sm hover:border-zinc-500"
         aria-label="Choose OpenRouter model"
         aria-expanded={choosing}
-        disabled={!models.length || saving}
+        disabled={!models.length}
         onclick={() => void toggleChooser()}
         ><span class="block truncate" title={selection.model}
           >{selected?.name ?? selection.model}</span
@@ -161,7 +164,7 @@
           options={modelRoutes.map((item) => ({ value: item.id, label: item.name }))}
           onchange={(value) => {
             if (value !== selection.provider)
-              draft = { ...selection, provider: value, reasoning: 'default' };
+              void save({ ...selection, provider: value, reasoning: 'default' });
           }}
         />
       </div>
@@ -174,7 +177,7 @@
           label="Reasoning effort"
           options={efforts}
           onchange={(value) =>
-            (draft = {
+            void save({
               ...selection,
               reasoning:
                 value === 'budget'
@@ -193,6 +196,15 @@
             value={tokens}
             oninput={(event) => {
               draft = { ...selection, reasoning: `budget:${event.currentTarget.value}` };
+            }}
+            onchange={(event) => {
+              const tokens = event.currentTarget.valueAsNumber;
+              if (
+                Number.isInteger(tokens) &&
+                tokens >= 1024 &&
+                tokens <= route.reasoning.maxBudget!
+              )
+                void save({ ...selection, reasoning: `budget:${tokens}` });
             }}
           />
           <span class="text-xs text-zinc-400"
@@ -261,7 +273,9 @@
     </p>
   {:else if route && !validEffort}
     <p class="text-xs text-amber-300" role="status">
-      The saved reasoning effort is unavailable for this provider.
+      {budgetMode
+        ? 'Enter a reasoning token budget within the supported range.'
+        : 'The saved reasoning effort is unavailable for this provider.'}
     </p>
   {/if}
   {#if selected?.batch}
@@ -294,30 +308,23 @@
         {/if}
       </div>
     {/if}
-    <div class="ml-auto flex flex-wrap gap-2">
+    <div class="ml-auto flex flex-wrap items-center gap-2">
+      {#if saving}
+        <p class="text-xs text-zinc-400" role="status">Saving model settings…</p>
+      {:else if saveError}
+        <p class="text-xs text-amber-300" role="status">{saveError}</p>
+        <button
+          class="button-secondary"
+          disabled={budgetMode && !validEffort}
+          onclick={() => void save(selection)}>Retry saving model</button
+        >
+      {/if}
       <button
         class="button-secondary"
         disabled={modelsLoading || routesLoading || saving}
         onclick={() => void loadModels(true)}
       >
         {modelsLoading ? 'Loading models…' : 'Refresh catalogue'}
-      </button>
-      <button
-        class="button-primary"
-        disabled={!draft ||
-          !route ||
-          !validEffort ||
-          saving ||
-          modelsLoading ||
-          routesLoading ||
-          !!modelError ||
-          !!routeError ||
-          (draft.model === configuration.model &&
-            draft.provider === configuration.provider &&
-            draft.reasoning === configuration.reasoning)}
-        onclick={() => void save()}
-      >
-        Save model
       </button>
     </div>
   </div>

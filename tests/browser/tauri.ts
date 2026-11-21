@@ -189,6 +189,7 @@ export async function installTauriFixture(
         model: 'z-ai/glm-5.3-flash',
         provider: 'relace/fp4',
         reasoning: 'low',
+        ...JSON.parse(localStorage.getItem('__fixture_metadata_configuration') ?? '{}'),
       };
       let metadataState: 'none' | 'queued' | 'ready' | 'submitted' | 'extracted' = metadataRetryAt
         ? 'queued'
@@ -246,6 +247,10 @@ export async function installTauriFixture(
                 return;
               case 'metadata_set_auto':
                 metadataConfig.autoExtract = !!args.enabled;
+                localStorage.setItem(
+                  '__fixture_metadata_configuration',
+                  JSON.stringify(metadataConfig),
+                );
                 return;
               case 'metadata_models':
                 return [
@@ -292,6 +297,10 @@ export async function installTauriFixture(
                 metadataConfig.model = String(args.model);
                 metadataConfig.provider = String(args.provider);
                 metadataConfig.reasoning = String(args.reasoning);
+                localStorage.setItem(
+                  '__fixture_metadata_configuration',
+                  JSON.stringify(metadataConfig),
+                );
                 return;
               case 'metadata_enqueue':
                 metadataState = 'ready';

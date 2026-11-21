@@ -17,16 +17,25 @@ import type {
 export const metadataPageSize = 30;
 export const metadataChanged = 'metadata-manager-changed';
 
+type ModelSelection = Pick<MetadataConfiguration, 'model' | 'provider' | 'reasoning'>;
+let modelWrites = Promise.resolve();
+
 export const metadataAi = {
-  settings: () => invoke<MetadataSettings>('metadata_settings'),
+  settings: () => modelWrites.then(() => invoke<MetadataSettings>('metadata_settings')),
   setKey: (provider: MetadataKey, value: string | null) =>
     invoke<void>('metadata_set_key', { provider, value }),
   setAuto: (enabled: boolean) => invoke<void>('metadata_set_auto', { enabled }),
   models: (refresh = false) => invoke<MetadataModel[]>('metadata_models', { refresh }),
   routes: (model: string, refresh = false) =>
     invoke<MetadataRoute[]>('metadata_model_routes', { model, refresh }),
-  setModel: ({ model, provider, reasoning }: MetadataConfiguration) =>
-    invoke<void>('metadata_set_model', { model, provider, reasoning }),
+  setModel: ({ model, provider, reasoning }: ModelSelection) => {
+    // Route validation is asynchronous. Preserve edit order even when the manager unmounts.
+    const result = modelWrites.then(() =>
+      invoke<void>('metadata_set_model', { model, provider, reasoning }),
+    );
+    modelWrites = result.catch(() => {});
+    return result;
+  },
   jobs: (category: MetadataCategory, search: string, offset: number) =>
     invoke<MetadataPage<MetadataJob>>('metadata_jobs', { category, search, offset }),
   enqueue: (youtubeId: string, replaceEdits: boolean) =>

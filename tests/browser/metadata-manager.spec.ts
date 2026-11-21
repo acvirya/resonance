@@ -31,7 +31,9 @@ test('retries a pending suggestion in place', async ({ page }) => {
     ]);
 });
 
-test('searches by model ID and restricts reasoning to the selected route', async ({ page }) => {
+test('saves model, provider and valid reasoning automatically across tabs and reloads', async ({
+  page,
+}) => {
   await installTauriFixture(page);
   await page.goto('/collections?tab=metadata');
   const model = page.getByRole('button', { name: 'Choose OpenRouter model' });
@@ -47,17 +49,27 @@ test('searches by model ID and restricts reasoning to the selected route', async
   await page.getByRole('option', { name: 'Token budget' }).click();
   const budget = page.getByRole('spinbutton', { name: 'Reasoning token budget' });
   await budget.fill('5000');
-  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await budget.press('Tab');
+  await expect(
+    page.getByText('Enter a reasoning token budget within the supported range.'),
+  ).toBeVisible();
   await budget.fill('2000');
-  await page.getByRole('button', { name: 'Save model' }).click();
-  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await page.getByRole('link', { name: 'All Collections' }).click();
+  await page.getByRole('link', { name: 'Metadata Manager' }).click();
+  await expect(budget).toHaveValue('2000');
+  await page.reload();
+  await expect(model).toHaveText('GPT OSS 20B');
+  await expect(provider).toHaveText('AkashML');
+  await expect(budget).toHaveValue('2000');
   await model.click();
   await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill('plain-text:free');
   await page.getByRole('button', { name: /Plain Text/ }).click();
   await expect(page.getByText('$0.00', { exact: true })).toHaveCount(2);
   await expect(effort).toHaveCount(0);
-  await page.getByRole('button', { name: 'Save model' }).click();
-  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await expect(provider).toHaveText('Automatic (OpenRouter)');
+  await page.getByRole('link', { name: 'All Collections' }).click();
+  await page.getByRole('link', { name: 'Metadata Manager' }).click();
+  await expect(model).toHaveText('Plain Text (free)');
 });
 
 test('shows the Batch wait and retention and protects a submitted job from duplicate retry', async ({
@@ -70,8 +82,7 @@ test('shows the Batch wait and retention and protects a submitted job from dupli
   await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill(':batch');
   await page.getByRole('button', { name: /Plain Text/ }).click();
   await expect(page.getByText(/OpenRouter keeps Batch data for 30 days/)).toBeVisible();
-  await page.getByRole('button', { name: 'Save model' }).click();
-  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await expect(page.getByText('Saving model settings…')).toBeHidden();
   await expect(page.getByText(/Waiting for OpenRouter Batch/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
 });
@@ -116,8 +127,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(page.getByText('$0.12', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Reasoning effort' }).click();
   await page.getByRole('option', { name: 'Medium' }).click();
-  await page.getByRole('button', { name: 'Save model' }).click();
-  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await expect(page.getByText('Saving model settings…')).toBeHidden();
   await page.getByRole('button', { name: 'Need Confirmation' }).click();
   const search = page.getByRole('searchbox', { name: 'Search metadata tracks' });
   await search.fill('unmatched');
