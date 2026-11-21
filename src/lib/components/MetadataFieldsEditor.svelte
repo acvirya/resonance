@@ -13,7 +13,12 @@
       <div class="grid min-w-0 items-end gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]">
         <label class="grid min-w-0 gap-1">
           <span class="text-sm text-zinc-200">{index === 0 ? 'Title' : `Title ${index + 1}`}</span>
-          <input class={control} maxlength="240" bind:value={title.name} />
+          <input
+            data-initial-focus={index === 0 ? '' : undefined}
+            class={control}
+            maxlength="240"
+            bind:value={title.name}
+          />
         </label>
         <label class="grid min-w-0 gap-1">
           <span class="text-sm text-zinc-200">Language {index + 1}</span>

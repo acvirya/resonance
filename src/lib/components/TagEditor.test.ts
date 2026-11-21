@@ -51,9 +51,12 @@ it('focuses the editor, traps keyboard focus and dismisses on Escape', async () 
   render(TagEditor);
   const title = screen.getByLabelText('Title');
   expect(title).toHaveFocus();
-  await fireEvent.keyDown(title, { key: 'Tab', shiftKey: true });
-  expect(screen.getByText('Extract with AI')).toHaveFocus();
-  await fireEvent.keyDown(screen.getByText('Extract with AI'), { key: 'Escape' });
+  const close = screen.getByRole('button', { name: 'Close dialog' });
+  close.focus();
+  await fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+  const cancel = screen.getByRole('button', { name: 'Cancel', exact: true });
+  expect(cancel).toHaveFocus();
+  await fireEvent.keyDown(cancel, { key: 'Escape' });
   expect(editor.track).toBeNull();
 });
 

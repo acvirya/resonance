@@ -2,6 +2,39 @@ import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 import { switchPlayerMode } from './player-mode';
 
+test('dismisses catalogue dialogs by their close button or backdrop without saving', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 640 });
+  await installTauriFixture(page);
+  await page.goto('/collections');
+  const row = page.getByRole('row', { name: 'Play YouTube Fixture', exact: true });
+  for (const closeWith of ['button', 'backdrop']) {
+    await row.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Metadata' });
+    const title = dialog.getByLabel('Title', { exact: true });
+    await expect(title).toBeFocused();
+    await title.fill('Discard this title');
+    const description = dialog.getByLabel('Context description');
+    const extract = dialog.getByRole('button', { name: 'Extract with AI' });
+    await description.scrollIntoViewIfNeeded();
+    expect((await extract.boundingBox())!.y).toBeGreaterThan((await description.boundingBox())!.y);
+    if (closeWith === 'button') await dialog.getByRole('button', { name: 'Close dialog' }).click();
+    else await page.mouse.click(3, 3);
+    await expect(dialog).toBeHidden();
+    await expect(row).toBeVisible();
+  }
+
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
+  const removal = page.getByRole('alertdialog', { name: 'Remove from Collections?' });
+  await expect(removal.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await page.mouse.click(3, 3);
+  await expect(removal).toBeHidden();
+  await expect(row).toBeVisible();
+});
+
 test('edits catalogue metadata without writing audio and controls YouTube playback', async ({
   page,
 }) => {
@@ -58,7 +91,9 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await expect(page.getByRole('dialog').getByLabel('Artist', { exact: true })).toHaveValue(
     'Edited artist',
   );
-  await expect(page.getByRole('dialog').getByLabel('Title 2', { exact: true })).toHaveValue('Alternative');
+  await expect(page.getByRole('dialog').getByLabel('Title 2', { exact: true })).toHaveValue(
+    'Alternative',
+  );
   await expect(page.getByRole('dialog').getByLabel('Context description')).toHaveValue(
     'From the video',
   );
