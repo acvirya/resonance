@@ -199,7 +199,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="w-full min-w-0 select-none" onkeydown={selectionKey}>
   <div bind:this={stickyHeader} class="track-table-header sticky z-20 bg-zinc-950">
-    {#if controls}<div class="pb-3">{@render controls()}</div>{/if}
+    {#if controls}<div class="pb-2">{@render controls()}</div>{/if}
     {#if tracks.length}
       <div class="border-b border-zinc-800">
         {#if selection.active}
@@ -208,7 +208,7 @@
           <div
             role="group"
             aria-label="Track columns"
-            class="track-grid h-11 items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
+            class="track-grid h-8 items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
           >
             <span class="hidden text-center sm:block">#</span><span>Title</span><span
               class="hidden lg:block">Album</span
@@ -219,12 +219,7 @@
     {/if}
   </div>
   {#if tracks.length}
-    <div
-      bind:this={list}
-      use:preserveTouchDrag
-      class="mt-1"
-      aria-busy={player.isLoading || queue.isNavigating}
-    >
+    <div bind:this={list} use:preserveTouchDrag aria-busy={player.isLoading || queue.isNavigating}>
       <VirtualList
         {resetKey}
         items={tracks}
@@ -339,6 +334,15 @@
 <style>
   .track-table-header {
     top: var(--page-header-height, 0px);
+  }
+  .track-table-header::before {
+    /* Cover the paint seam between separately positioned sticky surfaces. */
+    position: absolute;
+    inset: -1px 0 auto;
+    height: 1px;
+    background: inherit;
+    pointer-events: none;
+    content: '';
   }
   .track-grid {
     display: grid;

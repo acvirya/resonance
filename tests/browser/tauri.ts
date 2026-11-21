@@ -125,6 +125,17 @@ export async function installTauriFixture(
         duration: 30,
         source: 'youtube',
       };
+      const remoteTrackPage = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          ...remote,
+          id: `youtube:${String(i).padStart(11, '0')}`,
+          youtubeId: String(i).padStart(11, '0'),
+          title: `Song ${String(i).padStart(5, '0')}`,
+          rawTitle: `Song ${String(i).padStart(5, '0')}`,
+          musicMetadata: true,
+          album: 'Fixture Album',
+          coverUrl: '/cover.png',
+        }));
       type Song = typeof remote & {
         metadata?: TrackMetadata;
         inLibrary?: boolean;
@@ -729,17 +740,7 @@ export async function installTauriFixture(
                 return null;
               case 'search_online':
                 if (args.query === 'offline') throw 'Network unavailable';
-                if (remoteCount > 1)
-                  return Array.from({ length: remoteCount }, (_, i) => ({
-                    ...remote,
-                    id: `youtube:${String(i).padStart(11, '0')}`,
-                    youtubeId: String(i).padStart(11, '0'),
-                    title: `Song ${String(i).padStart(5, '0')}`,
-                    rawTitle: `Song ${String(i).padStart(5, '0')}`,
-                    musicMetadata: true,
-                    album: 'Fixture Album',
-                    coverUrl: '/cover.png',
-                  }));
+                if (remoteCount > 1) return remoteTrackPage(remoteCount);
                 return [remote];
               case 'search_online_artists':
                 if (args.query === 'offline') throw 'Artist catalogue network unavailable';
@@ -765,7 +766,9 @@ export async function installTauriFixture(
                   source: 'youtubeMusic',
                   tracks:
                     args.offset === 0
-                      ? [remote]
+                      ? remoteCount > 1
+                        ? remoteTrackPage(Math.min(30, remoteCount))
+                        : [remote]
                       : [
                           {
                             ...remote,

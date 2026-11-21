@@ -108,9 +108,85 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     if (width < 640) await expect(submit.getByText('Search')).toBeHidden();
     else await expect(submit.getByText('Search')).toBeVisible();
     await submit.click();
-    await expect(page.getByRole('group', { name: 'Track columns' })).toBeVisible();
+    const columns = page.getByRole('group', { name: 'Track columns' });
+    await expect(columns).toBeVisible();
+    expect((await columns.boundingBox())!.height).toBe(32);
   });
 }
+
+test('keeps stacked headers flush and rows directly below the columns across track views', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await installTauriFixture(page, { trackCount: 50, remoteCount: 40 });
+  const channel = 'UC1234567890123456789012';
+  await page.goto('/collections');
+  await page.evaluate(() => {
+    const tracks = Array.from({ length: 50 }, (_, i) => ({
+      id: `youtube:${String(i).padStart(11, '0')}`,
+      youtubeId: String(i).padStart(11, '0'),
+      title: `Song ${String(i).padStart(5, '0')}`,
+      source: 'youtube',
+      duration: 30,
+      inLibrary: true,
+      isFavorite: true,
+      recent: i + 1,
+      downloaded: true,
+    }));
+    localStorage.setItem(
+      '__native_fixture',
+      JSON.stringify({
+        migrated: true,
+        records: Object.fromEntries(tracks.map((track) => [track.id, track])),
+        playlists: [{ id: 'compact', name: 'Compact', tracks }],
+      }),
+    );
+  });
+  for (const path of [
+    '/collections',
+    '/favorites',
+    '/recent',
+    '/downloads',
+    '/playlists/compact',
+    '/explore',
+    `/explore/artist/${channel}?source=music`,
+  ]) {
+    await page.goto(path);
+    if (path === '/explore') {
+      await page.getByRole('searchbox', { name: 'Search online' }).fill('song');
+      await page.getByRole('button', { name: 'Search', exact: true }).click();
+    }
+    const columns = page.getByRole('group', { name: 'Track columns' });
+    await expect(columns, path).toBeVisible();
+    await page.addStyleTag({ content: '.page-header { padding-bottom: 11.5px !important }' });
+    const main = page.getByRole('main');
+    expect((await columns.boundingBox())!.height, path).toBe(32);
+    const initial = await columns.evaluate((header) => {
+      const list = document.querySelector('[aria-label="Track list"]')!;
+      return list.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+    });
+    expect(initial, path).toBeGreaterThanOrEqual(0);
+    expect(initial, path).toBeLessThanOrEqual(1); // Only the column divider separates the rows.
+    const scrolled = await main.evaluate((element) => {
+      element.scrollTop = 660;
+      return element.scrollTop;
+    });
+    expect(scrolled, path).toBeGreaterThan(0);
+    await expect
+      .poll(
+        () =>
+          columns.evaluate((element) => {
+            const header = document.querySelector('.page-header')!;
+            const table = element.closest('.track-table-header')!;
+            return Math.abs(
+              header.getBoundingClientRect().bottom - table.getBoundingClientRect().top,
+            );
+          }),
+        { message: path },
+      )
+      .toBeLessThanOrEqual(0.5);
+  }
+});
 
 test('Downloaded keeps search above the columns and preserves text selection during track selection', async ({
   page,
@@ -152,7 +228,7 @@ test('Downloaded keeps search above the columns and preserves text selection dur
   const searchBox = (await search.boundingBox())!;
   expect(searchBox.y).toBeGreaterThanOrEqual(chipsBox.y + chipsBox.height + 12);
   expect((await columns.boundingBox())!.y).toBeGreaterThanOrEqual(
-    searchBox.y + searchBox.height + 12,
+    searchBox.y + searchBox.height + 8,
   );
 
   await page.getByRole('button', { name: 'Actions for Song 00039', exact: true }).click();

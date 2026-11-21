@@ -100,7 +100,8 @@
     if (!row) return;
     const index = Number(row.dataset.virtualIndex);
     const inset = stickyHeader
-      ? stickyHeader.offsetHeight + (Number.parseFloat(getComputedStyle(stickyHeader).top) || 0)
+      ? stickyHeader.getBoundingClientRect().height +
+        (Number.parseFloat(getComputedStyle(stickyHeader).top) || 0)
       : 0;
     const page = Math.max(1, Math.floor((height - inset) / rowHeight));
     const target = {

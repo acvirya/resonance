@@ -7,7 +7,10 @@
   function measure(header: HTMLElement) {
     const content = header.parentElement!;
     const update = () => {
-      content.style.setProperty('--page-header-height', `${header.offsetHeight}px`);
+      content.style.setProperty(
+        '--page-header-height',
+        `${header.getBoundingClientRect().height}px`,
+      );
     };
     update();
     const observer = new ResizeObserver(update);
