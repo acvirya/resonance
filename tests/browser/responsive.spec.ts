@@ -128,7 +128,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     });
 
     await navigate(page, 'Favorites');
-    await page.getByLabel('Cari favorit').fill('YouTube');
+    await page.getByLabel('Search favorites').fill('YouTube');
     await expect(page.getByRole('row').first()).toBeVisible();
     await fitsViewport(page);
     await testInfo.attach(`favorites-${width}`, {

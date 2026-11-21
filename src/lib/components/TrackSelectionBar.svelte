@@ -103,9 +103,9 @@
   >
     <p class="text-sm font-medium">Remove {selected.length} tracks from Collections?</p>
     <p class="text-xs leading-relaxed text-zinc-400">
-      Seluruh pilihan juga dihapus dari Favorites, semua playlist, download dan cache di perangkat.
-      Riwayat pemutaran tetap tersimpan. Satu Undo memulihkan seluruh pilihan; audio yang melewati
-      batas penampungan Undo perlu didownload ulang.
+      Selected tracks are also removed from Favorites, all playlists, downloads, and the cache.
+      Playback history is preserved. One Undo restores the selection. Audio that exceeds the Undo
+      storage limit must be downloaded again.
     </p>
     <div class="flex flex-wrap gap-2">
       <button class="button-secondary" disabled={saving} onclick={() => (confirming = false)}

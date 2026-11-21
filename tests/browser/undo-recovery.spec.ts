@@ -29,7 +29,7 @@ test('queue duplicate occurrences retain one active row and clear/remove can be 
   await expect(drawer.locator('[data-queue-index]')).toHaveCount(3);
   await expect(drawer.locator('[data-current=true]')).toHaveAttribute('data-queue-index', '1');
   await drawer.getByRole('button', { name: 'Clear Queue', exact: true }).click();
-  await expect(drawer.getByText(/Antrean kosong/)).toBeVisible();
+  await expect(drawer.getByText(/The queue is empty/)).toBeVisible();
   await page
     .getByRole('button', { name: 'Dismiss playing tracks' })
     .click({ position: { x: 5, y: 5 } });
@@ -39,4 +39,3 @@ test('queue duplicate occurrences retain one active row and clear/remove can be 
   await expect(drawer.locator('[data-queue-index]')).toHaveCount(3);
   await expect(drawer.locator('[data-current=true]')).toHaveCount(1);
 });
-

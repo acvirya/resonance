@@ -14,12 +14,9 @@
       ><Sparkles class="h-6 w-6" /></span
     >
     <div class="max-w-md">
-      <h3 class="text-lg font-semibold">Musik pilihan untuk Anda, segera hadir</h3>
-      <p class="page-description">
-        Rekomendasi akan hadir di sini. Sambil menunggu, temukan lagu dan artis favorit Anda di
-        Explore.
-      </p>
+      <h3 class="text-lg font-semibold">Personalized recommendations are coming</h3>
+      <p class="page-description">In the meantime, find tracks and artists you love in Explore.</p>
     </div>
-    <a href="/explore" class="button-primary"><Compass class="h-4 w-4" />Jelajahi musik</a>
+    <a href="/explore" class="button-primary"><Compass class="h-4 w-4" />Explore music</a>
   </section>
 </div>

@@ -44,8 +44,8 @@
       message = offer
         ? ''
         : rollback
-          ? 'Tidak ada versi sebelumnya yang tersedia.'
-          : 'Versi Anda sudah terbaru.';
+          ? 'No previous version is available.'
+          : 'You are running the latest version.';
       confirm = !!offer;
     } catch (e) {
       toasts.show(e);
@@ -70,15 +70,13 @@
 </script>
 
 <section class="panel space-y-3" aria-label="Application updates">
-  <h3 class="text-sm font-semibold">Pembaruan aplikasi &amp; extractor</h3>
+  <h3 class="text-sm font-semibold">Application &amp; extractor updates</h3>
   <p class="text-sm text-zinc-400">
-    Resonance {status?.currentVersion ?? ''}. Pembaruan menyertakan yt-dlp, NewPipe dan komponen
-    pendukung. Paket diverifikasi sebelum pemasangan; katalog dibackup terlebih dahulu.
+    Resonance {status?.currentVersion ?? ''}. Updates include yt-dlp, NewPipe, and supporting tools.
+    Resonance verifies the package and backs up your catalogue before installation.
   </p>
   {#if status && !status.configured}
-    <p class="text-xs text-zinc-500">
-      Kanal rilis bertanda tangan belum diaktifkan untuk build ini.
-    </p>
+    <p class="text-xs text-zinc-500">Signed updates are unavailable for this build.</p>
   {/if}
   <div class="flex flex-wrap gap-3">
     <button
@@ -108,12 +106,12 @@
   >
     <div class="min-h-0 space-y-5 overflow-y-auto px-5 pt-2 pb-5">
       <p class="text-sm text-zinc-400">
-        Aplikasi akan ditutup untuk mengganti aplikasi dan extractor. Katalog saat ini dibackup
-        sebelum pemasangan.
+        Resonance will back up your catalogue and close to install the selected version and its
+        bundled extractors.
       </p>
       {#if status.offer.rollback}<p class="text-sm text-amber-300">
-          Rollback mengganti versi aplikasi. Katalog tidak otomatis diundurkan; gunakan backup jika
-          versi lama tidak mendukung schema terbaru.
+          Rollback installs an earlier application version. Your catalogue stays on its current
+          schema. Use a backup if the older version cannot read it.
         </p>{/if}
       {#if status.offer.notes}<p
           class="max-h-60 overflow-y-auto text-sm whitespace-pre-wrap text-zinc-300"
@@ -122,8 +120,8 @@
         </p>{/if}
       {#if progress}<p class="text-sm text-emerald-300" role="status">
           {progress.phase === 'installing'
-            ? 'Memasang paket terverifikasi…'
-            : `Mengunduh pembaruan: ${(progress.received / 1024 ** 2).toFixed(1)} MB${progress.total ? ` / ${(progress.total / 1024 ** 2).toFixed(1)} MB` : ''}`}
+            ? 'Installing the verified package…'
+            : `Downloading update: ${(progress.received / 1024 ** 2).toFixed(1)} MB${progress.total ? ` / ${(progress.total / 1024 ** 2).toFixed(1)} MB` : ''}`}
         </p>{/if}
       <div class="flex flex-wrap gap-3">
         <button
@@ -133,7 +131,7 @@
           onclick={() => (confirm = false)}>Cancel</button
         >
         <button class="button-primary" disabled={busy} onclick={() => void install()}
-          >{busy ? 'Memproses…' : 'Verify and install'}</button
+          >{busy ? 'Processing…' : 'Verify and install'}</button
         >
       </div>
     </div>

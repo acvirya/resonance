@@ -45,7 +45,7 @@
         >{playlist.name}</a
       >
     {:else}<p class="px-4 text-xs leading-relaxed text-zinc-600">
-        Pin playlist favorit agar mudah diakses.
+        Pin a playlist for quick access.
       </p>{/each}
   </div>
 </aside>

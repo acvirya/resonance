@@ -134,7 +134,7 @@ export class PlayerStore {
   /** Commit only after the chosen audio engine successfully prepares this source. */
   loadTrack(track: Track, startAt = 0): Promise<boolean> {
     if (!isPlayable(track)) {
-      this.error = 'Track tidak memiliki sumber audio yang valid.';
+      this.error = 'This track has no playable audio source.';
       return Promise.resolve(false);
     }
 
@@ -166,7 +166,7 @@ export class PlayerStore {
         );
       } catch (error) {
         // Preserve the playing source if preparing its replacement fails.
-        this.reportError('Gagal memutar audio', error);
+        this.reportError('Could not play audio', error);
         return false;
       } finally {
         if (this.claimedPreparation === prepared) this.claimedPreparation = null;
@@ -228,7 +228,7 @@ export class PlayerStore {
           next.play(),
           new Promise<never>((_, reject) => {
             deadline = setTimeout(
-              () => reject(new Error('Stream tidak merespons dalam 30 detik')),
+              () => reject(new Error('The audio stream did not respond within 30 seconds')),
               30_000,
             );
           }),
@@ -316,8 +316,8 @@ export class PlayerStore {
         this.isPlaying = false;
         this.isBuffering = false;
         this.reportError(
-          'Kedua sumber audio gagal',
-          'Koneksi audio terputus. Coba ulang atau lewati lagu.',
+          'Both audio sources failed',
+          'The audio connection was interrupted. Retry or skip the track.',
         );
         this.ended = true;
         return;
@@ -337,7 +337,7 @@ export class PlayerStore {
           if (request === this.loadRevision) {
             this.wantsPlayback = false;
             next.pause();
-            this.reportError('Kedua sumber audio gagal', error);
+            this.reportError('Both audio sources failed', error);
             this.isPlaying = false;
             this.ended = true;
           }
@@ -382,7 +382,7 @@ export class PlayerStore {
         const revision = this.loadRevision;
         await new Promise((resolve) => setTimeout(resolve, 500));
         if (revision !== this.loadRevision || !this.wantsPlayback)
-          throw new Error('Playback dibatalkan');
+          throw new Error('Playback cancelled');
       }
     }
   }
@@ -410,7 +410,7 @@ export class PlayerStore {
         }
         return false;
       } catch (error) {
-        this.reportError('Gagal mengubah playback', error);
+        this.reportError('Could not change playback', error);
         return this.isPlaying;
       }
     });
@@ -426,7 +426,7 @@ export class PlayerStore {
         if (this.onlineAudio) this.onlineAudio.pause();
         this.isPlaying = false;
       } catch (error) {
-        this.reportError('Gagal menjeda audio', error);
+        this.reportError('Could not pause audio', error);
       }
       return this.isPlaying;
     });
@@ -445,7 +445,7 @@ export class PlayerStore {
         this.ended = false;
         this.currentTime = 0;
       } catch (error) {
-        this.reportError('Gagal menghentikan audio', error);
+        this.reportError('Could not stop audio', error);
       }
     });
   }
@@ -479,7 +479,7 @@ export class PlayerStore {
         return true;
       } catch (error) {
         this.currentTime = previousTime;
-        this.reportError('Gagal seek audio', error);
+        this.reportError('Could not seek in the audio', error);
         return false;
       }
     });

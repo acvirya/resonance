@@ -8,7 +8,7 @@
 <div class="page-content">
   <PageHeader title="Recents" />
   {#if library.recentTracks.length}<TrackTable tracks={library.recentTracks} />{:else}<EmptyState
-      title="Belum ada riwayat pemutaran"
-      description="Putar lagu dari Collections atau Explore. Riwayat musik Anda akan tersimpan di sini."
+      title="No playback history yet"
+      description="Play a track from Collections or Explore to start your listening history."
     />{/if}
 </div>

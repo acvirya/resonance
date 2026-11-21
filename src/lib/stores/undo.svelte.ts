@@ -35,7 +35,7 @@ export class UndoStore {
         .slice(0, 50);
     } catch (error) {
       if (revision === this.refreshRevision)
-        toasts.show(`Riwayat Undo gagal dimuat: ${String(error)}`);
+        toasts.show(`Could not load Undo history: ${String(error)}`);
     }
   }
   async undo(): Promise<void> {

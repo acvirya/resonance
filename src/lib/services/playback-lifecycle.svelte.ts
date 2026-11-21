@@ -24,7 +24,7 @@ export function connectPlaybackSession(): () => void {
   let publishedRevision: string | null = null;
   let writing = false;
   function report(error: unknown) {
-    if (!reported) toasts.show(`Sesi playback tidak dapat disimpan/dipulihkan: ${String(error)}`);
+    if (!reported) toasts.show(`Could not save or restore the playback session: ${String(error)}`);
     reported = true;
   }
   async function writeQueue(tracks: Track[]) {

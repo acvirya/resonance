@@ -175,7 +175,7 @@ export class PlaylistStore {
     }
   }
   create(name: string): string {
-    if (!name.trim()) throw new Error('Nama playlist wajib diisi.');
+    if (!name.trim()) throw new Error('Enter a playlist name.');
     const id = crypto.randomUUID();
     if (isTauri()) {
       this.items = [
@@ -187,7 +187,7 @@ export class PlaylistStore {
     return id;
   }
   rename(id: string, name: string): void {
-    if (!name.trim()) throw new Error('Nama playlist wajib diisi.');
+    if (!name.trim()) throw new Error('Enter a playlist name.');
     if (isTauri()) {
       this.mutate(id, 'rename', { name: name.trim() });
       return;
@@ -223,7 +223,7 @@ export class PlaylistStore {
       (!(playlistIcons as readonly string[]).includes(cover.icon) ||
         !(playlistColors as readonly string[]).includes(cover.color))
     )
-      throw new Error('Cover playlist tidak valid.');
+      throw new Error('Invalid playlist artwork.');
     if (isTauri()) {
       this.mutate(id, 'cover', { cover });
       return;

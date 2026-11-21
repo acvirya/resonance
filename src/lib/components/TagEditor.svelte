@@ -62,7 +62,7 @@
     try {
       replaceCatalogueTrack(await metadataAi.reset(track.youtubeId));
       void undo.refresh();
-      toasts.show('Metadata YouTube dipulihkan. Perubahan ini bisa di-Undo.', 'info');
+      toasts.show('YouTube metadata restored. You can undo this change.', 'info');
       close();
     } catch (failure) {
       error = String(failure);
@@ -92,8 +92,8 @@
       <div class="-mt-2 space-y-2 text-right">
         {#if confirmAi}
           <p class="text-sm text-zinc-300">
-            Jika disetujui di Metadata Manager, hasil AI dapat mengganti judul, artis, dan deskripsi
-            konteks yang sudah diedit.
+            Approving the AI suggestions in Metadata Manager can replace edited titles, artists, and
+            context descriptions.
           </p>
           <div class="flex flex-wrap justify-end gap-2">
             <button

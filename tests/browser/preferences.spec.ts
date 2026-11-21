@@ -1,6 +1,22 @@
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 import { navigate } from './navigation';
+
+test.describe('English UI with an Indonesian system locale', () => {
+  test.use({ locale: 'id-ID' });
+
+  test('renders app labels and search fields in English', async ({ page }) => {
+    await installTauriFixture(page);
+    await page.goto('/settings');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.getByRole('heading', { name: 'Application window' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Collection sorting' })).toBeVisible();
+
+    await page.goto('/explore');
+    await expect(page.getByPlaceholder('Search tracks or artists…')).toBeVisible();
+  });
+});
+
 test('sorting and managed cache preferences live in Settings, support keyboard and persist', async ({
   page,
 }) => {
@@ -11,15 +27,15 @@ test('sorting and managed cache preferences live in Settings, support keyboard a
   await page.goto('/settings');
   const sort = page.getByRole('button', { name: 'Sort tracks', exact: true });
   await sort.click();
-  await expect(page.getByRole('option', { name: 'Judul' })).toBeFocused();
+  await expect(page.getByRole('option', { name: 'Title' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect(sort).toHaveText('Artis');
+  await expect(sort).toHaveText('Artist');
   await expect(sort).toBeFocused();
   await expect(page.getByRole('button', { name: 'Download format' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Tambah folder' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add folder' })).toHaveCount(0);
   await page.reload();
-  await expect(sort).toHaveText('Artis');
+  await expect(sort).toHaveText('Artist');
   await expect(page.getByLabel('Enable online audio cache')).toBeChecked();
   await expect(page.getByLabel('Cached track limit')).toHaveValue('500');
   await page.getByLabel('Cached track limit').fill('0');
@@ -63,12 +79,12 @@ test('clear cache reports progress and preserves downloaded tracks and playback'
   await expect(row.getByRole('img', { name: 'Available offline' })).toBeVisible();
   await navigate(page, 'Settings');
   const cache = page.getByRole('region', { name: 'Online audio cache' });
-  await expect(cache.getByRole('status')).toContainText('3 lagu tersimpan');
+  await expect(cache.getByRole('status')).toContainText('3 tracks cached');
   const clear = cache.getByRole('button', { name: 'Clear audio cache' });
   await clear.click();
   await expect(clear).toBeDisabled();
   await expect(clear).toHaveAttribute('aria-busy', 'true');
-  await expect(cache.getByRole('status')).toContainText('0 lagu tersimpan');
+  await expect(cache.getByRole('status')).toContainText('0 tracks cached');
   await expect(clear).toBeEnabled();
   await expect(page.getByLabel('Enable online audio cache')).toBeChecked();
   await expect(page.getByLabel('Cached track limit')).toHaveValue('500');
@@ -86,14 +102,14 @@ test('clear cache errors use a toast and allow retry without clearing displayed 
   await installTauriFixture(page, { cacheTracks: 2, cacheClearFailures: 1 });
   await page.goto('/settings');
   const cache = page.getByRole('region', { name: 'Online audio cache' });
-  await expect(cache.getByRole('status')).toContainText('2 lagu tersimpan');
+  await expect(cache.getByRole('status')).toContainText('2 tracks cached');
   const clear = cache.getByRole('button', { name: 'Clear audio cache' });
   await clear.click();
   await expect(page.getByRole('alert')).toContainText('Storage busy');
-  await expect(cache.getByRole('status')).toContainText('2 lagu tersimpan');
+  await expect(cache.getByRole('status')).toContainText('2 tracks cached');
   await expect(clear).toBeEnabled();
   await clear.click();
-  await expect(cache.getByRole('status')).toContainText('0 lagu tersimpan');
+  await expect(cache.getByRole('status')).toContainText('0 tracks cached');
 });
 
 test('Settings volume updates the player immediately, stays synchronized and survives reload', async ({

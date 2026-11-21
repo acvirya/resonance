@@ -1,4 +1,4 @@
-﻿import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { PlayerStore, player } from './player.svelte';
 
@@ -280,7 +280,7 @@ it('recovers a broken playing stream at the same position and stops retrying if 
     2,
   );
   expect(store.isFinished).toBe(true);
-  expect(store.error).toContain('Kedua sumber');
+  expect(store.error).toContain('Both audio sources');
   store.dispose();
 });
 it('bypasses an unreadable cached audio object and resolves a fresh stream', async () => {

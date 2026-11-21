@@ -106,13 +106,13 @@ export async function initializeLibrary(report: (message: string) => void): Prom
   try {
     await migrateLibrary();
   } catch (error) {
-    report(`Migrasi Collections belum selesai: ${String(error)}`);
+    report(`The collection migration is incomplete: ${String(error)}`);
   } finally {
     // Page reads can begin even if a separate startup view failed to load.
     library.ready = true;
   }
   await Promise.all([
-    playlists.hydrate().catch((error) => report(`Playlist gagal dimuat: ${String(error)}`)),
+    playlists.hydrate().catch((error) => report(`Could not load playlists: ${String(error)}`)),
     queryCatalogue({ scope: 'recent', limit: 100 })
       .then((page) => {
         const startedPlaying = library.recentTracks;
@@ -123,6 +123,6 @@ export async function initializeLibrary(report: (message: string) => void): Prom
           ...(page?.tracks ?? []).filter((track) => !ids.has(track.id)),
         ].slice(0, 100);
       })
-      .catch((error) => report(`Riwayat pemutaran gagal dimuat: ${String(error)}`)),
+      .catch((error) => report(`Could not load playback history: ${String(error)}`)),
   ]);
 }

@@ -40,7 +40,7 @@ it('waits for migration before download reconciliation and isolates startup view
     finishRecent({ tracks: [{ ...recent, title: 'Older snapshot' }] });
     await startup;
     expect(library.recentTracks).toEqual([recent]);
-    expect(report).toHaveBeenCalledWith(expect.stringContaining('Playlist gagal dimuat'));
+    expect(report).toHaveBeenCalledWith(expect.stringContaining('Could not load playlists'));
     expect(reconcile).toHaveBeenCalledOnce();
     expect(invoke).toHaveBeenCalledWith('undo_history');
   } finally {

@@ -118,12 +118,12 @@ export class PreferencesStore {
       changes.cacheGB !== undefined &&
       (!Number.isFinite(changes.cacheGB) || changes.cacheGB < 0 || changes.cacheGB > 1024)
     )
-      throw new Error('Batas cache harus antara 0 dan 1024 GB.');
+      throw new Error('The cache size limit must be between 0 and 1,024 GB.');
     if (
       changes.cacheLimit !== undefined &&
       (!Number.isSafeInteger(changes.cacheLimit) || changes.cacheLimit < 0)
     )
-      throw new Error('Batas cache harus berupa bilangan bulat minimal 0.');
+      throw new Error('The cached track limit must be a whole number of 0 or more.');
     const next = {
       ...this.value,
       ...changes,

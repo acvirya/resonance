@@ -20,8 +20,8 @@ test('size budget persists and deleting a download retains Collections and favor
   await size.press('Tab');
   await page.reload();
   await expect(size).toHaveValue('1.5');
-  await expect(page.getByLabel('Storage usage')).toContainText('Download offline');
-  await expect(page.getByLabel('Storage usage')).toContainText('1 lagu');
+  await expect(page.getByLabel('Storage usage')).toContainText('Offline downloads');
+  await expect(page.getByLabel('Storage usage')).toContainText('1 track');
   await page.goto('/favorites');
   await actions.click();
   await page.getByRole('menuitem', { name: 'Delete download', exact: true }).click();
@@ -39,12 +39,12 @@ test('storage accounts for Undo, staging and disk headroom without overflowing m
   await installTauriFixture(page, { lowDisk: true });
   await page.goto('/settings');
   const usage = page.getByLabel('Storage usage');
-  await expect(usage).toContainText('Penampungan Undo');
-  await expect(usage).toContainText('Staging download');
+  await expect(usage).toContainText('Undo storage');
+  await expect(usage).toContainText('Download staging');
   await expect(usage).toContainText('1.00 MB');
   await expect(usage).toContainText('2.00 KB');
-  await expect(usage).toContainText('Ruang disk tersedia');
-  await expect(usage.getByRole('alert')).toContainText('Ruang disk hampir penuh');
+  await expect(usage).toContainText('Available disk space');
+  await expect(usage.getByRole('alert')).toContainText('Disk space is low');
   await usage.getByRole('button', { name: 'Refresh usage' }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

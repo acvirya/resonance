@@ -121,7 +121,7 @@
     <Search class="pointer-events-none absolute top-3.5 left-3 h-4 w-4 text-zinc-500" /><input
       class="field pl-9 text-sm"
       aria-label="Search destination playlists"
-      placeholder="Cari playlist..."
+      placeholder="Search playlists…"
       bind:value={search}
     />
   </div>
@@ -139,7 +139,7 @@
       <input
         class="field min-w-0 text-sm"
         aria-label="New playlist name"
-        placeholder="Nama playlist"
+        placeholder="Playlist name"
         required
         maxlength="200"
         bind:value={name}
@@ -177,6 +177,6 @@
           >{#if checked}<Check class="h-3 w-3 text-zinc-950" />{/if}</span
         ><span class="truncate">{playlist.name}</span></button
       >
-    {:else}<p class="p-3 text-xs text-zinc-500">Tidak ada playlist yang cocok.</p>{/each}
+    {:else}<p class="p-3 text-xs text-zinc-500">No matching playlists.</p>{/each}
   </div>
 </div>

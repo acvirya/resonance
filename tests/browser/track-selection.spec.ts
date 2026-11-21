@@ -112,7 +112,7 @@ test('Ctrl and Shift select a bounded page, queue the selection once and undo it
   await page.getByRole('button', { name: 'Resonance menu' }).click();
   await page.getByRole('menuitem', { name: /Undo Add playlist to queue/ }).click();
   await page.getByLabel('Toggle Queue').click();
-  await expect(page.getByText('Antrean kosong.', { exact: false })).toBeVisible();
+  await expect(page.getByText('The queue is empty.', { exact: false })).toBeVisible();
 });
 
 test('batch deletion explains impact, cancels safely and uses one native command', async ({
@@ -128,7 +128,7 @@ test('batch deletion explains impact, cancels safely and uses one native command
     .click();
   const confirmation = page.getByRole('alertdialog', { name: 'Remove selected tracks' });
   await expect(confirmation).toContainText('Favorites');
-  await expect(confirmation).toContainText('Satu Undo');
+  await expect(confirmation).toContainText('One Undo restores the selection.');
   await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByText('5 selected', { exact: true })).toBeVisible();
   await page.getByLabel('Actions for selected tracks').click();
@@ -136,7 +136,7 @@ test('batch deletion explains impact, cancels safely and uses one native command
     .getByRole('menuitem', { name: 'Remove selected from Collections', exact: true })
     .click();
   await confirmation.getByRole('button', { name: 'Remove selected tracks', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Collections Anda masih kosong' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your collection is empty' })).toBeVisible();
   const calls = await page.evaluate(() =>
     (window as any).__calls.filter((c: any) => c.command === 'track_batch'),
   );
@@ -168,7 +168,7 @@ test('deleting a selection stops active and waiting downloads before changing Co
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Remove selected tracks', exact: true })
     .click();
-  await expect(page.getByRole('heading', { name: 'Collections Anda masih kosong' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your collection is empty' })).toBeVisible();
   await page.waitForTimeout(300);
   const calls = await page.evaluate(() => (window as any).__calls);
   expect(calls.filter((c: any) => c.command === 'cancel_download')).toHaveLength(2);

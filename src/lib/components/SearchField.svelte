@@ -3,7 +3,7 @@
   let {
     value = $bindable(''),
     label,
-    placeholder = 'Judul, artis, atau album',
+    placeholder = 'Title, artist, or album',
     maxlength,
   }: {
     value?: string;

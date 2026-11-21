@@ -57,10 +57,10 @@ test('persists the close preference and applies it to native close requests afte
   const behavior = page.getByRole('button', { name: 'Close behavior', exact: true });
   await expect(behavior).toContainText('Hide to Tray');
   await behavior.click();
-  await page.getByRole('option', { name: 'Keluar dari aplikasi', exact: true }).click();
-  await expect(behavior).toContainText('Keluar dari aplikasi');
+  await page.getByRole('option', { name: 'Quit application', exact: true }).click();
+  await expect(behavior).toContainText('Quit application');
   await page.reload();
-  await expect(behavior).toContainText('Keluar dari aplikasi');
+  await expect(behavior).toContainText('Quit application');
   await expect
     .poll(() =>
       page.evaluate(

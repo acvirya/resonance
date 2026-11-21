@@ -75,16 +75,16 @@
     <TrackTable {tracks} indexOffset={offset} resetKey={`${id}:${offset}`} />
   {:else if error}
     <EmptyState
-      title="Katalog artis gagal dimuat"
-      description="Coba muat kembali daftar video dari channel ini."
+      title="Could not load the artist catalogue"
+      description="Try loading this channel's videos again."
     >
       <button type="button" class="button-secondary" onclick={() => retry++}>Retry</button>
     </EmptyState>
   {:else if result}
-    <EmptyState title="Tidak ada video" description="Tidak ada video publik di halaman ini." />
+    <EmptyState title="No videos" description="There are no public videos on this page." />
   {:else}
     <p class="flex items-center gap-2 text-sm text-zinc-400" role="status">
-      <LoaderCircle class="size-4 animate-spin" aria-hidden="true" /> Memuat katalog artis…
+      <LoaderCircle class="size-4 animate-spin" aria-hidden="true" /> Loading artist catalogue…
     </p>
   {/if}
   {#if result && (result.previousOffset != null || result.nextOffset != null)}

@@ -14,7 +14,9 @@ test('transient source failures wait and recover on the same durable download jo
   await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
   await navigate(page, 'Downloads');
   await page.getByRole('tab', { name: 'Download History', exact: true }).click();
-  await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('Menunggu koneksi');
+  await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText(
+    'Waiting for connection',
+  );
   await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('completed', {
     timeout: 10_000,
   });
@@ -72,7 +74,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     await installTauriFixture(page);
     await page.goto('/collections');
-    await expect(page.getByRole('button', { name: 'Tersedia offline' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Available offline' })).toHaveCount(0);
     await page.getByLabel('Actions for YouTube Fixture', { exact: true }).click();
     await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
     await expect(page.getByRole('img', { name: 'Available offline' })).toBeVisible();
@@ -117,7 +119,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await page.getByLabel('Clear search').click();
     await page.getByLabel('Actions for YouTube Fixture', { exact: true }).click();
     await page.getByRole('menuitem', { name: 'Delete download', exact: true }).click();
-    await expect(page.getByText('Belum ada lagu tersedia offline', { exact: true })).toBeVisible();
+    await expect(page.getByText('No tracks available offline', { exact: true })).toBeVisible();
     await expectNoOverflow();
     await navigate(page, 'Collections');
     await expect(

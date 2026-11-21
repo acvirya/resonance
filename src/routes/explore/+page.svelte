@@ -93,7 +93,7 @@
       <SearchField
         bind:value={view.search}
         label="Search online"
-        placeholder="Cari lagu atau artis…"
+        placeholder="Search tracks or artists…"
         maxlength={500}
       />
       <button
@@ -130,12 +130,12 @@
       {/each}
     </div>
     <p role="status" class="sr-only">
-      {active.loading ? 'Mencari di YouTube dan YouTube Music…' : ''}
+      {active.loading ? 'Searching YouTube and YouTube Music…' : ''}
     </p>
   </PageHeader>
   <div id="explore-results" role="tabpanel" aria-labelledby={`explore-tab-${tab}`} tabindex="0">
     {#if !submitted.search}
-      <EmptyState title="Jelajahi musik" description="Masukkan judul lagu atau nama artis." />
+      <EmptyState title="Explore music" description="Enter a track title or artist name." />
     {:else if active.query === submitted.search}
       {#if tab === 'tracks' && online.results.length}
         <TrackTable tracks={online.results} resetKey={online.resultVersion} />
@@ -168,7 +168,7 @@
           {/each}
         </ul>
       {:else if !active.loading && active.error}
-        <EmptyState title="Pencarian gagal" description="Coba muat kembali hasil pencarian.">
+        <EmptyState title="Search failed" description="Try loading the results again.">
           <button
             type="button"
             class="button-secondary"
@@ -177,8 +177,8 @@
         </EmptyState>
       {:else if !active.loading}
         <EmptyState
-          title={tab === 'artists' ? 'Artis tidak ditemukan' : 'Trek tidak ditemukan'}
-          description="Coba kata kunci yang berbeda."
+          title={tab === 'artists' ? 'No artists found' : 'No tracks found'}
+          description="Try a different search."
         />
       {/if}
     {/if}

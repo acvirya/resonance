@@ -72,7 +72,7 @@ export function openDownloads(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error);
     request.onblocked = () => {
       blocked = true;
-      reject(new Error('Tutup jendela Resonance lain untuk memperbarui antrean download.'));
+      reject(new Error('Close any other Resonance windows to update the download queue.'));
     };
   });
 }

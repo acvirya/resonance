@@ -74,40 +74,42 @@
 
 <div class="space-y-3" aria-label="Storage usage">
   <div class="flex flex-wrap items-center justify-between gap-2">
-    <p class="text-sm font-medium">Pemakaian penyimpanan</p>
+    <p class="text-sm font-medium">Storage usage</p>
     <button
       class="button-secondary text-xs"
       aria-label="Refresh usage"
       disabled={busy}
-      onclick={() => void refresh()}>{busy ? 'Menghitung...' : 'Perbarui'}</button
+      onclick={() => void refresh()}>{busy ? 'Calculating…' : 'Refresh'}</button
     >
   </div>
   <div class="grid min-w-0 gap-3 sm:grid-cols-2">
     {#if usage}
       <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-        <p class="text-xs text-zinc-500">Cache sementara</p>
+        <p class="text-xs text-zinc-500">Temporary cache</p>
         <p class="mt-1 text-sm">
-          {size(usage.cacheBytes)} &middot; {usage.cacheTracks} lagu
+          {size(usage.cacheBytes)} &middot; {usage.cacheTracks}
+          {usage.cacheTracks === 1 ? 'track' : 'tracks'}
         </p>
       </div>
       <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-        <p class="text-xs text-zinc-500">Download offline</p>
+        <p class="text-xs text-zinc-500">Offline downloads</p>
         <p class="mt-1 text-sm">
-          {size(usage.downloadBytes)} &middot; {usage.downloadTracks} lagu
+          {size(usage.downloadBytes)} &middot; {usage.downloadTracks}
+          {usage.downloadTracks === 1 ? 'track' : 'tracks'}
         </p>
       </div>
     {/if}
     {#if usage}
-      {#each [['Penampungan Undo', usage.undoBytes], ['Staging download', usage.stagingBytes], ['Database dan jurnal', usage.databaseBytes], ['Cover, manifest, dan aset lain', Math.max(0, usage.assetBytes - usage.cacheBytes - usage.downloadBytes)]] as [label, bytes]}
+      {#each [['Undo storage', usage.undoBytes], ['Download staging', usage.stagingBytes], ['Database and journals', usage.databaseBytes], ['Artwork, manifests, and other assets', Math.max(0, usage.assetBytes - usage.cacheBytes - usage.downloadBytes)]] as [label, bytes]}
         <div class="min-w-0 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
           <p class="text-xs text-zinc-500">{label}</p>
           <p class="mt-1 text-sm">{size(Number(bytes))}</p>
         </div>
       {/each}
       <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 sm:col-span-2">
-        <p class="text-xs text-zinc-500">Ruang disk tersedia</p>
+        <p class="text-xs text-zinc-500">Available disk space</p>
         <p class="mt-1 text-sm">
-          {usage.freeBytes === null ? 'Tidak tersedia' : size(usage.freeBytes)}{usage.diskBytes ===
+          {usage.freeBytes === null ? 'Unavailable' : size(usage.freeBytes)}{usage.diskBytes ===
           null
             ? ''
             : ` / ${size(usage.diskBytes)}`}
@@ -119,13 +121,12 @@
       role="alert"
       class="rounded-xl border border-amber-900 bg-amber-950/40 p-3 text-sm text-amber-300"
     >
-      Ruang disk hampir penuh. Download baru dihentikan sampai tersedia ruang dengan cadangan
-      minimum 256 MB.
+      Disk space is low. New downloads are paused until there is enough room to keep at least 256 MB
+      free.
     </p>{/if}
   <p class="text-xs leading-relaxed text-zinc-500">
-    Audio untuk Undo disimpan maksimal {size(usage?.undoLimitBytes ?? 1024 ** 3)}, 50 perubahan,
-    atau 24 jam. Audio tertua dilepas saat batas tercapai. Undo tetap memulihkan Collections,
-    favorit, dan playlist; audio yang sudah dilepas perlu didownload ulang. Angka merupakan ukuran
-    file saat pengukuran dan dapat berubah selama transfer.
+    Undo storage is limited to {size(usage?.undoLimitBytes ?? 1024 ** 3)}, 50 changes, or 24 hours.
+    The oldest audio is removed when a limit is reached. Undo still restores Collections, favorites,
+    and playlists. Removed audio can be downloaded again. File sizes may change during transfers.
   </p>
 </div>

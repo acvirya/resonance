@@ -357,7 +357,10 @@ export async function installTauriFixture(
                                 : 'new',
                           token: 'test-token',
                           status: metadataState,
-                          error: metadataState === 'queued' ? 'OpenRouter rate limit' : null,
+                          error:
+                            metadataState === 'queued'
+                              ? 'Batas permintaan OpenRouter tercapai'
+                              : null,
                           replaceEdits: true,
                           proposal,
                         },
@@ -758,7 +761,7 @@ export async function installTauriFixture(
                 if (args.action === 'recent') updated.recent = Date.now();
                 if (args.action === 'metadata') {
                   if (!previous.inLibrary)
-                    throw 'Tambahkan lagu ke Collections sebelum mengedit metadata';
+                    throw 'Add the track to Collections before editing its metadata';
                   updated.rawTitle = previous.rawTitle;
                   updated.musicMetadata = previous.musicMetadata;
                   updated.edited = true;
@@ -928,7 +931,7 @@ export async function installTauriFixture(
                         finish: resolve,
                         cancel: () => {
                           clearTimeout(timer);
-                          reject(new Error('Unduhan dibatalkan'));
+                          reject(new Error('Download cancelled'));
                         },
                       });
                     });

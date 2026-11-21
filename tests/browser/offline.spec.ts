@@ -44,12 +44,12 @@ test('a previously enabled offline filter no longer hides streaming tracks in Li
     await expect(
       page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Tersedia offline', exact: true })).toHaveCount(
+    await expect(page.getByRole('button', { name: 'Available offline', exact: true })).toHaveCount(
       0,
     );
   }
   await page.goto('/downloads');
-  await expect(page.getByText('Belum ada lagu tersedia offline', { exact: true })).toBeVisible();
+  await expect(page.getByText('No tracks available offline', { exact: true })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Track list' })).toHaveCount(0);
 });
 
@@ -59,7 +59,7 @@ test('Downloaded replaces the Collections offline filter and queue skips unavail
 }) => {
   await installTauriFixture(page, { trackCount: 3 });
   await page.goto('/collections');
-  await expect(page.getByRole('button', { name: 'Tersedia offline' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Available offline' })).toHaveCount(0);
   await page.goto('/downloads');
   await expect(page.getByRole('tab', { name: 'Downloaded', exact: true })).toHaveAttribute(
     'aria-selected',
@@ -86,7 +86,7 @@ test('Downloaded replaces the Collections offline filter and queue skips unavail
     () => (window as any).__calls.filter((call: any) => call.command === 'online_metadata').length,
   );
   await page.locator('footer').getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(page.getByText('Mode offline: lagu tanpa audio tersimpan dilewati.')).toBeVisible();
+  await expect(page.getByText('Offline mode skipped tracks without saved audio.')).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() =>

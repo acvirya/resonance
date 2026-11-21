@@ -133,7 +133,11 @@ it('skips unavailable sources offline, avoids metadata requests, and stops an em
   expect(await queue.playNext()).toBe(true);
   expect(queue.currentTrack?.id).toBe('c');
   expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(tracks[2]), 0);
-  expect(toasts.items.some((toast) => toast.message.includes('dilewati'))).toBe(true);
+  expect(
+    toasts.items.some(
+      (toast) => toast.message === 'Offline mode skipped tracks without saved audio.',
+    ),
+  ).toBe(true);
   expect(invoke).toHaveBeenCalledWith('available_audio_ids', {
     ids: tracks.map((track) => track.youtubeId),
   });

@@ -258,7 +258,7 @@
               onclick={(e) => clickTrack(e, track)}
               onpointerdown={(e) => startPress(e, index)}
               aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
-              aria-label={playable ? playLabel : `${name} tidak dapat diputar`}
+              aria-label={playable ? playLabel : `Cannot play ${name}`}
               title={playLabel}
               class="absolute inset-0 z-0 rounded-xl"
             ></button>
@@ -290,7 +290,7 @@
                   {track.artist?.trim() || 'Unknown Artist'}{#if !playable}<span
                       class="text-amber-400"
                     >
-                      · Sumber tidak tersedia</span
+                      · Source unavailable</span
                     >{/if}
                 </p>
               </div>

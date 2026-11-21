@@ -9,7 +9,7 @@ test('shows a scheduled provider retry on the existing queue job', async ({ page
   await expect(notice).toBeVisible();
   await expect(notice.locator('time')).toHaveAttribute('datetime', new Date(retryAt).toISOString());
   await expect(page.getByText(/Waiting to retry/)).toHaveCount(1);
-  await expect(page.getByText('OpenRouter rate limit')).toBeVisible();
+  await expect(page.getByText('The OpenRouter rate limit was reached')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume queue' })).toHaveCount(0);
 });
 
@@ -241,7 +241,9 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
   await expect(editor.getByLabel('Album', { exact: true })).toHaveValue('My album');
   await editor.getByRole('button', { name: 'Extract with AI' }).click();
-  await expect(editor.getByText(/dapat mengganti judul, artis, dan deskripsi/)).toBeVisible();
+  await expect(
+    editor.getByText(/can replace edited titles, artists, and\s+context descriptions/),
+  ).toBeVisible();
   await editor.getByRole('button', { name: 'Queue AI extraction' }).click();
   await expect(editor).not.toBeVisible();
   await expect(row).toBeVisible();
@@ -326,8 +328,8 @@ test('reviews titles extracted from one video and uses the saved fallback langua
   await page.getByRole('button', { name: 'Apply suggestion' }).click();
   await expect(page.getByText('There are no suggestions to review.')).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByLabel('Bahasa pilihan').fill('Latin');
-  await page.getByLabel('Bahasa pilihan').press('Tab');
+  await page.getByLabel('Preferred language').fill('Latin');
+  await page.getByLabel('Preferred language').press('Tab');
   await page.getByRole('link', { name: 'Library', exact: true }).click();
   await page.getByRole('link', { name: 'Collections', exact: true }).click();
   await page.getByRole('link', { name: 'All Collections' }).click();

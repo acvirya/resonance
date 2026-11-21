@@ -5,6 +5,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { metadataAi, metadataChanged, metadataPageSize } from '$lib/services/metadata-ai';
+  import { jobErrorMessage } from '$lib/services/job-error';
   import { refreshCatalogue, replaceCatalogueTrack } from '$lib/services/catalogue';
   import { library } from '$lib/stores/library.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -232,7 +233,7 @@
         >
           Extraction will retry automatically after
           <time datetime={new Date(retryAt).toISOString()}
-            >{new Date(retryAt).toLocaleString()}</time
+            >{new Date(retryAt).toLocaleString('en-US')}</time
           >.
         </p>
       {/if}
@@ -299,7 +300,7 @@
                     : labels[job.status]} · {editSource}
                 </p>
                 {#if job.error}<p class="mt-1 text-xs wrap-anywhere text-amber-300">
-                    {job.error}
+                    {jobErrorMessage(job.error)}
                   </p>{/if}
               </div>
               <div class="flex flex-wrap gap-2">

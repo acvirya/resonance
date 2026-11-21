@@ -21,7 +21,7 @@ it('explains all effects, initially focuses Cancel, traps focus and cancels with
   library.pendingRemoval = track;
   render(RemoveFromLibrary);
   expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(
-    /Favorites.*semua playlist.*Download, cache.*cover/,
+    /Favorites, and all playlists\. Its downloads,\s*cached audio, and saved artwork/,
   );
   const cancel = screen.getByRole('button', { name: 'Cancel' });
   expect(cancel).toHaveFocus();

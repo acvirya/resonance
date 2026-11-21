@@ -70,7 +70,7 @@ test('opens Artists directly and keeps the search and catalogue within a 320px v
   await page.goBack();
   await expect(channel).toBeVisible();
   await channel.click();
-  await expect(page.getByText('Tidak ada video', { exact: true })).toBeVisible();
+  await expect(page.getByText('No videos', { exact: true })).toBeVisible();
   expect(await overflow()).toBe(0);
   await page.goBack();
   await expect(channel).toBeVisible();
@@ -166,7 +166,7 @@ test('audio preparation uses the play button spinner without inserting a page ba
     .locator('footer')
     .getByRole('button', { name: 'Preparing audio', exact: true });
   await expect(preparing).toHaveAttribute('aria-busy', 'true');
-  await expect(page.locator('main')).not.toContainText('Menyiapkan audio');
+  await expect(page.locator('main')).not.toContainText('Preparing audio');
   await expect(
     page.locator('footer').getByRole('button', { name: 'Pause', exact: true }),
   ).toBeVisible();

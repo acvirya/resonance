@@ -52,7 +52,9 @@ for (const path of ['/collections', '/favorites', '/recent', '/playlists/scroll'
       .filter({ has: page.getByRole('row', { name: 'Play Song 00050', exact: true }) });
     await expect(item).toContainText('Edited artist');
     // Wait for the debounced catalogue refresh as well as the immediate store update.
-    await expect.poll(() => page.getByText('Memuat koleksi...', { exact: true }).count()).toBe(0);
+    await expect
+      .poll(() => page.getByText('Loading collections…', { exact: true }).count())
+      .toBe(0);
     await page.waitForTimeout(350);
     expect(Math.abs((await main.evaluate((el) => el.scrollTop)) - before)).toBeLessThan(65);
     await expect(row).toBeInViewport();

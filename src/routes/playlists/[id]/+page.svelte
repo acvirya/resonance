@@ -148,7 +148,7 @@
       >
     </div>
     <label class="max-w-lg space-y-2 text-xs text-zinc-400"
-      >Nama playlist<input
+      >Playlist name<input
         class="field"
         aria-label="Rename playlist"
         value={playlist.name}
@@ -166,7 +166,7 @@
     {#if editCover}
       <section class="panel space-y-4" aria-label="Playlist cover options">
         <p class="text-sm text-zinc-400">
-          Pilih ikon dan warna, atau gunakan cover lagu pertama yang memiliki artwork.
+          Choose an icon and color, or use the artwork from the first track that has it.
         </p>
         <div class="flex flex-wrap gap-2">
           {#each playlistIcons as icon}{@const Icon = icons[icon]}<button
@@ -199,8 +199,8 @@
         indexOffset={view.offset}
         onRemove={(index) => playlists.removeTrack(playlist.id, index, tracks[index])}
       />{:else}<EmptyState
-        title="Playlist masih kosong"
-        description="Tambahkan lagu melalui menu Add to playlist di Collections atau Explore."
+        title="This playlist is empty"
+        description="Use Add to playlist on a track in Collections or Explore."
       />{/if}
     {#if total > cataloguePageSize}<nav
         aria-label="Playlist pages"
@@ -222,7 +222,7 @@
         </div>
       </nav>{/if}
   {:else}<EmptyState
-      title="Playlist tidak ditemukan"
-      description="Playlist ini mungkin telah dihapus."
+      title="Playlist not found"
+      description="This playlist may have been deleted."
     />{/if}
 </div>

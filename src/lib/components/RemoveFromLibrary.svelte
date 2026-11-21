@@ -20,12 +20,12 @@
   <div class="space-y-4">
     <p class="text-sm font-medium break-words">{track.title}</p>
     <p id={descriptionId} class="text-sm leading-relaxed text-zinc-400">
-      Lagu akan dihapus dari Collections, Favorites, dan semua playlist. Download, cache, serta
-      cover di perangkat juga dihapus. Riwayat pemutaran tetap tersimpan.
+      This track will be removed from Collections, Favorites, and all playlists. Its downloads,
+      cached audio, and saved artwork will also be removed. Playback history is preserved.
     </p>
     <p class="text-xs leading-relaxed text-zinc-500">
-      Undo tersedia melalui menu Resonance (maksimal 50 perubahan selama 24 jam). Audio dan cover
-      yang dihapus disimpan sementara sampai riwayat Undo berakhir.
+      Undo is available from the Resonance menu for up to 50 changes within 24 hours. Removed audio
+      and artwork are kept temporarily until Undo expires.
     </p>
     <div class="flex flex-wrap justify-end gap-2">
       <button class="button-secondary" data-initial-focus disabled={saving} onclick={close}

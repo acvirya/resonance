@@ -241,7 +241,7 @@ export class QueueStore {
       if (!(await this.refreshOffline())) return false;
       const available = this.playableQueue();
       if (available.length < playable.length)
-        toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
+        toasts.show('Offline mode skipped tracks without saved audio.', 'info');
       if (!available.length) {
         await player.pause();
         return false;
@@ -456,7 +456,7 @@ export class QueueStore {
       )
         return false;
       if (!connectivity.online && !available.has(track.youtubeId!)) {
-        toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
+        toasts.show('Offline mode skipped tracks without saved audio.', 'info');
         return false;
       }
     }
@@ -538,7 +538,7 @@ export class QueueStore {
         !connectivity.online &&
         this.queue.some((track) => isPlayable(track) && !this.available(track))
       )
-        toasts.show('Mode offline: lagu tanpa audio tersimpan dilewati.', 'info');
+        toasts.show('Offline mode skipped tracks without saved audio.', 'info');
       if (automatic && this.repeatMode === 'one' && current && this.allowed(current)) {
         return this.loadAndCommit(current, false);
       }

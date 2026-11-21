@@ -176,12 +176,12 @@
         type="search"
         bind:value={search}
         aria-label="Search queue"
-        placeholder="Cari di antrean..."
+        placeholder="Search the queue…"
         class="field pl-10"
       />
     </div>
     {#if search.trim()}<p role="status" class="mt-2 text-xs text-zinc-500">
-        {filtering ? 'Mencari...' : `${filtered.length} hasil dari ${queue.queue.length} lagu`}
+        {filtering ? 'Searching…' : `${filtered.length} of ${queue.queue.length} tracks`}
       </p>{/if}
   </div>
 
@@ -195,10 +195,10 @@
       <div
         class="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-xs text-zinc-500"
       >
-        Antrean kosong. Putar lagu dari Collections atau klik kanan "Queue Next" / "Queue Last".
+        The queue is empty. Play a track or choose Queue Next or Queue Last from its menu.
       </div>
     {:else if filtered.length === 0}
-      <p class="px-4 py-10 text-center text-sm text-zinc-500">Tidak ada lagu yang cocok.</p>
+      <p class="px-4 py-10 text-center text-sm text-zinc-500">No matching tracks.</p>
     {:else}
       <VirtualList
         items={filtered}

@@ -10,6 +10,7 @@
   import { X, RotateCcw, Trash2 } from 'lucide-svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
+  import { jobErrorMessage } from '$lib/services/job-error';
 
   const tabs = [
     { id: 'downloaded', label: 'Downloaded' },
@@ -74,13 +75,13 @@
       <CollectionPage scope="downloaded" embedded />
     {:else}
       {#if !connectivity.online}<p role="status" class="text-sm text-zinc-400">
-          Perangkat offline. Download menunggu koneksi.
+          Your device is offline. Downloads will resume when you reconnect.
         </p>
       {:else if connectivity.source === 'unreachable'}<p
           role="status"
           class="text-sm text-zinc-400"
         >
-          YouTube belum dapat dijangkau. Download mencoba kembali dengan jeda, maksimal 3 kali.
+          YouTube is unreachable. Downloads will retry up to three times with increasing delays.
         </p>{/if}
       <div class="flex flex-wrap gap-2">
         {#if downloads.hasInterrupted}<button
@@ -109,17 +110,19 @@
         >
           {#snippet children(id)}
             {@const job = downloads.getJob(id)}
+            {@const error = job.error && jobErrorMessage(job.error)}
             <article
               class="flex h-28 min-w-0 items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 px-3"
             >
               <TrackCover track={job.track} size="md" />
               <div class="min-w-0 flex-1 space-y-2">
                 <p class="truncate text-sm font-medium">{job.title}</p>
-                <p class="truncate text-xs text-zinc-400" title={job.error}>
-                  {job.stage === 'waiting' ? 'Menunggu koneksi' : job.stage}{job.percent === null
+                <p class="truncate text-xs text-zinc-400" title={error}>
+                  {job.stage === 'waiting' ? 'Waiting for connection' : job.stage}{job.percent ===
+                  null
                     ? ''
-                    : ` · ${job.percent.toFixed(0)}%`}{job.stage === 'failed'
-                    ? ` · ${job.error}`
+                    : ` · ${job.percent.toFixed(0)}%`}{job.stage === 'failed' && error
+                    ? ` · ${error}`
                     : ''}
                 </p>
                 {#if job.percent !== null}<progress
@@ -157,8 +160,8 @@
       {:else}
         <div class="panel space-y-3 text-sm text-zinc-400">
           <p>
-            Belum ada antrean download. Download satu lagu melalui menu ⋯, atau seluruh playlist
-            dari halaman playlist.
+            No downloads yet. Download a track from its ⋯ menu, or download an entire playlist from
+            its playlist page.
           </p>
           <a class="button-secondary inline-flex" href="/collections">Open Collections</a>
         </div>

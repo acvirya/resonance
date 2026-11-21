@@ -31,7 +31,7 @@
     <SearchField
       bind:value={view.search}
       label="Search playlists"
-      placeholder="Cari nama playlist..."
+      placeholder="Search by playlist name…"
     />
   </PageHeader>
   <form
@@ -44,7 +44,7 @@
     <input
       class="field min-w-0 flex-1"
       aria-label="Playlist name"
-      placeholder="Nama playlist baru"
+      placeholder="New playlist name"
       bind:value={name}
       required
       maxlength="200"
@@ -88,8 +88,8 @@
         >
       </div>
     {:else}<EmptyState
-        title={view.search ? 'Playlist tidak ditemukan' : 'Belum ada playlist'}
-        description="Buat playlist dan tambahkan lagu melalui menu aksi pada track."
+        title={view.search ? 'Playlist not found' : 'No playlists yet'}
+        description="Create a playlist and add tracks from their action menus."
       />{/each}
   </div>
 </div>

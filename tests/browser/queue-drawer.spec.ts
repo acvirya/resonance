@@ -88,15 +88,15 @@ test('queue search retains original indices for removal and playback in a large 
   const dialog = page.getByRole('dialog', { name: 'Playing tracks' });
   const search = dialog.getByRole('searchbox', { name: 'Search queue' });
   await search.fill('no results');
-  await expect(dialog.getByText('Tidak ada lagu yang cocok.')).toBeVisible();
+  await expect(dialog.getByText('No matching tracks.')).toBeVisible();
   await search.fill('Needle');
-  await expect(dialog.getByRole('status')).toHaveText('2 hasil dari 5000 lagu');
+  await expect(dialog.getByRole('status')).toHaveText('2 of 5000 tracks');
   const list = dialog.getByRole('list', { name: 'Playing queue' });
   await expect(list.getByRole('listitem')).toHaveCount(2);
   await dialog
     .getByRole('button', { name: 'Remove Queue song 4998 from queue', exact: true })
     .click();
-  await expect(dialog.getByRole('status')).toHaveText('1 hasil dari 4999 lagu');
+  await expect(dialog.getByRole('status')).toHaveText('1 of 4999 tracks');
   const last = list.getByRole('button', { name: 'Play Queue song 4999', exact: true });
   await last.click();
   await expect(last).toHaveAttribute('data-current', 'true');
@@ -104,7 +104,7 @@ test('queue search retains original indices for removal and playback in a large 
   await expect(list.getByRole('listitem').first()).toHaveAttribute('aria-setsize', '4999');
   expect(await list.getByRole('listitem').count()).toBeLessThan(30);
   await dialog.getByRole('button', { name: 'Clear Queue' }).click();
-  await expect(dialog.getByText(/Antrean kosong/)).toBeVisible();
+  await expect(dialog.getByText(/The queue is empty/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Clear Queue' })).toBeDisabled();
 });
 

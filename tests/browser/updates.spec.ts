@@ -8,7 +8,7 @@ test('builds without a release trust key cannot check or install updates', async
   await expect(
     updates.getByRole('button', { name: 'Check for updates', exact: true }),
   ).toBeDisabled();
-  await expect(updates).toContainText('belum diaktifkan');
+  await expect(updates).toContainText('Signed updates are unavailable');
 });
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`update review fits ${width}px and cancellation does not install`, async ({ page }) => {
@@ -39,7 +39,7 @@ test('rollback describes catalogue limits and failed verification retains the re
   await page.getByRole('button', { name: 'Check rollback', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Application update', exact: true });
   await expect(review).toContainText('Rollback Resonance 0.0.9');
-  await expect(review).toContainText('Katalog tidak otomatis diundurkan');
+  await expect(review).toContainText('Your catalogue stays on its current schema.');
   await review.getByRole('button', { name: 'Verify and install', exact: true }).click();
   await expect(page.getByText('Signature verification failed', { exact: true })).toBeVisible();
   await expect(

@@ -244,7 +244,7 @@ test('confirms removal of favorites, all playlist memberships and offline audio 
   await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toHaveAccessibleDescription(
-    /Favorites.*semua playlist.*Download, cache.*cover/,
+    /Favorites, and all playlists\. Its downloads,\s*cached audio, and saved artwork/,
   );
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await expect(
@@ -281,7 +281,7 @@ test('creates, renames, restores and deletes a playlist through the UI', async (
   await page.locator('main').getByRole('button', { name: 'New Playlist' }).click();
   await page.getByRole('link', { name: 'Open Road Trip', exact: true }).click();
   await expect(page.getByLabel('Rename playlist')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Tersedia offline', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Available offline', exact: true })).toHaveCount(0);
   await page.getByLabel('Rename playlist').fill('Travel');
   await page.getByRole('button', { name: 'Edit cover', exact: true }).focus();
   await page.reload();
@@ -289,6 +289,6 @@ test('creates, renames, restores and deletes a playlist through the UI', async (
   await page.getByRole('button', { name: 'Playlist actions' }).click();
   await page.getByRole('menuitem', { name: 'Delete playlist' }).click();
   await page.getByRole('link', { name: 'All playlists', exact: true }).click();
-  await expect(page.getByText('Belum ada playlist', { exact: true })).toBeVisible();
+  await expect(page.getByText('No playlists yet', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });

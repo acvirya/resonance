@@ -208,7 +208,7 @@
             }}
           />
           <span class="text-xs text-zinc-400"
-            >1,024–{route.reasoning.maxBudget.toLocaleString()} tokens</span
+            >1,024–{route.reasoning.maxBudget.toLocaleString('en-US')} tokens</span
           >
         {/if}
       </div>
@@ -301,7 +301,7 @@
           {/each}
         </dl>
         {#if route.maxCompletionTokens}
-          <p>Provider output limit {route.maxCompletionTokens.toLocaleString()} tokens</p>
+          <p>Provider output limit {route.maxCompletionTokens.toLocaleString('en-US')} tokens</p>
         {/if}
         {#if route.reasoning.mandatory}
           <p>Reasoning is required for this model.</p>

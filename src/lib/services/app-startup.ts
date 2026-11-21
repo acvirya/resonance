@@ -18,6 +18,6 @@ export async function restoreApplicationData(): Promise<void> {
     undo.refresh(),
     downloads
       .initialize()
-      .catch((error) => toasts.show(`Antrean download gagal dipulihkan: ${String(error)}`)),
+      .catch((error) => toasts.show(`Could not restore the download queue: ${String(error)}`)),
   ]);
 }

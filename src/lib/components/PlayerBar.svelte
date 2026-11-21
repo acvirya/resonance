@@ -123,7 +123,7 @@
           if (active && url) localCoverUrl = url;
         })
         .catch((error) => {
-          if (active) console.error('Gagal mengambil cover:', error);
+          if (active) console.error('Could not load artwork:', error);
         });
     }
 

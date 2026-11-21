@@ -19,8 +19,8 @@
   let error = $state('');
   let busy = $state(true);
   let title = $derived(result?.items[0]?.title ?? trackId);
-  const count = new Intl.NumberFormat();
-  const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const count = new Intl.NumberFormat('en-US');
+  const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 
   $effect(() => pageMemory.save(view));
   $effect(() => {

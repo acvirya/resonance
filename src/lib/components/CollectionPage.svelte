@@ -59,9 +59,9 @@
     label={scope === 'downloaded'
       ? 'Search downloaded tracks'
       : scope === 'favorites'
-        ? 'Cari favorit'
+        ? 'Search favorites'
         : 'Search tracks'}
-    placeholder="Cari judul, artis, atau album..."
+    placeholder="Search by title, artist, or album…"
   />
 {/snippet}
 
@@ -79,24 +79,24 @@
       role="status"
       class={collection.tracks.length ? 'sr-only' : 'text-sm text-zinc-400'}
     >
-      {library.ready ? 'Memuat koleksi...' : 'Menyiapkan collections...'}
+      {library.ready ? 'Loading collections…' : 'Preparing collections…'}
     </p>{/if}
   {#if !collection.tracks.length && library.ready && !collection.busy}
     <EmptyState
       title={view.search
-        ? 'Tidak ada lagu yang cocok'
+        ? 'No matching tracks'
         : scope === 'downloaded'
-          ? 'Belum ada lagu tersedia offline'
+          ? 'No tracks available offline'
           : scope === 'favorites'
-            ? 'Belum ada lagu favorit'
-            : 'Collections Anda masih kosong'}
+            ? 'No favorites yet'
+            : 'Your collection is empty'}
       description={scope === 'downloaded'
-        ? 'Download lagu melalui menu ⋯ untuk mendengarkannya secara offline. Menghapus riwayat download tidak menghapus audio yang tersimpan.'
+        ? 'Download tracks from their ⋯ menus to listen offline. Clearing download history keeps your saved audio.'
         : scope === 'favorites'
-          ? 'Ketuk ikon hati pada lagu yang Anda sukai.'
-          : 'Cari musik di Explore lalu pilih Add to collections. Download tersedia untuk mendengarkan secara offline.'}
+          ? 'Tap the heart on a track to add it to Favorites.'
+          : 'Find music in Explore and choose Add to collections. Download tracks to listen offline.'}
     >
-      <a class="button-secondary" href="/explore">Temukan musik</a>
+      <a class="button-secondary" href="/explore">Find music</a>
     </EmptyState>
   {/if}
   {#if collection.total > collection.pageSize}
