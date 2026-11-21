@@ -153,6 +153,7 @@ pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
         .pop()
         .ok_or("Metadata YouTube Music tidak lengkap")?;
     track.music_metadata = true;
+    track.music_title_available = Some(true);
     Ok(track)
 }
 

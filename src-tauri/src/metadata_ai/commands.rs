@@ -5,6 +5,7 @@ use super::{
 };
 use crate::library::Library;
 use crate::models::Track;
+use crate::online::Tools;
 use serde::Serialize;
 use std::{
     sync::{
@@ -22,6 +23,7 @@ const CHANGED: &str = "metadata-manager-changed";
 #[derive(Clone)]
 pub struct MetadataAi {
     providers: Providers,
+    tools: Tools,
     pause: Arc<Mutex<Option<String>>>,
     revision: Arc<AtomicU64>,
     wake: Arc<Notify>,
@@ -29,9 +31,10 @@ pub struct MetadataAi {
 }
 
 impl MetadataAi {
-    pub(crate) fn new() -> Result<Self> {
+    pub(crate) fn new(tools: Tools) -> Result<Self> {
         Ok(Self {
             providers: Providers::new()?,
+            tools,
             pause: Arc::default(),
             revision: Arc::default(),
             wake: Arc::default(),
@@ -105,21 +108,18 @@ impl MetadataAi {
             return;
         }
         let revision = self.revision.load(Ordering::Relaxed);
-        let Ok(Some((config, tavily, openrouter, work))) = library
+        let Ok(Some((config, openrouter, work))) = library
             .run(|library| {
                 if !library.has_due_metadata()? {
                     return Ok(None);
                 }
-                let (Some(tavily), Some(openrouter)) = (
-                    credentials::get(&library, ProviderKey::Tavily)?,
-                    credentials::get(&library, ProviderKey::OpenRouter)?,
-                ) else {
+                let Some(openrouter) = credentials::get(&library, ProviderKey::OpenRouter)? else {
                     return Ok(None);
                 };
                 let config = library.metadata_configuration()?;
                 Ok(library
                     .claim_metadata()?
-                    .map(|work| (config, tavily, openrouter, work)))
+                    .map(|work| (config, openrouter, work)))
             })
             .await
         else {
@@ -128,9 +128,8 @@ impl MetadataAi {
         let _ = app.emit(CHANGED, ());
         let outcome = self
             .providers
-            .extract(&work, &config, &tavily, &openrouter)
+            .extract(&self.tools, &work, &config, &openrouter)
             .await;
-        drop(tavily);
         drop(openrouter);
         if let (Err(failure), Ok(mut pause)) = (&outcome.result, self.pause.lock())
             && failure.pause
@@ -160,7 +159,6 @@ impl MetadataAi {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     configuration: Configuration,
-    tavily_key_saved: bool,
     open_router_key_saved: bool,
     credential_error: Option<String>,
     paused: Option<String>,
@@ -175,13 +173,11 @@ pub async fn metadata_settings(
     let paused = ai.pause.lock().map_err(err)?.clone();
     library
         .run(move |library| {
-            let tavily = credentials::get(&library, ProviderKey::Tavily);
             let openrouter = credentials::get(&library, ProviderKey::OpenRouter);
             Ok(Settings {
                 configuration: library.metadata_configuration()?,
-                tavily_key_saved: tavily.as_ref().is_ok_and(Option::is_some),
                 open_router_key_saved: openrouter.as_ref().is_ok_and(Option::is_some),
-                credential_error: tavily.err().or_else(|| openrouter.err()),
+                credential_error: openrouter.err(),
                 paused,
                 retry_at: library.metadata_retry_at()?,
             })

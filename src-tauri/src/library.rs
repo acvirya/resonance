@@ -441,6 +441,7 @@ impl Library {
             // and personal edits must never overwrite it (including after an edit).
             if !upgrade {
                 track.raw_title = saved.raw_title;
+                track.music_title_available = saved.music_title_available;
             }
             track.music_metadata |= saved.music_metadata;
             if track.duration <= 0. || (!upgrade && saved.duration > 0.) {

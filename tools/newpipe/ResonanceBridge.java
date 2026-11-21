@@ -42,6 +42,7 @@ public final class ResonanceBridge {
                 case "search": search(args[1], args.length < 3 || args[2].equals("music")); break;
                 case "resolve": resolve(args[1]); break;
                 case "metadata": metadata(args[1]); break;
+                case "video-text": videoText(args[1]); break;
                 default: throw new IllegalArgumentException("Unknown operation");
             }
         } catch (Exception error) {
@@ -78,6 +79,14 @@ public final class ResonanceBridge {
             .orElseThrow(() -> new IOException("No progressive audio stream"));
         System.out.println(JsonWriter.string(Map.of("url", stream.getContent(), "http_headers",
             Map.of("User-Agent", AGENT, "Referer", "https://www.youtube.com/"))));
+    }
+    private static void videoText(String id) throws Exception {
+        if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IllegalArgumentException("Invalid video ID");
+        var extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=" + id);
+        extractor.fetchPage();
+        var description = extractor.getDescription();
+        System.out.println(JsonWriter.string(Map.of("id", extractor.getId(), "title", extractor.getName(),
+            "description", description == null ? "" : description.content())));
     }
     private static void metadata(String id) throws Exception {
         if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IllegalArgumentException("Invalid video ID");

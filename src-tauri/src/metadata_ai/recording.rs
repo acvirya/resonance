@@ -1,8 +1,7 @@
-use super::{Artist, ArtistRole, Proposal, Source, provenance::Field};
+use super::{Artist, ArtistRole, Proposal, Source};
 use crate::models::validate_youtube_id;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,94 +43,10 @@ pub struct SourceMatch {
     pub(super) relation: Relation,
 }
 
-impl SourceMatch {
-    pub(super) fn is_release_candidate(self) -> bool {
-        self.relation == Relation::ReleaseCandidate && self.relationship == Relationship::Unknown
-    }
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Assessment {
     pub matched: bool,
     pub sources: BTreeMap<u32, SourceMatch>,
-}
-
-pub(super) fn assess(sources: &[Source], target: Target<'_>) -> Assessment {
-    let classified: Vec<_> = sources
-        .iter()
-        .map(|source| (source, relation(source, target)))
-        .collect();
-    let work_ids: BTreeSet<_> = classified
-        .iter()
-        .filter(|(_, relation)| relation.confirms_recording())
-        .flat_map(|(source, _)| work_ids(source))
-        .collect();
-    let sources: BTreeMap<_, _> = classified
-        .into_iter()
-        .map(|(source, relation)| {
-            let ids = self::work_ids(source);
-            let relationship = if relation.confirms_recording() {
-                Relationship::ExactRecording
-            } else if work_ids.len() == 1 && ids.len() == 1 && work_ids.is_disjoint(&ids) {
-                Relationship::DifferentWork
-            } else if (version_conflicts(source, target.title)
-                || (relation == Relation::DifferentVideo
-                    && different_version(target.title, &source.title)))
-                && (same_work_title(source, target) || !work_ids.is_disjoint(&ids))
-            {
-                Relationship::SameWorkDifferentRecording
-            } else {
-                Relationship::Unknown
-            };
-            (
-                source.id,
-                SourceMatch {
-                    relationship,
-                    relation,
-                },
-            )
-        })
-        .collect();
-    Assessment {
-        matched: sources
-            .values()
-            .any(|source| source.relationship == Relationship::ExactRecording),
-        sources,
-    }
-}
-
-fn work_ids(source: &Source) -> BTreeSet<String> {
-    labels(&source.text)
-        .filter(|(label, _)| label == "iswc")
-        .filter_map(|(_, value)| {
-            let id: String = value.chars().filter(char::is_ascii_alphanumeric).collect();
-            (id.len() == 11
-                && id.starts_with(['T', 't'])
-                && id.as_bytes()[1..].iter().all(u8::is_ascii_digit))
-            .then(|| id.to_ascii_uppercase())
-        })
-        .collect()
-}
-
-// This comparison identifies alternate versions for context only. It cannot approve credits.
-fn same_work_title(source: &Source, target: Target<'_>) -> bool {
-    let core = |title: &str| {
-        let title = without_video_suffix(page_title(title));
-        words(
-            title
-                .split(['(', '（', '['])
-                .next()
-                .unwrap_or(title)
-                .split(" - ")
-                .next()
-                .unwrap_or(title)
-                .split(" – ")
-                .next()
-                .unwrap_or(title),
-        )
-    };
-    let title = core(target.title);
-    !title.is_empty() && title == core(&source.title)
 }
 
 pub(super) fn video_id(url: &str) -> Option<String> {
@@ -258,25 +173,6 @@ fn lists_track(source: &Source, title: &str) -> bool {
                     .strip_prefix(['.', ')', '．', '、'])
                     .is_some_and(|track| words(track) == title)
         })
-}
-
-pub(super) fn release_priority(source: &Source, target: Target<'_>) -> Option<u8> {
-    if !release_page(source) || version_conflicts(source, target.title) {
-        return None;
-    }
-    match relation(source, target) {
-        Relation::LinkedRelease => Some(0),
-        Relation::ReleaseCandidate => Some(1),
-        _ if matches_title(source, target) => Some(2),
-        _ if target
-            .artist
-            .is_some_and(|artist| contains_phrase(&source.title, artist))
-            && contains_phrase(&source.title, without_video_suffix(target.title)) =>
-        {
-            Some(3)
-        }
-        _ => None,
-    }
 }
 
 fn version_conflicts(source: &Source, title: &str) -> bool {
@@ -557,107 +453,6 @@ fn supports_artist(source: &Source, artist: &Artist, external_release: bool) -> 
     })
 }
 
-fn split_feature(billing: &str) -> impl Iterator<Item = &str> {
-    let lower = billing.to_ascii_lowercase();
-    let (primary, feature) = ["feat. ", "feat ", "featuring ", "ft. "]
-        .into_iter()
-        .find_map(|marker| {
-            let index = lower.find(marker)?;
-            let before = billing[..index].trim_end();
-            if index > 0 && !billing[..index].ends_with([' ', '(', '（', '[']) {
-                return None;
-            }
-            let feature = billing[index + marker.len()..]
-                .split([')', '）', ']'])
-                .next()?;
-            Some((before.trim_end_matches(['(', '（', '[']), feature))
-        })
-        .unwrap_or((billing, ""));
-    [primary, feature].into_iter().flat_map(names)
-}
-
-fn featured_in_heading(heading: &str) -> impl Iterator<Item = &str> {
-    let title = without_video_suffix(page_title(heading));
-    let lower = title.to_ascii_lowercase();
-    ["feat. ", "feat ", "featuring ", "ft. "]
-        .into_iter()
-        .filter_map(move |marker| {
-            let offset = lower.find(marker)?;
-            (offset == 0 || !lower.as_bytes()[offset - 1].is_ascii_alphanumeric())
-                .then_some(&title[offset..])
-        })
-        .flat_map(split_feature)
-}
-
-pub(super) fn billed_artists(source: &Source) -> impl Iterator<Item = String> {
-    let explicit_billing = labels(&source.text).filter(|(label, _)| {
-        matches!(
-            label.as_str(),
-            "artist"
-                | "artists"
-                | "official artist"
-                | "recording artist"
-                | "release artist"
-                | "main artist"
-                | "featured artist"
-                | "featured artists"
-        )
-    });
-    explicit_billing
-        .flat_map(|(_, value)| split_feature(&value).map(str::to_owned).collect::<Vec<_>>())
-        .chain(featured_in_heading(&source.title).map(str::to_owned))
-        .chain(distributor_credit(source).into_iter().flat_map(|credit| {
-            credit
-                .artists
-                .split(" · ")
-                .flat_map(split_feature)
-                .map(str::to_owned)
-        }))
-}
-
-pub(super) struct DistributorCredit<'a> {
-    pub title: &'a str,
-    artists: &'a str,
-    pub release: Option<&'a str>,
-    pub release_year: Option<u16>,
-}
-
-pub(super) fn distributor_credit(source: &Source) -> Option<DistributorCredit<'_>> {
-    video_id(&source.url)?;
-    let mut lines = source
-        .text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty());
-    lines.find(|line| line.starts_with("Provided to YouTube by "))?;
-    let (title, artists) = lines.next()?.split_once(" · ")?;
-    let release = lines.next().filter(|line| {
-        !line.contains(':') && !line.starts_with(['℗', '©']) && !line.starts_with("Auto-generated")
-    });
-    let release_year = source.text.lines().find_map(|line| {
-        let date = line.trim().strip_prefix("Released on: ")?;
-        let (year, day) = date.split_once('-')?;
-        if year.len() != 4 || day.len() != 5 {
-            return None;
-        }
-        let (month, day) = day.split_once('-')?;
-        let year = year.parse::<u16>().ok()?;
-        ((1877..=2100).contains(&year)
-            && (1..=12).contains(&month.parse::<u8>().ok()?)
-            && (1..=31).contains(&day.parse::<u8>().ok()?))
-        .then_some(year)
-    });
-    source
-        .text
-        .contains("Auto-generated by YouTube.")
-        .then_some(DistributorCredit {
-            title,
-            artists,
-            release,
-            release_year,
-        })
-}
-
 pub(super) fn verified_vocals(source: &Source) -> impl Iterator<Item = String> {
     labels(&source.text).flat_map(|(label, value)| {
         // Some releases bill a project and put the actual roster inside the same credit.
@@ -681,267 +476,6 @@ pub(super) fn verified_vocals(source: &Source) -> impl Iterator<Item = String> {
             .map(str::to_owned)
             .collect::<Vec<_>>()
     })
-}
-
-fn recording_credit(source: &Source, name: &str, target: Target<'_>) -> bool {
-    if labels(&source.text).any(|(label, value)| {
-        matches!(
-            label.as_str(),
-            "artist"
-                | "artists"
-                | "official artist"
-                | "recording artist"
-                | "release artist"
-                | "main artist"
-                | "featured artist"
-                | "featured artists"
-        ) && split_feature(&value).any(|credit| matches_name(credit, name))
-    }) {
-        return true;
-    }
-    // A feature explicitly named in the exact video's billing credits an artist, without a role.
-    let featured = featured_in_heading(&source.title).any(|credit| matches_name(credit, name));
-    featured
-        || (target
-            .artist
-            .is_some_and(|artist| split_feature(artist).any(|credit| matches_name(credit, name)))
-            && (headings(source).any(|heading| contains_phrase(heading, name))
-                || contains_phrase(&source.text, name)))
-        || credited_in_heading(source, name, target.title)
-}
-
-pub(super) fn release_type_for(source: &Source, release_title: &str, release_type: &str) -> bool {
-    let mut formats = labels(&source.text)
-        .filter(|(label, _)| matches!(label.as_str(), "album" | "single" | "ep" | "compilation"))
-        .peekable();
-    if formats.peek().is_some() {
-        return formats
-            .any(|(kind, title)| kind == release_type && matches_name(&title, release_title));
-    }
-    if dedicated_release_format(source, release_title, release_type) {
-        return true;
-    }
-    let mut titles = labels(&source.text).filter(|(label, _)| label == "release title");
-    titles
-        .next()
-        .is_some_and(|(_, title)| matches_name(&title, release_title))
-        && titles.next().is_none()
-        && explicitly_labeled(source, release_type, &["release type", "format"])
-}
-
-fn dedicated_release_format(source: &Source, title: &str, kind: &str) -> bool {
-    if !release_page(source)
-        || !headings(source).any(|heading| contains_phrase(page_title(heading), title))
-    {
-        return false;
-    }
-    source.text.lines().take(35).any(|line| {
-        let plain = words(line);
-        match kind {
-            "single" => {
-                plain == "single"
-                    || plain == "digital single"
-                    || (line.ends_with("シングル") && !line.contains(':'))
-            }
-            "album" | "ep" | "compilation" => plain == kind,
-            _ => false,
-        }
-    })
-}
-
-pub(super) fn verified_lead_missing(source: &Source, artists: &[Artist]) -> bool {
-    verified_vocals(source).any(|name| {
-        !artists
-            .iter()
-            .any(|artist| artist.role == ArtistRole::Vocal && matches_name(&name, &artist.name))
-    })
-}
-
-pub(super) fn contradicts_vocal(source: &Source, name: &str) -> bool {
-    labels(&source.text).any(|(label, value)| {
-        matches!(
-            label.as_str(),
-            "backing vocals" | "background vocals" | "additional vocals"
-        ) && names(&value).any(|credit| matches_name(credit, name))
-    })
-}
-
-pub(super) fn mentions_vocal(source: &Source, name: &str) -> bool {
-    labels(&source.text).any(|(label, value)| {
-        vocal_label(&label) == "vocals" && names(&value).any(|credit| matches_name(credit, name))
-    })
-}
-
-pub(super) fn claim_supported(
-    field: Field,
-    source: &Source,
-    value: &Value,
-    target: Target<'_>,
-) -> bool {
-    let text = value.as_str().unwrap_or_default();
-    match field {
-        Field::Title => {
-            headings(source).any(|heading| contains_phrase(heading, text))
-                || explicitly_labeled(source, text, &["track title", "song title", "title"])
-        }
-        Field::AlternativeTitles => {
-            headings(source).any(|heading| contains_phrase(heading, text))
-                || explicitly_labeled(
-                    source,
-                    text,
-                    &[
-                        "alternative title",
-                        "english title",
-                        "romanized title",
-                        "also known as",
-                    ],
-                )
-        }
-        Field::VersionLabel => {
-            headings(source).any(|heading| contains_phrase(heading, text))
-                || explicitly_labeled(source, text, &["version", "version label"])
-        }
-        Field::Artists => serde_json::from_value::<Artist>(value.clone()).is_ok_and(|artist| {
-            supports_artist(source, &artist, release_page(source))
-                || (artist.role == ArtistRole::Credited
-                    && recording_credit(source, &artist.name, target))
-        }),
-        Field::ArtistGroups => {
-            explicitly_labeled(
-                source,
-                text,
-                &["group", "artist group", "unit", "performing group"],
-            ) || (target
-                .artist
-                .is_some_and(|artist| matches_name(artist, text))
-                && credited_in_heading(source, text, target.title))
-        }
-        Field::Album => {
-            explicitly_labeled(
-                source,
-                text,
-                &["album", "single", "ep", "compilation", "release title"],
-            ) || ["album", "single", "ep", "compilation"]
-                .iter()
-                .any(|kind| dedicated_release_format(source, text, kind))
-                || distributor_credit(source)
-                    .and_then(|credit| credit.release)
-                    .is_some_and(|release| matches_name(release, text))
-        }
-        Field::ReleaseType => {
-            labels(&source.text).any(|(label, value)| {
-                label == text
-                    || (matches!(label.as_str(), "release type" | "format")
-                        && matches_name(&value, text))
-            }) || dedicated_release_format(source, page_title(&source.title), text)
-        }
-        Field::AlternativeAlbumTitles => explicitly_labeled(
-            source,
-            text,
-            &[
-                "alternative album title",
-                "english album title",
-                "romanized album title",
-                "alternative release title",
-            ],
-        ),
-        Field::ReleaseYear => source.text.lines().flat_map(credit_segments).any(|line| {
-            if !super::providers::has_release(&line.to_lowercase()) {
-                return false;
-            }
-            let mut years = line
-                .split(|c: char| !c.is_ascii_digit())
-                .filter(|part| part.len() == 4)
-                .filter_map(|part| part.parse::<u64>().ok())
-                .filter(|year| (1877..=2100).contains(year));
-            years.next() == value.as_u64() && years.all(|year| Some(year) == value.as_u64())
-        }),
-        Field::IsCover => {
-            let cover = headings(source).any(|heading| {
-                let title = words(without_video_suffix(page_title(heading)));
-                title.ends_with(" cover")
-                    || title.starts_with("cover ")
-                    || heading.contains("歌ってみた")
-            }) || labels(&source.text).any(|(label, _)| {
-                matches!(label.as_str(), "cover by" | "cover of" | "original artist")
-            }) || source.text.lines().flat_map(credit_segments).any(|line| {
-                let line = words(line);
-                line.starts_with("this is a cover ") || line.starts_with("this song is a cover ")
-            });
-            if value == true {
-                cover
-            } else {
-                !cover
-                    && (headings(source).any(|heading| {
-                        contains_phrase(heading, "original song")
-                            || heading.contains("オリジナル曲")
-                    }) || source
-                        .text
-                        .lines()
-                        .any(|line| contains_phrase(line, "original song") && !line.contains(':')))
-            }
-        }
-        Field::IsInstrumental => {
-            if value == true {
-                headings(source).any(|heading| contains_phrase(heading, "instrumental"))
-                    || source.text.lines().any(|line| {
-                        let line = words(line);
-                        line.starts_with("instrumental single")
-                            || line.starts_with("this is an instrumental")
-                            || line.starts_with("instrumental version")
-                            || line == "no vocals"
-                    })
-            } else {
-                labels(&source.text).any(|(label, _)| {
-                    matches!(
-                        vocal_label(&label),
-                        "vocals"
-                            | "vocal"
-                            | "lead vocal"
-                            | "lead vocals"
-                            | "main vocals"
-                            | "featured vocals"
-                            | "backing vocals"
-                            | "歌唱"
-                            | "演唱"
-                            | "主唱"
-                            | "ボーカル"
-                            | "보컬"
-                    )
-                }) || headings(source).any(|heading| contains_phrase(heading, "vocal version"))
-            }
-        }
-    }
-}
-
-pub(super) fn alias_supported(source: &Source, name: &str, alias: &str) -> bool {
-    labels(&source.text).any(|(label, value)| {
-        matches!(
-            label.as_str(),
-            "artist alias" | "aka" | "also known as" | "alternative artist name"
-        ) && contains_phrase(&value, name)
-            && contains_phrase(&value, alias)
-    }) || labels(&source.text).any(|(_, value)| {
-        names(&value).any(|entry| {
-            entry
-                .split_once(['(', '（'])
-                .is_some_and(|(primary, alternate)| {
-                    matches_name(primary, name) && matches_name(alternate, alias)
-                })
-        })
-    })
-}
-
-pub(super) fn official_version_title(source: &Source, title: &str, label: &str) -> Option<String> {
-    let full = format!("{} {}", words(title), words(label));
-    headings(source)
-        .map(|heading| {
-            without_video_suffix(page_title(heading))
-                .trim_start_matches('#')
-                .trim()
-        })
-        .find(|heading| words(heading) == full)
-        .map(str::to_owned)
 }
 
 fn credited_in_heading(source: &Source, artist: &str, title: &str) -> bool {
@@ -1149,7 +683,7 @@ pub(super) fn validate(proposal: &mut Proposal, target: Target<'_>) {
                     .lines()
                     .flat_map(|line| line.split(". "))
                     .any(|line| {
-                        super::providers::has_release(&line.to_lowercase())
+                        has_release(&line.to_lowercase())
                             && line
                                 .split(|c: char| !c.is_ascii_digit())
                                 .any(|number| number == year_text)
@@ -1280,7 +814,6 @@ mod tests {
             ) == Relation::Unverified
         );
         page.title = "Kirameki Rider (Midnight ver.)".into();
-        assert_eq!(release_priority(&page, target), None);
         assert!(relation(&page, target) == Relation::Unverified);
         page.title = "Kirameki Rider☆".into();
         page.text
@@ -1290,46 +823,21 @@ mod tests {
         page.text = "Watch https://youtu.be/0o3VrBLh8jI".into();
         assert!(relation(&page, target) == Relation::Unverified);
     }
+}
 
-    #[test]
-    fn separates_ancillary_links_and_reads_localized_release_details() {
-        let target = Target {
-            id: "abcdefghijk",
-            title: "Northern Lights",
-            artist: Some("Aurora Unit"),
-        };
-        let mut page = Source {
-            id: 1,
-            url: "https://label.example/music/northern-lights".into(),
-            title: "Northern Lights | Music".into(),
-            text: "* Aurora Unit 13thシングル\n# Northern Lights\n2022年11月23日発売\nVocal・Chorus・Mix: Singer\n[Anniversary concert](https://youtu.be/12345678901)\n[Music video](https://youtu.be/abcdefghijk)".into(),
-        };
-        assert_eq!(relation(&page, target), Relation::LinkedRelease);
-        assert!(release_type_for(&page, "Northern Lights", "single"));
-        assert!(claim_supported(
-            Field::ReleaseYear,
-            &page,
-            &serde_json::json!(2022),
-            target
-        ));
-        assert!(claim_supported(
-            Field::IsInstrumental,
-            &page,
-            &serde_json::json!(false),
-            target
-        ));
-        assert_eq!(
-            relation(
-                &page,
-                Target {
-                    id: "12345678901",
-                    ..target
-                }
-            ),
-            Relation::Unverified
-        );
-        page.title = "Aurora Unit New Album".into();
-        page.text = "* ALBUM\n01. An opening track\n02.『Northern Lights』".into();
-        assert_eq!(relation(&page, target), Relation::ReleaseCandidate);
-    }
+fn has_release(text: &str) -> bool {
+    [
+        "released",
+        "release date",
+        "first release",
+        "on sale",
+        "リリース",
+        "発売",
+        "配信日",
+        "发行",
+        "發行",
+        "발매",
+    ]
+    .iter()
+    .any(|term| text.contains(term))
 }

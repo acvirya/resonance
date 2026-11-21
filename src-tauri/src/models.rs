@@ -24,6 +24,9 @@ pub struct Track {
     /// True after an exact YouTube Music metadata lookup.
     #[serde(default)]
     pub music_metadata: bool,
+    /// A song title was supplied, independently of the raw upload title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music_title_available: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::metadata_ai::TrackMetadata>,
     pub artist: Option<String>,

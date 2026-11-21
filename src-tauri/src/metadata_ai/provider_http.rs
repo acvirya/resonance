@@ -3,28 +3,12 @@ use reqwest::{RequestBuilder, header::HeaderMap};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Service {
-    Tavily,
-    OpenRouter,
-}
-
-impl Service {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Tavily => "Tavily",
-            Self::OpenRouter => "OpenRouter",
-        }
-    }
-}
-
 const MAX_ATTEMPTS: u32 = 3;
 const MAX_LOCAL_WAIT: Duration = Duration::from_secs(90);
 
-/// Retry the failed request in place so an OpenRouter retry does not repeat Tavily searches.
+/// Retry OpenRouter in place so transient failures do not repeat video extraction.
 /// Longer waits return to the durable job queue instead of sleeping inside the worker.
 pub(super) async fn request(
-    service: Service,
     request: RequestBuilder,
     attempts: u32,
     mut observe: impl FnMut(&Value),
@@ -32,12 +16,9 @@ pub(super) async fn request(
     let mut waited = Duration::ZERO;
     for attempt in 1..=attempts {
         let next = request.try_clone().ok_or_else(|| {
-            Failure::terminal(format!(
-                "Permintaan {} tidak dapat dikirim ulang",
-                service.name()
-            ))
+            Failure::terminal("Permintaan OpenRouter tidak dapat dikirim ulang".into())
         })?;
-        match send(service, next, &mut observe).await {
+        match send(next, &mut observe).await {
             Ok(payload) => return Ok(payload),
             Err(mut failure) => {
                 if !failure.retry || attempts == 1 {
@@ -61,22 +42,14 @@ pub(super) async fn request(
 }
 
 pub(super) async fn extraction_request(
-    service: Service,
     builder: RequestBuilder,
     observe: impl FnMut(&Value),
 ) -> Result<Value, Failure> {
-    request(service, builder, MAX_ATTEMPTS, observe).await
+    request(builder, MAX_ATTEMPTS, observe).await
 }
 
-async fn send(
-    service: Service,
-    request: RequestBuilder,
-    observe: &mut impl FnMut(&Value),
-) -> Result<Value, Failure> {
-    let mut response = request
-        .send()
-        .await
-        .map_err(|error| transport(service, &error))?;
+async fn send(request: RequestBuilder, observe: &mut impl FnMut(&Value)) -> Result<Value, Failure> {
+    let mut response = request.send().await.map_err(|error| transport(&error))?;
     let status = response.status();
     let headers = response.headers().clone();
     let mut bytes = Vec::new();
@@ -84,15 +57,12 @@ async fn send(
         let chunk = match response.chunk().await {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
-            Err(error) if status.is_success() => return Err(transport(service, &error)),
+            Err(error) if status.is_success() => return Err(transport(&error)),
             Err(_) => break,
         };
         if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
             if status.is_success() {
-                return Err(Failure::terminal(format!(
-                    "Respons {} terlalu besar",
-                    service.name()
-                )));
+                return Err(Failure::terminal("Respons OpenRouter terlalu besar".into()));
             }
             break;
         }
@@ -106,12 +76,8 @@ async fn send(
         data.get("error")
             .filter(|value| !value.is_null())
             .or_else(|| {
-                (service == Service::OpenRouter)
-                    .then(|| {
-                        data.pointer("/choices/0/error")
-                            .filter(|value| !value.is_null())
-                    })
-                    .flatten()
+                data.pointer("/choices/0/error")
+                    .filter(|value| !value.is_null())
             })
     });
     if !status.is_success() || error.is_some() {
@@ -125,7 +91,6 @@ async fn send(
             status.as_u16()
         };
         return Err(http_failure(
-            service,
             status,
             error.unwrap_or(&Value::Null),
             &headers,
@@ -133,166 +98,141 @@ async fn send(
         ));
     }
     let payload = payload.ok_or_else(|| {
-        Failure::transient(
-            format!("Respons {} terputus atau tidak valid", service.name()),
-            None,
-        )
+        Failure::transient("Respons OpenRouter terputus atau tidak valid".into(), None)
     })?;
-    if service == Service::OpenRouter {
-        match payload
-            .pointer("/choices/0/finish_reason")
-            .and_then(Value::as_str)
-        {
-            Some("error") => {
-                return Err(Failure::transient(
-                    "OpenRouter gagal menyelesaikan respons".into(),
-                    None,
-                ));
-            }
-            Some("content_filter") => {
-                return Err(Failure::terminal(
-                    "OpenRouter menolak konten untuk lagu ini".into(),
-                ));
-            }
-            _ => {}
+    match payload
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+    {
+        Some("error") => {
+            return Err(Failure::transient(
+                "OpenRouter gagal menyelesaikan respons".into(),
+                None,
+            ));
         }
+        Some("content_filter") => {
+            return Err(Failure::terminal(
+                "OpenRouter menolak konten untuk lagu ini".into(),
+            ));
+        }
+        _ => {}
     }
     Ok(payload)
 }
 
-fn transport(service: Service, error: &reqwest::Error) -> Failure {
+fn transport(error: &reqwest::Error) -> Failure {
     if error.is_builder() {
-        return Failure::terminal(format!("Periksa konfigurasi permintaan {}", service.name()));
+        return Failure::terminal("Periksa konfigurasi permintaan OpenRouter".into());
     }
     let message = if error.is_timeout() {
-        format!("Permintaan ke {} kehabisan waktu", service.name())
+        "Permintaan ke OpenRouter kehabisan waktu".into()
     } else {
-        format!("Koneksi ke {} bermasalah", service.name())
+        "Koneksi ke OpenRouter bermasalah".into()
     };
     Failure::transient(message, None)
 }
 
-fn http_failure(
-    service: Service,
-    status: u16,
-    error: &Value,
-    headers: &HeaderMap,
-    now: SystemTime,
-) -> Failure {
-    let name = service.name();
+fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime) -> Failure {
+    let name = "OpenRouter";
     let retry_after = retry_after(headers, now);
     let metadata = &error["metadata"];
-    if service == Service::OpenRouter {
-        match metadata["limit_source"].as_str() {
-            Some("openrouter_free_tier_daily") => {
-                let day = 24 * 60 * 60;
-                let elapsed = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() % day;
-                let until_reset = Duration::from_secs(day - elapsed);
-                return Failure::transient(
-                    "Jatah harian model gratis OpenRouter habis".into(),
-                    Some(until_reset.max(retry_after.unwrap_or_default())),
-                );
-            }
-            Some("openrouter_free_tier_per_minute") => {
-                return Failure::transient(
-                    "Batas per menit model gratis OpenRouter tercapai".into(),
-                    Some(
-                        retry_after
-                            .or_else(|| reset_after(headers, metadata, now))
-                            .unwrap_or(Duration::from_secs(60)),
-                    ),
-                );
-            }
-            Some("upstream_provider_shared_pool") => {
-                return Failure::transient(
-                    "Provider OpenRouter sedang membatasi permintaan".into(),
-                    retry_after,
-                );
-            }
-            Some("openrouter_in_flight_budget") if retry_after.is_some() => {
-                return Failure::transient(
-                    "OpenRouter menunggu permintaan aktif selesai".into(),
-                    retry_after,
-                );
-            }
-            Some(
-                "openrouter_key_limit"
-                | "openrouter_credits"
-                | "openrouter_guardrail_budget"
-                | "openrouter_workspace_budget",
-            ) => {
-                return Failure::paused("Batas kredit atau anggaran OpenRouter tercapai".into());
-            }
-            _ => {}
+    match metadata["limit_source"].as_str() {
+        Some("openrouter_free_tier_daily") => {
+            let day = 24 * 60 * 60;
+            let elapsed = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() % day;
+            let until_reset = Duration::from_secs(day - elapsed);
+            return Failure::transient(
+                "Jatah harian model gratis OpenRouter habis".into(),
+                Some(until_reset.max(retry_after.unwrap_or_default())),
+            );
         }
-        match metadata["error_type"].as_str() {
-            Some("authentication" | "permission_denied") => {
-                return Failure::paused("Periksa API key dan izin OpenRouter".into());
-            }
-            Some("payment_required" | "token_limit_exceeded") => {
-                return Failure::paused("Batas kredit OpenRouter tercapai".into());
-            }
-            Some("content_policy_violation" | "refusal") => {
-                return Failure::terminal("OpenRouter menolak konten untuk lagu ini".into());
-            }
-            Some(
-                "invalid_request"
-                | "invalid_prompt"
-                | "context_length_exceeded"
-                | "max_tokens_exceeded"
-                | "string_too_long"
-                | "payload_too_large"
-                | "unprocessable"
-                | "precondition_failed",
-            ) => {
-                return Failure::terminal(
-                    "OpenRouter menolak ukuran atau format permintaan".into(),
-                );
-            }
-            Some("rate_limit_exceeded") => {
-                return Failure::transient(
-                    "Batas permintaan OpenRouter tercapai".into(),
-                    retry_after.or_else(|| reset_after(headers, metadata, now)),
-                );
-            }
-            Some("provider_overloaded" | "provider_unavailable" | "server" | "timeout") => {
-                return Failure::transient(
-                    format!("Provider OpenRouter mengalami gangguan (HTTP {status})"),
-                    retry_after,
-                );
-            }
-            _ => {}
+        Some("openrouter_free_tier_per_minute") => {
+            return Failure::transient(
+                "Batas per menit model gratis OpenRouter tercapai".into(),
+                Some(
+                    retry_after
+                        .or_else(|| reset_after(headers, metadata, now))
+                        .unwrap_or(Duration::from_secs(60)),
+                ),
+            );
         }
-        if status == 403
-            && ["reasons", "patterns", "flagged_input"]
-                .iter()
-                .any(|key| metadata.get(key).is_some())
-        {
-            return Failure::terminal("OpenRouter memblokir permintaan untuk lagu ini".into());
+        Some("upstream_provider_shared_pool") => {
+            return Failure::transient(
+                "Provider OpenRouter sedang membatasi permintaan".into(),
+                retry_after,
+            );
         }
+        Some("openrouter_in_flight_budget") if retry_after.is_some() => {
+            return Failure::transient(
+                "OpenRouter menunggu permintaan aktif selesai".into(),
+                retry_after,
+            );
+        }
+        Some(
+            "openrouter_key_limit"
+            | "openrouter_credits"
+            | "openrouter_guardrail_budget"
+            | "openrouter_workspace_budget",
+        ) => {
+            return Failure::paused("Batas kredit atau anggaran OpenRouter tercapai".into());
+        }
+        _ => {}
+    }
+    match metadata["error_type"].as_str() {
+        Some("authentication" | "permission_denied") => {
+            return Failure::paused("Periksa API key dan izin OpenRouter".into());
+        }
+        Some("payment_required" | "token_limit_exceeded") => {
+            return Failure::paused("Batas kredit OpenRouter tercapai".into());
+        }
+        Some("content_policy_violation" | "refusal") => {
+            return Failure::terminal("OpenRouter menolak konten untuk lagu ini".into());
+        }
+        Some(
+            "invalid_request"
+            | "invalid_prompt"
+            | "context_length_exceeded"
+            | "max_tokens_exceeded"
+            | "string_too_long"
+            | "payload_too_large"
+            | "unprocessable"
+            | "precondition_failed",
+        ) => {
+            return Failure::terminal("OpenRouter menolak ukuran atau format permintaan".into());
+        }
+        Some("rate_limit_exceeded") => {
+            return Failure::transient(
+                "Batas permintaan OpenRouter tercapai".into(),
+                retry_after.or_else(|| reset_after(headers, metadata, now)),
+            );
+        }
+        Some("provider_overloaded" | "provider_unavailable" | "server" | "timeout") => {
+            return Failure::transient(
+                format!("Provider OpenRouter mengalami gangguan (HTTP {status})"),
+                retry_after,
+            );
+        }
+        _ => {}
+    }
+    if status == 403
+        && ["reasons", "patterns", "flagged_input"]
+            .iter()
+            .any(|key| metadata.get(key).is_some())
+    {
+        return Failure::terminal("OpenRouter memblokir permintaan untuk lagu ini".into());
     }
     match status {
         401 | 403 => Failure::paused(format!("Periksa API key dan izin {name}")),
         402 => Failure::paused(format!("Batas kredit {name} tercapai")),
-        432 | 433 if service == Service::Tavily => {
-            Failure::paused(format!("Batas kredit Tavily tercapai (HTTP {status})"))
-        }
         429 => Failure::transient(
             format!("Batas permintaan {name} tercapai"),
-            retry_after.or_else(|| {
-                (service == Service::OpenRouter)
-                    .then(|| reset_after(headers, metadata, now))
-                    .flatten()
-            }),
+            retry_after.or_else(|| reset_after(headers, metadata, now)),
         ),
-        434 if service == Service::Tavily => {
-            Failure::transient("Kapasitas Tavily sementara penuh".into(), retry_after)
-        }
         408 | 500..=599 => Failure::transient(
             format!("{name} mengalami gangguan (HTTP {status})"),
             retry_after,
         ),
-        404 if service == Service::OpenRouter => Failure::paused(
+        404 => Failure::paused(
             "Model atau endpoint OpenRouter tidak tersedia. Periksa pengaturan model.".into(),
         ),
         _ => Failure::terminal(format!("{name} menolak permintaan (HTTP {status})")),
@@ -340,27 +280,6 @@ mod tests {
     };
 
     #[test]
-    fn tavily_separates_backoff_from_credential_credit_and_validation_errors() {
-        let mut headers = HeaderMap::new();
-        let now = UNIX_EPOCH + Duration::from_secs(100);
-        headers.insert("retry-after", "60".parse().unwrap());
-        let classify = |status| http_failure(Service::Tavily, status, &Value::Null, &headers, now);
-        assert_eq!(classify(429).retry_after, Some(Duration::from_secs(60)));
-        for status in [408, 429, 434, 500, 503, 524] {
-            assert!(classify(status).retry);
-            assert!(!classify(status).pause);
-        }
-        for status in [401, 403, 432, 433] {
-            assert!(classify(status).pause);
-            assert!(!classify(status).retry);
-        }
-        for status in [400, 422] {
-            assert!(!classify(status).retry);
-            assert!(!classify(status).pause);
-        }
-    }
-
-    #[test]
     fn openrouter_honors_rate_limit_windows_and_distinguishes_in_flight_budget() {
         let now = UNIX_EPOCH + Duration::from_secs(86_300);
         let mut headers = HeaderMap::new();
@@ -368,9 +287,8 @@ mod tests {
             "limit_source":"openrouter_free_tier_per_minute",
             "headers":{"X-RateLimit-Reset":"86341000"}
         }});
-        let classify = |status, error: &Value, headers: &HeaderMap| {
-            http_failure(Service::OpenRouter, status, error, headers, now)
-        };
+        let classify =
+            |status, error: &Value, headers: &HeaderMap| http_failure(status, error, headers, now);
         assert_eq!(
             classify(429, &minute, &headers).retry_after,
             Some(Duration::from_secs(41))
@@ -428,7 +346,6 @@ mod tests {
         let server = tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
         let client = reqwest::Client::new();
         let result = extraction_request(
-            Service::OpenRouter,
             client
                 .get(format!("{url}/timeout"))
                 .timeout(Duration::from_millis(500)),
@@ -440,11 +357,7 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         let failure = tokio::time::timeout(
             Duration::from_secs(3),
-            extraction_request(
-                Service::OpenRouter,
-                client.get(format!("{url}/defer")),
-                |_| {},
-            ),
+            extraction_request(client.get(format!("{url}/defer")), |_| {}),
         )
         .await
         .expect("long waits should return to the queue")

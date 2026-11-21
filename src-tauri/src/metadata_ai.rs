@@ -74,10 +74,22 @@ pub struct AppliedMetadata {
 
 pub type MetadataEdits = BTreeMap<String, serde_json::Value>;
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalizedTitle {
+    #[serde(alias = "text_language")]
+    pub text_language: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Fields {
     pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub titles: Vec<LocalizedTitle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_description: Option<String>,
     pub alternative_titles: Vec<String>,
     pub version_label: Option<String>,
     pub artists: Option<Vec<Artist>>,
@@ -136,6 +148,8 @@ pub struct Proposal {
     pub uncertain_fields: Option<Vec<String>>,
     #[serde(default)]
     pub recording_validated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording: Option<recording::Assessment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,6 +224,15 @@ fn validate_edits(edits: MetadataEdits) -> Result<MetadataEdits> {
         .into_iter()
         .flatten()
         .any(|value| !valid_text(value, 240))
+        || fields.titles.len() > 20
+        || fields
+            .titles
+            .iter()
+            .any(|title| !valid_text(&title.name, 240) || !valid_text(&title.text_language, 60))
+        || fields
+            .context_description
+            .as_ref()
+            .is_some_and(|text| !valid_text(text, 4000))
         || !valid_list(&fields.alternative_titles)
         || !valid_list(&fields.alternative_album_titles)
         || fields
@@ -282,6 +305,65 @@ fn apply_proposal(
     replace: bool,
 ) {
     let mut metadata = metadata_for(track, edited);
+    if proposal.video_only {
+        let prior = metadata.ai.as_ref().map(|ai| &ai.proposal.fields);
+        let has_music_title = track.music_title_available.unwrap_or(track.music_metadata)
+            || prior.is_some_and(|fields| fields.title.is_some());
+        if (replace || (!metadata.manual.title && !has_music_title))
+            && let Some(title) = &proposal.fields.title
+        {
+            track.title.clone_from(title);
+            metadata.manual.title = false;
+        } else {
+            proposal.fields.title = prior.and_then(|fields| fields.title.clone());
+        }
+        if (replace
+            || (!metadata.manual.artist && track.artist.as_deref().is_none_or(str::is_empty)))
+            && let Some(names) = proposal.fields.artists.as_deref().and_then(artist_names)
+        {
+            track.artist = Some(names);
+            metadata.manual.artist = false;
+            metadata.overrides.remove("artists");
+        } else {
+            proposal.fields.artists = prior.and_then(|fields| fields.artists.clone());
+        }
+        if replace && !proposal.fields.titles.is_empty() {
+            metadata.overrides.remove("titles");
+            metadata.overrides.remove("alternativeTitles");
+        }
+        if replace && proposal.fields.context_description.is_some() {
+            metadata.overrides.remove("contextDescription");
+        }
+        // Preserve fields outside the scope of video-only extraction.
+        if let Some(prior) = prior {
+            let fields = &mut proposal.fields;
+            if fields.titles.is_empty() {
+                fields.titles = prior.titles.clone();
+            }
+            if fields.context_description.is_none() {
+                fields.context_description = prior.context_description.clone();
+            }
+            fields
+                .alternative_titles
+                .clone_from(&prior.alternative_titles);
+            fields.version_label.clone_from(&prior.version_label);
+            fields.artist_groups.clone_from(&prior.artist_groups);
+            fields.album.clone_from(&prior.album);
+            fields.release_type = prior.release_type;
+            fields
+                .alternative_album_titles
+                .clone_from(&prior.alternative_album_titles);
+            fields.release_year = prior.release_year;
+            fields.is_cover = prior.is_cover;
+            fields.is_instrumental = prior.is_instrumental;
+        }
+        metadata.ai = Some(AppliedMetadata {
+            extraction_id,
+            proposal,
+        });
+        track.metadata = Some(metadata);
+        return;
+    }
     if replace {
         metadata.manual = ManualFields::default();
         metadata.overrides.clear();

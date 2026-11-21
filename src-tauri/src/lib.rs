@@ -65,7 +65,8 @@ pub fn run() {
             };
             let cache = audio_cache::AudioCache::new(&root).map_err(std::io::Error::other)?;
             cache.library.start_maintenance();
-            let metadata = metadata_ai::MetadataAi::new().map_err(std::io::Error::other)?;
+            let metadata =
+                metadata_ai::MetadataAi::new(tools.clone()).map_err(std::io::Error::other)?;
             metadata.start(app.handle().clone(), cache.library.clone());
             app.manage(metadata);
             app.manage(cache.library.clone());

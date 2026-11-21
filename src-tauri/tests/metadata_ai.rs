@@ -10,6 +10,86 @@ const OTHER: &str = "lmnopqrstuv";
 const PLAYBACK: &str = "zyxwvutsrqp";
 
 #[test]
+fn video_metadata_approval_indexes_language_variants_and_keeps_manual_album() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let mut incomplete = missing_title(SONG);
+    incomplete.artist = None;
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    db.remember(incomplete, "add").unwrap();
+    db.edit_metadata(
+        SONG,
+        serde_json::from_value(json!({"album": "My album"})).unwrap(),
+    )
+    .unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    let mut outcome = success();
+    let proposal = outcome.result.as_mut().ok().unwrap();
+    proposal.video_only = true;
+    proposal.recording_validated = false;
+    proposal.fields = serde_json::from_value(json!({
+        "title": "致川流的无名诗",
+        "alternativeTitles": [], "alternativeAlbumTitles": [],
+        "titles": [
+            {"textLanguage": "Chinese", "name": "致川流的无名诗"},
+            {"textLanguage": "Latin", "name": "Carmen Anonymum ad Flumen"}
+        ],
+        "artists": [{"name": "Akie 秋绘", "role": "credited"}],
+        "contextDescription": "An original song about growth."
+    }))
+    .unwrap();
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &outcome)
+        .unwrap();
+    db.approve_metadata_with_edits(
+        SONG,
+        &work.token,
+        false,
+        serde_json::from_value(json!({
+            "titles": [
+                {"textLanguage": "Chinese", "name": "致川流的无名诗"},
+                {"textLanguage": "Latin", "name": "Carmen Anonymum"}
+            ],
+            "contextDescription": "Reviewed context."
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    drop(db);
+
+    let db = Library::new(root.path()).unwrap();
+    let saved = db.get(SONG).unwrap().unwrap();
+    assert_eq!(saved.title, "致川流的无名诗");
+    assert_eq!(saved.artist.as_deref(), Some("Akie 秋绘"));
+    assert_eq!(saved.album.as_deref(), Some("My album"));
+    let metadata = serde_json::to_value(saved.metadata).unwrap();
+    assert_eq!(
+        metadata["overrides"]["contextDescription"],
+        "Reviewed context."
+    );
+    assert_eq!(
+        metadata["ai"]["proposal"]["fields"]["contextDescription"],
+        "An original song about growth."
+    );
+    let search = |term: &str| {
+        db.query(Query {
+            scope: Some("library".into()),
+            search: Some(term.into()),
+            ..Query::default()
+        })
+        .unwrap()
+        .total
+    };
+    assert_eq!(search("Carmen Anonymum"), 1);
+    assert_eq!(search("Flumen"), 0);
+    db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
+    assert_eq!(search("Carmen Anonymum"), 0);
+    let review = db.metadata_jobs(Category::Confirmation, "", 0).unwrap();
+    assert_eq!(review.total, 1);
+    assert!(review.items[0].proposal.as_ref().unwrap().video_only);
+}
+
+#[test]
 fn claim_provenance_survives_approval_reopen_and_undo() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();
@@ -136,6 +216,12 @@ fn track(id: &str) -> Track {
     .unwrap()
 }
 
+fn missing_title(id: &str) -> Track {
+    let mut track = track(id);
+    track.music_title_available = Some(false);
+    track
+}
+
 fn success() -> Outcome {
     let proposal: Proposal = serde_json::from_value(json!({
         "uncertain": false, "recordingValidated": true,
@@ -208,7 +294,7 @@ fn version_six_upgrades_playback_and_extraction_without_losing_metadata_jobs() {
         let root = tempfile::tempdir().unwrap();
         let db = Library::new(root.path()).unwrap();
         db.remember(track(SONG), "add").unwrap();
-        db.remember(track(OTHER), "add").unwrap();
+        db.remember(missing_title(OTHER), "add").unwrap();
         db.enqueue_metadata(SONG, false).unwrap();
         let request = db.claim_metadata().unwrap().unwrap();
         let config = db.metadata_configuration().unwrap();
@@ -237,6 +323,8 @@ fn version_six_upgrades_playback_and_extraction_without_losing_metadata_jobs() {
                 "DROP TRIGGER metadata_member_insert;
                  DROP TRIGGER metadata_member_update;
                  DROP TRIGGER metadata_member_remove;
+                 DROP TRIGGER metadata_complete_update;
+                 DROP VIEW metadata_incomplete_tracks;
                  DROP TRIGGER tracks_insert;
                  DROP TRIGGER tracks_update;
                  DROP VIEW searchable_tracks;
@@ -253,7 +341,7 @@ fn version_six_upgrades_playback_and_extraction_without_losing_metadata_jobs() {
             )
             .unwrap();
             assert!(
-                db.remember(track(PLAYBACK), "recent")
+                db.remember(missing_title(PLAYBACK), "recent")
                     .unwrap_err()
                     .contains("ambiguous column name: json")
             );
@@ -270,8 +358,8 @@ fn version_six_upgrades_playback_and_extraction_without_losing_metadata_jobs() {
         assert!(db.metadata_configuration().unwrap().auto_extract);
         assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
         assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 1);
-        db.remember(track(PLAYBACK), "recent").unwrap();
-        db.remember(track(PLAYBACK), "add").unwrap();
+        db.remember(missing_title(PLAYBACK), "recent").unwrap();
+        db.remember(missing_title(PLAYBACK), "add").unwrap();
         assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 2);
         db.enqueue_metadata(PLAYBACK, true).unwrap();
         let manual = db.claim_metadata().unwrap().unwrap();
@@ -288,17 +376,18 @@ fn version_six_upgrades_playback_and_extraction_without_losing_metadata_jobs() {
                 .unwrap()
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            8
+            9
         );
     }
 }
 
 #[test]
-fn existing_music_and_new_members_queue_with_opt_in_and_recover_after_restart() {
+fn missing_music_metadata_queues_with_opt_in_and_recovers_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();
-    db.remember(track(SONG), "add").unwrap();
-    db.remember(track(OTHER), "recent").unwrap();
+    db.remember(missing_title(SONG), "add").unwrap();
+    db.remember(track("completed__"), "add").unwrap();
+    db.remember(missing_title(OTHER), "recent").unwrap();
     assert!(db.enqueue_metadata(OTHER, true).is_err());
     assert_eq!(db.seed_metadata_jobs().unwrap(), None);
     assert!(db.claim_metadata().unwrap().is_none());
@@ -316,12 +405,11 @@ fn existing_music_and_new_members_queue_with_opt_in_and_recover_after_restart() 
         db.metadata_jobs(Category::Queue, "Music", 0).unwrap().total,
         1
     );
-    db.remember(track(OTHER), "add").unwrap();
+    db.remember(missing_title(OTHER), "add").unwrap();
     assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 2);
 
     let claimed = db.claim_metadata().unwrap().unwrap();
     assert_eq!(claimed.input_title, "Official lookup title");
-    assert_eq!(claimed.input_artist.as_deref(), Some("Source artist"));
     drop(db);
 
     let db = Library::new(root.path()).unwrap();
@@ -334,6 +422,48 @@ fn existing_music_and_new_members_queue_with_opt_in_and_recover_after_restart() 
     assert_eq!(manual.track.youtube_id.as_deref(), Some(SONG));
     assert_eq!(manual.attempt, 1);
     assert!(db.claim_metadata().unwrap().is_none());
+}
+
+#[test]
+fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.remember(track(OTHER), "add").unwrap();
+    db.remember(missing_title(PLAYBACK), "add").unwrap();
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    db.enqueue_metadata(OTHER, true).unwrap();
+    drop(db);
+    let path = root.path().join("data/local.db");
+    let sql = rusqlite::Connection::open(&path).unwrap();
+    sql.execute(
+        "INSERT INTO metadata_jobs(youtube_id,token,created,status) VALUES(?1,'legacy',0,'running')",
+        [SONG],
+    )
+    .unwrap();
+    sql.execute_batch(
+        "INSERT INTO settings(key,value) VALUES('metadata_seed_done','1'); PRAGMA user_version=8;",
+    )
+    .unwrap();
+    drop(sql);
+
+    let db = Library::new(root.path()).unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+    let pending = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(pending.total, 2);
+    assert!(
+        pending
+            .items
+            .iter()
+            .any(|item| { item.track.youtube_id.as_deref() == Some(OTHER) && item.replace_edits })
+    );
+    assert!(
+        pending.items.iter().any(|item| {
+            item.track.youtube_id.as_deref() == Some(PLAYBACK) && !item.replace_edits
+        })
+    );
+    assert!(db.get(SONG).unwrap().unwrap().in_library);
 }
 
 #[test]

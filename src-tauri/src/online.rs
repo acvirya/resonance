@@ -252,6 +252,36 @@ impl Tools {
         parse_stream(&self.capture(&self.yt_dlp, &args).await?)
     }
 
+    pub(crate) async fn video_text(&self, id: &str) -> Result<VideoText, String> {
+        let url = video_url(id)?;
+        let mut args = base_args();
+        args.extend(self.runtime_args());
+        args.extend(strings(&[
+            "--no-playlist",
+            "--skip-download",
+            "--ignore-no-formats-error",
+            "--output-na-placeholder",
+            "null",
+            "--print",
+            r#"{"id":%(id)j,"title":%(title)j,"description":%(description)j}"#,
+            "--",
+            &url,
+        ]));
+        let first = match self.capture(&self.yt_dlp, &args).await {
+            Ok(value) => parse_video_text(&value, id),
+            Err(error) => Err(error),
+        };
+        match first {
+            Ok(text) => Ok(text),
+            Err(first) => {
+                let second = self.bridge("video-text", &[id]).await;
+                second
+                    .and_then(|value| parse_video_text(&value, id))
+                    .map_err(|second| format!("yt-dlp: {first}; NewPipe: {second}"))
+            }
+        }
+    }
+
     pub async fn music_details(&self, id: &str) -> Result<Track, String> {
         crate::diagnostics::measured("yt-dlp", "metadata-music", async {
             video_url(id)?;
@@ -481,6 +511,42 @@ pub fn validate_stream_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) struct VideoText {
+    pub title: String,
+    pub description: String,
+}
+
+fn parse_video_text(json: &str, id: &str) -> Result<VideoText, String> {
+    let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    if value["id"] != id {
+        return Err("Identitas video tidak cocok".into());
+    }
+    let text = |key: &str| value[key].as_str().unwrap_or_default().trim().to_owned();
+    Ok(VideoText {
+        title: text("title"),
+        description: text("description"),
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn video_text_validates_identity_and_supports_missing_description() {
+    let text = parse_video_text(
+        r#"{"id":"abcdefghijk","title":" Original  ","description":null}"#,
+        "abcdefghijk",
+    )
+    .unwrap();
+    assert_eq!(text.title, "Original");
+    assert!(text.description.is_empty());
+    assert!(
+        parse_video_text(
+            r#"{"id":"lmnopqrstuv","title":"Another video"}"#,
+            "abcdefghijk"
+        )
+        .is_err()
+    );
+}
+
 pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
     let value: Value =
         serde_json::from_str(json).map_err(|e| format!("Metadata tidak valid: {e}"))?;
@@ -524,6 +590,11 @@ pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
             title: title.trim().into(),
             raw_title: Some(title.trim().into()),
             music_metadata: false,
+            music_title_available: Some(
+                entry["track"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty()),
+            ),
             artist: text("artist")
                 .filter(|s| !s.trim().is_empty())
                 .map(|s| s.trim().to_owned())

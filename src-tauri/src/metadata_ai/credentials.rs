@@ -6,7 +6,6 @@ use zeroize::Zeroizing;
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderKey {
-    Tavily,
     OpenRouter,
 }
 
@@ -14,7 +13,6 @@ pub enum ProviderKey {
 fn entry(library: &Library, provider: ProviderKey) -> Result<keyring::Entry> {
     let profile = source_key(&library.root().to_string_lossy());
     let account = match provider {
-        ProviderKey::Tavily => "tavily",
         ProviderKey::OpenRouter => "openrouter",
     };
     keyring::Entry::new(&format!("com.virya.resonance.metadata.{profile}"), account)
@@ -78,24 +76,22 @@ mod tests {
         assert!(
             set(
                 &library,
-                ProviderKey::Tavily,
+                ProviderKey::OpenRouter,
                 Some(Zeroizing::new("too short".into()))
             )
             .is_err()
         );
         set(
             &library,
-            ProviderKey::Tavily,
+            ProviderKey::OpenRouter,
             Some(Zeroizing::new(key.into())),
         )
         .unwrap();
-        let read = get(&library, ProviderKey::Tavily);
-        let isolated = get(&other, ProviderKey::Tavily);
-        let separate = get(&library, ProviderKey::OpenRouter);
-        set(&library, ProviderKey::Tavily, None).unwrap();
+        let read = get(&library, ProviderKey::OpenRouter);
+        let isolated = get(&other, ProviderKey::OpenRouter);
+        set(&library, ProviderKey::OpenRouter, None).unwrap();
         assert_eq!(read.unwrap().unwrap().as_str(), key);
         assert!(isolated.unwrap().is_none());
-        assert!(separate.unwrap().is_none());
-        assert!(get(&library, ProviderKey::Tavily).unwrap().is_none());
+        assert!(get(&library, ProviderKey::OpenRouter).unwrap().is_none());
     }
 }
