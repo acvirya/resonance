@@ -6,7 +6,8 @@
   import { queue } from '$lib/stores/queue.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
-  import { trackBatch, type TrackBatchAction } from '$lib/services/track-batch';
+  import { library } from '$lib/stores/library.svelte';
+  import { trackBatch, type SelectionAction } from '$lib/services/track-batch';
   let {
     selection,
     tracks,
@@ -15,7 +16,7 @@
   let selected = $derived(tracks.filter((track) => selection.ids.has(track.id)));
   let confirming = $state(false),
     saving = $state(false);
-  async function apply(action: TrackBatchAction) {
+  async function apply(action: SelectionAction) {
     saving = true;
     try {
       await trackBatch(selected, action, playlistId);
@@ -33,7 +34,9 @@
       {
         label: 'Download selected',
         action: () => void downloads.startSelection(selected).catch((e) => toasts.show(e)),
-        disabled: !selected.some((t) => !t.downloaded),
+        get disabled() {
+          return !selected.some((track) => !library.snapshot(track).downloaded);
+        },
       },
       { label: 'Add selected to Collections', action: () => void apply('add') },
       { label: 'Add selected to playlist', playlistTracks: selected, action: () => {} },
@@ -51,7 +54,9 @@
       {
         label: 'Delete selected downloads',
         danger: true,
-        disabled: !selected.some((t) => t.downloaded),
+        get disabled() {
+          return !selected.some((track) => library.snapshot(track).downloaded);
+        },
         action: () => void apply('delete-download'),
       },
       {

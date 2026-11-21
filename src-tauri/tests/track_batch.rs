@@ -9,7 +9,7 @@ fn track(n: u8) -> Track {
 fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();
-    let event = db
+    let result = db
         .track_batch_new_playlist(vec![track(0), track(1)], "New selection")
         .unwrap();
     assert_eq!(db.undo_history().unwrap().len(), 1);
@@ -25,7 +25,8 @@ fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
     assert_eq!(memberships["abcdefghij0"].len(), 1);
     assert_eq!(memberships["abcdefghij1"], memberships["abcdefghij0"]);
     assert!(memberships["abcdefghij2"].is_empty());
-    db.undo_change(&event).unwrap();
+    assert!(result.tracks.iter().all(|t| t.in_library));
+    db.undo_change(&result.change_id).unwrap();
     assert_eq!(db.query(Query::default()).unwrap().total, 0);
     assert!(db.playlist_catalogue().unwrap().is_empty());
 }
@@ -34,10 +35,14 @@ fn selection_is_atomic_deduplicated_and_undone_as_one_change() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();
     let tracks = vec![track(0), track(1), track(0)];
-    let event = db.track_batch(tracks.clone(), "add", None).unwrap();
+    let result = db.track_batch(tracks.clone(), "add", None).unwrap();
     assert_eq!(db.undo_history().unwrap().len(), 1);
     assert_eq!(db.query(Query::default()).unwrap().total, 2);
-    db.undo_change(&event).unwrap();
+    assert_eq!(result.tracks.len(), 2);
+    assert_eq!(result.tracks[0].id, track(0).id);
+    assert_eq!(result.tracks[1].id, track(1).id);
+    assert!(result.tracks.iter().all(|t| t.in_library && !t.downloaded));
+    db.undo_change(&result.change_id).unwrap();
     assert_eq!(db.query(Query::default()).unwrap().total, 0);
     let mut invalid = track(2);
     invalid.youtube_id = Some("bad".into());
@@ -47,6 +52,24 @@ fn selection_is_atomic_deduplicated_and_undone_as_one_change() {
     );
     assert_eq!(db.query(Query::default()).unwrap().total, 0);
     assert!(db.undo_history().unwrap().is_empty());
+}
+#[test]
+fn missing_track_does_not_keep_stale_membership_or_assets_after_removal() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let mut stale = track(0);
+    stale.in_library = true;
+    stale.is_favorite = Some(true);
+    stale.downloaded = true;
+    stale.file_path = Some("stale.opus".into());
+
+    let result = db.track_batch(vec![stale], "remove", None).unwrap();
+
+    assert_eq!(result.tracks.len(), 1);
+    let removed = &result.tracks[0];
+    assert!(!removed.in_library && !removed.downloaded && removed.file_path.is_none());
+    assert_eq!(removed.is_favorite, Some(false));
+    assert!(db.get("abcdefghij0").unwrap().is_none());
 }
 #[test]
 fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
@@ -74,7 +97,7 @@ fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
         .unwrap();
     }
     let before = db.undo_history().unwrap().len();
-    let event = db.track_batch(tracks.clone(), "remove", None).unwrap();
+    let result = db.track_batch(tracks.clone(), "remove", None).unwrap();
     assert_eq!(db.undo_history().unwrap().len(), before + 1);
     assert_eq!(db.query(Query::default()).unwrap().total, 0);
     assert_eq!(
@@ -83,7 +106,10 @@ fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
             .unwrap(),
         0
     );
-    db.undo_change(&event).unwrap();
+    assert_eq!(result.tracks.len(), 2);
+    assert!(result.tracks.iter().all(|t| !t.in_library && !t.downloaded));
+    assert_eq!(result.tracks[0].is_favorite, Some(false));
+    db.undo_change(&result.change_id).unwrap();
     assert_eq!(
         serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap()[0]["trackCount"]
             .as_u64()
@@ -95,10 +121,18 @@ fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
         Some(true)
     );
     assert!(db.get("abcdefghij1").unwrap().unwrap().downloaded);
-    let event = db.track_batch(tracks, "delete-download", None).unwrap();
+    let result = db.track_batch(tracks, "delete-download", None).unwrap();
     assert_eq!(db.query(Query::default()).unwrap().total, 2);
     assert!(!db.get("abcdefghij1").unwrap().unwrap().downloaded);
-    db.undo_change(&event).unwrap();
+    assert_eq!(result.tracks.len(), 2);
+    assert!(
+        result
+            .tracks
+            .iter()
+            .all(|t| t.in_library && !t.downloaded && t.file_path.is_none())
+    );
+    assert_eq!(result.tracks[0].is_favorite, Some(true));
+    db.undo_change(&result.change_id).unwrap();
     assert!(db.get("abcdefghij1").unwrap().unwrap().downloaded);
 }
 #[test]
@@ -106,7 +140,9 @@ fn asynchronous_download_publications_join_one_intent_and_cannot_publish_after_u
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();
     let tracks = vec![track(0), track(1), track(2)];
-    let event = db.track_batch(tracks.clone(), "download", None).unwrap();
+    let result = db.track_batch(tracks.clone(), "download", None).unwrap();
+    let event = result.change_id;
+    assert!(result.tracks.iter().all(|t| t.in_library && !t.downloaded));
     let grouped = db.clone().with_download_group(Some(event.clone())).unwrap();
     let audio = root.path().join("staging/source");
     std::fs::write(&audio, b"immutable audio bytes").unwrap();

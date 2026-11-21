@@ -4,6 +4,8 @@ use tauri_app_lib::{
     history,
     library::{Library, commands},
     metadata_ai,
+    online::{OnlineState, Tools},
+    track_batch,
 };
 
 #[test]
@@ -11,6 +13,7 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
     let profile = tempfile::tempdir().unwrap();
     let app = test::mock_builder()
         .manage(Library::new(profile.path()).unwrap())
+        .manage(OnlineState::new(Tools::default()).unwrap())
         .invoke_handler(tauri::generate_handler![
             commands::library_action,
             commands::library_query,
@@ -19,6 +22,7 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
             history::undo_history,
             history::undo_change,
             metadata_ai::metadata_edit,
+            track_batch::track_batch,
         ])
         .build(test::mock_context(test::noop_assets()))
         .unwrap();
@@ -84,5 +88,19 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
     let history = invoke("undo_history", json!({}));
     assert_eq!(history[0]["label"], "Add to Collections");
     invoke("undo_change", json!({"id": history[0]["id"]}));
+    assert_eq!(invoke("library_query", query.clone())["total"], 0);
+
+    let added = invoke(
+        "track_batch",
+        json!({"action": "add", "tracks": [saved, {
+            "id": "youtube:12345678901", "youtubeId": "12345678901", "source": "youtube",
+            "title": "Another IPC fixture", "duration": 60
+        }]}),
+    );
+    let tracks = added["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 2);
+    assert!(tracks.iter().all(|track| track["inLibrary"] == true));
+    assert_eq!(invoke("library_query", query.clone())["total"], 2);
+    invoke("undo_change", json!({"id": added["changeId"]}));
     assert_eq!(invoke("library_query", query)["total"], 0);
 }

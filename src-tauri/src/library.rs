@@ -585,7 +585,7 @@ impl Library {
         let tx = db.transaction().map_err(err)?;
         ids.into_iter().map(|id| self.get_on(&tx, id)).collect()
     }
-    fn get_on(&self, db: &Connection, id: &str) -> Result<Option<Track>> {
+    pub(crate) fn get_on(&self, db: &Connection, id: &str) -> Result<Option<Track>> {
         db.prepare_cached("SELECT json,in_library,favorite,added FROM tracks WHERE youtube_id=?1")
             .map_err(err)?
             .query_row([id], |r| {

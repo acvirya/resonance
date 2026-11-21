@@ -1,7 +1,7 @@
 import { toasts } from './toasts.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { library } from './library.svelte';
+import { library, type TrackBatchResult } from './library.svelte';
 import type { Track } from '$lib/types/music';
 import { downloadRepository, type DownloadRepository } from '$lib/services/download-session';
 import { undo } from './undo.svelte';
@@ -230,12 +230,16 @@ export class DownloadStore {
     });
     return attempt;
   }
-  async reconcile(): Promise<void> {
-    const completed = this.jobs.filter((job) => job.stage === 'completed');
+  async reconcile(updated?: ReadonlyMap<string, Track>): Promise<void> {
+    const completed = this.jobs.filter(
+      (job) => job.stage === 'completed' && (!updated || updated.has(job.track.id)),
+    );
     if (!completed.length) return;
     for (let offset = 0; offset < completed.length; offset += 200) {
       const jobs = completed.slice(offset, offset + 200);
-      const saved = await library.hydrate(jobs.map((job) => job.track));
+      const saved = updated
+        ? jobs.map((job) => library.snapshot(updated.get(job.track.id)!))
+        : await library.hydrate(jobs.map((job) => job.track));
       for (let i = 0; i < jobs.length; i++) {
         const job = jobs[i];
         if (this.index.get(job.jobId) !== job) continue;
@@ -360,7 +364,7 @@ export class DownloadStore {
     );
     if (!eligible.length) return;
     const revision = this.batchRevision;
-    const group = await invoke<string>('track_batch', { tracks: eligible, action: 'download' });
+    const { changeId: group } = await library.batch(eligible, 'download');
     await undo.refresh();
     if (revision !== this.batchRevision || this.undoneGroups.has(group)) return;
     await this.startMany(eligible, false, group);
@@ -378,7 +382,10 @@ export class DownloadStore {
     await this.persist();
   }
   /** Stop matching queued/native work before deletion; unrelated sources keep transferring. */
-  async withCancelledSources(tracks: Track[], mutation: () => Promise<string>): Promise<string> {
+  async withCancelledSources(
+    tracks: Track[],
+    mutation: () => Promise<TrackBatchResult>,
+  ): Promise<TrackBatchResult> {
     if (this.repository) await this.initialize();
     const sources = new Set(tracks.flatMap((track) => track.youtubeId ?? []));
     for (const source of sources)
@@ -391,13 +398,13 @@ export class DownloadStore {
     try {
       await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
       await Promise.all(pending);
-      const id = await mutation();
+      const result = await mutation();
       for (const job of jobs) {
         if (this.index.get(job.jobId)?.stage === 'cancelled')
-          this.update(job.jobId, { cancelledByChange: { id, at: Date.now() } });
+          this.update(job.jobId, { cancelledByChange: { id: result.changeId, at: Date.now() } });
       }
       await this.persist().catch((error) => toasts.show(error));
-      return id;
+      return result;
     } catch (error) {
       // A failed catalogue mutation must leave a recoverable plan, never restart it silently.
       for (const job of jobs)

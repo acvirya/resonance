@@ -6,6 +6,13 @@ use crate::{
 };
 use rusqlite::params;
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackBatchResult {
+    pub change_id: String,
+    pub tracks: Vec<Track>,
+}
+
 impl Library {
     pub fn playlist_memberships_many(
         &self,
@@ -34,14 +41,14 @@ impl Library {
         tracks: Vec<Track>,
         action: &str,
         playlist: Option<&str>,
-    ) -> Result<String, String> {
+    ) -> Result<TrackBatchResult, String> {
         self.track_batch_inner(tracks, action, playlist, None)
     }
     pub fn track_batch_new_playlist(
         &self,
         tracks: Vec<Track>,
         name: &str,
-    ) -> Result<String, String> {
+    ) -> Result<TrackBatchResult, String> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 200 {
             return Err("Nama playlist harus berisi 1 sampai 200 karakter.".into());
@@ -55,7 +62,7 @@ impl Library {
         action: &str,
         playlist: Option<&str>,
         new_playlist: Option<&str>,
-    ) -> Result<String, String> {
+    ) -> Result<TrackBatchResult, String> {
         if tracks.is_empty() || tracks.len() > 10_000 {
             return Err("Pilih 1 sampai 10000 lagu per tindakan.".into());
         }
@@ -132,14 +139,17 @@ impl Library {
             .map_err(|e| e.to_string())?;
         }
         let mut seen = std::collections::HashSet::new();
+        let mut updated = Vec::with_capacity(tracks.len());
         for track in tracks {
             let id = track.youtube_id.clone().unwrap();
             if !seen.insert(id.clone()) {
                 continue;
             }
-            if ["add", "download", "playlist-add"].contains(&action) {
-                Self::upsert(&tx, track, false)?;
-            }
+            let track = if ["add", "download", "playlist-add"].contains(&action) {
+                Self::upsert(&tx, track, false)?
+            } else {
+                track
+            };
             match action {
                 "add" | "download" => {
                     tx.execute("UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END WHERE youtube_id=?1", params![id, now()]).map_err(|e| e.to_string())?;
@@ -176,13 +186,20 @@ impl Library {
                 }
                 _ => unreachable!(),
             }
+            updated.push(self.get_on(&tx, &id)?.unwrap_or(Track {
+                is_favorite: Some(false),
+                ..track
+            }));
         }
         history::finish(&tx)?;
         tx.commit().map_err(|e| e.to_string())?;
         if ["remove", "delete-download"].contains(&action) {
             self.retry_cleanup()?;
         }
-        Ok(event)
+        Ok(TrackBatchResult {
+            change_id: event,
+            tracks: updated,
+        })
     }
 }
 #[tauri::command]
@@ -202,7 +219,7 @@ pub async fn track_batch(
     action: String,
     playlist_id: Option<String>,
     new_playlist_name: Option<String>,
-) -> Result<String, String> {
+) -> Result<TrackBatchResult, String> {
     if action == "remove" || action == "delete-download" {
         if tracks.is_empty() || tracks.len() > 10_000 || new_playlist_name.is_some() {
             return Err("Pilihan atau aksi tidak valid".into());

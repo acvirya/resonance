@@ -6,6 +6,7 @@ import { DownloadStore } from './downloads.svelte';
 import { library } from './library.svelte';
 import { recoverJobs } from '$lib/services/download-session';
 import type { DownloadJob } from './downloads.svelte';
+import type { Track } from '$lib/types/music';
 import { undo } from './undo.svelte';
 import { connectivity } from './connectivity.svelte';
 const track = {
@@ -146,7 +147,7 @@ it('cancels matching queued plans before deletion and durably restores them as i
     expect(store.getJob('waiting').stage).toBe('cancelled');
     await store.start(track, false); // A stale enqueue cannot revive a deleted source.
     expect(store.jobIds).toEqual(['waiting']);
-    return id;
+    return { changeId: id, tracks: [] };
   });
   await store.withCancelledSources([track], mutation);
   expect(saved[0].cancelledByChange?.id).toBe(id);
@@ -231,6 +232,30 @@ it('reconciles restored completed jobs against actual catalogue assets and enabl
     track: { inLibrary: true, downloaded: false },
   });
   expect(store.jobs[0].error).toContain('Retry');
+});
+it('reconciles only changed jobs using the published catalogue snapshots', async () => {
+  const store = new DownloadStore();
+  const saved = { ...track, inLibrary: true, downloaded: false };
+  const completed: DownloadJob = {
+    jobId: 'changed',
+    title: track.title,
+    track: { ...track, downloaded: true },
+    stage: 'completed',
+    percent: 100,
+  };
+  const unaffected = {
+    ...completed,
+    jobId: 'unaffected',
+    track: { ...completed.track, id: 'youtube:abcdefghij0', youtubeId: 'abcdefghij0' },
+  };
+  store.jobs = [completed, unaffected];
+  library.remember(saved);
+
+  await store.reconcile(new Map([[saved.id, saved]]));
+
+  expect(store.getJob('changed')).toMatchObject({ track: saved, stage: 'failed' });
+  expect(store.getJob('unaffected')).toEqual(unaffected);
+  expect(invoke).not.toHaveBeenCalled();
 });
 it('marks a restored job retryable when the current catalogue has no row for its source', async () => {
   const stale = { ...track, inLibrary: true, isFavorite: true, downloaded: true };
@@ -591,7 +616,14 @@ it('never prunes recovered work when a new transfer completes', async () => {
 it('starts a selection under one durable Undo group and removes its completed rows on Undo', async () => {
   vi.mocked(listen).mockResolvedValue(vi.fn());
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === 'track_batch') return '12345678-1234-1234-1234-123456789abc';
+    if (command === 'track_batch')
+      return {
+        changeId: '12345678-1234-1234-1234-123456789abc',
+        tracks: (args as { tracks: Track[] }).tracks.map((track) => ({
+          ...track,
+          inLibrary: true,
+        })),
+      };
     if (command === 'download_track')
       return { ...(args as any).metadataSnapshot, downloaded: true };
     return [];

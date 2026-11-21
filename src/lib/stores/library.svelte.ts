@@ -6,6 +6,14 @@ import { toasts } from './toasts.svelte';
 import { undo } from './undo.svelte';
 import type { DownloadStore } from './downloads.svelte';
 
+export type TrackBatchAction =
+  'add' | 'remove' | 'delete-download' | 'playlist-add' | 'playlist-remove' | 'download';
+
+export interface TrackBatchResult {
+  changeId: string;
+  tracks: Track[];
+}
+
 /** A bounded view of the native catalogue. SQLite owns membership and metadata. */
 export class LibraryStore {
   recentTracks = $state.raw<Track[]>([]);
@@ -15,14 +23,28 @@ export class LibraryStore {
   private known = new SvelteMap<string, Track>();
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private readonly downloadStore?: DownloadStore) {}
-  private deleteAssets(track: Track, action: 'remove' | 'delete-download'): Promise<string> {
+  batch(
+    tracks: Track[],
+    action: TrackBatchAction,
+    playlistId?: string,
+    newPlaylistName?: string,
+  ): Promise<TrackBatchResult> {
     const result = this.tail
       .catch(() => {})
       .then(async () => {
+        const mutate = async () => {
+          const saved = await invoke<TrackBatchResult>('track_batch', {
+            tracks,
+            action,
+            playlistId,
+            newPlaylistName,
+          });
+          this.applyTracks(saved.tracks);
+          return saved;
+        };
+        if (action !== 'remove' && action !== 'delete-download') return mutate();
         const downloads = this.downloadStore ?? (await import('./downloads.svelte')).downloads;
-        return downloads.withCancelledSources([track], () =>
-          invoke<string>('track_batch', { tracks: [track], action }),
-        );
+        return downloads.withCancelledSources(tracks, mutate);
       });
     this.tail = result;
     return result;
@@ -33,9 +55,17 @@ export class LibraryStore {
     while (this.known.size > 2000) this.known.delete(this.known.keys().next().value!);
   }
   applyTrack(track: Track): void {
-    this.remember(track);
-    this.recentTracks = this.recentTracks.map((t) => (t.id === track.id ? track : t));
+    this.applyTracks([track]);
+  }
+  private applyTracks(tracks: Track[]): void {
+    if (!tracks.length) return;
+    const byId = new Map(tracks.map((track) => [track.id, track]));
+    for (const track of byId.values()) this.remember(track);
+    this.recentTracks = this.recentTracks.map((track) => byId.get(track.id) ?? track);
     this.revision++;
+  }
+  rememberedTracks(): Track[] {
+    return [...this.known.values()];
   }
   isInLibrary(track: Track): boolean {
     return (this.known.get(track.id) ?? track).inLibrary === true;
@@ -68,14 +98,7 @@ export class LibraryStore {
   }
   async remove(track: Track): Promise<boolean> {
     try {
-      await this.deleteAssets(track, 'remove');
-      this.applyTrack({
-        ...this.snapshot(track),
-        inLibrary: false,
-        isFavorite: false,
-        downloaded: false,
-        filePath: undefined,
-      });
+      await this.batch([track], 'remove');
       const { playlists } = await import('./playlists.svelte');
       await playlists.refreshAfterRemoval(track);
       await undo.refresh();
@@ -87,8 +110,7 @@ export class LibraryStore {
   }
   async deleteDownload(track: Track): Promise<void> {
     try {
-      await this.deleteAssets(track, 'delete-download');
-      this.applyTrack({ ...this.snapshot(track), downloaded: false, filePath: undefined });
+      await this.batch([track], 'delete-download');
       await undo.refresh();
     } catch (error) {
       toasts.show(error);

@@ -18,32 +18,36 @@ export function replaceCatalogueTrack(updated: Track): void {
 }
 
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */
-export async function refreshCatalogue(): Promise<void> {
+export async function refreshCatalogue(changed?: Track[]): Promise<void> {
   await playlists.hydrate();
-  const visible = [
-    ...library.recentTracks,
-    ...queue.queue,
-    ...online.results,
-    ...(queue.currentTrack ? [queue.currentTrack] : []),
-  ];
-  const unique = [...new Map(visible.map((track) => [track.id, track])).values()];
-  const updated = new Map<string, Track>();
-  for (let offset = 0; offset < unique.length; offset += cataloguePageSize) {
-    for (const track of await library.hydrate(unique.slice(offset, offset + cataloguePageSize)))
-      updated.set(track.id, track);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  const updated = new Map(changed?.map((track) => [track.id, track]));
+  if (!changed) {
+    const visible = [
+      ...library.rememberedTracks(),
+      ...library.recentTracks,
+      ...queue.queue,
+      ...online.results,
+      ...(queue.currentTrack ? [queue.currentTrack] : []),
+    ];
+    const unique = [...new Map(visible.map((track) => [track.id, track])).values()];
+    for (let offset = 0; offset < unique.length; offset += cataloguePageSize) {
+      for (const track of await library.hydrate(unique.slice(offset, offset + cataloguePageSize)))
+        updated.set(track.id, track);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    library.revision++;
   }
-  const replace = (track: Track): Track => ({
-    ...track,
-    ...library.snapshot(updated.get(track.id) ?? track),
-    queueEntryId: track.queueEntryId,
-  });
+  const replace = (track: Track): Track => {
+    const saved = updated.get(track.id);
+    return saved
+      ? { ...track, ...library.snapshot(saved), queueEntryId: track.queueEntryId }
+      : track;
+  };
   library.recentTracks = library.recentTracks.map(replace);
   queue.queue = queue.queue.map(replace);
   if (queue.currentTrack) queue.currentTrack = replace(queue.currentTrack);
   online.results = online.results.map(replace);
-  library.revision++;
   const { downloads } = await import('$lib/stores/downloads.svelte');
-  await downloads.reconcile();
+  await downloads.reconcile(changed ? updated : undefined);
   await preferences.refreshCacheStatus();
 }

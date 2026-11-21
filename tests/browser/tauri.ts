@@ -105,8 +105,9 @@ export async function installTauriFixture(
       const transfers = new Map<string, { finish: () => void; cancel: () => void }>();
       if (holdDownloads) {
         Object.assign(window, {
-          __finishFixtureDownloads: () => {
-            for (const { finish } of transfers.values()) finish();
+          __finishFixtureDownloads: (jobId?: string) => {
+            if (jobId) transfers.get(jobId)?.finish();
+            else for (const { finish } of transfers.values()) finish();
           },
         });
       }
@@ -643,7 +644,10 @@ export async function installTauriFixture(
                   db.records[track.id] = updated;
                 }
                 persist();
-                return crypto.randomUUID();
+                return {
+                  changeId: crypto.randomUUID(),
+                  tracks: [...new Set(tracks.map((track) => track.id))].map((id) => db.records[id]),
+                };
               }
               case 'library_query': {
                 if (scanDelay) await new Promise((resolve) => setTimeout(resolve, scanDelay));

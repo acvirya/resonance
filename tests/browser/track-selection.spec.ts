@@ -13,6 +13,76 @@ function trackRow(page: Page, index: number) {
   });
 }
 
+test('adding selected artist tracks updates every badge on the same page', async ({ page }) => {
+  await installTauriFixture(page, { remoteCount: 3 });
+  await page.goto('/explore/artist/UC1234567890123456789012?source=music');
+  const list = page.getByRole('list', { name: 'Track list', exact: true });
+  const collected = list.getByRole('img', { name: 'In Collections', exact: true });
+  await expect(trackRow(page, 2)).toBeVisible();
+  await expect(collected).toHaveCount(0);
+
+  await selectFirstTrack(page);
+  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByLabel('Actions for selected tracks').click();
+  await page.getByRole('menuitem', { name: 'Add selected to Collections', exact: true }).click();
+
+  await expect(collected).toHaveCount(3, { timeout: 5000 });
+  await expect(page).toHaveURL(/\/explore\/artist\/UC1234567890123456789012\?source=music$/);
+});
+
+test('batch downloads update badges and selection actions without leaving Explore', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { remoteCount: 2, holdDownloads: true });
+  await page.goto('/explore');
+  await page.getByLabel('Search online').fill('fixture');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await selectFirstTrack(page);
+  await page.getByRole('button', { name: 'Select this page' }).click();
+  const selectionMenu = page.getByLabel('Actions for selected tracks');
+  await selectionMenu.click();
+  const download = page.getByRole('menuitem', { name: 'Download selected', exact: true });
+  const deleteDownloads = page.getByRole('menuitem', {
+    name: 'Delete selected downloads',
+    exact: true,
+  });
+  await download.click();
+  const list = page.getByRole('list', { name: 'Track list', exact: true });
+  const collected = list.getByRole('img', { name: 'In Collections', exact: true });
+  const offline = list.getByRole('img', { name: 'Available offline', exact: true });
+  const activeJobs = () =>
+    page.evaluate(() => {
+      const fixture = window as unknown as {
+        __calls: { command: string; args: { jobId: string } }[];
+      };
+      return fixture.__calls
+        .filter(({ command }) => command === 'download_track')
+        .map(({ args }) => args.jobId);
+    });
+  await expect.poll(async () => (await activeJobs()).length).toBe(2);
+  await expect(collected).toHaveCount(2);
+  await expect(offline).toHaveCount(0);
+  const [firstJob] = await activeJobs();
+  const finish = (id?: string) =>
+    page.evaluate((jobId) => {
+      const fixture = window as unknown as { __finishFixtureDownloads: (id?: string) => void };
+      fixture.__finishFixtureDownloads(jobId);
+    }, id);
+  await finish(firstJob);
+  await expect(offline).toHaveCount(1);
+  await expect(collected).toHaveCount(1);
+  await selectionMenu.click();
+  await expect(download).toBeEnabled();
+  await expect(deleteDownloads).toBeEnabled();
+
+  await finish();
+  await expect(offline).toHaveCount(2);
+  await expect(download).toBeDisabled({ timeout: 5000 });
+  await deleteDownloads.click();
+  await expect(collected).toHaveCount(2);
+  await expect(offline).toHaveCount(0);
+});
+
 async function trackPoint(page: Page, index: number) {
   const row = trackRow(page, index);
   await expect(row).toBeInViewport({ ratio: 1 });

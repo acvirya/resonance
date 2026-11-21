@@ -11,11 +11,28 @@ const track = {
   title: 'Song',
   duration: 10,
 };
+const changeId = '12345678-1234-1234-1234-123456789abc';
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
   playlists.items = [];
 });
 afterEach(() => toasts.clear());
+it('publishes every saved snapshot and updates recent tracks with a single revision', async () => {
+  const store = new LibraryStore();
+  const second = { ...track, id: 'youtube:other______', youtubeId: 'other______' };
+  const saved = [
+    { ...track, title: 'Saved title', inLibrary: true, downloaded: true },
+    { ...second, inLibrary: true },
+  ];
+  store.recentTracks = [track];
+  vi.mocked(invoke).mockResolvedValueOnce({ changeId, tracks: saved });
+  await store.batch([track, second], 'add');
+  expect(store.snapshot(track)).toEqual(saved[0]);
+  expect(store.snapshot(second)).toEqual(saved[1]);
+  expect(store.recentTracks).toEqual([saved[0]]);
+  expect(store.revision).toBe(1);
+});
+
 it('uses the authoritative favorite result including automatic library membership', async () => {
   const store = new LibraryStore(new DownloadStore());
   vi.mocked(invoke).mockResolvedValue({ ...track, isFavorite: true, inLibrary: true });
@@ -37,7 +54,10 @@ it('removes the managed download and clears favorites and playlist references', 
   };
   store.remember(downloaded);
   playlists.items = [{ id: 'mix', name: 'Mix', tracks: [downloaded] }];
-  vi.mocked(invoke).mockResolvedValue(undefined);
+  vi.mocked(invoke).mockResolvedValue({
+    changeId,
+    tracks: [{ ...track, inLibrary: false, isFavorite: false, downloaded: false }],
+  });
   await store.remove(downloaded);
   expect(invoke).toHaveBeenCalledWith('track_batch', { tracks: [downloaded], action: 'remove' });
   expect(store.isInLibrary(downloaded)).toBe(false);
@@ -62,7 +82,7 @@ it('waits for a pending favorite before removing so it cannot restore deleted me
       ? new Promise((resolve) => {
           finish = resolve;
         })
-      : Promise.resolve(undefined),
+      : Promise.resolve({ changeId, tracks: [{ ...track, inLibrary: false, isFavorite: false }] }),
   );
   const favorite = store.action(track, 'favorite');
   await vi.waitFor(() => expect(finish).toBeDefined());
@@ -118,13 +138,23 @@ it.each(['remove', 'delete-download'] as const)(
       },
     ];
     const other = downloads.getJob('other');
-    const id = '12345678-1234-1234-1234-123456789abc';
+    const id = changeId;
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === 'track_batch') {
         expect(downloads.getJob('matching').stage).toBe('cancelled');
         await downloads.start(track, false);
         expect(downloads.jobIds).toEqual(['matching', 'other']);
-        return id;
+        return {
+          changeId: id,
+          tracks: [
+            {
+              ...track,
+              downloaded: false,
+              inLibrary: action !== 'remove',
+              isFavorite: action !== 'remove',
+            },
+          ],
+        };
       }
     });
     if (action === 'remove') expect(await store.remove(saved)).toBe(true);
@@ -162,7 +192,7 @@ it('retries deletion after download repository initialization fails without losi
   const downloads = new DownloadStore({ read, apply: vi.fn().mockResolvedValue(undefined) });
   const store = new LibraryStore(downloads);
   store.remember({ ...track, inLibrary: true });
-  vi.mocked(invoke).mockResolvedValue('12345678-1234-1234-1234-123456789abc');
+  vi.mocked(invoke).mockResolvedValue({ changeId, tracks: [{ ...track, inLibrary: false }] });
   expect(await store.remove(track)).toBe(false);
   expect(store.isInLibrary(track)).toBe(true);
   expect(invoke).not.toHaveBeenCalled();
@@ -181,7 +211,10 @@ it('does not overwrite a newer native mutation when an earlier lookup finishes l
   store.remember(old);
   let finish!: (tracks: (typeof old)[]) => void;
   vi.mocked(invoke).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
-  const hydration = store.hydrate([{ ...old, queueEntryId: 'first' }, { ...old, queueEntryId: 'second' }]);
+  const hydration = store.hydrate([
+    { ...old, queueEntryId: 'first' },
+    { ...old, queueEntryId: 'second' },
+  ]);
   store.applyTrack(current);
   finish([old, old]);
   expect(await hydration).toEqual([
