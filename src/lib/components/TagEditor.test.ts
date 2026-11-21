@@ -54,7 +54,7 @@ it('focuses the editor, traps keyboard focus and dismisses on Escape', async () 
   const close = screen.getByRole('button', { name: 'Close dialog' });
   close.focus();
   await fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
-  const cancel = screen.getByRole('button', { name: 'Cancel', exact: true });
+  const cancel = screen.getByRole('button', { name: 'Cancel' });
   expect(cancel).toHaveFocus();
   await fireEvent.keyDown(cancel, { key: 'Escape' });
   expect(editor.track).toBeNull();
