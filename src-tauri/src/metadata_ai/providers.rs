@@ -90,10 +90,10 @@ impl Providers {
             .track
             .youtube_id
             .as_deref()
-            .ok_or_else(|| failure("ID YouTube tidak tersedia"))?;
+            .ok_or_else(|| failure("Missing YouTube ID"))?;
         let mut text = tools.video_text(id).await.map_err(|error| {
             Failure::transient(
-                format!("Deskripsi YouTube tidak dapat diambil: {error}"),
+                format!("Could not retrieve the YouTube description: {error}"),
                 None,
             )
         })?;
@@ -155,7 +155,7 @@ impl Providers {
         let model = config
             .model
             .strip_suffix(":batch")
-            .ok_or_else(|| failure("Model Batch tidak valid"))?;
+            .ok_or_else(|| failure("Invalid batch model"))?;
         let request = BatchSubmission {
             endpoint: "/v1/chat/completions",
             model,
@@ -164,7 +164,7 @@ impl Providers {
             requests: [json!({"custom_id":token,"body":chat})],
         };
         let request =
-            serde_json::to_string(&request).map_err(|_| failure("Permintaan Batch tidak valid"))?;
+            serde_json::to_string(&request).map_err(|_| failure("Invalid batch request"))?;
         let response = provider_http::batch_submit(self.post(
             format!("{}/batches", self.openrouter),
             key,
@@ -173,7 +173,7 @@ impl Providers {
         .await?;
         response["id"].as_str().filter(|id| valid_batch_id(id))
             .map(str::to_owned)
-            .ok_or_else(|| failure("OpenRouter tidak mengembalikan ID Batch. Periksa Batch sebelum mencoba kembali."))
+            .ok_or_else(|| failure("OpenRouter did not return a batch ID. Check the batch in OpenRouter before retrying."))
     }
 
     pub(super) async fn poll_batch(
@@ -183,7 +183,7 @@ impl Providers {
         key: &str,
     ) -> ProviderResult<BatchPoll> {
         if !valid_batch_id(id) {
-            return Err(failure("ID Batch tidak valid"));
+            return Err(failure("Invalid batch ID"));
         }
         let response = provider_http::batch_poll(
             self.client
@@ -220,7 +220,7 @@ fn read_batch(data: &Value, token: &str) -> ProviderResult<BatchPoll> {
     match data["status"].as_str() {
         Some("validating" | "in_progress" | "finalizing") => return Ok(BatchPoll::Waiting),
         Some("completed" | "failed" | "expired" | "cancelled") => {}
-        _ => return Err(failure("Status Batch OpenRouter tidak dikenali")),
+        _ => return Err(failure("Unknown OpenRouter batch status")),
     }
     let mut usage = Usage::default();
     read_openrouter_usage(data, &mut usage);
@@ -243,16 +243,16 @@ fn read_batch(data: &Value, token: &str) -> ProviderResult<BatchPoll> {
                     read_proposal(body)
                 }
                 _ => Err(failure(
-                    "OpenRouter gagal mengekstrak lagu dalam Batch. Lihat detail Batch di OpenRouter atau coba kembali.",
+                    "OpenRouter could not extract metadata for this track. Check the batch details in OpenRouter or retry.",
                 )),
             }
         }
         Some("expired") => Err(failure(
-            "Batch OpenRouter kedaluwarsa. Coba ekstrak kembali.",
+            "The OpenRouter batch expired. Try extracting again.",
         )),
-        Some("cancelled") => Err(failure("Provider membatalkan Batch OpenRouter.")),
+        Some("cancelled") => Err(failure("The provider cancelled the OpenRouter batch.")),
         _ => Err(failure(
-            "OpenRouter menolak Batch. Lihat detail Batch di OpenRouter atau pilih provider lain.",
+            "OpenRouter rejected the batch. Check the batch details in OpenRouter or choose another provider.",
         )),
     };
     Ok(BatchPoll::Finished(Outcome { usage, result }))
@@ -263,19 +263,19 @@ fn read_proposal(data: &Value) -> ProviderResult<Proposal> {
     match choice["finish_reason"].as_str() {
         Some("length") => {
             return Err(failure(
-                "Respons model terpotong. Coba reasoning yang lebih rendah atau model lain.",
+                "The model response was cut off. Try a lower reasoning setting or another model.",
             ));
         }
         Some("content_filter" | "error") => {
             return Err(failure(
-                "OpenRouter menghentikan respons sebelum metadata selesai.",
+                "OpenRouter ended the response before the metadata was complete.",
             ));
         }
         _ => {}
     }
     let content = choice["message"]["content"]
         .as_str()
-        .ok_or_else(|| failure("OpenRouter tidak mengembalikan metadata"))?;
+        .ok_or_else(|| failure("OpenRouter returned no metadata"))?;
     parse_video_proposal(content)
 }
 
@@ -353,15 +353,16 @@ fn parse_video_proposal(content: &str) -> ProviderResult<Proposal> {
         .or_else(|| trimmed.strip_prefix("```"))
         .and_then(|text| text.strip_suffix("```"))
         .unwrap_or(trimmed);
-    let extraction: VideoExtraction = serde_json::from_str(content)
-        .map_err(|_| failure("Respons metadata model bukan JSON dengan skema yang valid"))?;
+    let extraction: VideoExtraction = serde_json::from_str(content).map_err(|_| {
+        failure("The model did not return valid metadata in the expected JSON format")
+    })?;
 
     let titles = normalize_titles(extraction.titles);
     let artists = normalize_artists(extraction.artists);
     let context_description = clean(&extraction.context_description, 4000);
     if titles.is_empty() && artists.is_empty() && context_description.is_none() {
         return Err(failure(
-            "Model tidak menemukan metadata dari judul atau deskripsi video",
+            "The model found no metadata in the video title or description",
         ));
     }
 

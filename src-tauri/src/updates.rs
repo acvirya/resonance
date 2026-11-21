@@ -41,7 +41,7 @@ fn secure_url(raw: &str) -> Result<reqwest::Url> {
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err("Kanal pembaruan harus memakai HTTPS tanpa kredensial".into());
+        return Err("The update channel must use HTTPS without credentials".into());
     }
     Ok(url)
 }
@@ -63,7 +63,7 @@ impl<'a> Busy<'a> {
     fn acquire(value: &'a AtomicBool) -> Result<Self> {
         value
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .map_err(|_| "Pembaruan sedang diproses")?;
+            .map_err(|_| "An update is already in progress")?;
         Ok(Self(value))
     }
 }
@@ -96,7 +96,7 @@ async fn check(app: &tauri::AppHandle, state: &Updates, rollback: bool) -> Resul
     let _busy = Busy::acquire(&state.busy)?;
     let config = channel()?;
     if public_key(app).is_empty() {
-        return Err("Kanal pembaruan bertanda tangan belum diaktifkan oleh maintainer".into());
+        return Err("Signed updates are unavailable for this build".into());
     }
     let endpoint = secure_url(if rollback {
         &config.rollback_endpoint
@@ -113,7 +113,7 @@ async fn check(app: &tauri::AppHandle, state: &Updates, rollback: bool) -> Resul
                 if attempt.previous().len() < 5 && secure_url(attempt.url().as_str()).is_ok() {
                     attempt.follow()
                 } else {
-                    attempt.error("Redirect pembaruan tidak aman")
+                    attempt.error("Unsafe update redirect")
                 }
             }))
         });
@@ -123,14 +123,14 @@ async fn check(app: &tauri::AppHandle, state: &Updates, rollback: bool) -> Resul
     let updater = builder.build().map_err(err)?;
     let update = tokio::time::timeout(Duration::from_secs(20), updater.check())
         .await
-        .map_err(|_| "Pemeriksaan pembaruan melewati batas waktu")?
+        .map_err(|_| "The update check timed out")?
         .map_err(err)?;
     // A failed request leaves a previously reviewed offer intact.
     let pending = update
         .map(|update| -> Result<(Offer, Update)> {
             secure_url(update.download_url.as_str())?;
             if update.signature.trim().is_empty() {
-                return Err("Tanda tangan paket tidak tersedia".into());
+                return Err("Missing update package signature".into());
             }
             let offer = Offer {
                 id: uuid::Uuid::new_v4().to_string(),
@@ -190,7 +190,7 @@ pub async fn update_install(
             .as_ref()
             .filter(|(offer, _)| offer.id == offer_id)
             .map(|(_, update)| update.clone())
-            .ok_or("Pembaruan berubah. Periksa kembali sebelum memasang.")?
+            .ok_or("The update changed. Check for updates again before installing.")?
     };
     secure_url(update.download_url.as_str())?;
     // Backup must succeed before any installer can change the application.
@@ -224,11 +224,11 @@ pub async fn update_install(
         || {},
     );
     let bytes = tokio::select! {
-        _ = limit.notified() => return Err("Paket pembaruan melampaui 512 MB".into()),
+        _ = limit.notified() => return Err("The update package exceeds 512 MB".into()),
         result = download => result.map_err(err)?,
     };
     if bytes.len() > 512 * 1024 * 1024 {
-        return Err("Paket pembaruan melampaui 512 MB".into());
+        return Err("The update package exceeds 512 MB".into());
     }
     // Plugin download and install both verify the signature and its signed version.
     update.verify(&bytes).map_err(err)?;

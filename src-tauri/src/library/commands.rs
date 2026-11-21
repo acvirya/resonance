@@ -52,7 +52,7 @@ pub async fn available_audio_ids(
     ids: Vec<String>,
 ) -> Result<Vec<String>> {
     if ids.len() > 200 {
-        return Err("Terlalu banyak ID".into());
+        return Err("Too many IDs".into());
     }
     state.run(move |db| db.available_audio_ids(&ids)).await
 }
@@ -77,7 +77,7 @@ pub async fn library_tracks(
     ids: Vec<String>,
 ) -> Result<Vec<Track>> {
     if ids.len() > 200 {
-        return Err("Terlalu banyak ID".into());
+        return Err("Too many IDs".into());
     }
     state
         .run(move |db| {
@@ -113,10 +113,10 @@ pub async fn library_migrate_asset(state: tauri::State<'_, Library>, track: Trac
     let path = track
         .file_path
         .clone()
-        .ok_or("Tidak ada file unduhan lama")?;
+        .ok_or("No legacy download file was found")?;
     state
         .run(move |db| {
-            let id = track.youtube_id.clone().ok_or("Tidak ada ID YouTube")?;
+            let id = track.youtube_id.clone().ok_or("Missing YouTube ID")?;
             if !Path::new(&path).exists() {
                 return Ok(());
             }
@@ -132,11 +132,11 @@ pub async fn library_migrate_asset(state: tauri::State<'_, Library>, track: Trac
                 "mp3" => "audio/mpeg",
                 "wav" => "audio/wav",
                 "flac" => "audio/flac",
-                _ => return Err("Format lama tidak didukung".into()),
+                _ => return Err("Unsupported legacy file format".into()),
             };
             db.remember(track, "add")?;
             // Copy only. Migration never modifies or deletes external originals.
-            let generation = db.generation(&id)?.ok_or("Track telah dihapus")?;
+            let generation = db.generation(&id)?.ok_or("The track was removed")?;
             // Read an old embedded cover once into a sidecar, preserving all source bytes.
             use lofty::file::TaggedFileExt;
             let cover = lofty::read_from_path(&path)
@@ -188,7 +188,7 @@ pub async fn library_cover(
             };
             let bytes = fs::read(db.asset_dir(&youtube_id).join(&name)).map_err(err)?;
             if bytes.len() > 5 * 1024 * 1024 {
-                return Err("Cover terlalu besar".into());
+                return Err("Cover art is too large".into());
             }
             use base64::Engine;
             Ok(Some(format!(

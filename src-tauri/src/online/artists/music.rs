@@ -23,7 +23,7 @@ impl MusicMetadata {
                 let full =
                     tokio::time::timeout(Duration::from_secs(20), self.artist_songs(id, offset))
                         .await
-                        .map_err(|_| String::from("Katalog YouTube Music melewati batas waktu"))
+                        .map_err(|_| String::from("The YouTube Music catalogue request timed out"))
                         .and_then(|result| result);
                 match full {
                     Ok(entries) => entries,
@@ -50,7 +50,7 @@ impl MusicMetadata {
     async fn artist_songs(&self, playlist: &str, offset: usize) -> Result<Vec<Value>, String> {
         let playlist = self.browse(json!({"browseId": playlist})).await?;
         let mut rows =
-            playlist_rows(&playlist).ok_or("Daftar lagu YouTube Music tidak tersedia")?;
+            playlist_rows(&playlist).ok_or("The YouTube Music track list is unavailable")?;
         let mut continued;
         let mut tokens = HashSet::new();
         let mut seen = HashSet::new();
@@ -99,7 +99,7 @@ impl MusicMetadata {
                         .pointer("/continuationContents/musicPlaylistShelfContinuation/contents")?
                         .as_array()
                 })
-                .ok_or("Halaman lanjutan YouTube Music tidak tersedia")?;
+                .ok_or("The next YouTube Music page is unavailable")?;
         }
     }
 }
@@ -113,12 +113,12 @@ fn artist_sections(artist: &Value) -> Result<(String, &[Value]), String> {
     .into_iter()
     .map(|key| text(&artist["header"][key]["title"]))
     .find(|name| !name.trim().is_empty())
-    .ok_or("Profil artis YouTube Music tidak tersedia")?;
+    .ok_or("The YouTube Music artist profile is unavailable")?;
     let sections = artist
         .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
         .or_else(|| artist.pointer("/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents"))
         .and_then(Value::as_array)
-        .ok_or("Katalog artis YouTube Music tidak tersedia")?;
+        .ok_or("The YouTube Music artist catalogue is unavailable")?;
     Ok((name, sections))
 }
 

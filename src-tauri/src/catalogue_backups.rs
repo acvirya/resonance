@@ -121,7 +121,7 @@ impl Library {
     }
     pub fn automatic_backup(&self, kind: &str, force: bool) -> Result<bool> {
         if !["daily", "before-restore", "before-update"].contains(&kind) {
-            return Err("Jenis backup tidak valid".into());
+            return Err("Invalid backup type".into());
         }
         let dir = directory(self.root());
         fs::create_dir_all(&dir).map_err(err)?;

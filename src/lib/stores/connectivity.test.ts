@@ -5,7 +5,7 @@ it('distinguishes source failures from device connectivity and permanent video e
   expect(store.online).toBe(true);
   store.failed('Private video');
   expect(store.source).toBe('unknown');
-  store.failed('Proses melewati batas waktu 90 detik');
+  store.failed('The process timed out after 90 seconds');
   expect(store.source).toBe('unreachable');
   expect(store.online).toBe(true);
   store.succeeded();

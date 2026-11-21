@@ -7,9 +7,13 @@ it.each([
   ['This video is not available in your country', 'restricted', false],
   ['Sign in to confirm your age', 'restricted', false],
   ['Connection timed out', 'network', true],
+  ['The download connection is not responding', 'network', true],
+  ['The audio stream did not respond within 30 seconds', 'network', true],
   ['HTTP Error 503: unavailable', 'network', true],
   ['HTTP Error 403: Forbidden', 'unknown', false],
   ['ClassNotFoundException: ResonanceBridge', 'tools', false],
+  ['Could not start the bundled tool yt-dlp', 'tools', false],
+  ['NewPipe is not bundled with this adapter', 'tools', false],
 ])('classifies %s conservatively', (message, code, retryable) => {
   expect(sourceFailure(new Error(message))).toMatchObject({ code, retryable });
 });

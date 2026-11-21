@@ -182,7 +182,7 @@ fn asynchronous_download_publications_join_one_intent_and_cannot_publish_after_u
             )
             .err()
             .unwrap()
-            .contains("dibatalkan")
+            .contains("cancelled")
     );
     assert!(grouped.prepare_download(track(2), &receiver).is_err());
 }

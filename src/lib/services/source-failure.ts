@@ -19,7 +19,7 @@ export function sourceFailure(error: unknown): SourceFailure {
   const message = error instanceof Error ? error.message : String(error ?? '');
   const value = message.toLowerCase();
   if (/private video|video is private|privatecontent/.test(value))
-    return { code: 'private', message: 'Video ini bersifat private.', retryable: false };
+    return { code: 'private', message: 'This video is private.', retryable: false };
   if (
     /video has been removed|video (?:is )?deleted|removed by|no longer available|contentnotavailable/.test(
       value,
@@ -27,7 +27,7 @@ export function sourceFailure(error: unknown): SourceFailure {
   )
     return {
       code: 'deleted',
-      message: 'Video ini telah dihapus atau tidak lagi tersedia.',
+      message: 'This video was removed or is no longer available.',
       retryable: false,
     };
   if (
@@ -37,26 +37,28 @@ export function sourceFailure(error: unknown): SourceFailure {
   )
     return {
       code: 'restricted',
-      message: 'Video ini dibatasi wilayah, usia, atau akses akun.',
+      message: 'This video has region, age, or account restrictions.',
       retryable: false,
     };
   if (
-    /timed? ?out|timeout|batas waktu|connection|network|koneksi|tidak merespons|dns|resolve host|error sending request|http[^\n]*\b(?:429|50[234])\b/.test(
+    /timed? ?out|timeout|batas waktu|connection|network|koneksi|did not respond|not responding|tidak merespons|dns|resolve host|error sending request|http[^\n]*\b(?:429|50[234])\b/.test(
       value,
     )
   )
-    return { code: 'network', message: 'Koneksi ke sumber audio bermasalah.', retryable: true };
+    return { code: 'network', message: 'Could not connect to the audio source.', retryable: true };
   if (
-    /classnotfound|could not find or load|not found.*yt-dlp|no such file|tools.*belum/.test(value)
+    /classnotfound|could not find or load|could not start the bundled tool|not bundled|not found.*yt-dlp|no such file/.test(
+      value,
+    )
   )
     return {
       code: 'tools',
-      message: 'Perangkat ekstraksi audio belum tersedia.',
+      message: 'The audio extraction tools are unavailable.',
       retryable: false,
     };
   return {
     code: 'unknown',
-    message: message.slice(0, 400) || 'Sumber audio gagal diputar.',
+    message: message.slice(0, 400) || 'Could not play the audio source.',
     retryable: false,
   };
 }

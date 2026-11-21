@@ -99,7 +99,7 @@ impl MusicMetadata {
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
             if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
-                return Err("Respons YouTube Music terlalu besar".into());
+                return Err("The YouTube Music response is too large".into());
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -132,7 +132,7 @@ fn selected<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
 pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
     video_url(id)?;
     let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    let item = selected(&value, id).ok_or("Lagu tidak tersedia pada YouTube Music")?;
+    let item = selected(&value, id).ok_or("The track is unavailable on YouTube Music")?;
     let mut artists = Vec::new();
     let mut album = None;
     for byline in ["longBylineText", "shortBylineText"] {
@@ -168,7 +168,7 @@ pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
     let entry = json!({"id":id,"title":text(&item["title"]),"artist":artist,"album":album,"duration":duration,"thumbnails":item["thumbnail"]["thumbnails"]});
     let mut track = parse_youtube_results(&json!({"entries":[entry]}).to_string(), true)?
         .pop()
-        .ok_or("Metadata YouTube Music tidak lengkap")?;
+        .ok_or("YouTube Music metadata is incomplete")?;
     track.music_title_available = Some(true);
     Ok(track)
 }

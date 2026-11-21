@@ -61,7 +61,7 @@ pub(crate) fn validate_youtube_id(id: &str) -> Result<(), String> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
     {
-        return Err("ID YouTube tidak valid".into());
+        return Err("Invalid YouTube ID".into());
     }
     Ok(())
 }

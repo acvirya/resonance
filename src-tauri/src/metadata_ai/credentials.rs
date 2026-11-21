@@ -16,7 +16,7 @@ fn entry(library: &Library, provider: ProviderKey) -> Result<keyring::Entry> {
         ProviderKey::OpenRouter => "openrouter",
     };
     keyring::Entry::new(&format!("com.virya.resonance.metadata.{profile}"), account)
-        .map_err(|_| "Penyimpanan kredensial sistem tidak tersedia".into())
+        .map_err(|_| "The system credential store is unavailable".into())
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -24,7 +24,7 @@ pub(super) fn get(library: &Library, provider: ProviderKey) -> Result<Option<Zer
     match entry(library, provider)?.get_password() {
         Ok(password) => Ok(Some(Zeroizing::new(password))),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("API key tidak dapat dibaca dari penyimpanan kredensial sistem".into()),
+        Err(_) => Err("Could not read the API key from the system credential store".into()),
     }
 }
 
@@ -41,7 +41,7 @@ pub(super) fn set(
             if !(10..=512).contains(&value.len())
                 || value.bytes().any(|byte| !byte.is_ascii_graphic())
             {
-                return Err("Format API key tidak valid".into());
+                return Err("Invalid API key format".into());
             }
             entry.set_password(value)
         }
@@ -50,17 +50,17 @@ pub(super) fn set(
             outcome => outcome,
         },
     }
-    .map_err(|_| "API key tidak dapat disimpan di penyimpanan kredensial sistem".into())
+    .map_err(|_| "Could not save the API key to the system credential store".into())
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub(super) fn get(_: &Library, _: ProviderKey) -> Result<Option<Zeroizing<String>>> {
-    Err("Penyimpanan API key belum tersedia di platform ini".into())
+    Err("API key storage is unavailable on this platform".into())
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub(super) fn set(_: &Library, _: ProviderKey, _: Option<Zeroizing<String>>) -> Result<()> {
-    Err("Penyimpanan API key belum tersedia di platform ini".into())
+    Err("API key storage is unavailable on this platform".into())
 }
 
 #[cfg(all(test, target_os = "windows"))]

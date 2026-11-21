@@ -510,7 +510,7 @@ pub async fn catalogue_audit(
     {
         let mut active = library.audit.lock().map_err(err)?;
         if active.is_some() {
-            return Err("Pemeriksaan storage masih berjalan".into());
+            return Err("A storage audit is already running".into());
         }
         *active = Some(AuditJob {
             id: job_id.clone(),

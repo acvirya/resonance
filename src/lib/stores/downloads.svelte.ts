@@ -219,7 +219,7 @@ export class DownloadStore {
       await this.reconcile();
       if (this.hasInterrupted)
         toasts.show(
-          'Antrean download dipulihkan. Pilih Resume untuk memulai ulang transfer yang terputus.',
+          'Download queue restored. Choose Resume to restart interrupted transfers.',
           'info',
         );
     })();
@@ -248,7 +248,7 @@ export class DownloadStore {
           ...(!saved[i].downloaded
             ? {
                 stage: 'failed',
-                error: 'Audio offline tidak tersedia. Retry untuk download ulang.',
+                error: 'Offline audio is unavailable. Choose Retry to download it again.',
               }
             : {}),
         });
@@ -517,7 +517,7 @@ export class DownloadStore {
       if (job.stage !== 'queued') continue;
       if (this.blockedSources.has(job.track.youtubeId!)) continue;
       if (!connectivity.online) {
-        this.update(id, { stage: 'waiting', error: 'Perangkat offline.', retryAt: undefined });
+        this.update(id, { stage: 'waiting', error: 'Your device is offline.', retryAt: undefined });
         if (++moved >= 200) {
           setTimeout(() => this.pump(), 0);
           break;
@@ -559,7 +559,8 @@ export class DownloadStore {
       await undo.refresh();
       this.update(jobId, { stage: 'completed', percent: 100, filePath: downloaded.filePath });
     } catch (e) {
-      const cancelled = this.cancelled.has(jobId) || String(e).includes('dibatalkan');
+      const message = e instanceof Error ? e.message : String(e);
+      const cancelled = this.cancelled.has(jobId) || message.startsWith('Download cancelled');
       if (!cancelled) connectivity.failed(e);
       const retries = this.index.get(jobId)?.networkRetries ?? 0;
       if (!cancelled && sourceFailure(e).retryable && retries < 3) {
@@ -597,7 +598,7 @@ export class DownloadStore {
       }
       if (dropped.size) this.order = this.order.filter((id) => !dropped.has(id));
       await this.persist().catch((error) =>
-        toasts.show(`Antrean download gagal disimpan: ${String(error)}`),
+        toasts.show(`Could not save the download queue: ${String(error)}`),
       );
       this.pump();
     }
@@ -614,7 +615,7 @@ export class DownloadStore {
     this.saveTimer ??= setTimeout(() => {
       this.saveTimer = undefined;
       void this.persist().catch((error) =>
-        toasts.show(`Antrean download gagal disimpan: ${String(error)}`),
+        toasts.show(`Could not save the download queue: ${String(error)}`),
       );
     }, 1000);
   }

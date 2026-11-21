@@ -127,14 +127,14 @@ impl StreamProxy {
     }
     /// Fetch at most one small prefix. Never creates a cache writer or a background download.
     pub async fn prepare(&self, url: &str) -> Result<(), String> {
-        let token = url.rsplit('/').next().ok_or("Stream tidak valid")?;
+        let token = url.rsplit('/').next().ok_or("Invalid audio stream")?;
         let target = self
             .targets
             .lock()
             .map_err(|e| e.to_string())?
             .get(token)
             .cloned()
-            .ok_or("Stream dibatalkan")?;
+            .ok_or("Audio stream cancelled")?;
         if target.local.is_some() {
             return Ok(());
         }
@@ -157,18 +157,18 @@ impl StreamProxy {
                 .headers()
                 .get("content-range")
                 .and_then(|v| v.to_str().ok())
-                .ok_or("Range tidak valid")?;
+                .ok_or("Invalid byte range")?;
             if !range.starts_with("bytes 0-") {
-                return Err("Awal audio tidak valid".into());
+                return Err("Invalid audio start offset".into());
             }
             range
                 .split_once('/')
                 .and_then(|(_, total)| total.parse::<u64>().ok())
-                .ok_or("Ukuran audio tidak valid")?
+                .ok_or("Invalid audio size")?
         } else {
             response
                 .content_length()
-                .ok_or("Ukuran audio tidak tersedia")?
+                .ok_or("The audio size is unavailable")?
         };
         let content_type = response
             .headers()
@@ -177,7 +177,7 @@ impl StreamProxy {
             .unwrap_or("")
             .to_string();
         if crate::audio_cache::audio_extension(&content_type).is_none() || total == 0 {
-            return Err("Format audio tidak valid".into());
+            return Err("Invalid audio format".into());
         }
         let limit = total.min(PREPARE_BYTES as u64) as usize;
         let mut bytes = Vec::with_capacity(limit);
@@ -186,11 +186,11 @@ impl StreamProxy {
                 .chunk()
                 .await
                 .map_err(|e| e.to_string())?
-                .ok_or("Buffer audio tidak lengkap")?;
+                .ok_or("The audio buffer is incomplete")?;
             bytes.extend_from_slice(&chunk[..chunk.len().min(limit - bytes.len())]);
         }
         let mut targets = self.targets.lock().map_err(|e| e.to_string())?;
-        let target = targets.get_mut(token).ok_or("Stream dibatalkan")?;
+        let target = targets.get_mut(token).ok_or("Audio stream cancelled")?;
         target.prefix = Some(PreparedPrefix {
             bytes: bytes.into(),
             total,
@@ -302,7 +302,9 @@ async fn stream(
                     }
                     _ => {
                         let _ = sender
-                            .send(Err(std::io::Error::other("Audio stream terputus")))
+                            .send(Err(std::io::Error::other(
+                                "The audio stream was interrupted",
+                            )))
                             .await;
                         break;
                     }
@@ -394,7 +396,9 @@ async fn prepared_response(
                     Ok(Ok(None)) => break,
                     _ => {
                         let _ = sender
-                            .send(Err(std::io::Error::other("Audio stream terputus")))
+                            .send(Err(std::io::Error::other(
+                                "The audio stream was interrupted",
+                            )))
                             .await;
                         return;
                     }

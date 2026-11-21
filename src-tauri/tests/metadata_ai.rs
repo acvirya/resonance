@@ -1253,7 +1253,7 @@ fn interrupted_batch_submission_requires_explicit_retry() {
             .error
             .as_deref()
             .unwrap()
-            .contains("Periksa Batch")
+            .contains("Check the batch in OpenRouter before retrying")
     );
     reopened.enqueue_metadata(SONG, true).unwrap();
     assert_ne!(

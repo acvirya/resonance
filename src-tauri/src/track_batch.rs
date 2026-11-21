@@ -19,7 +19,7 @@ impl Library {
         ids: Vec<String>,
     ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
         if ids.len() > 200 {
-            return Err("Batch membership terlalu besar".into());
+            return Err("The batch contains too many membership changes".into());
         }
         let db = self.connect()?;
         let mut query = db
@@ -51,7 +51,7 @@ impl Library {
     ) -> Result<TrackBatchResult, String> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 200 {
-            return Err("Nama playlist harus berisi 1 sampai 200 karakter.".into());
+            return Err("Playlist names must be 1 to 200 characters long.".into());
         }
         let id = uuid::Uuid::new_v4().to_string();
         self.track_batch_inner(tracks, "playlist-add", Some(&id), Some(name))
@@ -64,7 +64,7 @@ impl Library {
         new_playlist: Option<&str>,
     ) -> Result<TrackBatchResult, String> {
         if tracks.is_empty() || tracks.len() > 10_000 {
-            return Err("Pilih 1 sampai 10000 lagu per tindakan.".into());
+            return Err("Select 1 to 10,000 tracks per action.".into());
         }
         if ![
             "add",
@@ -76,7 +76,7 @@ impl Library {
         ]
         .contains(&action)
         {
-            return Err("Aksi pilihan tidak valid".into());
+            return Err("Invalid selection action".into());
         }
         // Validate the entire selection before making any change.
         let tracks = tracks
@@ -98,7 +98,7 @@ impl Library {
                 )
                 .map_err(|e| e.to_string())?
         {
-            return Err("Playlist tidak ditemukan".into());
+            return Err("Playlist not found".into());
         }
         history::begin(
             &tx,
@@ -222,21 +222,21 @@ pub async fn track_batch(
 ) -> Result<TrackBatchResult, String> {
     if action == "remove" || action == "delete-download" {
         if tracks.is_empty() || tracks.len() > 10_000 || new_playlist_name.is_some() {
-            return Err("Pilihan atau aksi tidak valid".into());
+            return Err("Invalid selection or action".into());
         }
         // Validate the complete request before cancelling any native transfer.
         for track in &tracks {
             canonical(track.clone())?;
         }
         for track in &tracks {
-            online.cancel_source(track.youtube_id.as_deref().ok_or("ID YouTube tidak ada")?)?;
+            online.cancel_source(track.youtube_id.as_deref().ok_or("Missing YouTube ID")?)?;
         }
     }
     state
         .run(move |db| {
             if let Some(name) = new_playlist_name {
                 if action != "playlist-add" {
-                    return Err("Aksi playlist tidak valid".into());
+                    return Err("Invalid playlist action".into());
                 }
                 db.track_batch_new_playlist(tracks, &name)
             } else {

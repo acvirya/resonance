@@ -63,6 +63,8 @@ pub fn category(error: &str) -> &'static str {
         "timed out",
         "batas waktu",
         "connection",
+        "did not respond",
+        "not responding",
         "network",
         "dns",
         "error sending request",
@@ -77,6 +79,8 @@ pub fn category(error: &str) -> &'static str {
     } else if [
         "classnotfound",
         "could not find or load",
+        "could not start the bundled tool",
+        "not bundled",
         "tidak dapat menjalankan",
         "tidak dibundel",
     ]
@@ -167,13 +171,13 @@ pub async fn diagnostics_export(
             let parent = path
                 .parent()
                 .filter(|p| p.is_dir())
-                .ok_or("Folder diagnostik tidak tersedia")?;
+                .ok_or("The diagnostics folder is unavailable")?;
             if parent
                 .canonicalize()
                 .map_err(|e| e.to_string())?
                 .starts_with(library.root().canonicalize().map_err(|e| e.to_string())?)
             {
-                return Err("Simpan diagnostik di luar penyimpanan musik".into());
+                return Err("Save diagnostics outside the music storage folder".into());
             }
             let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
             serde_json::to_writer_pretty(&mut temp, &report).map_err(|e| e.to_string())?;
@@ -233,7 +237,10 @@ mod tests {
         let json = serde_json::to_string(&entries).unwrap();
         assert!(!json.contains("SECRET_URL"));
         for (e, want) in [
-            ("Proses melewati batas waktu", "network"),
+            ("The process timed out", "network"),
+            ("The download connection is not responding", "network"),
+            ("Could not start the bundled tool yt-dlp", "tools"),
+            ("NewPipe is not bundled with this adapter", "tools"),
             ("ClassNotFoundException", "tools"),
             ("Video has been removed", "deleted"),
             ("not available in your country", "restricted"),

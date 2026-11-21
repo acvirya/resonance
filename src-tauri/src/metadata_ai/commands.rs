@@ -246,7 +246,7 @@ impl MetadataAi {
         match active {
             Ok(true) => {}
             Ok(false) => {
-                return Step::failed(Failure::terminal("Pekerjaan metadata sudah berubah".into()));
+                return Step::failed(Failure::terminal("The metadata job has changed".into()));
             }
             Err(error) => return Step::failed(Failure::transient(error, None)),
         }
@@ -476,7 +476,7 @@ pub async fn metadata_approve(
             )?;
             library
                 .get(&youtube_id)?
-                .ok_or_else(|| "Trek sudah tidak tersedia".into())
+                .ok_or_else(|| "The track is no longer available".into())
         })
         .await?;
     let _ = app.emit(CHANGED, ());
@@ -504,7 +504,7 @@ pub async fn metadata_edit<R: tauri::Runtime>(
             library.edit_metadata(&youtube_id, edits)?;
             library
                 .get(&youtube_id)?
-                .ok_or_else(|| "Trek sudah tidak tersedia".into())
+                .ok_or_else(|| "The track is no longer available".into())
         })
         .await?;
     let _ = app.emit(CHANGED, ());
@@ -543,7 +543,7 @@ pub async fn metadata_reset(
             library.reset_metadata(&youtube_id, recovered_album)?;
             library
                 .get(&youtube_id)?
-                .ok_or_else(|| "Trek sudah tidak tersedia".into())
+                .ok_or_else(|| "The track is no longer available".into())
         })
         .await?;
     ai.wake.notify_one();

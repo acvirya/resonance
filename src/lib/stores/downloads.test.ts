@@ -383,17 +383,20 @@ it('subscribes before downloading, retains YouTube identity and releases listene
   expect(vi.mocked(invoke).mock.calls.at(-1)?.[1]).not.toHaveProperty('folder');
   expect(stop).toHaveBeenCalledTimes(1);
 });
-it('reports cancellation, releases listeners and leaves the library unchanged', async () => {
-  const before = library.snapshot(track);
-  const stop = vi.fn();
-  vi.mocked(listen).mockResolvedValue(stop);
-  vi.mocked(invoke).mockRejectedValue('Unduhan dibatalkan');
-  const store = new DownloadStore();
-  await store.start(track);
-  expect(store.jobs[0].stage).toBe('cancelled');
-  expect(library.snapshot(track)).toEqual(before);
-  expect(stop).toHaveBeenCalledTimes(1);
-});
+it.each(['Download cancelled', new Error('Download cancelled')])(
+  'reports cancellation, releases listeners and leaves the library unchanged (%s)',
+  async (error) => {
+    const before = library.snapshot(track);
+    const stop = vi.fn();
+    vi.mocked(listen).mockResolvedValue(stop);
+    vi.mocked(invoke).mockRejectedValue(error);
+    const store = new DownloadStore();
+    await store.start(track);
+    expect(store.jobs[0].stage).toBe('cancelled');
+    expect(library.snapshot(track)).toEqual(before);
+    expect(stop).toHaveBeenCalledTimes(1);
+  },
+);
 
 it('cancels before listener registration without starting a native job', async () => {
   vi.mocked(invoke).mockReset();

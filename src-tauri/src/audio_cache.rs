@@ -256,9 +256,9 @@ impl AudioCache {
         let setup=self.library.run(move|library|{
     crate::storage_usage::ensure_space(library.root(), bytes.saturating_mul(2))?;
     let options=Self::options(&library.connect()?)?;
-    if !options.enabled || (options.max_bytes>0 && bytes>options.max_bytes){return Err("Cache nonaktif atau audio melebihi batas ukuran".into())}
+    if !options.enabled || (options.max_bytes>0 && bytes>options.max_bytes){return Err("The cache is disabled or the audio exceeds its size limit".into())}
     if library.get(&source)?.is_none(){library.remember(serde_json::from_value(serde_json::json!({"id":format!("youtube:{source}"),"youtubeId":source,"source":"youtube","title":source,"duration":0})).map_err(|e|e.to_string())?,"remember")?;}
-    let generation=library.generation(&source)?.ok_or("Track telah dihapus")?;
+    let generation=library.generation(&source)?.ok_or("The track was removed")?;
     let temp=tempfile::NamedTempFile::new_in(library.root().join("staging")).map_err(|e|e.to_string())?;
     Ok((generation,temp))
   }).await;
@@ -290,7 +290,7 @@ impl AudioCache {
 impl CacheWriter {
     pub async fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.written + bytes.len() as u64 > self.expected {
-            return Err("Audio melebihi ukuran cache".into());
+            return Err("The audio exceeds the cache size limit".into());
         }
         if self.written / (8 * 1024 * 1024)
             != (self.written + bytes.len() as u64) / (8 * 1024 * 1024)
@@ -299,7 +299,7 @@ impl CacheWriter {
         }
         self.file
             .as_mut()
-            .ok_or("Cache ditutup")?
+            .ok_or("The cache is closed")?
             .write_all(bytes)
             .await
             .map_err(|e| e.to_string())?;
@@ -308,9 +308,9 @@ impl CacheWriter {
     }
     pub async fn finish(mut self) -> Result<(), String> {
         if self.written != self.expected {
-            return Err("Audio cache belum lengkap".into());
+            return Err("Cached audio is incomplete".into());
         }
-        let mut file = self.file.take().ok_or("Cache ditutup")?;
+        let mut file = self.file.take().ok_or("The cache is closed")?;
         file.flush().await.map_err(|e| e.to_string())?;
         file.sync_all().await.map_err(|e| e.to_string())?;
         drop(file);
@@ -320,7 +320,7 @@ impl CacheWriter {
         let generation = self.generation;
         let cache_generation = self.cache_generation;
         let publication = self.cache.publication.clone();
-        let temp = self.temp.take().ok_or("Cache ditutup")?;
+        let temp = self.temp.take().ok_or("The cache is closed")?;
         self.cache
             .library
             .run(move |library| {

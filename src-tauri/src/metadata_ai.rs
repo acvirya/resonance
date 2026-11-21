@@ -217,7 +217,7 @@ fn set_manual_album(
         .as_ref()
         .is_some_and(|text| text.chars().count() > 240)
     {
-        return Err("Judul album maksimal 240 karakter".into());
+        return Err("Album titles can be at most 240 characters".into());
     }
     track.album = album;
     metadata.manual.album = true;
@@ -259,7 +259,7 @@ fn apply_edits(track: &mut Track, mut edits: MetadataEdits) -> Result<()> {
             .and_then(Option::as_ref)
             .is_some_and(|text| !valid(text, 4000))
     {
-        return Err("Periksa field, panjang teks, dan jumlah entri metadata".into());
+        return Err("Check the metadata fields, text length, and number of entries".into());
     }
     let mut metadata = metadata_for(track);
     if let Some(titles) = titles {
@@ -310,7 +310,8 @@ fn restore_source(track: &mut Track, recovered_album: Option<Option<String>>) ->
     let needs_album = track.needs_source_album();
     if needs_album && recovered_album.is_none() {
         return Err(
-            "Album sumber belum tersedia. Coba reset lagi saat terhubung ke internet.".into(),
+            "The source album is unavailable. Try resetting again when connected to the internet."
+                .into(),
         );
     }
     if let Some(metadata) = track.metadata.take() {

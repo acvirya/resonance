@@ -236,9 +236,7 @@ impl Library {
                 .optional()
                 .map_err(err)?;
             if latest.as_deref() != Some(id) {
-                return Err(
-                    "Undo harus mengikuti urutan perubahan terbaru. Muat ulang riwayat.".into(),
-                );
+                return Err("Refresh the history and undo the most recent change first.".into());
             }
             let media = plan
                 .prepare("SELECT youtube_id,json FROM undo_media WHERE event_id=?1")
@@ -287,9 +285,7 @@ impl Library {
                 .optional()
                 .map_err(err)?;
             if latest.as_deref() != Some(id) {
-                return Err(
-                    "Undo harus mengikuti urutan perubahan terbaru. Muat ulang riwayat.".into(),
-                );
+                return Err("Refresh the history and undo the most recent change first.".into());
             }
             tx.execute_batch("PRAGMA defer_foreign_keys=ON;")
                 .map_err(err)?;

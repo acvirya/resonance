@@ -16,7 +16,7 @@ pub(super) async fn request(
     let mut waited = Duration::ZERO;
     for attempt in 1..=attempts {
         let next = request.try_clone().ok_or_else(|| {
-            Failure::terminal("Permintaan OpenRouter tidak dapat dikirim ulang".into())
+            Failure::terminal("The OpenRouter request cannot be sent again".into())
         })?;
         match send(next, 2 * 1024 * 1024, false, |_| {}, &mut observe).await {
             Ok(payload) => return Ok(payload),
@@ -67,7 +67,7 @@ pub(super) async fn batch_submit(builder: RequestBuilder) -> Result<Value, Failu
             error.message, Some(error.retry_after.unwrap_or(Duration::from_secs(60))),
         )),
         Err(error) if error.retry => Err(Failure::terminal(
-            "Pengiriman Batch belum bisa dipastikan. Periksa Batch di OpenRouter sebelum mencoba kembali.".into(),
+            "Batch submission could not be verified. Check the batch in OpenRouter before retrying.".into(),
         )),
         other => other,
     }
@@ -85,7 +85,7 @@ pub(super) async fn batch_poll(builder: RequestBuilder) -> Result<Value, Failure
     .await;
     match status {
         Some(404 | 410) => Err(Failure::terminal(
-            "Hasil Batch tidak tersedia untuk API key ini atau sudah kedaluwarsa.".into(),
+            "Batch results are unavailable for this API key or have expired.".into(),
         )),
         _ => outcome,
     }
@@ -112,7 +112,9 @@ async fn send(
         };
         if bytes.len() + chunk.len() > max_bytes {
             if status.is_success() {
-                return Err(Failure::terminal("Respons OpenRouter terlalu besar".into()));
+                return Err(Failure::terminal(
+                    "The OpenRouter response is too large".into(),
+                ));
             }
             break;
         }
@@ -148,7 +150,10 @@ async fn send(
         ));
     }
     let payload = payload.ok_or_else(|| {
-        Failure::transient("Respons OpenRouter terputus atau tidak valid".into(), None)
+        Failure::transient(
+            "The OpenRouter response was interrupted or invalid".into(),
+            None,
+        )
     })?;
     match payload
         .pointer("/choices/0/finish_reason")
@@ -156,13 +161,13 @@ async fn send(
     {
         Some("error") => {
             return Err(Failure::transient(
-                "OpenRouter gagal menyelesaikan respons".into(),
+                "OpenRouter could not complete the response".into(),
                 None,
             ));
         }
         Some("content_filter") => {
             return Err(Failure::terminal(
-                "OpenRouter menolak konten untuk lagu ini".into(),
+                "OpenRouter rejected the content for this track".into(),
             ));
         }
         _ => {}
@@ -172,12 +177,12 @@ async fn send(
 
 fn transport(error: &reqwest::Error) -> Failure {
     if error.is_builder() {
-        return Failure::terminal("Periksa konfigurasi permintaan OpenRouter".into());
+        return Failure::terminal("Check the OpenRouter request settings".into());
     }
     let message = if error.is_timeout() {
-        "Permintaan ke OpenRouter kehabisan waktu".into()
+        "The OpenRouter request timed out".into()
     } else {
-        "Koneksi ke OpenRouter bermasalah".into()
+        "Could not connect to OpenRouter".into()
     };
     Failure::transient(message, None)
 }
@@ -198,7 +203,7 @@ fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime
         }
         Some("openrouter_free_tier_per_minute") => {
             return Failure::transient(
-                "Batas per menit model gratis OpenRouter tercapai".into(),
+                "The free OpenRouter model reached its per-minute rate limit".into(),
                 Some(
                     retry_after
                         .or_else(|| reset_after(headers, metadata, now))
@@ -208,13 +213,13 @@ fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime
         }
         Some("upstream_provider_shared_pool") => {
             return Failure::transient(
-                "Provider OpenRouter sedang membatasi permintaan".into(),
+                "The selected OpenRouter provider is rate limiting requests".into(),
                 retry_after,
             );
         }
         Some("openrouter_in_flight_budget") if retry_after.is_some() => {
             return Failure::transient(
-                "OpenRouter menunggu permintaan aktif selesai".into(),
+                "OpenRouter is waiting for active requests to finish".into(),
                 retry_after,
             );
         }
@@ -224,19 +229,19 @@ fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime
             | "openrouter_guardrail_budget"
             | "openrouter_workspace_budget",
         ) => {
-            return Failure::paused("Batas kredit atau anggaran OpenRouter tercapai".into());
+            return Failure::paused("The OpenRouter credit or budget limit was reached".into());
         }
         _ => {}
     }
     match metadata["error_type"].as_str() {
         Some("authentication" | "permission_denied") => {
-            return Failure::paused("Periksa API key dan izin OpenRouter".into());
+            return Failure::paused("Check the OpenRouter API key and permissions".into());
         }
         Some("payment_required" | "token_limit_exceeded") => {
-            return Failure::paused("Batas kredit OpenRouter tercapai".into());
+            return Failure::paused("The OpenRouter credit limit was reached".into());
         }
         Some("content_policy_violation" | "refusal") => {
-            return Failure::terminal("OpenRouter menolak konten untuk lagu ini".into());
+            return Failure::terminal("OpenRouter rejected the content for this track".into());
         }
         Some(
             "invalid_request"
@@ -248,11 +253,11 @@ fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime
             | "unprocessable"
             | "precondition_failed",
         ) => {
-            return Failure::terminal("OpenRouter menolak ukuran atau format permintaan".into());
+            return Failure::terminal("OpenRouter rejected the request size or format".into());
         }
         Some("rate_limit_exceeded") => {
             return Failure::transient(
-                "Batas permintaan OpenRouter tercapai".into(),
+                "The OpenRouter rate limit was reached".into(),
                 retry_after.or_else(|| reset_after(headers, metadata, now)),
             );
         }
@@ -269,13 +274,13 @@ fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime
             .iter()
             .any(|key| metadata.get(key).is_some())
     {
-        return Failure::terminal("OpenRouter memblokir permintaan untuk lagu ini".into());
+        return Failure::terminal("OpenRouter blocked the request for this track".into());
     }
     match status {
-        401 | 403 => Failure::paused(format!("Periksa API key dan izin {name}")),
-        402 => Failure::paused(format!("Batas kredit {name} tercapai")),
+        401 | 403 => Failure::paused(format!("Check the {name} API key and permissions")),
+        402 => Failure::paused(format!("The {name} credit limit was reached")),
         429 => Failure::transient(
-            format!("Batas permintaan {name} tercapai"),
+            format!("The {name} rate limit was reached"),
             retry_after.or_else(|| reset_after(headers, metadata, now)),
         ),
         408 | 500..=599 => Failure::transient(
@@ -283,9 +288,9 @@ fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime
             retry_after,
         ),
         404 => Failure::paused(
-            "Model atau endpoint OpenRouter tidak tersedia. Periksa pengaturan model.".into(),
+            "The OpenRouter model or endpoint is unavailable. Check the model settings.".into(),
         ),
-        _ => Failure::terminal(format!("{name} menolak permintaan (HTTP {status})")),
+        _ => Failure::terminal(format!("{name} rejected the request (HTTP {status})")),
     }
 }
 

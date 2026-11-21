@@ -38,7 +38,7 @@ pub fn available(root: &Path) -> Result<u64, String> {
 }
 pub fn check_space(available: u64, additional: u64) -> Result<(), String> {
     if available < DISK_RESERVE.saturating_add(additional) {
-        return Err("Ruang disk hampir penuh. Kosongkan penyimpanan sebelum melanjutkan download (cadangan minimum 256 MB).".into());
+        return Err("Disk space is low. Free up space to continue downloading. The app reserves at least 256 MB.".into());
     }
     Ok(())
 }

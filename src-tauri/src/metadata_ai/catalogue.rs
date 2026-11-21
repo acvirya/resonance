@@ -41,7 +41,7 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
     if version > SCHEMA_VERSION {
-        return Err("Versi katalog dibuat oleh Resonance yang lebih baru".into());
+        return Err("This catalogue was created by a newer version of Resonance".into());
     }
     if version == SCHEMA_VERSION {
         return Ok(());
@@ -366,7 +366,7 @@ impl Library {
                                  WHEN batch_configuration IS NOT NULL THEN 'failed'
                                  ELSE 'queued' END,
                      error=CASE WHEN batch_configuration IS NOT NULL AND batch_id IS NULL
-                                THEN 'Pengiriman Batch terputus. Periksa Batch di OpenRouter sebelum mencoba kembali.'
+                                THEN 'Batch submission was interrupted. Check the batch in OpenRouter before retrying.'
                                 ELSE NULL END,
                      due=0 WHERE status='running'",
                 [],
@@ -449,7 +449,7 @@ impl Library {
             )
             .map_err(err)?;
         if changed == 0 {
-            return Err("Lagu harus ada di Collections dan belum memiliki ekstraksi aktif".into());
+            return Err("Add the track to Collections and wait for any active extraction to finish before trying again".into());
         }
         Ok(())
     }
@@ -503,7 +503,8 @@ impl Library {
             .unwrap_or_else(|| track.title.clone());
         let batch = remote_id
             .map(|id| -> Result<_> {
-                let configuration = batch_configuration.ok_or("Konfigurasi Batch hilang")?;
+                let configuration =
+                    batch_configuration.ok_or("The batch configuration is missing")?;
                 Ok(Batch {
                     id,
                     configuration: serde_json::from_str(&configuration).map_err(err)?,
@@ -567,7 +568,7 @@ impl Library {
             .track
             .youtube_id
             .as_deref()
-            .ok_or("ID YouTube tidak tersedia")?;
+            .ok_or("Missing YouTube ID")?;
         let mut db = self.connect()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -591,7 +592,7 @@ impl Library {
             ),
             Err(failure) => {
                 let message = if failure.retry {
-                    format!("{} · batas percobaan tercapai", failure.message)
+                    format!("{} · retry limit reached", failure.message)
                 } else {
                     failure.message.clone()
                 };
@@ -726,7 +727,7 @@ impl Library {
             )
             .optional()
             .map_err(err)?
-            .ok_or("Tambahkan lagu ke Collections sebelum mengedit metadata")?;
+            .ok_or("Add the track to Collections before editing its metadata")?;
         if !edits.is_empty() {
             let mut track = serde_json::from_str(&json).map_err(err)?;
             apply_edits(&mut track, edits)?;
@@ -751,7 +752,7 @@ impl Library {
             )
             .optional()
             .map_err(err)?
-            .ok_or("Tambahkan lagu ke Collections sebelum mereset metadata")?;
+            .ok_or("Add the track to Collections before resetting its metadata")?;
         let mut track: Track = serde_json::from_str(&json).map_err(err)?;
         if track.metadata.is_some() {
             let previously_extracted = track.has_extracted_metadata();
@@ -798,7 +799,7 @@ impl Library {
             .map_err(err)?;
         let (json, proposal, replace) = ready_proposal(&tx, id, token)?;
         if replace != confirmed_replace {
-            return Err("Konfirmasi penggantian edit diperlukan".into());
+            return Err("Confirm that you want to replace previous edits".into());
         }
         history::begin(
             &tx,
@@ -1066,7 +1067,7 @@ fn ready_proposal(tx: &Transaction<'_>, id: &str, token: &str) -> Result<(String
         &format!("SELECT t.json,m.proposal,m.replace_edits FROM metadata_jobs m JOIN tracks t USING(youtube_id)
          WHERE t.in_library=1 AND m.youtube_id=?1 AND m.token=?2 AND {READY_CONDITION}"),
         params![id,token], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
-    ).optional().map_err(err)?.ok_or_else(|| "Usulan metadata sudah berubah atau lagu telah dihapus".into())
+    ).optional().map_err(err)?.ok_or_else(|| "The metadata suggestion changed or the track was removed".into())
 }
 
 fn apply_ready_proposal(

@@ -110,10 +110,10 @@ impl Tools {
         }
         let output = tokio::time::timeout(Duration::from_secs(90), child.output())
             .await
-            .map_err(|_| "Proses melewati batas waktu 90 detik".to_owned())?
+            .map_err(|_| "The process timed out after 90 seconds".to_owned())?
             .map_err(|e| {
                 format!(
-                    "Tidak dapat menjalankan komponen aplikasi {}: {e}.",
+                    "Could not start the bundled tool {}: {e}.",
                     program.display()
                 )
             })?;
@@ -124,7 +124,7 @@ impl Tools {
                 .collect());
         }
         if output.stdout.len() > 8 * 1024 * 1024 {
-            return Err("Respons metadata terlalu besar".into());
+            return Err("The metadata response is too large".into());
         }
         String::from_utf8(output.stdout).map_err(|e| e.to_string())
     }
@@ -218,7 +218,7 @@ impl Tools {
         let root = java_root(
             self.newpipe_root
                 .as_ref()
-                .ok_or("NewPipe tidak dibundel pada adapter ini")?,
+                .ok_or("NewPipe is not bundled with this adapter")?,
         );
         // Tauri can return Windows verbatim paths (\\?\). Java's class loader
         // cannot resolve those paths, even though Windows can launch java.exe.
@@ -304,11 +304,11 @@ impl Tools {
             let value: Value = serde_json::from_str(&self.capture(&self.yt_dlp, &args).await?)
                 .map_err(|e| e.to_string())?;
             if value["id"] != id {
-                return Err("Identitas metadata Music tidak cocok".into());
+                return Err("YouTube Music metadata belongs to a different video".into());
             }
             parse_youtube_results(&serde_json::json!({"entries":[value]}).to_string(), true)?
                 .pop()
-                .ok_or_else(|| "Metadata Music tidak lengkap".into())
+                .ok_or_else(|| "YouTube Music metadata is incomplete".into())
         })
         .await
     }
@@ -351,7 +351,7 @@ pub fn parse_stream(json: &str) -> Result<StreamInfo, String> {
     let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let url = value["url"]
         .as_str()
-        .ok_or("Tidak ada stream audio yang tersedia")?
+        .ok_or("No audio stream is available")?
         .to_owned();
     validate_stream_url(&url)?;
     let mut headers = HashMap::new();
@@ -361,7 +361,7 @@ pub fn parse_stream(json: &str) -> Result<StreamInfo, String> {
         }
     }
     if headers.values().any(|v: &String| v.contains(['\r', '\n'])) {
-        return Err("Header stream tidak valid".into());
+        return Err("Invalid audio stream header".into());
     }
     Ok(StreamInfo { url, headers })
 }
@@ -404,7 +404,7 @@ where
         }
     }
     Err(format!(
-        "Layanan audio belum tersedia. {}",
+        "The audio source is unavailable. {}",
         errors.join("; ")
     ))
 }
@@ -444,7 +444,7 @@ where
             };
             second.await.map(|value| (other, value)).map_err(|second| {
                 format!(
-                    "Layanan audio belum tersedia. {first_provider:?}: {}; {other:?}: {}",
+                    "The audio source is unavailable. {first_provider:?}: {}; {other:?}: {}",
                     first.chars().take(1000).collect::<String>(),
                     second.chars().take(1000).collect::<String>()
                 )
@@ -456,9 +456,9 @@ where
 pub(crate) fn stream_redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() > 3 {
-            attempt.error("Terlalu banyak redirect audio")
+            attempt.error("Too many audio redirects")
         } else if validate_stream_url(attempt.url().as_str()).is_err() {
-            attempt.error("Redirect audio keluar dari CDN YouTube")
+            attempt.error("The audio redirect points outside YouTube's CDN")
         } else {
             attempt.follow()
         }
@@ -477,7 +477,10 @@ async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
     }
     let response = request.send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("Stream ditolak: HTTP {}", response.status()));
+        return Err(format!(
+            "The server rejected the audio stream (HTTP {})",
+            response.status()
+        ));
     }
     stream.url = response.url().to_string();
     // Drop the body immediately: validation never downloads a complete track.
@@ -490,7 +493,7 @@ fn strings(values: &[&str]) -> Vec<String> {
 fn search_query(query: &str) -> Result<&str, String> {
     let query = query.trim();
     if query.is_empty() || query.chars().count() > 500 || query.contains('\0') {
-        return Err("Pencarian harus berisi 1–500 karakter".into());
+        return Err("Enter a search query between 1 and 500 characters".into());
     }
     Ok(query)
 }
@@ -520,7 +523,7 @@ pub fn validate_stream_url(url: &str) -> Result<(), String> {
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err("Host stream YouTube tidak valid".into());
+        return Err("Invalid YouTube stream host".into());
     }
     Ok(())
 }
@@ -533,7 +536,7 @@ pub(crate) struct VideoText {
 fn parse_video_text(json: &str, id: &str) -> Result<VideoText, String> {
     let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
     if value["id"] != id {
-        return Err("Identitas video tidak cocok".into());
+        return Err("The video ID does not match".into());
     }
     let text = |key: &str| value[key].as_str().unwrap_or_default().trim().to_owned();
     Ok(VideoText {
@@ -569,11 +572,10 @@ pub(crate) fn parse_youtube_results(
     json: &str,
     music_metadata: bool,
 ) -> Result<Vec<Track>, String> {
-    let value: Value =
-        serde_json::from_str(json).map_err(|e| format!("Metadata tidak valid: {e}"))?;
+    let value: Value = serde_json::from_str(json).map_err(|e| format!("Invalid metadata: {e}"))?;
     let entries = value["entries"]
         .as_array()
-        .ok_or("Respons pencarian tidak memiliki entries")?;
+        .ok_or("The search response contains no entries")?;
     Ok(parse_youtube_entries(entries, music_metadata, 20))
 }
 
@@ -707,7 +709,7 @@ impl OnlineState {
         self.cache
             .as_ref()
             .map(|cache| &cache.library)
-            .ok_or("Library tidak tersedia".into())
+            .ok_or("The library is unavailable".into())
     }
     pub fn cancel_source(&self, id: &str) -> Result<(), String> {
         for (source, sender) in self.jobs.lock().map_err(|e| e.to_string())?.values() {
@@ -793,7 +795,7 @@ async fn resolve_source(
         });
     }
     if offline_only.unwrap_or(false) {
-        return Err("Audio tidak tersedia offline".into());
+        return Err("Audio is unavailable offline".into());
     }
     let (provider, stream) = state
         .tools
@@ -849,13 +851,13 @@ async fn prepare_source(
 ) -> Result<ResolvedStream, String> {
     video_url(&youtube_id)?;
     if preparation_id.is_empty() || preparation_id.len() > 100 {
-        return Err("ID persiapan tidak valid".into());
+        return Err("Invalid playback preparation ID".into());
     }
     let (cancel, mut receiver) = watch::channel(false);
     {
         let mut items = state.preparations.lock().map_err(|e| e.to_string())?;
         if items.contains_key(&preparation_id) {
-            return Err("Persiapan dibatalkan atau sudah terdaftar".into());
+            return Err("Playback preparation was cancelled or already exists".into());
         }
         // There is only one next source; cancel older speculative requests immediately.
         for (_, item) in items.drain() {
@@ -867,13 +869,13 @@ async fn prepare_source(
         items.insert(preparation_id.clone(), Preparation { cancel, url: None });
     }
     let result = tokio::select! {
-        _ = receiver.changed() => Err("Persiapan dibatalkan".into()),
+        _ = receiver.changed() => Err("Playback preparation was cancelled".into()),
         result = async {
             let resolved = resolve_source(state, youtube_id, None, None, None).await?;
             {
                 let mut items = state.preparations.lock().map_err(|e| e.to_string())?;
-                let Some(item) = items.get_mut(&preparation_id) else { state.proxy.release(&resolved.url); return Err("Persiapan dibatalkan".into()); };
-                if *item.cancel.borrow() { state.proxy.release(&resolved.url); return Err("Persiapan dibatalkan".into()); }
+                let Some(item) = items.get_mut(&preparation_id) else { state.proxy.release(&resolved.url); return Err("Playback preparation was cancelled".into()); };
+                if *item.cancel.borrow() { state.proxy.release(&resolved.url); return Err("Playback preparation was cancelled".into()); }
                 item.url = Some(resolved.url.clone());
             }
             // A failed speculative buffer must never prevent ordinary playback from trying this URL.
@@ -892,7 +894,7 @@ pub fn cancel_prepared_stream(
     preparation_id: String,
 ) -> Result<(), String> {
     if preparation_id.is_empty() || preparation_id.len() > 100 {
-        return Err("ID persiapan tidak valid".into());
+        return Err("Invalid playback preparation ID".into());
     }
     state.cancel_preparation(&preparation_id)
 }
@@ -922,7 +924,7 @@ pub async fn configure_audio_cache(
     state
         .cache
         .as_ref()
-        .ok_or("Cache audio tidak tersedia")?
+        .ok_or("The audio cache is unavailable")?
         .configure(options)
         .await
 }
@@ -933,7 +935,7 @@ pub async fn clear_audio_cache(
     state
         .cache
         .as_ref()
-        .ok_or("Cache audio tidak tersedia")?
+        .ok_or("The audio cache is unavailable")?
         .clear()
         .await
 }
@@ -945,7 +947,7 @@ pub async fn audio_cache_status(
     Ok(state
         .cache
         .as_ref()
-        .ok_or("Cache audio tidak tersedia")?
+        .ok_or("The audio cache is unavailable")?
         .status()
         .await)
 }
@@ -1024,13 +1026,13 @@ async fn download_managed_grouped(
         || job_id.len() > 100
         || metadata_snapshot.youtube_id.as_deref() != Some(&youtube_id)
     {
-        return Err("Permintaan download tidak valid".into());
+        return Err("Invalid download request".into());
     }
     let (cancel, mut receiver) = watch::channel(false);
     {
         let mut jobs = state.jobs.lock().map_err(|e| e.to_string())?;
         if jobs.contains_key(&job_id) {
-            return Err("ID job sedang digunakan".into());
+            return Err("This download job ID is already in use".into());
         }
         jobs.insert(job_id.clone(), (youtube_id.clone(), cancel));
     }
@@ -1050,9 +1052,9 @@ async fn download_managed_grouped(
             if let Some(lock)=locks.get(&youtube_id).and_then(std::sync::Weak::upgrade){lock}
             else{let lock=std::sync::Arc::new(tokio::sync::Mutex::new(()));locks.insert(youtube_id.clone(),std::sync::Arc::downgrade(&lock));lock}
         };
-        let _source=tokio::select!{guard=source_lock.lock()=>guard,_=receiver.changed()=>return Err("Unduhan dibatalkan".into())};
-        let _slot=tokio::select!{slot=state.slots.acquire()=>slot.map_err(|e|e.to_string())?,_=receiver.changed()=>return Err("Unduhan dibatalkan".into())};
-        if *receiver.borrow(){return Err("Unduhan dibatalkan".into());}
+        let _source=tokio::select!{guard=source_lock.lock()=>guard,_=receiver.changed()=>return Err("Download cancelled".into())};
+        let _slot=tokio::select!{slot=state.slots.acquire()=>slot.map_err(|e|e.to_string())?,_=receiver.changed()=>return Err("Download cancelled".into())};
+        if *receiver.borrow(){return Err("Download cancelled".into());}
         progress(DownloadProgress{job_id:job_id.clone(),stage:"resolving".into(),percent:None});
         // Complete cache objects are promoted in place, even if caching has since been disabled.
         let id=youtube_id.clone();
@@ -1074,7 +1076,7 @@ async fn download_managed_grouped(
             let expected=response.content_length();
             crate::storage_usage::ensure_space(library.root(), expected.unwrap_or(8 * 1024 * 1024).saturating_mul(2))?;
             let mime=response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("audio/webm").to_string();
-            let extension=crate::audio_cache::audio_extension(&mime).ok_or("Format audio tidak didukung")?.to_string();
+            let extension=crate::audio_cache::audio_extension(&mime).ok_or("Unsupported audio format")?.to_string();
             let root=library.root().join("staging");
             let temp=tokio::task::spawn_blocking(move||tempfile::NamedTempFile::new_in(root)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
             let mut file=tokio::fs::File::from_std(temp.reopen().map_err(|e|e.to_string())?);
@@ -1082,27 +1084,27 @@ async fn download_managed_grouped(
             use tokio::io::AsyncWriteExt;
             let mut chunks=response.bytes_stream();let mut written=0u64;
             let mut last_progress=std::time::Instant::now()-Duration::from_secs(1);
-            while let Some(chunk)=tokio::time::timeout(Duration::from_secs(30),chunks.next()).await.map_err(|_|"Koneksi download tidak merespons")? {
+            while let Some(chunk)=tokio::time::timeout(Duration::from_secs(30),chunks.next()).await.map_err(|_|"The download connection is not responding")? {
                 let chunk=chunk.map_err(|e|e.to_string())?;
                 if written / (8*1024*1024) != (written + chunk.len() as u64) / (8*1024*1024) { crate::storage_usage::ensure_space(library.root(), chunk.len() as u64)?; }
                 file.write_all(&chunk).await.map_err(|e|e.to_string())?;written+=chunk.len() as u64;
                 if last_progress.elapsed()>=Duration::from_millis(200) { progress(DownloadProgress{job_id:job_id.clone(),stage:"downloading".into(),percent:expected.filter(|n|*n>0).map(|n|(written as f64/n as f64*100.).min(99.))});last_progress=std::time::Instant::now(); }
             }
             file.flush().await.map_err(|e|e.to_string())?;file.sync_all().await.map_err(|e|e.to_string())?;drop(file);
-            if written==0||expected.is_some_and(|n|n!=written){return Err("Audio tidak lengkap".into());}
+            if written==0||expected.is_some_and(|n|n!=written){return Err("The audio download is incomplete".into());}
             let path=temp.path().to_path_buf();Ok((Some(temp),path,extension,mime))
         };
         let ((temp,path,extension,mime),artwork)=tokio::select!{
-            result=tokio::time::timeout(Duration::from_secs(3600),async{let (audio,cover)=tokio::join!(audio_future,cover_future);audio.map(|audio|(audio,cover.ok()))})=>result.map_err(|_|"Unduhan melewati batas waktu")??,
-            _=receiver.changed()=>return Err("Unduhan dibatalkan".into()),
+            result=tokio::time::timeout(Duration::from_secs(3600),async{let (audio,cover)=tokio::join!(audio_future,cover_future);audio.map(|audio|(audio,cover.ok()))})=>result.map_err(|_|"The download timed out")??,
+            _=receiver.changed()=>return Err("Download cancelled".into()),
         };
-        if *receiver.borrow(){return Err("Unduhan dibatalkan".into());}
+        if *receiver.borrow(){return Err("Download cancelled".into());}
         progress(DownloadProgress{job_id:job_id.clone(),stage:"saving".into(),percent:Some(99.)});
         let id=youtube_id.clone();
         library.run(move|db|{
             let _temp=temp;
             db.publish(&id,&path,&extension,&mime,true,generation,artwork.as_deref())?;
-            db.get(&id)?.ok_or("Track tidak ditemukan".into())
+            db.get(&id)?.ok_or("Track not found".into())
         }).await
     }.await;
     state
@@ -1117,7 +1119,7 @@ pub fn cancel_download(state: tauri::State<'_, OnlineState>, job_id: String) -> 
     let jobs = state.jobs.lock().map_err(|e| e.to_string())?;
     let sender = jobs
         .get(&job_id)
-        .ok_or("Job tidak ditemukan atau sudah selesai")?;
+        .ok_or("The download job is missing or has already finished")?;
     sender.1.send(true).map_err(|e| e.to_string())
 }
 
@@ -1222,13 +1224,13 @@ mod preparation_tests {
             .await
             .err()
             .unwrap();
-        assert!(error.contains("dibatalkan"));
+        assert!(error.contains("cancelled"));
         assert!(
             resolve_source(&state, "abcdefghijk".into(), None, None, Some(true))
                 .await
                 .err()
                 .unwrap()
-                .contains("tidak tersedia offline")
+                .contains("unavailable offline")
         );
         let mut writer = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();

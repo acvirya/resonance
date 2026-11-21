@@ -103,7 +103,7 @@ fn restore_preview_is_read_only_and_digest_pins_the_confirmed_contents() {
         db.import_catalogue_confirmed(&path, Some(&preview.digest))
             .err()
             .unwrap()
-            .contains("berubah")
+            .contains("The backup file changed")
     );
     assert_eq!(db.query(Query::default()).unwrap().total, 0);
     let preview = db.preview_catalogue(&path).unwrap();

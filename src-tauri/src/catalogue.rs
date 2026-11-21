@@ -135,14 +135,14 @@ impl Library {
         let parent = path
             .parent()
             .filter(|p| p.is_dir())
-            .ok_or("Folder backup tidak tersedia")?;
+            .ok_or("The backup folder is unavailable")?;
         if !internal
             && parent
                 .canonicalize()
                 .map_err(err)?
                 .starts_with(self.root().canonicalize().map_err(err)?)
         {
-            return Err("Simpan backup di luar penyimpanan internal Resonance".into());
+            return Err("Save the backup outside Resonance's internal storage".into());
         }
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
         serde_json::to_writer(&mut temp, &backup).map_err(err)?;
@@ -187,7 +187,7 @@ impl Library {
     ) -> Result<Summary> {
         let (backup, digest) = read_backup(path)?;
         if expected_digest.is_some_and(|expected| expected != digest) {
-            return Err("File backup berubah. Buka pratinjau lagi sebelum memulihkan.".into());
+            return Err("The backup file changed. Preview it again before restoring.".into());
         }
         self.automatic_backup("before-restore", true)?;
         self.apply_backup(backup)
@@ -240,7 +240,7 @@ pub struct RestorePreview {
 }
 fn read_backup(path: &Path) -> Result<(Backup, String)> {
     if fs::metadata(path).map_err(err)?.len() > 512 * 1024 * 1024 {
-        return Err("Backup terlalu besar (maksimal 512 MB)".into());
+        return Err("The backup exceeds 512 MB".into());
     }
     use std::io::Read;
     let mut bytes = Vec::new();
@@ -250,14 +250,14 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
         .read_to_end(&mut bytes)
         .map_err(err)?;
     if bytes.len() > 512 * 1024 * 1024 {
-        return Err("Backup terlalu besar".into());
+        return Err("The backup is too large".into());
     }
     let digest = format!("{:x}", Sha256::digest(&bytes));
     let mut document: serde_json::Value = serde_json::from_slice(&bytes).map_err(err)?;
     if document["format"] != "resonance-catalogue"
         || !matches!(document["version"].as_u64(), Some(1 | 2))
     {
-        return Err("Format atau versi backup tidak didukung".into());
+        return Err("Unsupported backup format or version".into());
     }
     if document["version"] == 1
         && let Some(rows) = document["tracks"].as_array_mut()
@@ -280,13 +280,13 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
             || !item.track.duration.is_finite()
             || item.track.duration < 0.
         {
-            return Err("Metadata backup tidak valid".into());
+            return Err("Invalid metadata in the backup".into());
         }
         item.track = portable(item.track.clone())?;
         item.edited =
             item.track.metadata_edit_state() == crate::metadata_ai::MetadataEditState::User;
         if !ids.insert(item.track.youtube_id.clone().unwrap()) {
-            return Err("ID track ganda dalam backup".into());
+            return Err("The backup contains a duplicate track ID".into());
         }
     }
     let mut playlist_ids = HashSet::new();
@@ -298,14 +298,14 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
             || p.name.len() > 800
             || !valid_cover(&p.cover)
         {
-            return Err("Playlist backup tidak valid".into());
+            return Err("Invalid playlist in the backup".into());
         }
         let mut seen = HashSet::new();
         if p.tracks
             .iter()
             .any(|id| !ids.contains(id) || !seen.insert(id))
         {
-            return Err("Referensi track playlist backup tidak valid".into());
+            return Err("The backup contains an invalid playlist track reference".into());
         }
     }
     Ok((backup, digest))

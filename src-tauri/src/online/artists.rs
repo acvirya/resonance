@@ -86,10 +86,10 @@ impl Tools {
         music: &MusicMetadata,
     ) -> Result<ArtistTracks, String> {
         if !valid_channel_id(id) {
-            return Err("ID channel YouTube tidak valid".into());
+            return Err("Invalid YouTube channel ID".into());
         }
         if offset > MAX_OFFSET || !offset.is_multiple_of(PAGE_SIZE) {
-            return Err("Halaman katalog artis tidak valid".into());
+            return Err("Invalid artist catalogue page".into());
         }
         let catalogue = |source| async move {
             match source {
@@ -187,7 +187,7 @@ fn parse_artists(json: &str, source: ArtistSource) -> Result<Vec<Artist>, String
     let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
     let entries = value["entries"]
         .as_array()
-        .ok_or("Respons artis tidak memiliki entries")?;
+        .ok_or("The artist response contains no entries")?;
     Ok(entries
         .iter()
         .take(20)
@@ -230,11 +230,11 @@ fn parse_artist_tracks(json: &str, id: &str, offset: usize) -> Result<ArtistTrac
         .or_else(|| value["id"].as_str())
         != Some(id)
     {
-        return Err("Identitas channel YouTube tidak cocok".into());
+        return Err("The YouTube channel ID does not match".into());
     }
     let entries = value["entries"]
         .as_array()
-        .ok_or("Respons channel tidak memiliki entries")?;
+        .ok_or("The channel response contains no entries")?;
     let name = value["channel"]
         .as_str()
         .map(str::trim)

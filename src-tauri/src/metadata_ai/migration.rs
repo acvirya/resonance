@@ -60,7 +60,7 @@ pub(crate) fn catalogue(db: &Connection) -> Result<()> {
 pub(crate) fn old_track(mut json: Value, edited: bool) -> Result<(Track, bool)> {
     let metadata = json
         .as_object_mut()
-        .ok_or("Data trek lama tidak valid")?
+        .ok_or("Invalid legacy track data")?
         .remove("metadata");
     let mut track: Track = serde_json::from_value(json).map_err(err)?;
     if let Some(saved) = metadata
@@ -181,7 +181,7 @@ fn rewrite_undo(sql: &str) -> Result<String> {
     // The history module writes all TEXT as hex literals, so commas and WHERE
     // in values cannot be confused with the generated SQL delimiters.
     const PREFIX: &str = "UPDATE tracks SET json=CAST(X'";
-    let invalid = "Jurnal Undo katalog lama tidak valid";
+    let invalid = "Invalid legacy catalogue undo history";
     let (_, rest) = sql.split_once(PREFIX).ok_or(invalid)?;
     let (hex, _) = rest.split_once("' AS TEXT)").ok_or(invalid)?;
     let bytes = hex

@@ -19,7 +19,7 @@ fn allowed_artwork_url(url: &reqwest::Url) -> bool {
 pub async fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
     let url = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
     if !allowed_artwork_url(&url) {
-        return Err("URL cover tidak valid".into());
+        return Err("Invalid artwork URL".into());
     }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
@@ -27,7 +27,7 @@ pub async fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
             if attempt.previous().len() < 3 && allowed_artwork_url(attempt.url()) {
                 attempt.follow()
             } else {
-                attempt.error("Redirect cover tidak valid")
+                attempt.error("Invalid artwork redirect")
             }
         }))
         .build()
@@ -43,7 +43,7 @@ pub async fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
         if bytes.len() + chunk.len() > 5 * 1024 * 1024 {
-            return Err("Cover melebihi 5 MB".into());
+            return Err("Cover art exceeds 5 MB".into());
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -53,7 +53,7 @@ pub async fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
         picture.mime_type(),
         Some(lofty::picture::MimeType::Jpeg | lofty::picture::MimeType::Png)
     ) {
-        return Err("Format cover tidak didukung".into());
+        return Err("Unsupported artwork format".into());
     }
     Ok(bytes)
 }

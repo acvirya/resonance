@@ -162,7 +162,7 @@ impl Catalogue {
         refresh: bool,
     ) -> Result<(Model, Vec<Endpoint>)> {
         let model = self.models(client, base, false).await?.into_iter().find(|model| model.id == id)
-            .ok_or_else(|| Failure::paused("Model tidak tersedia untuk ekstraksi teks. Pilih model lain di Metadata Manager.".into()))?;
+            .ok_or_else(|| Failure::paused("This model is unavailable for text extraction. Choose another model in Metadata Manager.".into()))?;
         if let Some(snapshot) = self
             .0
             .endpoints
@@ -220,7 +220,7 @@ async fn get(request: reqwest::RequestBuilder) -> Result<Value> {
 
 fn bad_catalogue() -> Failure {
     Failure::transient(
-        "Katalog OpenRouter tidak dapat dibaca. Coba muat ulang.".into(),
+        "Could not read the OpenRouter catalogue. Try reloading.".into(),
         None,
     )
 }
@@ -438,7 +438,7 @@ fn request_settings(
         (automatic_route(model, endpoints), endpoints)
     } else {
         let endpoint = endpoints.iter().find(|endpoint| endpoint.id == config.provider)
-            .ok_or_else(|| Failure::paused("Provider pilihan tidak lagi tersedia. Pilih provider lain di Metadata Manager.".into()))?;
+            .ok_or_else(|| Failure::paused("The selected provider is no longer available. Choose another provider in Metadata Manager.".into()))?;
         (
             endpoint_route(model, endpoint),
             std::slice::from_ref(endpoint),
@@ -458,7 +458,7 @@ fn request_settings(
         _ if budget.is_some_and(|tokens| route.reasoning.max_budget.is_some_and(|max| (MIN_BUDGET..=max).contains(&tokens))) =>
             Some(json!({"max_tokens":budget,"exclude":true})),
         effort if route.reasoning.efforts.iter().any(|value| value == effort) => Some(json!({"effort":effort,"exclude":true})),
-        _ => return Err(Failure::paused("Reasoning pilihan tidak tersedia untuk model dan provider ini. Periksa Metadata Manager.".into())),
+        _ => return Err(Failure::paused("This model and provider do not support the selected reasoning setting. Check Metadata Manager.".into())),
     };
     if model.batch
         && config.provider.is_empty()
@@ -472,7 +472,7 @@ fn request_settings(
         })
     {
         return Err(Failure::paused(
-            "Pilih provider Batch yang mendukung reasoning ini.".into(),
+            "Choose a batch provider that supports this reasoning setting.".into(),
         ));
     }
     let mut any = false;

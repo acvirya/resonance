@@ -43,7 +43,7 @@ pub fn canonical(mut track: Track) -> Result<Track> {
     let id = track
         .youtube_id
         .as_deref()
-        .ok_or("Track harus memiliki ID YouTube")?;
+        .ok_or("The track must have a YouTube ID")?;
     crate::models::validate_youtube_id(id)?;
     track.id = format!("youtube:{id}");
     track.source = AudioSource::Youtube;
@@ -336,7 +336,7 @@ impl Library {
     }
     pub fn migrate_playlist(&self, playlist: Playlist, offset: usize) -> Result<()> {
         if playlist.tracks.len() > 200 {
-            return Err("Batch playlist terlalu besar".into());
+            return Err("The playlist batch is too large".into());
         }
         let mut db = self.connect()?;
         let tx = db
@@ -449,7 +449,7 @@ impl Library {
                 )
                 .map_err(err)?
         {
-            return Err("Unduhan dibatalkan: tindakan telah di-Undo atau kedaluwarsa".into());
+            return Err("Download cancelled because the action was undone or expired".into());
         }
         Ok(())
     }
@@ -458,20 +458,17 @@ impl Library {
         track: Track,
         cancel: &tokio::sync::watch::Receiver<bool>,
     ) -> Result<i64> {
-        let id = track
-            .youtube_id
-            .clone()
-            .ok_or("ID YouTube tidak tersedia")?;
+        let id = track.youtube_id.clone().ok_or("Missing YouTube ID")?;
         if self.download_group.is_some() {
             let _guard = self.assets.lock().map_err(err)?;
             self.check_download_group(&self.connect()?)?;
             if *cancel.borrow() {
-                return Err("Unduhan dibatalkan".into());
+                return Err("Download cancelled".into());
             }
-            return self.generation(&id)?.ok_or("Track telah dihapus".into());
+            return self.generation(&id)?.ok_or("The track was removed".into());
         }
         self.remember_checked(track, "add", Some(cancel))?;
-        self.generation(&id)?.ok_or("Track telah dihapus".into())
+        self.generation(&id)?.ok_or("The track was removed".into())
     }
     fn remember_checked(
         &self,
@@ -481,7 +478,7 @@ impl Library {
     ) -> Result<Track> {
         let _guard = self.assets.lock().map_err(err)?;
         if cancel.is_some_and(|c| *c.borrow()) {
-            return Err("Unduhan dibatalkan".into());
+            return Err("Download cancelled".into());
         }
         let mut db = self.connect()?;
         let tx = db
@@ -491,15 +488,12 @@ impl Library {
             let member: bool = tx
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM tracks WHERE youtube_id=?1 AND in_library=1)",
-                    [track
-                        .youtube_id
-                        .as_deref()
-                        .ok_or("ID YouTube tidak tersedia")?],
+                    [track.youtube_id.as_deref().ok_or("Missing YouTube ID")?],
                     |r| r.get(0),
                 )
                 .map_err(err)?;
             if !member {
-                return Err("Tambahkan lagu ke Collections sebelum mengedit metadata".into());
+                return Err("Add the track to Collections before editing its metadata".into());
             }
         }
         let requested = track.clone();
@@ -550,15 +544,15 @@ impl Library {
                 crate::metadata_ai::write_track(&tx, &track)?;
             }
             "remember" => {}
-            _ => return Err("Aksi library tidak dikenal".into()),
+            _ => return Err("Unknown collection action".into()),
         }
         crate::history::finish(&tx)?;
         tx.commit().map_err(err)?;
-        self.get(id)?.ok_or("Track tidak ditemukan".into())
+        self.get(id)?.ok_or("Track not found".into())
     }
     pub fn import(&self, tracks: Vec<ImportTrack>) -> Result<()> {
         if tracks.len() > 250 {
-            return Err("Batch migrasi terlalu besar".into());
+            return Err("The migration batch is too large".into());
         }
         let mut db = self.connect()?;
         let tx = db
@@ -781,7 +775,7 @@ impl Library {
             tx.commit().map_err(err)?;
             self.retry_cleanup()?;
         }
-        self.get(id)?.ok_or("Track tidak ditemukan".into())
+        self.get(id)?.ok_or("Track not found".into())
     }
     pub fn remove(&self, id: &str) -> Result<()> {
         crate::models::validate_youtube_id(id)?;
@@ -862,7 +856,7 @@ impl Library {
     ) -> Result<Asset> {
         crate::models::validate_youtube_id(id)?;
         if !["m4a", "webm", "opus", "ogg", "mp3", "flac", "wav"].contains(&extension) {
-            return Err("Format audio tidak didukung".into());
+            return Err("Unsupported audio format".into());
         }
         let mut input = fs::File::open(path).map_err(err)?;
         let mut hash = Sha256::new();
@@ -877,13 +871,13 @@ impl Library {
             bytes += n as u64;
         }
         if bytes == 0 {
-            return Err("Audio kosong".into());
+            return Err("The audio file is empty".into());
         }
         let digest = format!("{:x}", hash.finalize());
         let _guard = self.assets.lock().map_err(err)?;
         self.check_download_group(&self.connect()?)?;
         if self.generation(id)? != Some(generation) {
-            return Err("Unduhan dibatalkan: track telah dihapus".into());
+            return Err("Download cancelled because the track was removed".into());
         }
         let db = self.connect()?;
         // A queued cleanup must finish before reusing a directory, or it could delete a new asset.
@@ -896,7 +890,9 @@ impl Library {
             )
             .map_err(err)?;
         if pending {
-            return Err("Aset lama masih digunakan. Coba lagi setelah pemutaran berhenti.".into());
+            return Err(
+                "The existing audio file is in use. Try again after playback stops.".into(),
+            );
         }
         let directory = self.asset_dir(id);
         fs::create_dir_all(&directory).map_err(err)?;
@@ -939,7 +935,7 @@ impl Library {
         }
         if path == target && fresh_digest != asset.sha256 {
             return Err(
-                "Audio tersimpan rusak. Jalankan Repair storage lalu download ulang.".into(),
+                "The saved audio is corrupt. Run Repair storage, then download it again.".into(),
             );
         }
         // A newly verified transfer may replace stale bytes under the same hash filename.
@@ -1073,7 +1069,7 @@ impl Library {
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
         if id.is_empty() || id.len() > 200 {
-            return Err("ID playlist tidak valid".into());
+            return Err("Invalid playlist ID".into());
         }
         crate::history::begin(
             &tx,
@@ -1090,7 +1086,7 @@ impl Library {
             "create" | "rename" => {
                 let name = name.unwrap_or_default().trim().to_string();
                 if name.is_empty() || name.len() > 800 {
-                    return Err("Nama playlist tidak valid".into());
+                    return Err("Invalid playlist name".into());
                 }
                 if action == "create" {
                     tx.execute(
@@ -1122,7 +1118,7 @@ impl Library {
                     .map_err(err)?;
             }
             "toggle" | "add" | "remove" => {
-                let track = Self::upsert(&tx, track.ok_or("Track tidak tersedia")?, false)?;
+                let track = Self::upsert(&tx, track.ok_or("Track unavailable")?, false)?;
                 let source = track.youtube_id.unwrap();
                 let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2)",params![id,source],|r|r.get(0)).map_err(err)?;
                 if action == "remove" || (action == "toggle" && exists) {
@@ -1135,7 +1131,7 @@ impl Library {
                     tx.execute("INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,(SELECT COALESCE(MAX(position),-1)+1 FROM playlist_tracks WHERE playlist_id=?1))",params![id,source]).map_err(err)?;
                 }
             }
-            _ => return Err("Aksi playlist tidak valid".into()),
+            _ => return Err("Invalid playlist action".into()),
         }
         crate::history::finish(&tx)?;
         tx.commit().map_err(err)
