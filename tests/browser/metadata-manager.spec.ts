@@ -60,6 +60,22 @@ test('searches by model ID and restricts reasoning to the selected route', async
   await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
 });
 
+test('shows the Batch wait and retention and protects a submitted job from duplicate retry', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { metadataBatch: true });
+  await page.goto('/collections?tab=metadata');
+  const model = page.getByRole('button', { name: 'Choose OpenRouter model' });
+  await model.click();
+  await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill(':batch');
+  await page.getByRole('button', { name: /Plain Text/ }).click();
+  await expect(page.getByText(/OpenRouter keeps Batch data for 30 days/)).toBeVisible();
+  await page.getByRole('button', { name: 'Save model' }).click();
+  await expect(page.getByRole('button', { name: 'Save model' })).toBeDisabled();
+  await expect(page.getByText(/Waiting for OpenRouter Batch/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+});
+
 test('saves keys without retaining them in the WebView and reviews an explicit AI overwrite', async ({
   page,
 }) => {

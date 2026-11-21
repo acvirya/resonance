@@ -18,7 +18,7 @@ pub(super) async fn request(
         let next = request.try_clone().ok_or_else(|| {
             Failure::terminal("Permintaan OpenRouter tidak dapat dikirim ulang".into())
         })?;
-        match send(next, 2 * 1024 * 1024, &mut observe).await {
+        match send(next, 2 * 1024 * 1024, false, |_| {}, &mut observe).await {
             Ok(payload) => return Ok(payload),
             Err(mut failure) => {
                 if !failure.retry || attempts == 1 {
@@ -49,16 +49,58 @@ pub(super) async fn extraction_request(
 }
 
 pub(super) async fn catalogue_request(builder: RequestBuilder) -> Result<Value, Failure> {
-    send(builder, 12 * 1024 * 1024, &mut |_| {}).await
+    send(builder, 12 * 1024 * 1024, false, |_| {}, &mut |_| {}).await
+}
+
+pub(super) async fn batch_submit(builder: RequestBuilder) -> Result<Value, Failure> {
+    let mut status = None;
+    let result = send(
+        builder,
+        2 * 1024 * 1024,
+        true,
+        |code| status = Some(code),
+        &mut |_| {},
+    )
+    .await;
+    match result {
+        Err(error) if error.retry && status == Some(429) => Err(Failure::transient(
+            error.message, Some(error.retry_after.unwrap_or(Duration::from_secs(60))),
+        )),
+        Err(error) if error.retry => Err(Failure::terminal(
+            "Pengiriman Batch belum bisa dipastikan. Periksa Batch di OpenRouter sebelum mencoba kembali.".into(),
+        )),
+        other => other,
+    }
+}
+
+pub(super) async fn batch_poll(builder: RequestBuilder) -> Result<Value, Failure> {
+    let mut status = None;
+    let outcome = send(
+        builder,
+        2 * 1024 * 1024,
+        true,
+        |code| status = Some(code),
+        &mut |_| {},
+    )
+    .await;
+    match status {
+        Some(404 | 410) => Err(Failure::terminal(
+            "Hasil Batch tidak tersedia untuk API key ini atau sudah kedaluwarsa.".into(),
+        )),
+        _ => outcome,
+    }
 }
 
 async fn send(
     request: RequestBuilder,
     max_bytes: usize,
+    allow_inline_error: bool,
+    on_status: impl FnOnce(u16),
     observe: &mut impl FnMut(&Value),
 ) -> Result<Value, Failure> {
     let mut response = request.send().await.map_err(|error| transport(&error))?;
     let status = response.status();
+    on_status(status.as_u16());
     let headers = response.headers().clone();
     let mut bytes = Vec::new();
     loop {
@@ -88,7 +130,7 @@ async fn send(
                     .filter(|value| !value.is_null())
             })
     });
-    if !status.is_success() || error.is_some() {
+    if !status.is_success() || (!allow_inline_error && error.is_some()) {
         let status = if status.is_success() {
             error
                 .and_then(|e| e["code"].as_u64())

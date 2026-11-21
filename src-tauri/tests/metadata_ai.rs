@@ -417,3 +417,105 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
     assert_eq!(retried.token, work.token);
     assert_eq!(retried.attempt, 2);
 }
+
+#[test]
+fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.configure_metadata(|config| {
+        config.model = "provider/model:batch".into();
+        config.provider = "fixture/provider".into();
+    })
+    .unwrap();
+    let original = db.metadata_configuration().unwrap();
+    for index in 0..5 {
+        let id = format!("batch{index:06}");
+        db.remember(track(&id), "add").unwrap();
+        db.enqueue_metadata(&id, false).unwrap();
+    }
+    for index in 0..4 {
+        let claimed = db.claim_metadata().unwrap().unwrap();
+        assert!(db.begin_metadata_batch(&claimed, &original).unwrap());
+        assert!(!db.begin_metadata_batch(&claimed, &original).unwrap());
+        db.defer_metadata_batch(
+            &claimed,
+            &format!("batch-{index}"),
+            std::time::Duration::from_secs(60),
+            None,
+        )
+        .unwrap();
+        assert!(
+            db.enqueue_metadata(claimed.track.youtube_id.as_deref().unwrap(), true)
+                .is_err()
+        );
+    }
+    assert!(db.claim_metadata().unwrap().is_none());
+    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 0);
+
+    let path = root.path().join("data/local.db");
+    let sql = rusqlite::Connection::open(&path).unwrap();
+    sql.execute(
+        "UPDATE metadata_jobs SET due=0 WHERE batch_id='batch-0'",
+        [],
+    )
+    .unwrap();
+    let interrupted_poll = db.claim_metadata().unwrap().unwrap();
+    assert!(interrupted_poll.batch.is_some());
+    drop(db);
+    let db = Library::new(root.path()).unwrap();
+    db.recover_metadata_jobs().unwrap();
+    db.configure_metadata(|config| config.model = "provider/replacement".into())
+        .unwrap();
+    let resumed = db.claim_metadata().unwrap().unwrap();
+    let batch = resumed.batch.as_ref().unwrap();
+    assert_eq!(resumed.token, interrupted_poll.token);
+    assert_eq!(resumed.attempt, 1);
+    assert_eq!(batch.id, "batch-0");
+    assert_eq!(batch.configuration.model, original.model);
+    assert_eq!(batch.configuration.provider, original.provider);
+    db.finish_metadata(&resumed, &batch.configuration, &success())
+        .unwrap();
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
+    let usage = db.metadata_usage(None, 0).unwrap();
+    assert_eq!(usage.total, 1);
+    assert_eq!(
+        serde_json::to_value(&usage.items[0]).unwrap()["model"],
+        original.model
+    );
+}
+
+#[test]
+fn interrupted_batch_submission_requires_explicit_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.enqueue_metadata(SONG, true).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    let mut config = db.metadata_configuration().unwrap();
+    config.model = "provider/model:batch".into();
+    assert!(db.begin_metadata_batch(&work, &config).unwrap());
+    drop(db);
+
+    let reopened = Library::new(root.path()).unwrap();
+    reopened.recover_metadata_jobs().unwrap();
+    assert!(reopened.claim_metadata().unwrap().is_none());
+    let jobs = reopened.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(jobs.items[0].status, "failed");
+    assert!(
+        jobs.items[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("Periksa Batch")
+    );
+    reopened.enqueue_metadata(SONG, true).unwrap();
+    assert_ne!(
+        reopened.claim_metadata().unwrap().unwrap().token,
+        work.token
+    );
+}

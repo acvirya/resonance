@@ -104,7 +104,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     assert_eq!(
         sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        10
+        11
     );
     assert_eq!(
         sql.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
@@ -202,4 +202,39 @@ fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
             .total,
         1
     );
+}
+
+#[test]
+fn batch_schema_upgrade_preserves_post_reset_metadata_jobs_and_usage() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(), "favorite").unwrap();
+    drop(db);
+
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute_batch(r#"
+        DROP TRIGGER metadata_complete_update;
+        ALTER TABLE metadata_jobs DROP COLUMN batch_id;
+        ALTER TABLE metadata_jobs DROP COLUMN batch_configuration;
+        CREATE TRIGGER metadata_complete_update AFTER UPDATE OF json,title,artist ON tracks
+        WHEN NEW.in_library=1 AND NOT EXISTS(SELECT 1 FROM metadata_incomplete_tracks WHERE youtube_id=NEW.youtube_id)
+        BEGIN
+            DELETE FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0
+                AND status IN ('queued','running','failed');
+        END;
+        INSERT INTO metadata_jobs(youtube_id,token,created,manual,status,proposal)
+          VALUES('abcdefghijk','fresh',0,1,'ready','{"fields":{"titles":[],"artists":[],"contextDescription":"New context"}}');
+        INSERT INTO metadata_usage(youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens,cost)
+          VALUES('abcdefghijk','Original','example/chat','example',0,'completed',100,50,0,0.01);
+        PRAGMA user_version=10;
+    "#).unwrap();
+    drop(sql);
+
+    let db = Library::new(root.path()).unwrap();
+    let jobs = db
+        .metadata_jobs(tauri_app_lib::metadata_ai::Category::Confirmation, "", 0)
+        .unwrap();
+    assert_eq!(jobs.total, 1);
+    assert_eq!(jobs.items[0].token.as_deref(), Some("fresh"));
+    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 1);
 }

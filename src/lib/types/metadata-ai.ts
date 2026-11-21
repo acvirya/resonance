@@ -45,6 +45,7 @@ export interface MetadataRoute {
 export interface MetadataModel {
   id: string;
   name: string;
+  batch: boolean;
 }
 
 export interface LocalizedTitle {
@@ -73,7 +74,7 @@ export interface TrackMetadata extends MetadataFields {
 export interface MetadataJob {
   track: Track;
   token: string | null;
-  status: 'queued' | 'running' | 'failed' | 'ready' | 'extracted';
+  status: 'queued' | 'running' | 'submitted' | 'failed' | 'ready' | 'extracted';
   replaceEdits: boolean;
   error: string | null;
   proposal: MetadataProposal | null;

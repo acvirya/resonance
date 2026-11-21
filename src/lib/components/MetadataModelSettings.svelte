@@ -196,7 +196,7 @@
             }}
           />
           <span class="text-xs text-zinc-400"
-            >1,024?{route.reasoning.maxBudget.toLocaleString()} tokens</span
+            >1,024–{route.reasoning.maxBudget.toLocaleString()} tokens</span
           >
         {/if}
       </div>
@@ -207,7 +207,6 @@
       class="space-y-2 rounded-lg border border-zinc-800 p-2"
       aria-label="OpenRouter models"
       bind:this={chooser}
-
     >
       <SearchField
         bind:value={
@@ -265,12 +264,18 @@
       The saved reasoning effort is unavailable for this provider.
     </p>
   {/if}
+  {#if selected?.batch}
+    <p class="text-xs text-zinc-400">
+      Batch results usually arrive within 24 hours. Some providers can take up to 96 hours.
+      OpenRouter keeps Batch data for 30 days.
+    </p>
+  {/if}
   <div class="flex flex-wrap items-center justify-between gap-3">
     {#if route}
       <div class="min-w-0 space-y-1 text-xs text-zinc-400">
         <p>
           {route.id
-            ? 'Base pricing ? USD per 1M tokens'
+            ? 'Base pricing · USD per 1M tokens'
             : 'Indicative model pricing · USD per 1M tokens'}
         </p>
         <dl class="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">

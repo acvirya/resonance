@@ -33,6 +33,7 @@
   const labels = {
     queued: 'Queued',
     running: 'Extracting',
+    submitted: 'Waiting for OpenRouter Batch',
     failed: 'Failed',
     ready: 'Ready for review',
     extracted: 'Applied',

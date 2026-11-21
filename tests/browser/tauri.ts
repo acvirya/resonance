@@ -19,6 +19,7 @@ export async function installTauriFixture(
     metadataArtist?: string;
     metadataRetryAt?: number;
     metadataReady?: boolean;
+    metadataBatch?: boolean;
     remoteCoverUrl?: string;
     playbackError?: string;
     playbackDelay?: number;
@@ -84,6 +85,7 @@ export async function installTauriFixture(
       metadataArtist,
       metadataRetryAt,
       metadataReady,
+      metadataBatch,
       remoteCoverUrl,
       playbackError,
       playbackDelay,
@@ -188,11 +190,13 @@ export async function installTauriFixture(
         provider: 'relace/fp4',
         reasoning: 'low',
       };
-      let metadataState: 'none' | 'queued' | 'ready' | 'extracted' = metadataRetryAt
+      let metadataState: 'none' | 'queued' | 'ready' | 'submitted' | 'extracted' = metadataRetryAt
         ? 'queued'
-        : metadataReady
-          ? 'ready'
-          : 'none';
+        : metadataBatch
+          ? 'submitted'
+          : metadataReady
+            ? 'ready'
+            : 'none';
       const proposal: MetadataProposal = {
         fields: {
           titles: [
@@ -245,12 +249,13 @@ export async function installTauriFixture(
                 return;
               case 'metadata_models':
                 return [
-                  { id: 'z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash' },
-                  { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B' },
-                  { id: 'fixture/plain-text:free', name: 'Plain Text (free)' },
+                  { id: 'z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash', batch: false },
+                  { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B', batch: false },
+                  { id: 'fixture/plain-text:free', name: 'Plain Text (free)', batch: false },
+                  { id: 'fixture/plain-text:batch', name: 'Plain Text (batch)', batch: true },
                 ];
               case 'metadata_model_routes': {
-                const plain = args.model === 'fixture/plain-text:free';
+                const plain = String(args.model).startsWith('fixture/plain-text:');
                 const required = args.model === 'openai/gpt-oss-20b';
                 const prices = {
                   promptPrice: plain ? 0 : 0.12,
@@ -294,7 +299,8 @@ export async function installTauriFixture(
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
                 const current =
-                  (metadataState === 'queued' && args.category === 'queue') ||
+                  ((metadataState === 'queued' || metadataState === 'submitted') &&
+                    args.category === 'queue') ||
                   (metadataState === 'ready' && args.category === 'confirmation') ||
                   (metadataState === 'extracted' && args.category === 'extracted');
                 const matches =
@@ -860,6 +866,7 @@ export async function installTauriFixture(
       metadataArtist: options.metadataArtist,
       metadataRetryAt: options.metadataRetryAt,
       metadataReady: options.metadataReady ?? false,
+      metadataBatch: options.metadataBatch ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,

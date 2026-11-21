@@ -8,12 +8,22 @@ use super::{
 };
 use crate::online::{Tools, VideoText};
 use reqwest::{Client, RequestBuilder};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 type ProviderResult<T> = std::result::Result<T, Failure>;
 const OPENROUTER: &str = "https://openrouter.ai/api/v1";
+
+#[derive(Serialize)]
+struct BatchSubmission<'a> {
+    endpoint: &'static str,
+    model: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<Value>,
+    // The streaming Batch endpoint requires its configuration fields first.
+    requests: [Value; 1],
+}
 
 #[derive(Clone)]
 pub(super) struct Providers {
@@ -56,6 +66,7 @@ impl Providers {
             .await
     }
 
+    #[cfg(test)]
     pub(super) async fn extract(
         &self,
         tools: &Tools,
@@ -65,24 +76,34 @@ impl Providers {
     ) -> Outcome {
         let mut usage = Usage::default();
         let result = async {
-            let id = work
-                .track
-                .youtube_id
-                .as_deref()
-                .ok_or_else(|| failure("ID YouTube tidak tersedia"))?;
-            let mut text = tools.video_text(id).await.map_err(|error| {
-                let message = format!("Deskripsi YouTube tidak dapat diambil: {error}");
-                Failure::transient(message, None)
-            })?;
-            if text.title.is_empty() {
-                text.title.clone_from(&work.input_title);
-            }
-            self.extract_text(&text, config, key, &mut usage).await
+            let settings = self.settings(config).await?;
+            let text = self.video_text(tools, work).await?;
+            self.extract_text_with_settings(&text, config, key, &mut usage, settings)
+                .await
         }
         .await;
         Outcome { usage, result }
     }
 
+    pub(super) async fn video_text(&self, tools: &Tools, work: &Work) -> ProviderResult<VideoText> {
+        let id = work
+            .track
+            .youtube_id
+            .as_deref()
+            .ok_or_else(|| failure("ID YouTube tidak tersedia"))?;
+        let mut text = tools.video_text(id).await.map_err(|error| {
+            Failure::transient(
+                format!("Deskripsi YouTube tidak dapat diambil: {error}"),
+                None,
+            )
+        })?;
+        if text.title.is_empty() {
+            text.title.clone_from(&work.input_title);
+        }
+        Ok(text)
+    }
+
+    #[cfg(test)]
     async fn extract_text(
         &self,
         text: &VideoText,
@@ -91,33 +112,171 @@ impl Providers {
         usage: &mut Usage,
     ) -> ProviderResult<Proposal> {
         let settings = self.settings(config).await?;
+        self.extract_text_with_settings(text, config, key, usage, settings)
+            .await
+    }
+
+    pub(super) async fn extract_text_with_settings(
+        &self,
+        text: &VideoText,
+        config: &Configuration,
+        key: &str,
+        usage: &mut Usage,
+        settings: RequestSettings,
+    ) -> ProviderResult<Proposal> {
         let body = chat_body(text, config, settings);
         let request = self
-            .post(format!("{}/chat/completions", self.openrouter), key, body)
+            .post(
+                format!("{}/chat/completions", self.openrouter),
+                key,
+                body.to_string(),
+            )
             .timeout(Duration::from_secs(180));
         let data = provider_http::extraction_request(request, |data| {
             read_openrouter_usage(data, usage);
         })
         .await?;
-        let choice = &data["choices"][0];
-        if choice["finish_reason"] == "length" {
-            return Err(failure(
-                "Respons model terpotong. Coba reasoning yang lebih rendah atau model lain.",
-            ));
-        }
-        let content = choice["message"]["content"]
-            .as_str()
-            .ok_or_else(|| failure("OpenRouter tidak mengembalikan metadata"))?;
-        parse_video_proposal(content)
+        read_proposal(&data)
     }
 
-    fn post(&self, url: String, key: &str, body: Value) -> RequestBuilder {
+    pub(super) async fn submit_batch(
+        &self,
+        text: &VideoText,
+        token: &str,
+        config: &Configuration,
+        key: &str,
+        settings: RequestSettings,
+    ) -> ProviderResult<String> {
+        let mut chat = chat_body(text, config, settings);
+        if let Some(fields) = chat.as_object_mut() {
+            fields.remove("model");
+            fields.remove("provider");
+        }
+        let model = config
+            .model
+            .strip_suffix(":batch")
+            .ok_or_else(|| failure("Model Batch tidak valid"))?;
+        let request = BatchSubmission {
+            endpoint: "/v1/chat/completions",
+            model,
+            provider: (!config.provider.is_empty())
+                .then(|| json!({"only":[config.provider],"allow_fallbacks":false})),
+            requests: [json!({"custom_id":token,"body":chat})],
+        };
+        let request =
+            serde_json::to_string(&request).map_err(|_| failure("Permintaan Batch tidak valid"))?;
+        let response = provider_http::batch_submit(self.post(
+            format!("{}/batches", self.openrouter),
+            key,
+            request,
+        ))
+        .await?;
+        response["id"].as_str().filter(|id| valid_batch_id(id))
+            .map(str::to_owned)
+            .ok_or_else(|| failure("OpenRouter tidak mengembalikan ID Batch. Periksa Batch sebelum mencoba kembali."))
+    }
+
+    pub(super) async fn poll_batch(
+        &self,
+        id: &str,
+        token: &str,
+        key: &str,
+    ) -> ProviderResult<BatchPoll> {
+        if !valid_batch_id(id) {
+            return Err(failure("ID Batch tidak valid"));
+        }
+        let response = provider_http::batch_poll(
+            self.client
+                .get(format!("{}/batches/{id}", self.openrouter))
+                .bearer_auth(key),
+        )
+        .await?;
+        read_batch(&response, token)
+    }
+
+    fn post(&self, url: String, key: &str, body: String) -> RequestBuilder {
         self.client
             .post(url)
             .bearer_auth(key)
             .header("Content-Type", "application/json")
-            .body(body.to_string())
+            .body(body)
     }
+}
+
+pub(super) enum BatchPoll {
+    Waiting,
+    Finished(Outcome),
+}
+
+fn valid_batch_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+}
+
+fn read_batch(data: &Value, token: &str) -> ProviderResult<BatchPoll> {
+    match data["status"].as_str() {
+        Some("validating" | "in_progress" | "finalizing") => return Ok(BatchPoll::Waiting),
+        Some("completed" | "failed" | "expired" | "cancelled") => {}
+        _ => return Err(failure("Status Batch OpenRouter tidak dikenali")),
+    }
+    let mut usage = Usage::default();
+    read_openrouter_usage(data, &mut usage);
+    let result = match data["status"].as_str() {
+        Some("completed") => {
+            let row = data["results"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["custom_id"] == token));
+            let response = row.map(|row| &row["response"]);
+            match response {
+                Some(response) if response["status_code"] == 200 => {
+                    let body = &response["body"];
+                    if data["usage"].is_null() {
+                        read_openrouter_usage(body, &mut usage);
+                    } else if let Some(cached) =
+                        body.pointer("/usage/prompt_tokens_details/cached_tokens")
+                    {
+                        usage.cached_tokens = read_count(cached);
+                    }
+                    read_proposal(body)
+                }
+                _ => Err(failure(
+                    "OpenRouter gagal mengekstrak lagu dalam Batch. Lihat detail Batch di OpenRouter atau coba kembali.",
+                )),
+            }
+        }
+        Some("expired") => Err(failure(
+            "Batch OpenRouter kedaluwarsa. Coba ekstrak kembali.",
+        )),
+        Some("cancelled") => Err(failure("Provider membatalkan Batch OpenRouter.")),
+        _ => Err(failure(
+            "OpenRouter menolak Batch. Lihat detail Batch di OpenRouter atau pilih provider lain.",
+        )),
+    };
+    Ok(BatchPoll::Finished(Outcome { usage, result }))
+}
+
+fn read_proposal(data: &Value) -> ProviderResult<Proposal> {
+    let choice = &data["choices"][0];
+    match choice["finish_reason"].as_str() {
+        Some("length") => {
+            return Err(failure(
+                "Respons model terpotong. Coba reasoning yang lebih rendah atau model lain.",
+            ));
+        }
+        Some("content_filter" | "error") => {
+            return Err(failure(
+                "OpenRouter menghentikan respons sebelum metadata selesai.",
+            ));
+        }
+        _ => {}
+    }
+    let content = choice["message"]["content"]
+        .as_str()
+        .ok_or_else(|| failure("OpenRouter tidak mengembalikan metadata"))?;
+    parse_video_proposal(content)
 }
 
 fn failure(message: &str) -> Failure {
@@ -322,6 +481,109 @@ mod tests {
         assert_eq!(usage.actual_provider.as_deref(), Some("Test provider"));
     }
 
+    #[tokio::test]
+    async fn submits_and_polls_openrouter_batch_using_distinct_urls_and_one_usage_record() {
+        use axum::{
+            Json, Router,
+            http::HeaderMap,
+            routing::{get, post},
+        };
+        let app = Router::new()
+            .route("/batches", post(|headers: HeaderMap, body: String| async move {
+                assert_eq!(headers["authorization"], "Bearer synthetic-key");
+                assert!(body.starts_with(r#"{"endpoint":"/v1/chat/completions","model":"vendor/model","provider":{"#));
+                assert!(body.find(r#""provider":{"#).unwrap() < body.find(r#""requests":["#).unwrap());
+                let body: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(body["model"], "vendor/model");
+                assert_eq!(body["endpoint"], "/v1/chat/completions");
+                assert_eq!(body["provider"], json!({"only":["fixture"],"allow_fallbacks":false}));
+                assert_eq!(body["requests"][0]["custom_id"], "job");
+                assert!(body["requests"][0]["body"].get("provider").is_none());
+                assert_eq!(body["requests"][0]["body"]["max_tokens"], 16384);
+                assert_eq!(body["requests"][0]["body"]["reasoning"]["effort"], "high");
+                (axum::http::StatusCode::ACCEPTED, Json(json!({"id":"batch-123","status":"validating"})))
+            }))
+            .route("/batches/batch-123", get(|headers: HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer synthetic-key");
+                Json(json!({
+                    "status":"completed", "provider":"Fixture", "model":"vendor/resolved",
+                    "usage":{"prompt_tokens":50,"completion_tokens":100,"cost":0.0002},
+                    "results":[{"custom_id":"different","response":null},
+                        {"custom_id":"job","response":{"status_code":200,"body":{
+                            "usage":{"prompt_tokens":50,"completion_tokens":100,"cost":0.0002,
+                                "prompt_tokens_details":{"cached_tokens":15}},
+                            "choices":[{"finish_reason":"stop","message":{"content":json!({
+                                "titles":[{"text_language":"English","name":"Title"}],
+                                "artists":["Artist"],"context_description":"Context"
+                            }).to_string()}}]
+                        }}}
+                    ]
+                }))
+            }))
+            .route("/batches/pending", get(|| async { Json(json!({"status":"in_progress"})) }))
+            .route("/batches/failed", get(|| async {
+                Json(json!({"status":"failed","error":{"message":"Provider rejected the batch"}}))
+            }))
+            .route("/batches/missing", get(|| async { axum::http::StatusCode::GONE }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut providers = Providers::new().unwrap();
+        providers.openrouter = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let config = Configuration {
+            model: "vendor/model:batch".into(),
+            provider: "fixture".into(),
+            ..Configuration::default()
+        };
+        let input = VideoText {
+            title: "Original".into(),
+            description: "Video description".into(),
+        };
+        let settings = RequestSettings {
+            reasoning: Some(json!({"effort":"high"})),
+            max_tokens: 16384,
+            format: ResponseFormat::JsonSchema,
+            batch: true,
+        };
+        let id = providers
+            .submit_batch(&input, "job", &config, "synthetic-key", settings)
+            .await
+            .ok()
+            .unwrap();
+        assert_eq!(id, "batch-123");
+        let BatchPoll::Finished(outcome) = providers
+            .poll_batch(&id, "job", "synthetic-key")
+            .await
+            .ok()
+            .unwrap()
+        else {
+            panic!("Batch should be completed")
+        };
+        assert_eq!(outcome.result.ok().unwrap().fields.artists, ["Artist"]);
+        assert_eq!(outcome.usage.prompt_tokens, 50);
+        assert_eq!(outcome.usage.completion_tokens, 100);
+        assert_eq!(outcome.usage.cached_tokens, 15);
+        assert_eq!(outcome.usage.cost, Some(0.0002));
+        assert_eq!(outcome.usage.actual_provider.as_deref(), Some("Fixture"));
+        assert!(matches!(
+            providers
+                .poll_batch("pending", "job", "synthetic-key")
+                .await,
+            Ok(BatchPoll::Waiting)
+        ));
+        assert!(matches!(
+            providers.poll_batch("failed", "job", "synthetic-key").await,
+            Ok(BatchPoll::Finished(Outcome { result: Err(_), .. }))
+        ));
+        assert!(
+            providers
+                .poll_batch("missing", "job", "synthetic-key")
+                .await
+                .is_err()
+        );
+        assert!(!valid_batch_id("../invalid"));
+        server.abort();
+    }
+
     #[test]
     fn accepts_partial_results_and_rejects_invalid_response_shapes() {
         let proposal = parse_video_proposal(
@@ -382,6 +644,7 @@ mod tests {
                 input_title: title.into(),
                 token: "benchmark".into(),
                 attempt: 1,
+                batch: None,
             };
             let started = std::time::Instant::now();
             let outcome = providers

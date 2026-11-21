@@ -45,6 +45,7 @@ impl<T> Snapshot<T> {
 pub struct Model {
     id: String,
     name: String,
+    batch: bool,
     #[serde(skip)]
     prices: Prices,
     #[serde(skip)]
@@ -115,6 +116,7 @@ pub(super) struct RequestSettings {
     pub reasoning: Option<Value>,
     pub max_tokens: u64,
     pub format: ResponseFormat,
+    pub batch: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -242,6 +244,7 @@ fn includes(value: &Value, text: &str) -> bool {
 fn usable_id(id: &str) -> bool {
     id.len() <= 256
         && id.split_once('/').is_some_and(|(author, slug)| {
+            let author = author.strip_prefix('~').unwrap_or(author);
             [author, slug].into_iter().all(|part| {
                 !part.is_empty()
                     && part != "."
@@ -255,16 +258,18 @@ fn usable_id(id: &str) -> bool {
 
 fn parse_model(value: &Value) -> Option<Model> {
     let id = value["id"].as_str()?;
+    let batch = id.ends_with(":batch") && includes(&value["endpoints"], "/api/v1/batches");
     if !usable_id(id)
         || !includes(&value["architecture"]["input_modalities"], "text")
         || !includes(&value["architecture"]["output_modalities"], "text")
-        || !includes(&value["endpoints"], "/api/v1/chat/completions")
+        || (!batch && !includes(&value["endpoints"], "/api/v1/chat/completions"))
     {
         return None;
     }
     Some(Model {
         id: id.into(),
         name: value["name"].as_str().unwrap_or(id).into(),
+        batch,
         prices: Prices::read(&value["pricing"]),
         reasoning: ModelReasoning::read(&value["reasoning"]),
         max_tokens: token_limit(&value["top_provider"]["max_completion_tokens"]),
@@ -373,15 +378,32 @@ fn endpoint_route(model: &Model, endpoint: &Endpoint) -> Route {
 }
 
 fn automatic_route(model: &Model, endpoints: &[Endpoint]) -> Route {
+    // The latest-model aliases publish model capabilities without concrete endpoints.
+    let alias = model.id.starts_with('~') && endpoints.is_empty();
+    let reasoning_supported = if alias {
+        true
+    } else if model.batch {
+        !endpoints.is_empty() && endpoints.iter().all(Endpoint::reasoning)
+    } else {
+        endpoints.iter().any(Endpoint::reasoning)
+    };
+    let budget_limit = if alias {
+        budget_limit(model.max_tokens.unwrap_or(OUTPUT_CAP))
+    } else if model.batch
+        && endpoints
+            .iter()
+            .any(|endpoint| !endpoint.supports("reasoning"))
+    {
+        None
+    } else {
+        maximum_budget(endpoints, model)
+    };
     Route {
         id: String::new(),
         name: "Automatic (OpenRouter)".into(),
         prices: model.prices.clone(),
         max_completion_tokens: None,
-        reasoning: model.reasoning.options(
-            endpoints.iter().any(Endpoint::reasoning),
-            maximum_budget(endpoints, model),
-        ),
+        reasoning: model.reasoning.options(reasoning_supported, budget_limit),
     }
 }
 
@@ -399,8 +421,12 @@ fn maximum_budget(endpoints: &[Endpoint], model: &Model) -> Option<u64> {
                 .unwrap_or(OUTPUT_CAP)
         })
         .min()
-        .map(|limit| OUTPUT_CAP.min(limit).saturating_sub(1))
-        .filter(|limit| *limit >= MIN_BUDGET)
+        .and_then(budget_limit)
+}
+
+fn budget_limit(completion_limit: u64) -> Option<u64> {
+    let limit = OUTPUT_CAP.min(completion_limit).saturating_sub(1);
+    (limit >= MIN_BUDGET).then_some(limit)
 }
 
 fn request_settings(
@@ -434,6 +460,21 @@ fn request_settings(
         effort if route.reasoning.efforts.iter().any(|value| value == effort) => Some(json!({"effort":effort,"exclude":true})),
         _ => return Err(Failure::paused("Reasoning pilihan tidak tersedia untuk model dan provider ini. Periksa Metadata Manager.".into())),
     };
+    if model.batch
+        && config.provider.is_empty()
+        && reasoning.is_some()
+        && eligible.iter().any(|endpoint| {
+            if budget.is_some() {
+                !endpoint.supports("reasoning")
+            } else {
+                !endpoint.reasoning()
+            }
+        })
+    {
+        return Err(Failure::paused(
+            "Pilih provider Batch yang mendukung reasoning ini.".into(),
+        ));
+    }
     let mut any = false;
     let mut structured = true;
     let mut json_object = true;
@@ -463,6 +504,7 @@ fn request_settings(
         reasoning,
         max_tokens: OUTPUT_CAP.min(limit.or(model.max_tokens).unwrap_or(OUTPUT_CAP)),
         format,
+        batch: model.batch,
     })
 }
 
@@ -483,8 +525,14 @@ mod tests {
 
     #[test]
     fn validates_modality_and_public_model_paths() {
+        assert!(parse_model(&json!({
+            "id":"vendor/model:batch", "architecture":{"input_modalities":["text"],"output_modalities":["text"]},
+            "endpoints":["/api/v1/batches"]
+        })).unwrap().batch);
         assert!(!usable_id("vendor/../model"));
         assert!(!usable_id("vendor/model?x=1"));
+        assert!(!usable_id("~~vendor/model-latest"));
+        assert!(!usable_id("~../model-latest"));
         assert_eq!(fixture(Value::Null).prices.prompt_price, Some(0.0));
         assert_eq!(fixture(Value::Null).prices.completion_price, Some(0.5));
         assert_eq!(fixture(Value::Null).prices.cache_read_price, None);
@@ -492,6 +540,33 @@ mod tests {
             "id":"vendor/image", "architecture":{"input_modalities":["text"],"output_modalities":["image"]},
             "endpoints":["/api/v1/chat/completions"]
         })).is_none());
+    }
+
+    #[test]
+    fn latest_alias_uses_published_reasoning_without_pinnable_endpoints() {
+        let model = parse_model(&json!({
+            "id":"~vendor/model-latest", "architecture":{"input_modalities":["text"],"output_modalities":["text"]},
+            "endpoints":["/api/v1/chat/completions"],
+            "reasoning":{"mandatory":true,"supported_efforts":["low","high"],"supports_max_tokens":true},
+            "top_provider":{"max_completion_tokens":8192}
+        })).unwrap();
+        let route = automatic_route(&model, &[]);
+        assert!(route.reasoning.mandatory);
+        assert!(!route.reasoning.can_disable);
+        assert_eq!(route.reasoning.efforts, ["low", "high"]);
+        assert_eq!(route.reasoning.max_budget, Some(8191));
+        let mut config = Configuration {
+            model: model.id.clone(),
+            provider: String::new(),
+            reasoning: "high".into(),
+            ..Default::default()
+        };
+        let settings =
+            request_settings(&model, &[], &config).unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(settings.max_tokens, 8192);
+        assert_eq!(settings.reasoning.unwrap()["effort"], "high");
+        config.provider = "example".into();
+        assert!(request_settings(&model, &[], &config).is_err());
     }
 
     #[test]

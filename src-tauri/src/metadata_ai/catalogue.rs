@@ -30,7 +30,7 @@ impl Default for Configuration {
     }
 }
 
-pub(crate) const SCHEMA_VERSION: i64 = 10;
+pub(crate) const SCHEMA_VERSION: i64 = 11;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
@@ -45,6 +45,30 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
+    if version < 10 {
+        install_video_schema(&tx)?;
+    }
+    tx.execute_batch(
+        "ALTER TABLE metadata_jobs ADD COLUMN batch_id TEXT;
+         ALTER TABLE metadata_jobs ADD COLUMN batch_configuration TEXT;
+         DROP TRIGGER metadata_complete_update;
+         CREATE TRIGGER metadata_complete_update AFTER UPDATE OF json,title,artist ON tracks
+         WHEN NEW.in_library=1
+           AND EXISTS(SELECT 1 FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0
+                      AND status IN ('queued','running','failed') AND batch_configuration IS NULL)
+           AND NOT EXISTS(SELECT 1 FROM metadata_incomplete_tracks WHERE youtube_id=NEW.youtube_id)
+         BEGIN
+             DELETE FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0
+                 AND status IN ('queued','running','failed') AND batch_configuration IS NULL;
+         END;",
+    )
+    .map_err(err)?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+        .map_err(err)?;
+    tx.commit().map_err(err)
+}
+
+fn install_video_schema(tx: &Transaction<'_>) -> Result<()> {
     let had_jobs: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='metadata_jobs')",
         [], |row| row.get(0)
@@ -72,7 +96,7 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
          DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done','metadata_retry_at');",
     )
     .map_err(err)?;
-    migration::catalogue(&tx)?;
+    migration::catalogue(tx)?;
     tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
     if had_jobs {
         tx.execute_batch(
@@ -89,9 +113,7 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
          SELECT rowid,youtube_id,title,artist,album FROM searchable_tracks;",
     )
     .map_err(err)?;
-    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
-        .map_err(err)?;
-    tx.commit().map_err(err)
+    Ok(())
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -125,6 +147,12 @@ pub struct Work {
     pub input_title: String,
     pub token: String,
     pub attempt: u32,
+    pub batch: Option<Batch>,
+}
+
+pub struct Batch {
+    pub id: String,
+    pub configuration: Configuration,
 }
 
 #[derive(Default, Serialize)]
@@ -245,7 +273,14 @@ impl Library {
     pub fn recover_metadata_jobs(&self) -> Result<()> {
         self.connect()?
             .execute(
-                "UPDATE metadata_jobs SET status='queued',due=0 WHERE status='running'",
+                "UPDATE metadata_jobs
+                 SET status=CASE WHEN batch_id IS NOT NULL THEN 'submitted'
+                                 WHEN batch_configuration IS NOT NULL THEN 'failed'
+                                 ELSE 'queued' END,
+                     error=CASE WHEN batch_configuration IS NOT NULL AND batch_id IS NULL
+                                THEN 'Pengiriman Batch terputus. Periksa Batch di OpenRouter sebelum mencoba kembali.'
+                                ELSE NULL END,
+                     due=0 WHERE status='running'",
                 [],
             )
             .map_err(err)?;
@@ -298,15 +333,18 @@ impl Library {
     pub fn enqueue_metadata(&self, id: &str, replace: bool) -> Result<()> {
         validate_youtube_id(id)?;
         let db = self.connect()?;
-        let changed = db.execute(
-            "INSERT INTO metadata_jobs(youtube_id,token,created,manual,replace_edits)
+        let changed = db
+            .execute(
+                "INSERT INTO metadata_jobs(youtube_id,token,created,manual,replace_edits)
              SELECT youtube_id,?2,?3,1,?4 FROM tracks WHERE youtube_id=?1 AND in_library=1
              ON CONFLICT(youtube_id) DO UPDATE SET token=excluded.token,created=excluded.created,
              manual=1,replace_edits=excluded.replace_edits,attempt=0,due=0,
-             status='queued',proposal=NULL,error=NULL WHERE metadata_jobs.status NOT IN ('queued','running')
+             status='queued',proposal=NULL,error=NULL,batch_id=NULL,batch_configuration=NULL
+             WHERE metadata_jobs.status NOT IN ('queued','running','submitted')
              OR metadata_jobs.manual=0 AND metadata_jobs.status='queued'",
-            params![id, new_token(), now(), replace]
-        ).map_err(err)?;
+                params![id, new_token(), now(), replace],
+            )
+            .map_err(err)?;
         if changed == 0 {
             return Err("Lagu harus ada di Collections dan belum memiliki ekstraksi aktif".into());
         }
@@ -321,8 +359,9 @@ impl Library {
         } else {
             1
         };
+        let batch = configuration(&db)?.model.ends_with(":batch");
         let exists = db
-            .query_row(CLAIM_QUERY, params![now(), priority], |_| Ok(()))
+            .query_row(CLAIM_QUERY, params![now(), priority, batch], |_| Ok(()))
             .optional()
             .map_err(err)?
             .is_some();
@@ -337,13 +376,21 @@ impl Library {
         } else {
             1
         };
-        let item: Option<(String, String, u32, String)> = tx
-            .query_row(CLAIM_QUERY, params![now(), priority], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        let batch = configuration(&tx)?.model.ends_with(":batch");
+        let item = tx
+            .query_row(CLAIM_QUERY, params![now(), priority, batch], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, u32>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                ))
             })
             .optional()
             .map_err(err)?;
-        let Some((id, token, attempt, json)) = item else {
+        let Some((id, token, attempt, json, remote_id, batch_configuration)) = item else {
             return Ok(None);
         };
         let track: Track = serde_json::from_str(&json).map_err(err)?;
@@ -351,17 +398,59 @@ impl Library {
             .raw_title
             .clone()
             .unwrap_or_else(|| track.title.clone());
+        let batch = remote_id
+            .map(|id| -> Result<_> {
+                let configuration = batch_configuration.ok_or("Konfigurasi Batch hilang")?;
+                Ok(Batch {
+                    id,
+                    configuration: serde_json::from_str(&configuration).map_err(err)?,
+                })
+            })
+            .transpose()?;
+        let attempt = attempt + u32::from(batch.is_none());
         tx.execute(
-            "UPDATE metadata_jobs SET status='running',attempt=attempt+1,error=NULL WHERE youtube_id=?1",
-            [&id]
-        ).map_err(err)?;
+            "UPDATE metadata_jobs SET status='running',attempt=?2,error=NULL WHERE youtube_id=?1",
+            params![id, attempt],
+        )
+        .map_err(err)?;
         tx.commit().map_err(err)?;
         Ok(Some(Work {
             track,
             input_title,
             token,
-            attempt: attempt + 1,
+            attempt,
+            batch,
         }))
+    }
+
+    pub fn begin_metadata_batch(&self, work: &Work, config: &Configuration) -> Result<bool> {
+        self.connect()?
+            .execute(
+                "UPDATE metadata_jobs SET batch_configuration=?3
+             WHERE youtube_id=?1 AND token=?2 AND status='running' AND batch_configuration IS NULL",
+                params![
+                    work.track.youtube_id,
+                    work.token,
+                    serde_json::to_string(config).map_err(err)?
+                ],
+            )
+            .map(|updated| updated != 0)
+            .map_err(err)
+    }
+
+    pub fn defer_metadata_batch(
+        &self,
+        work: &Work,
+        remote_id: &str,
+        delay: Duration,
+        message: Option<&str>,
+    ) -> Result<()> {
+        self.connect()?.execute(
+            "UPDATE metadata_jobs SET status='submitted',batch_id=?3,due=?4,error=?5
+             WHERE youtube_id=?1 AND token=?2 AND status='running' AND batch_configuration IS NOT NULL",
+            params![work.track.youtube_id, work.token, remote_id, deadline(now(), delay), message],
+        ).map_err(err)?;
+        Ok(())
     }
 
     pub fn finish_metadata(
@@ -381,10 +470,7 @@ impl Library {
             .map_err(err)?;
         let usage = &outcome.usage;
         let date = now();
-        let defer_until = |delay: Duration| {
-            date.saturating_add(i64::try_from(delay.as_millis()).unwrap_or(i64::MAX))
-                .min(8_640_000_000_000_000)
-        };
+        let defer_until = |delay| deadline(date, delay);
         let backoff = date + 5_000 * 4_i64.pow(work.attempt.saturating_sub(1).min(2));
         let (status, proposal, error, due) = match &outcome.result {
             Ok(proposal) => (
@@ -445,7 +531,8 @@ impl Library {
                 }
             }
             tx.execute(
-                "UPDATE metadata_jobs SET status=?3,proposal=?4,error=?5,due=?6 WHERE youtube_id=?1 AND token=?2",
+                "UPDATE metadata_jobs SET status=?3,proposal=?4,error=?5,due=?6,batch_id=NULL,batch_configuration=NULL
+                 WHERE youtube_id=?1 AND token=?2",
                 params![id,work.token,status,proposal,error,due]
             ).map_err(err)?;
         }
@@ -533,7 +620,7 @@ impl Library {
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
         let condition = match category {
-            Category::Queue => "m.status IN ('queued','running','failed')",
+            Category::Queue => "m.status IN ('queued','running','submitted','failed')",
             Category::Confirmation => {
                 "m.status='ready' AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')"
             }
@@ -645,13 +732,25 @@ impl Library {
     }
 }
 
-const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json
+fn deadline(now: i64, delay: Duration) -> i64 {
+    now.saturating_add(i64::try_from(delay.as_millis()).unwrap_or(i64::MAX))
+        .min(8_640_000_000_000_000)
+}
+
+const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_id,m.batch_configuration
     FROM metadata_jobs m JOIN tracks t USING(youtube_id)
-    WHERE t.in_library=1 AND m.status='queued' AND m.due<=?1
-    AND COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='metadata_retry_at'),0)<=?1
-    AND m.manual>=?2
-    AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_incomplete_tracks i WHERE i.youtube_id=m.youtube_id))
-    ORDER BY m.manual DESC,m.due,m.created,m.youtube_id LIMIT 1";
+    WHERE m.youtube_id=coalesce(
+        (SELECT job.youtube_id FROM metadata_jobs job JOIN tracks member USING(youtube_id)
+         WHERE job.status='submitted' AND job.due<=?1 AND member.in_library=1
+         ORDER BY job.manual DESC,job.due,job.created,job.youtube_id LIMIT 1),
+        (SELECT job.youtube_id FROM metadata_jobs job JOIN tracks member USING(youtube_id)
+         WHERE job.status='queued' AND job.due<=?1 AND member.in_library=1
+           AND COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='metadata_retry_at'),0)<=?1
+           AND job.manual>=?2
+           AND (job.manual=1 OR EXISTS(SELECT 1 FROM metadata_incomplete_tracks i WHERE i.youtube_id=job.youtube_id))
+           AND (NOT ?3 OR 4 > (SELECT count(*) FROM metadata_jobs WHERE status='submitted'))
+         ORDER BY job.manual DESC,job.due,job.created,job.youtube_id LIMIT 1)
+    )";
 
 impl Library {
     pub fn has_due_metadata(&self) -> Result<bool> {
@@ -661,7 +760,8 @@ impl Library {
         } else {
             1
         };
-        db.query_row(CLAIM_QUERY, params![now(), priority], |_| Ok(()))
+        let batch = configuration(&db)?.model.ends_with(":batch");
+        db.query_row(CLAIM_QUERY, params![now(), priority, batch], |_| Ok(()))
             .optional()
             .map(|result| result.is_some())
             .map_err(err)

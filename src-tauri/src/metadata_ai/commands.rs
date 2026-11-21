@@ -1,7 +1,10 @@
 use super::credentials::ProviderKey;
 use super::openrouter_catalogue::{Model, Route};
-use super::providers::Providers;
-use super::{Category, Configuration, JobPage, MetadataEdits, Result, UsagePage, credentials, err};
+use super::providers::{BatchPoll, Providers};
+use super::{
+    Category, Configuration, Failure, JobPage, MetadataEdits, Outcome, Result, Usage, UsagePage,
+    Work, credentials, err,
+};
 use crate::library::Library;
 use crate::models::Track;
 use crate::online::Tools;
@@ -18,6 +21,33 @@ use tokio::sync::Notify;
 use zeroize::Zeroizing;
 
 const CHANGED: &str = "metadata-manager-changed";
+
+const BATCH_POLL_INTERVAL: Duration = Duration::from_secs(60);
+
+enum Step {
+    Finished(Outcome),
+    Waiting {
+        id: String,
+        delay: Duration,
+        failure: Option<Failure>,
+    },
+}
+
+impl Step {
+    fn failed(failure: Failure) -> Self {
+        Self::Finished(Outcome {
+            usage: Usage::default(),
+            result: Err(failure),
+        })
+    }
+
+    fn failure(&self) -> Option<&Failure> {
+        match self {
+            Self::Finished(outcome) => outcome.result.as_ref().err(),
+            Self::Waiting { failure, .. } => failure.as_ref(),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct MetadataAi {
@@ -125,24 +155,35 @@ impl MetadataAi {
             return;
         };
         let _ = app.emit(CHANGED, ());
-        let outcome = self
-            .providers
-            .extract(&self.tools, &work, &config, &openrouter)
-            .await;
+        let work = Arc::new(work);
+        let config = work
+            .batch
+            .as_ref()
+            .map_or(config, |batch| batch.configuration.clone());
+        let step = self.run_step(library, &work, &config, &openrouter).await;
         drop(openrouter);
-        if let (Err(failure), Ok(mut pause)) = (&outcome.result, self.pause.lock())
+        if let (Some(failure), Ok(mut pause)) = (step.failure(), self.pause.lock())
             && failure.pause
             && revision == self.revision.load(Ordering::Relaxed)
         {
             *pause = Some(failure.message.clone());
         }
-        // SQLite can be temporarily busy or the disk full. Preserve the paid response
-        // and retry publication without issuing another request.
-        let pending = Arc::new((work, config, outcome));
+        // Preserve a paid response or Batch ID even if the database is temporarily busy.
+        let pending = Arc::new((work, config, step));
         loop {
             let pending = pending.clone();
             if library
-                .run(move |library| library.finish_metadata(&pending.0, &pending.1, &pending.2))
+                .run(move |library| match &pending.2 {
+                    Step::Finished(outcome) => {
+                        library.finish_metadata(&pending.0, &pending.1, outcome)
+                    }
+                    Step::Waiting { id, delay, failure } => library.defer_metadata_batch(
+                        &pending.0,
+                        id,
+                        *delay,
+                        failure.as_ref().map(|failure| failure.message.as_str()),
+                    ),
+                })
                 .await
                 .is_ok()
             {
@@ -151,6 +192,74 @@ impl MetadataAi {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
         let _ = app.emit(CHANGED, ());
+    }
+
+    async fn run_step(
+        &self,
+        library: &Library,
+        work: &Arc<Work>,
+        config: &Configuration,
+        key: &str,
+    ) -> Step {
+        if let Some(batch) = &work.batch {
+            return match self.providers.poll_batch(&batch.id, &work.token, key).await {
+                Ok(BatchPoll::Finished(outcome)) => Step::Finished(outcome),
+                Ok(BatchPoll::Waiting) => Step::Waiting {
+                    id: batch.id.clone(),
+                    delay: BATCH_POLL_INTERVAL,
+                    failure: None,
+                },
+                Err(failure) if failure.retry || failure.pause => Step::Waiting {
+                    id: batch.id.clone(),
+                    delay: BATCH_POLL_INTERVAL.max(failure.retry_after.unwrap_or_default()),
+                    failure: Some(failure),
+                },
+                Err(failure) => Step::failed(failure),
+            };
+        }
+
+        let settings = match self.providers.settings(config).await {
+            Ok(settings) => settings,
+            Err(failure) => return Step::failed(failure),
+        };
+        let text = match self.providers.video_text(&self.tools, work).await {
+            Ok(text) => text,
+            Err(failure) => return Step::failed(failure),
+        };
+        if !settings.batch {
+            let mut usage = Usage::default();
+            let result = self
+                .providers
+                .extract_text_with_settings(&text, config, key, &mut usage, settings)
+                .await;
+            return Step::Finished(Outcome { usage, result });
+        }
+        let active = library
+            .run({
+                let work = work.clone();
+                let config = config.clone();
+                move |library| library.begin_metadata_batch(&work, &config)
+            })
+            .await;
+        match active {
+            Ok(true) => {}
+            Ok(false) => {
+                return Step::failed(Failure::terminal("Pekerjaan metadata sudah berubah".into()));
+            }
+            Err(error) => return Step::failed(Failure::transient(error, None)),
+        }
+        match self
+            .providers
+            .submit_batch(&text, &work.token, config, key, settings)
+            .await
+        {
+            Ok(id) => Step::Waiting {
+                id,
+                delay: BATCH_POLL_INTERVAL,
+                failure: None,
+            },
+            Err(failure) => Step::failed(failure),
+        }
     }
 }
 
