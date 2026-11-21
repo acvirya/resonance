@@ -450,6 +450,215 @@ fn older_queue_migration_recovers_removed_jobs_without_reopening_rejected_result
 }
 
 #[test]
+fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_missing_jobs() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let config = db.metadata_configuration().unwrap();
+    let queued = "queue______";
+    let retry = "retry______";
+    let unscanned = "unscanned__";
+    let mut active = None;
+    for (id, outcome) in [
+        (OTHER, Some(success())),
+        (
+            retry,
+            Some(Outcome {
+                usage: Usage::default(),
+                result: Err(Failure {
+                    message: "retry 'quoted'\0 Unicode ✓".into(),
+                    retry: true,
+                    pause: false,
+                    retry_after: None,
+                }),
+            }),
+        ),
+        (
+            PLAYBACK,
+            Some(Outcome {
+                usage: Usage::default(),
+                result: Err(Failure {
+                    message: "failed".into(),
+                    retry: false,
+                    pause: false,
+                    retry_after: None,
+                }),
+            }),
+        ),
+        (SONG, None),
+    ] {
+        db.remember(missing_title(id), "add").unwrap();
+        db.enqueue_metadata(id, false).unwrap();
+        let work = db.claim_metadata().unwrap().unwrap();
+        if let Some(outcome) = outcome {
+            db.finish_metadata(&work, &config, &outcome).unwrap();
+            if id == retry {
+                let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+                sql.execute(
+                    "UPDATE metadata_jobs SET due=?1 WHERE youtube_id=?2",
+                    rusqlite::params![i64::MAX, retry],
+                )
+                .unwrap();
+            }
+        } else {
+            active = Some(work);
+        }
+    }
+    let batch = "batch______";
+    db.remember(missing_title(batch), "add").unwrap();
+    db.enqueue_metadata(batch, false).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    assert!(db.begin_metadata_batch(&work, &config).unwrap());
+    db.defer_metadata_batch(
+        &work,
+        "remote-batch",
+        std::time::Duration::from_secs(60),
+        None,
+    )
+    .unwrap();
+    for id in [queued, unscanned] {
+        db.remember(missing_title(id), "add").unwrap();
+    }
+    db.enqueue_metadata(queued, false).unwrap();
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    let page = db.metadata_jobs(Category::Queue, "no matches", 0).unwrap();
+    assert_eq!((page.total, page.actionable), (0, 2));
+    assert_eq!(db.clear_metadata_queue().unwrap(), 2);
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(db.clear_metadata_queue().unwrap(), 0);
+    let queue = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    let mut statuses = queue
+        .items
+        .iter()
+        .map(|job| job.status.as_str())
+        .collect::<Vec<_>>();
+    statuses.sort_unstable();
+    assert_eq!(statuses, ["failed", "running", "submitted"]);
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
+    db.finish_metadata(&active.unwrap(), &config, &success())
+        .unwrap();
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        2
+    );
+
+    db.enqueue_metadata(queued, true).unwrap();
+    let change = &db.undo_history().unwrap()[0];
+    assert_eq!(change.label, "Clear metadata queue");
+    db.undo_change(&change.id).unwrap();
+    let queue = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(queue.actionable, 2);
+    let newer = queue
+        .items
+        .iter()
+        .find(|job| job.track.youtube_id.as_deref() == Some(queued))
+        .unwrap();
+    assert!(newer.replace_edits);
+    let restored = queue
+        .items
+        .iter()
+        .find(|job| job.track.youtube_id.as_deref() == Some(retry))
+        .unwrap();
+    assert_eq!(
+        restored.error.as_deref(),
+        Some("retry 'quoted'\0 Unicode ✓")
+    );
+}
+
+#[test]
+fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(missing_title(SONG), "add").unwrap();
+    db.edit_metadata(
+        SONG,
+        [
+            ("album".into(), json!("Kept album")),
+            ("artists".into(), json!(["Manual"])),
+        ]
+        .into(),
+    )
+    .unwrap();
+    db.enqueue_metadata(SONG, true).unwrap();
+    let work = db.claim_metadata().unwrap().unwrap();
+    let outcome = success();
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &outcome)
+        .unwrap();
+    let mut sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    let tx = sql.transaction().unwrap();
+    let proposal = serde_json::to_string(outcome.result.as_ref().ok().unwrap()).unwrap();
+    for n in 0..251 {
+        let id = format!("A{n:010}");
+        tx.execute(
+            "INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library)
+                    VALUES(?1,?2,'Music title','Source artist','Source album',240,1)",
+            rusqlite::params![id, serde_json::to_string(&track(&id)).unwrap()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO metadata_jobs(youtube_id,token,created,status,proposal)
+                    VALUES(?1,?1,0,'ready',?2)",
+            rusqlite::params![id, proposal],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    let ready = db
+        .metadata_jobs(Category::Confirmation, "No matches", 0)
+        .unwrap();
+    assert_eq!((ready.total, ready.actionable), (0, 252));
+    sql.execute(
+        "UPDATE metadata_jobs SET proposal='invalid' WHERE youtube_id=?1",
+        [SONG],
+    )
+    .unwrap();
+    let before = db.undo_history().unwrap().len();
+    assert!(db.approve_all_metadata().is_err());
+    assert_eq!(db.undo_history().unwrap().len(), before);
+    assert_eq!(
+        db.metadata_jobs(Category::Extracted, "", 0).unwrap().total,
+        0
+    );
+    sql.execute(
+        "UPDATE metadata_jobs SET proposal=?1 WHERE youtube_id=?2",
+        rusqlite::params![proposal, SONG],
+    )
+    .unwrap();
+    assert_eq!(db.approve_all_metadata().unwrap(), 252);
+    assert_eq!(db.approve_all_metadata().unwrap(), 0);
+    let updated = db.get(SONG).unwrap().unwrap();
+    assert_eq!(updated.album.as_deref(), Some("Kept album"));
+    assert_eq!(updated.artist.as_deref(), Some("Performer"));
+    assert_eq!(
+        db.metadata_jobs(Category::Extracted, "AI title", 0)
+            .unwrap()
+            .total,
+        252
+    );
+    let history = db.undo_history().unwrap();
+    assert_eq!(history.len(), before + 1);
+    assert_eq!(history[0].label, "Confirm all AI metadata");
+    db.undo_change(&history[0].id).unwrap();
+    assert_eq!(
+        db.get(SONG).unwrap().unwrap().artist.as_deref(),
+        Some("Manual")
+    );
+    assert_eq!(
+        db.metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        252
+    );
+}
+
+#[test]
 fn album_only_edit_invalidates_in_flight_auto_result_and_explicit_extraction_still_works() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();

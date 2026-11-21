@@ -435,6 +435,15 @@ pub async fn metadata_remove_job(
 }
 
 #[tauri::command]
+pub async fn metadata_clear_queue(app: AppHandle, library: State<'_, Library>) -> Result<usize> {
+    let removed = library
+        .run(|library| library.clear_metadata_queue())
+        .await?;
+    let _ = app.emit(CHANGED, ());
+    Ok(removed)
+}
+
+#[tauri::command]
 pub async fn metadata_dismiss(
     app: AppHandle,
     library: State<'_, Library>,
@@ -472,6 +481,15 @@ pub async fn metadata_approve(
         .await?;
     let _ = app.emit(CHANGED, ());
     Ok(track)
+}
+
+#[tauri::command]
+pub async fn metadata_approve_all(app: AppHandle, library: State<'_, Library>) -> Result<usize> {
+    let approved = library
+        .run(|library| library.approve_all_metadata())
+        .await?;
+    let _ = app.emit(CHANGED, ());
+    Ok(approved)
 }
 
 #[tauri::command]

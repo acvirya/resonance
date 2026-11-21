@@ -5,7 +5,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { metadataAi, metadataChanged, metadataPageSize } from '$lib/services/metadata-ai';
-  import { replaceCatalogueTrack } from '$lib/services/catalogue';
+  import { refreshCatalogue, replaceCatalogueTrack } from '$lib/services/catalogue';
   import { library } from '$lib/stores/library.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { undo } from '$lib/stores/undo.svelte';
@@ -14,7 +14,7 @@
     MetadataCategory,
     MetadataEdits,
     MetadataJob,
-    MetadataPage,
+    MetadataJobPage,
     MetadataSettings,
   } from '$lib/types/metadata-ai';
   import MetadataModelSettings from './MetadataModelSettings.svelte';
@@ -22,6 +22,7 @@
   import MetadataProposal from './MetadataProposal.svelte';
   import MetadataReview from './MetadataReview.svelte';
   import MetadataUsageHistory from './MetadataUsageHistory.svelte';
+  import Modal from './Modal.svelte';
   import SearchField from './SearchField.svelte';
   import TrackCover from './TrackCover.svelte';
 
@@ -39,6 +40,7 @@
     extracted: 'Applied',
   };
   const native = isTauri();
+  const bulkDescriptionId = $props.id();
   let category = $derived(
     categories.find((item) => item.id === page.url.searchParams.get('filter')) ?? categories[0],
   );
@@ -46,11 +48,12 @@
   let trackId = $derived(page.url.searchParams.get('track'));
   let view = $derived(pageMemory.get(`metadata:${category.id}`));
   let settings = $state<MetadataSettings>();
-  let loaded = $state<{ category: MetadataCategory; page: MetadataPage<MetadataJob> }>();
+  let loaded = $state<{ category: MetadataCategory; page: MetadataJobPage }>();
   let jobs = $derived(loaded?.category === category.id ? loaded.page : undefined);
   let error = $state('');
   let busy = $state(false);
   let mutation = $state('');
+  let bulkAction = $state<'clear' | 'confirm' | null>(null);
   let expanded = $state<string | null>(null);
   let revision = $state(0);
   let clock = $state(Date.now());
@@ -155,6 +158,24 @@
     void undo.refresh();
     toasts.show('AI metadata applied. You can undo this change from the Resonance menu.', 'info');
   }
+
+  async function applyBulkAction() {
+    if (!bulkAction) return;
+    const clear = bulkAction === 'clear';
+    await act(bulkAction, async () => {
+      const count = await (clear ? metadataAi.clearQueue() : metadataAi.approveAll());
+      bulkAction = null;
+      if (count) {
+        void undo.refresh();
+        if (!clear) await refreshCatalogue();
+      }
+      const label = `${count} ${count === 1 ? 'track' : 'tracks'}`;
+      toasts.show(
+        clear ? `Removed ${label} from the queue.` : `Applied AI metadata to ${label}.`,
+        'info',
+      );
+    });
+  }
 </script>
 
 {#snippet currentMetadata(job: MetadataJob)}
@@ -233,19 +254,30 @@
         />
       {/key}
     {:else}
-      {#key category.id}
-        <SearchField
-          bind:value={
-            () => view.search,
-            (search) => {
-              view.search = search;
-              view.offset = 0;
+      <div class="flex flex-wrap items-center gap-2">
+        {#key category.id}
+          <SearchField
+            bind:value={
+              () => view.search,
+              (search) => {
+                view.search = search;
+                view.offset = 0;
+              }
             }
-          }
-          label="Search metadata tracks"
-          maxlength={200}
-        />
-      {/key}
+            label="Search metadata tracks"
+            maxlength={200}
+          />
+        {/key}
+        {#if category.id !== 'extracted'}
+          <button
+            type="button"
+            class="button-secondary shrink-0"
+            disabled={!!mutation || !jobs?.actionable}
+            onclick={() => (bulkAction = category.id === 'queue' ? 'clear' : 'confirm')}
+            >{category.id === 'queue' ? 'Clear queue' : 'Confirm all'}</button
+          >
+        {/if}
+      </div>
       {#if error}<p role="status" class="text-sm text-amber-300">{error}</p>{/if}
       <section class="min-w-0 space-y-2" aria-label={category.name} aria-busy={busy}>
         {#each jobs?.items ?? [] as job (job.track.id)}
@@ -348,4 +380,36 @@
   </div>
 {:else}
   <p class="text-sm text-zinc-400">Metadata Manager is available in the desktop app.</p>
+{/if}
+
+{#if bulkAction}
+  {@const clear = bulkAction === 'clear'}
+  <Modal
+    title={clear ? 'Clear metadata queue?' : 'Confirm all AI metadata?'}
+    descriptionId={bulkDescriptionId}
+    busy={!!mutation}
+    onclose={() => (bulkAction = null)}
+  >
+    <p id={bulkDescriptionId} class="text-sm text-zinc-300">
+      {clear
+        ? 'Remove all queued jobs, including jobs outside your search. Any current Collections scan will stop adding jobs. Extractions in progress will continue.'
+        : 'Apply every suggestion awaiting confirmation, including tracks outside your search. Suggested values may replace previous manual edits.'}
+      You can undo this from the Resonance menu.
+    </p>
+    <div class="mt-4 flex flex-wrap justify-end gap-2">
+      <button
+        type="button"
+        class="button-secondary"
+        data-initial-focus
+        disabled={!!mutation}
+        onclick={() => (bulkAction = null)}>Cancel</button
+      >
+      <button
+        type="button"
+        class="button-primary"
+        disabled={!!mutation}
+        onclick={() => void applyBulkAction()}>{clear ? 'Clear queue' : 'Confirm all'}</button
+      >
+    </div>
+  </Modal>
 {/if}

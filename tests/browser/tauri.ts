@@ -323,6 +323,10 @@ export async function installTauriFixture(
               case 'metadata_remove_job':
                 if (metadataState === 'queued') metadataState = 'none';
                 return;
+              case 'metadata_clear_queue':
+                if (metadataState !== 'queued') return 0;
+                metadataState = metadataBatch ? 'submitted' : 'none';
+                return 1;
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
                 const current =
@@ -332,9 +336,15 @@ export async function installTauriFixture(
                   (metadataState === 'extracted' && args.category === 'extracted');
                 const matches =
                   current && track?.title.toLowerCase().includes(String(args.search).toLowerCase());
+                const actionable =
+                  (metadataState === 'queued' && args.category === 'queue') ||
+                  (metadataState === 'ready' && args.category === 'confirmation')
+                    ? 1
+                    : 0;
                 return matches
                   ? {
                       total: 1,
+                      actionable,
                       items: [
                         {
                           track,
@@ -353,7 +363,7 @@ export async function installTauriFixture(
                         },
                       ],
                     }
-                  : { total: 0, items: [] };
+                  : { total: 0, actionable, items: [] };
               }
               case 'metadata_reset': {
                 const previous = all().find((item) => item.youtubeId === args.youtubeId)!;
@@ -371,10 +381,15 @@ export async function installTauriFixture(
                 return track;
               }
               case 'metadata_edit':
+              case 'metadata_approve_all':
               case 'metadata_approve': {
-                const approving = command === 'metadata_approve';
-                const previous = all().find((item) => item.youtubeId === args.youtubeId)!;
-                const { album, ...edits } = args.edits as MetadataEdits;
+                const bulk = command === 'metadata_approve_all';
+                if (bulk && metadataState !== 'ready') return 0;
+                const approving = command !== 'metadata_edit';
+                const previous = bulk
+                  ? get(base[0])
+                  : all().find((item) => item.youtubeId === args.youtubeId)!;
+                const { album, ...edits } = (args.edits ?? {}) as MetadataEdits;
                 const fields = {
                   ...previous.metadata,
                   ...(approving ? proposal.fields : {}),
@@ -407,7 +422,7 @@ export async function installTauriFixture(
                 db.records[track.id] = track;
                 persist();
                 if (approving) metadataState = 'extracted';
-                return track;
+                return bulk ? 1 : track;
               }
               case 'metadata_usage': {
                 const totals = {

@@ -87,6 +87,10 @@ export interface MetadataPage<T> {
   total: number;
 }
 
+export interface MetadataJobPage extends MetadataPage<MetadataJob> {
+  actionable: number;
+}
+
 export interface MetadataUsage {
   promptTokens: number;
   completionTokens: number;

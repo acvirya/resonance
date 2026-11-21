@@ -46,6 +46,42 @@ test('removes a queued extraction through the queue action', async ({ page }) =>
   ]);
 });
 
+test('clears queued jobs after confirmation and keeps a submitted extraction visible', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await installTauriFixture(page, { metadataRetryAt: Date.now() + 60_000, metadataBatch: true });
+  await page.goto('/collections?tab=metadata');
+  const clear = page.getByRole('button', { name: 'Clear queue', exact: true });
+  const modal = page.getByRole('alertdialog', { name: 'Clear metadata queue?' });
+  await clear.click();
+  await expect(modal).toContainText('Extractions in progress will continue');
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText(/Waiting to retry/)).toBeVisible();
+  await clear.click();
+  await modal.getByRole('button', { name: 'Clear queue' }).click();
+  await expect(modal).toBeHidden();
+  await expect(page.getByText(/Waiting for OpenRouter Batch/)).toBeVisible();
+  await expect(clear).toBeDisabled();
+});
+
+test('confirms suggestions across search results and shows the updated track as extracted', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { metadataReady: true });
+  await page.goto('/collections?tab=metadata&filter=confirmation');
+  await page.getByRole('searchbox', { name: 'Search metadata tracks' }).fill('missing-title-test');
+  await expect(page.getByText('No matching tracks.')).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm all', exact: true }).click();
+  const modal = page.getByRole('alertdialog', { name: 'Confirm all AI metadata?' });
+  await expect(modal).toContainText('may replace previous manual edits');
+  await modal.getByRole('button', { name: 'Confirm all' }).click();
+  await expect(modal).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Confirm all', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Extracted', exact: true }).click();
+  await expect(page.getByText('Canonical fixture title', { exact: true })).toBeVisible();
+});
+
 test('saves model, provider and valid reasoning automatically across tabs and reloads', async ({
   page,
 }) => {

@@ -4,10 +4,9 @@ import type {
   MetadataCategory,
   MetadataConfiguration,
   MetadataEdits,
-  MetadataJob,
+  MetadataJobPage,
   MetadataKey,
   MetadataModel,
-  MetadataPage,
   MetadataReasoning,
   MetadataRoute,
   MetadataSettings,
@@ -39,11 +38,12 @@ export const metadataAi = {
     return result;
   },
   jobs: (category: MetadataCategory, search: string, offset: number) =>
-    invoke<MetadataPage<MetadataJob>>('metadata_jobs', { category, search, offset }),
+    invoke<MetadataJobPage>('metadata_jobs', { category, search, offset }),
   enqueue: (youtubeId: string, replaceEdits: boolean) =>
     invoke<void>('metadata_enqueue', { youtubeId, replaceEdits }),
   removeJob: (youtubeId: string, token: string) =>
     invoke<void>('metadata_remove_job', { youtubeId, token }),
+  clearQueue: () => invoke<number>('metadata_clear_queue'),
   dismiss: (youtubeId: string, token: string) =>
     invoke<void>('metadata_dismiss', { youtubeId, token }),
   edit: (youtubeId: string, edits: MetadataEdits) =>
@@ -51,6 +51,7 @@ export const metadataAi = {
   reset: (youtubeId: string) => invoke<Track>('metadata_reset', { youtubeId }),
   approve: (youtubeId: string, token: string, replaceEdits: boolean, edits: MetadataEdits) =>
     invoke<Track>('metadata_approve', { youtubeId, token, replaceEdits, edits }),
+  approveAll: () => invoke<number>('metadata_approve_all'),
   resume: () => invoke<void>('metadata_resume'),
   usage: (youtubeId: string | null, offset: number) =>
     invoke<MetadataUsagePage>('metadata_usage', { youtubeId, offset }),

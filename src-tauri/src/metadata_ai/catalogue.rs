@@ -195,6 +195,7 @@ pub enum Category {
 pub struct JobPage {
     pub items: Vec<JobRow>,
     pub total: u32,
+    pub actionable: u32,
 }
 
 #[derive(Serialize)]
@@ -660,6 +661,43 @@ impl Library {
         Ok(())
     }
 
+    pub fn clear_metadata_queue(&self) -> Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        history::begin(&tx, "Clear metadata queue")?;
+        // Restore only jobs that still belong in Collections, without replacing newer work.
+        tx.execute(
+            "INSERT INTO undo_changes(event_id,sql)
+             SELECT context.event_id, format(
+                'INSERT INTO metadata_jobs(youtube_id,token,created,manual,replace_edits,due,attempt,error)
+                 SELECT %Q,%Q,%d,%d,%d,%d,%d,%s FROM tracks
+                 WHERE youtube_id=%Q AND in_library=1
+                   AND (%d=1 OR EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=%Q))
+                 ON CONFLICT(youtube_id) DO NOTHING;',
+                 m.youtube_id,m.token,m.created,m.manual,m.replace_edits,m.due,m.attempt,
+                 CASE WHEN m.error IS NULL THEN 'NULL' ELSE format('CAST(X''%s'' AS TEXT)',hex(m.error)) END,
+                 m.youtube_id,m.manual,m.youtube_id)
+             FROM metadata_jobs m CROSS JOIN undo_context context
+             WHERE m.status='queued' AND m.discard_result=0",
+            [],
+        ).map_err(err)?;
+        let removed = tx
+            .execute(
+                "DELETE FROM metadata_jobs WHERE status='queued' AND discard_result=0",
+                [],
+            )
+            .map_err(err)?;
+        // The in-progress Collections scan would otherwise refill the queue on its next batch.
+        if removed > 0 && has_setting(&tx, "metadata_auto")? {
+            set_setting(&tx, "metadata_seed_done", "1")?;
+        }
+        history::finish(&tx)?;
+        tx.commit().map_err(err)?;
+        Ok(removed)
+    }
+
     pub fn dismiss_metadata(&self, id: &str, token: &str) -> Result<()> {
         validate_youtube_id(id)?;
         let db = self.connect()?;
@@ -762,8 +800,6 @@ impl Library {
         if replace != confirmed_replace {
             return Err("Konfirmasi penggantian edit diperlukan".into());
         }
-        let mut track: Track = serde_json::from_str(&json).map_err(err)?;
-        let proposal = serde_json::from_str(&proposal).map_err(err)?;
         history::begin(
             &tx,
             if replace {
@@ -772,11 +808,54 @@ impl Library {
                 "Apply AI metadata"
             },
         )?;
-        apply_proposal(&mut track, token.into(), proposal);
-        apply_edits(&mut track, edits)?;
-        write_track(&tx, &track)?;
+        apply_ready_proposal(&tx, &json, &proposal, token.into(), edits)?;
         history::finish(&tx)?;
         tx.commit().map_err(err)
+    }
+
+    pub fn approve_all_metadata(&self) -> Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        history::begin(&tx, "Confirm all AI metadata")?;
+        let mut count = 0;
+        let mut cursor = String::new();
+        {
+            let mut statement = tx
+                .prepare(&format!(
+                    "SELECT m.youtube_id,m.token,t.json,m.proposal
+                 FROM metadata_jobs m JOIN tracks t USING(youtube_id)
+                 WHERE m.youtube_id>?1 AND t.in_library=1 AND {READY_CONDITION}
+                 ORDER BY m.youtube_id LIMIT 250"
+                ))
+                .map_err(err)?;
+            loop {
+                let batch = statement
+                    .query_map([&cursor], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                        ))
+                    })
+                    .map_err(err)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(err)?;
+                if batch.is_empty() {
+                    break;
+                }
+                for (id, token, json, proposal) in batch {
+                    apply_ready_proposal(&tx, &json, &proposal, token, MetadataEdits::new())?;
+                    cursor = id;
+                    count += 1;
+                }
+            }
+        }
+        history::finish(&tx)?;
+        tx.commit().map_err(err)?;
+        Ok(count)
     }
 
     pub fn metadata_jobs(&self, category: Category, search: &str, offset: u32) -> Result<JobPage> {
@@ -785,10 +864,7 @@ impl Library {
         let condition = match category {
             Category::Queue => "m.status IN ('queued','running','submitted','failed') AND m.discard_result=0
                 AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_auto_tracks WHERE youtube_id=t.youtube_id))",
-            Category::Confirmation => {
-                "m.status='ready' AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')
-                   AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=t.youtube_id))"
-            }
+            Category::Confirmation => READY_CONDITION,
             Category::Extracted => "json_extract(t.json,'$.metadata.extractionId') IS NOT NULL",
         };
         let terms = crate::library::search_terms(search);
@@ -804,6 +880,24 @@ impl Library {
         let total = tx
             .query_row(&format!("SELECT count(*) {common}"), [&terms], |r| r.get(0))
             .map_err(err)?;
+        let actionable = match category {
+            Category::Queue => tx
+                .query_row(
+                    "SELECT count(*) FROM metadata_jobs WHERE status='queued' AND discard_result=0",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(err)?,
+            Category::Confirmation if !terms.is_empty() => tx
+                .query_row(
+                    &format!("SELECT count(*) FROM {join} WHERE t.in_library=1 AND {condition}"),
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(err)?,
+            Category::Confirmation => total,
+            Category::Extracted => 0,
+        };
         let proposal = if matches!(category, Category::Confirmation) {
             "m.proposal"
         } else {
@@ -851,7 +945,11 @@ impl Library {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(JobPage { items, total })
+        Ok(JobPage {
+            items,
+            total,
+            actionable,
+        })
     }
 
     pub fn metadata_usage(&self, id: Option<&str>, offset: u32) -> Result<UsagePage> {
@@ -959,14 +1057,30 @@ fn read_usage(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Usage>
     })
 }
 
+const READY_CONDITION: &str = "m.status='ready' AND m.discard_result=0 AND m.proposal IS NOT NULL
+    AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')
+    AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=t.youtube_id))";
+
 fn ready_proposal(tx: &Transaction<'_>, id: &str, token: &str) -> Result<(String, String, bool)> {
     tx.query_row(
-        "SELECT t.json,m.proposal,m.replace_edits FROM metadata_jobs m JOIN tracks t USING(youtube_id)
-         WHERE t.in_library=1 AND m.youtube_id=?1 AND m.token=?2 AND m.status='ready'
-         AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=?1))
-         AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')",
+        &format!("SELECT t.json,m.proposal,m.replace_edits FROM metadata_jobs m JOIN tracks t USING(youtube_id)
+         WHERE t.in_library=1 AND m.youtube_id=?1 AND m.token=?2 AND {READY_CONDITION}"),
         params![id,token], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional().map_err(err)?.ok_or_else(|| "Usulan metadata sudah berubah atau lagu telah dihapus".into())
+}
+
+fn apply_ready_proposal(
+    tx: &Transaction<'_>,
+    json: &str,
+    proposal: &str,
+    token: String,
+    edits: MetadataEdits,
+) -> Result<()> {
+    let mut track: Track = serde_json::from_str(json).map_err(err)?;
+    let proposal = serde_json::from_str(proposal).map_err(err)?;
+    apply_proposal(&mut track, token, proposal);
+    apply_edits(&mut track, edits)?;
+    write_track(tx, &track)
 }
 
 fn has_setting(db: &Connection, key: &str) -> Result<bool> {
