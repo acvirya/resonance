@@ -311,6 +311,7 @@ pub async fn metadata_set_key(
 
 #[tauri::command]
 pub async fn metadata_set_auto(
+    app: AppHandle,
     library: State<'_, Library>,
     ai: State<'_, MetadataAi>,
     enabled: Option<bool>,
@@ -330,6 +331,7 @@ pub async fn metadata_set_auto(
         .await?;
     ai.seed.notify_one();
     ai.wake.notify_one();
+    let _ = app.emit(CHANGED, ());
     Ok(())
 }
 

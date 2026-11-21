@@ -87,6 +87,60 @@ test('shows the Batch wait and retention and protects a submitted job from dupli
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
 });
 
+test('confirms both scan scopes and retains override when automatic extraction is paused', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await installTauriFixture(page);
+  await page.goto('/settings');
+  const settings = page.getByRole('region', { name: 'AI metadata' });
+  const auto = settings.getByRole('checkbox', { name: /auto-extract metadata/i });
+  const override = settings.getByRole('checkbox', { name: /override youtube music metadata/i });
+  const scan = page.getByRole('alertdialog', { name: 'Scan Collections for metadata?' });
+  const enable = scan.getByRole('button', { name: 'Enable and scan' });
+  const cancel = scan.getByRole('button', { name: 'Cancel', exact: true });
+
+  await auto.click();
+  await expect(scan).toContainText('missing a music title or artist');
+  await expect(cancel).toBeFocused();
+  const titleBar = await page.getByRole('banner', { name: 'Title bar' }).boundingBox();
+  const backdrop = await page.getByRole('button', { name: 'Cancel dialog' }).boundingBox();
+  expect(backdrop?.y).toBe(titleBar!.y + titleBar!.height);
+  await page.keyboard.press('Escape');
+  await expect(auto).not.toBeChecked();
+  await auto.click();
+  await enable.click();
+  await expect(auto).toBeChecked();
+
+  await override.click();
+  await expect(scan).toContainText('already have a YouTube Music title and artist');
+  await cancel.click();
+  await expect(override).not.toBeChecked();
+  await override.click();
+  await enable.click();
+  await expect(override).toBeChecked();
+  await auto.click();
+  await expect(auto).not.toBeChecked();
+  await expect(override).toBeChecked();
+  await expect(override).toBeDisabled();
+  await auto.click();
+  await expect(scan).toContainText('already have a YouTube Music title and artist');
+  await enable.click();
+  await expect(auto).toBeChecked();
+  await expect(override).toBeChecked();
+  const writes = await page.evaluate(() =>
+    (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls
+      .filter(({ command }) => command === 'metadata_set_auto')
+      .map(({ args }) => args),
+  );
+  expect(writes).toEqual([
+    { enabled: true },
+    { overrideYoutubeMusic: true },
+    { enabled: false },
+    { enabled: true },
+  ]);
+});
+
 test('saves keys without retaining them in the WebView and reviews an explicit AI overwrite', async ({
   page,
 }) => {
@@ -105,10 +159,13 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
     await expect(input).toHaveValue('');
     await expect(settings.getByRole('button', { name: 'Remove OpenRouter key' })).toBeEnabled();
   }
-  await auto.check();
+  const scan = page.getByRole('alertdialog', { name: 'Scan Collections for metadata?' });
+  await auto.click();
+  await scan.getByRole('button', { name: 'Enable and scan' }).click();
   await expect(auto).toBeChecked();
   await expect(override).not.toBeChecked();
-  await override.check();
+  await override.click();
+  await scan.getByRole('button', { name: 'Enable and scan' }).click();
   await expect(override).toBeChecked();
   await expect(auto).toBeChecked();
   expect(

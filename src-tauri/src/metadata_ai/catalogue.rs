@@ -34,7 +34,7 @@ impl Default for Configuration {
     }
 }
 
-pub(crate) const SCHEMA_VERSION: i64 = 14;
+pub(crate) const SCHEMA_VERSION: i64 = 15;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
@@ -294,12 +294,21 @@ impl Library {
             configuration.override_youtube_music,
         ) != old_policy
         {
-            tx.execute("DELETE FROM settings WHERE key IN ('metadata_auto','metadata_override_youtube_music','metadata_seed_cursor','metadata_seed_done')", []).map_err(err)?;
+            tx.execute("DELETE FROM settings WHERE key IN ('metadata_auto','metadata_override_youtube_music')", []).map_err(err)?;
             if configuration.auto_extract {
                 set_setting(&tx, "metadata_auto", "1")?;
             }
             if configuration.override_youtube_music {
                 set_setting(&tx, "metadata_override_youtube_music", "1")?;
+            }
+            // A broader pass must revisit prior keys. Narrowing can continue the
+            // same pass because earlier batches covered a superset of candidates.
+            if configuration.auto_extract && (!old_policy.0 || configuration.override_youtube_music)
+            {
+                tx.execute(
+                    "DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done')",
+                    [],
+                ).map_err(err)?;
             }
         }
         tx.commit().map_err(err)
@@ -380,8 +389,9 @@ impl Library {
             .execute(
                 &format!(
                     "INSERT INTO metadata_jobs(youtube_id,token,created)
-             SELECT youtube_id,lower(hex(randomblob(16))),?3 FROM {candidates}
-             WHERE youtube_id>?1 AND youtube_id<=?2
+             SELECT candidate.youtube_id,lower(hex(randomblob(16))),?3 FROM {candidates} candidate
+             WHERE candidate.youtube_id>?1 AND candidate.youtube_id<=?2
+             AND NOT EXISTS(SELECT 1 FROM metadata_jobs WHERE youtube_id=candidate.youtube_id)
              ON CONFLICT(youtube_id) DO NOTHING"
                 ),
                 params![cursor, last, now()],

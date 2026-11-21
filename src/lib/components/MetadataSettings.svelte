@@ -4,10 +4,14 @@
   import { metadataAi } from '$lib/services/metadata-ai';
   import { toasts } from '$lib/stores/toasts.svelte';
   import type { MetadataSettings } from '$lib/types/metadata-ai';
+  import Modal from './Modal.svelte';
 
+  type ScanSetting = 'autoExtract' | 'overrideYoutubeMusic';
   let settings = $state<MetadataSettings>();
   let busy = $state(false);
   let error = $state('');
+  let pendingScan = $state<ScanSetting>();
+  const scanDescriptionId = $props.id();
   const native = isTauri();
 
   async function load() {
@@ -41,18 +45,26 @@
     if (value) void change(() => metadataAi.setKey('openRouter', value));
   }
 
-  function toggleAuto(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const enabled = input.checked;
-    input.checked = settings?.configuration.autoExtract ?? false;
-    void change(() => metadataAi.setAuto(enabled));
+  function writeScanSetting(setting: ScanSetting, enabled: boolean) {
+    return setting === 'autoExtract'
+      ? metadataAi.setAuto(enabled)
+      : metadataAi.setOverrideYoutubeMusic(enabled);
   }
 
-  function toggleOverride(event: Event) {
+  function toggle(event: Event, setting: ScanSetting) {
     const input = event.currentTarget as HTMLInputElement;
     const enabled = input.checked;
-    input.checked = settings?.configuration.overrideYoutubeMusic ?? false;
-    void change(() => metadataAi.setOverrideYoutubeMusic(enabled));
+    input.checked = settings?.configuration[setting] ?? false;
+    if (busy || pendingScan) return;
+    if (enabled) pendingScan = setting;
+    else void change(() => writeScanSetting(setting, false));
+  }
+
+  async function confirmScan() {
+    const setting = pendingScan;
+    if (!setting || busy) return;
+    await change(() => writeScanSetting(setting, true));
+    pendingScan = undefined;
   }
 </script>
 
@@ -67,7 +79,7 @@
         class="mt-1 size-4 accent-emerald-400"
         checked={settings.configuration.autoExtract}
         disabled={busy}
-        onchange={toggleAuto}
+        onchange={(event) => toggle(event, 'autoExtract')}
       />
       <span>
         <span class="block text-sm font-medium">Auto-extract metadata</span>
@@ -83,13 +95,13 @@
         class="mt-1 size-4 accent-emerald-400"
         checked={settings.configuration.overrideYoutubeMusic}
         disabled={busy || !settings.configuration.autoExtract}
-        onchange={toggleOverride}
+        onchange={(event) => toggle(event, 'overrideYoutubeMusic')}
       />
       <span>
         <span class="block text-sm font-medium">Override YouTube Music metadata</span>
         <span class="block text-sm text-zinc-400">
-          Also queues tracks with a YouTube Music title and artist. Approving a suggestion can
-          replace both. Tracks with manual edits are skipped.
+          Also queues tracks with a YouTube Music title and artist. Tracks with manual edits are
+          skipped.
         </span>
       </span>
     </label>
@@ -134,3 +146,37 @@
     <p role="status" class="text-sm text-amber-300">{error || settings?.credentialError}</p>
   {/if}
 </section>
+
+{#if pendingScan}
+  <Modal
+    title="Scan Collections for metadata?"
+    descriptionId={scanDescriptionId}
+    {busy}
+    onclose={() => (pendingScan = undefined)}
+  >
+    <div class="space-y-4">
+      <p id={scanDescriptionId} class="text-sm text-zinc-300">
+        Resonance will scan all of Collections and queue eligible tracks.
+        {pendingScan === 'overrideYoutubeMusic' || settings?.configuration.overrideYoutubeMusic
+          ? 'This includes tracks that already have a YouTube Music title and artist.'
+          : 'This includes tracks missing a music title or artist.'}
+        Processing the queue can use OpenRouter credits.
+      </p>
+      <div class="flex flex-wrap justify-end gap-2">
+        <button
+          type="button"
+          class="button-secondary"
+          data-initial-focus
+          disabled={busy}
+          onclick={() => (pendingScan = undefined)}>Cancel</button
+        >
+        <button
+          type="button"
+          class="button-primary"
+          disabled={busy}
+          onclick={() => void confirmScan()}>Enable and scan</button
+        >
+      </div>
+    </div>
+  </Modal>
+{/if}

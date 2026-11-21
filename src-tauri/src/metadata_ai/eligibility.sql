@@ -33,15 +33,16 @@ BEGIN
     ON CONFLICT(youtube_id) DO NOTHING;
 END;
 
--- Preserve paid Batch jobs for reconciliation and ready suggestions for Undo.
+-- Leave active work available for reconciliation. A narrower policy only hides jobs
+-- for complete Music tracks so enabling override can reuse their current attempt.
 CREATE TRIGGER metadata_complete_update AFTER UPDATE OF json,edited,artist ON tracks
 WHEN NEW.in_library=1
 AND EXISTS(SELECT 1 FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0 AND discard_result=0
-    AND status IN ('queued','running','failed') AND batch_configuration IS NULL)
-AND NOT EXISTS(SELECT 1 FROM metadata_auto_tracks WHERE youtube_id=NEW.youtube_id)
+    AND status IN ('queued','failed') AND batch_configuration IS NULL)
+AND NOT EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=NEW.youtube_id)
 BEGIN
     DELETE FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0 AND discard_result=0
-    AND status IN ('queued','running','failed') AND batch_configuration IS NULL;
+    AND status IN ('queued','failed') AND batch_configuration IS NULL;
 END;
 
 CREATE TRIGGER metadata_member_remove AFTER UPDATE OF in_library ON tracks

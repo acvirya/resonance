@@ -276,6 +276,64 @@ fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_ed
 }
 
 #[test]
+fn enabling_both_scan_settings_reuses_existing_jobs_across_policy_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(SONG), "add").unwrap();
+    db.configure_metadata(|config| {
+        config.auto_extract = true;
+        config.override_youtube_music = true;
+    })
+    .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+    let work = db.claim_metadata().unwrap().unwrap();
+    let outcome = Outcome {
+        usage: Usage::default(),
+        result: Err(Failure {
+            message: "Temporary failure".into(),
+            retry: true,
+            pause: false,
+            retry_after: None,
+        }),
+    };
+    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &outcome)
+        .unwrap();
+
+    db.configure_metadata(|config| config.override_youtube_music = false)
+        .unwrap();
+    db.remember(track(SONG), "remember").unwrap();
+    assert!(db.claim_metadata().unwrap().is_none());
+    db.configure_metadata(|config| config.auto_extract = false)
+        .unwrap();
+    db.configure_metadata(|config| config.override_youtube_music = true)
+        .unwrap();
+    db.remember(track(OTHER), "add").unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    for enabled in [false, true, false, true] {
+        db.configure_metadata(|config| config.auto_extract = enabled)
+            .unwrap();
+    }
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 2);
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    let (token, attempt, due): (String, u32, i64) = sql
+        .query_row(
+            "SELECT token,attempt,due FROM metadata_jobs WHERE youtube_id=?1",
+            [SONG],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(token, work.token);
+    assert_eq!(attempt, work.attempt);
+    assert!(due > 0);
+}
+
+#[test]
 fn album_only_edit_invalidates_in_flight_auto_result_and_explicit_extraction_still_works() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();
