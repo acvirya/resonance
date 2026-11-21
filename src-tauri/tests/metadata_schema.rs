@@ -104,7 +104,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     assert_eq!(
         sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        11
+        12
     );
     assert_eq!(
         sql.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
@@ -237,4 +237,39 @@ fn batch_schema_upgrade_preserves_post_reset_metadata_jobs_and_usage() {
     assert_eq!(jobs.total, 1);
     assert_eq!(jobs.items[0].token.as_deref(), Some("fresh"));
     assert_eq!(db.metadata_usage(None, 0).unwrap().total, 1);
+}
+
+#[test]
+fn eligibility_index_upgrade_preserves_saved_route_and_jobs() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(), "add").unwrap();
+    db.enqueue_metadata("abcdefghijk", true).unwrap();
+    db.configure_metadata(|config| {
+        config.model = "example/text".into();
+        config.provider = "example".into();
+        config.reasoning = "high".into();
+    })
+    .unwrap();
+    drop(db);
+
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute_batch(
+        "DROP VIEW metadata_incomplete_tracks;
+         DROP INDEX metadata_incomplete_members;
+         CREATE INDEX metadata_track_members ON tracks(youtube_id) WHERE in_library=1;
+         CREATE VIEW metadata_incomplete_tracks AS
+         SELECT youtube_id FROM tracks WHERE in_library=1 AND trim(artist)='';
+         PRAGMA user_version=11;",
+    )
+    .unwrap();
+    drop(sql);
+
+    let db = Library::new(root.path()).unwrap();
+    let config = db.metadata_configuration().unwrap();
+    assert_eq!(config.model, "example/text");
+    assert_eq!(config.provider, "example");
+    assert_eq!(config.reasoning, "high");
+    let work = db.claim_metadata().unwrap().unwrap();
+    assert_eq!(work.track.youtube_id.as_deref(), Some("abcdefghijk"));
 }

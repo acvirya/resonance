@@ -95,12 +95,14 @@ impl MetadataAi {
             let mut batches = 0;
             loop {
                 match library.run(|library| library.seed_metadata_jobs()).await {
-                    Ok(Some(_)) => {
-                        if batches % 8 == 0 {
-                            let _ = app.emit(CHANGED, ());
-                            self.wake.notify_one();
+                    Ok(Some(seeded)) => {
+                        if seeded > 0 {
+                            if batches % 8 == 0 {
+                                let _ = app.emit(CHANGED, ());
+                                self.wake.notify_one();
+                            }
+                            batches += 1;
                         }
-                        batches += 1;
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                     Ok(None) => break,

@@ -30,7 +30,7 @@ impl Default for Configuration {
     }
 }
 
-pub(crate) const SCHEMA_VERSION: i64 = 11;
+pub(crate) const SCHEMA_VERSION: i64 = 12;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
@@ -47,9 +47,12 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
         .map_err(err)?;
     if version < 10 {
         install_video_schema(&tx)?;
+    } else {
+        install_eligibility_index(&tx)?;
     }
-    tx.execute_batch(
-        "ALTER TABLE metadata_jobs ADD COLUMN batch_id TEXT;
+    if version < 11 {
+        tx.execute_batch(
+            "ALTER TABLE metadata_jobs ADD COLUMN batch_id TEXT;
          ALTER TABLE metadata_jobs ADD COLUMN batch_configuration TEXT;
          DROP TRIGGER metadata_complete_update;
          CREATE TRIGGER metadata_complete_update AFTER UPDATE OF json,title,artist ON tracks
@@ -61,8 +64,9 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
              DELETE FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0
                  AND status IN ('queued','running','failed') AND batch_configuration IS NULL;
          END;",
-    )
-    .map_err(err)?;
+        )
+        .map_err(err)?;
+    }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)
@@ -97,6 +101,7 @@ fn install_video_schema(tx: &Transaction<'_>) -> Result<()> {
     )
     .map_err(err)?;
     migration::catalogue(tx)?;
+    install_eligibility_index(tx)?;
     tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
     if had_jobs {
         tx.execute_batch(
@@ -114,6 +119,24 @@ fn install_video_schema(tx: &Transaction<'_>) -> Result<()> {
     )
     .map_err(err)?;
     Ok(())
+}
+
+fn install_eligibility_index(tx: &Transaction<'_>) -> Result<()> {
+    // Keep the view used by the membership triggers identical to the partial index predicate.
+    let eligible = "in_library=1 AND json_extract(json,'$.metadata.extractionId') IS NULL
+        AND (
+          (NOT coalesce(json_extract(json,'$.metadata.manual.titles'),edited)
+            AND NOT coalesce(json_extract(json,'$.musicTitleAvailable'),json_extract(json,'$.musicMetadata'),0))
+          OR (trim(artist)='' AND NOT coalesce(json_extract(json,'$.metadata.manual.artists'),edited))
+        )";
+    tx.execute_batch(&format!(
+        "DROP INDEX IF EXISTS metadata_track_members;
+         CREATE INDEX IF NOT EXISTS metadata_incomplete_members ON tracks(youtube_id) WHERE {eligible};
+         DROP VIEW IF EXISTS metadata_incomplete_tracks;
+         CREATE VIEW metadata_incomplete_tracks AS
+         SELECT youtube_id FROM tracks INDEXED BY metadata_incomplete_members WHERE {eligible};"
+    ))
+    .map_err(err)
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -287,7 +310,7 @@ impl Library {
         Ok(())
     }
 
-    /// Seek through the existing catalogue in bounded transactions. Triggers cover new memberships.
+    /// Seek through indexed candidates in bounded transactions. Triggers cover new memberships.
     pub fn seed_metadata_jobs(&self) -> Result<Option<usize>> {
         let mut db = self.connect()?;
         if !has_setting(&db, "metadata_auto")? || has_setting(&db, "metadata_seed_done")? {
@@ -306,10 +329,16 @@ impl Library {
                 |r| r.get(0),
             )
             .map_err(err)?;
-        let last: Option<String> = tx.query_row(
-            "SELECT max(youtube_id) FROM (SELECT youtube_id FROM tracks WHERE in_library=1 AND youtube_id>?1 ORDER BY youtube_id LIMIT 250)",
-            [&cursor], |r| r.get(0)
-        ).map_err(err)?;
+        let last: Option<String> = tx
+            .query_row(
+                "SELECT max(youtube_id) FROM (
+                 SELECT youtube_id FROM metadata_incomplete_tracks
+                 WHERE youtube_id>?1 ORDER BY youtube_id LIMIT 250
+             )",
+                [&cursor],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
         let Some(last) = last else {
             set_setting(&tx, "metadata_seed_done", "1")?;
             tx.commit().map_err(err)?;
@@ -318,9 +347,8 @@ impl Library {
         let seeded = tx
             .execute(
                 "INSERT INTO metadata_jobs(youtube_id,token,created)
-             SELECT youtube_id,lower(hex(randomblob(16))),?3 FROM tracks
-             WHERE in_library=1 AND youtube_id>?1 AND youtube_id<=?2
-             AND youtube_id IN (SELECT youtube_id FROM metadata_incomplete_tracks WHERE youtube_id>?1 AND youtube_id<=?2)
+             SELECT youtube_id,lower(hex(randomblob(16))),?3 FROM metadata_incomplete_tracks
+             WHERE youtube_id>?1 AND youtube_id<=?2
              ON CONFLICT(youtube_id) DO NOTHING",
                 params![cursor, last, now()],
             )

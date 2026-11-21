@@ -161,6 +161,53 @@ fn missing_music_metadata_queues_with_opt_in_and_recovers_after_restart() {
 }
 
 #[test]
+fn seeds_only_indexed_gaps_and_queues_new_collection_tracks_in_the_same_write() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute(
+        "WITH RECURSIVE fixture(n) AS (
+            VALUES(1) UNION ALL SELECT n+1 FROM fixture WHERE n<10000
+         )
+         INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library)
+         SELECT printf('A%010d', n),?1,'Music title','Known','',30,1 FROM fixture",
+        [serde_json::to_string(&track(SONG)).unwrap()],
+    )
+    .unwrap();
+    let plan: String = sql
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT youtube_id FROM metadata_incomplete_tracks
+             WHERE youtube_id>'' ORDER BY youtube_id LIMIT 250",
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("metadata_incomplete_members"), "{plan}");
+
+    db.remember(missing_title(SONG), "add").unwrap();
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+
+    let mut lacking_artist = track(OTHER);
+    lacking_artist.artist = None;
+    db.remember(lacking_artist.clone(), "recent").unwrap();
+    assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 1);
+    db.remember(lacking_artist, "add").unwrap();
+    db.remember(track(PLAYBACK), "add").unwrap();
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    let queue = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(queue.total, 2);
+    assert!(
+        queue
+            .items
+            .iter()
+            .any(|job| job.track.youtube_id.as_deref() == Some(OTHER))
+    );
+}
+
+#[test]
 fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
     let root = tempfile::tempdir().unwrap();
     let db = Library::new(root.path()).unwrap();

@@ -11,7 +11,6 @@ CREATE TABLE IF NOT EXISTS metadata_jobs (
     error TEXT
 );
 CREATE INDEX IF NOT EXISTS metadata_jobs_ready ON metadata_jobs(status,manual DESC,due,created,youtube_id);
-CREATE INDEX IF NOT EXISTS metadata_track_members ON tracks(youtube_id) WHERE in_library=1;
 
 CREATE TABLE IF NOT EXISTS metadata_usage (
     id INTEGER PRIMARY KEY,
@@ -27,15 +26,6 @@ CREATE TABLE IF NOT EXISTS metadata_usage (
     cost REAL
 );
 CREATE INDEX IF NOT EXISTS metadata_usage_track ON metadata_usage(youtube_id,id DESC);
-
-CREATE VIEW metadata_incomplete_tracks AS
-SELECT youtube_id FROM tracks
-WHERE in_library=1 AND json_extract(json,'$.metadata.extractionId') IS NULL
-  AND (
-    (NOT coalesce(json_extract(json,'$.metadata.manual.titles'),edited)
-      AND NOT coalesce(json_extract(json,'$.musicTitleAvailable'),json_extract(json,'$.musicMetadata'),0))
-    OR (trim(artist)='' AND NOT coalesce(json_extract(json,'$.metadata.manual.artists'),edited))
-  );
 
 CREATE TRIGGER metadata_member_insert AFTER INSERT ON tracks
 WHEN NEW.in_library=1
