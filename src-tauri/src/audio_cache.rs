@@ -120,35 +120,32 @@ impl AudioCache {
                 let mut generation = publication.lock().map_err(|e| e.to_string())?;
                 *generation = generation.wrapping_add(1);
                 // Evict unpinned assets without changing the user's cache preferences.
-                Self::evict_recorded(
+                Self::evict_with_retention(
                     &library,
                     CacheOptions {
                         enabled: false,
                         limit: 0,
                         max_bytes: 0,
                     },
-                    true,
+                    false,
                 )?;
                 Self::status_sync(&library)
             })
             .await
     }
     pub(crate) fn evict(library: &Library, options: CacheOptions) -> Result<(), String> {
-        Self::evict_recorded(library, options, false)
+        Self::evict_with_retention(library, options, true)
     }
-    fn evict_recorded(
+    fn evict_with_retention(
         library: &Library,
         options: CacheOptions,
-        manual: bool,
+        retain_for_undo: bool,
     ) -> Result<(), String> {
         let _guard = library.assets.lock().map_err(|e| e.to_string())?;
         let mut connection = library.connect()?;
         let db = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        if manual {
-            crate::history::begin(&db, "Clear cache")?;
-        }
         let (mut count, mut bytes): (usize, u64) = db
             .query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=0", [], |r| {
                 Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as u64))
@@ -176,8 +173,9 @@ impl AudioCache {
             }
             let path = library.asset_dir(&id);
             db.execute(
-                "INSERT OR IGNORE INTO cleanup(path) VALUES(?1)",
-                [path.to_string_lossy().as_ref()],
+                "INSERT INTO cleanup(path,retain_for_undo) VALUES(?1,?2)
+                 ON CONFLICT(path) DO UPDATE SET retain_for_undo=min(cleanup.retain_for_undo,excluded.retain_for_undo)",
+                params![path.to_string_lossy().as_ref(), retain_for_undo],
             )
             .map_err(|e| e.to_string())?;
             db.execute("DELETE FROM assets WHERE youtube_id=?1", [id])
@@ -185,7 +183,6 @@ impl AudioCache {
             count = count.saturating_sub(1);
             bytes = bytes.saturating_sub(size);
         }
-        crate::history::finish(&db)?;
         db.commit().map_err(|e| e.to_string())?;
         library.retry_cleanup()
     }

@@ -188,7 +188,7 @@ impl Library {
             DELETE FROM search WHERE rowid=old.rowid;
             INSERT INTO search(rowid,youtube_id,title,artist,album) VALUES(new.rowid,new.youtube_id,new.title,new.artist,new.album); END;
           CREATE TABLE IF NOT EXISTS assets(youtube_id TEXT PRIMARY KEY COLLATE BINARY, json TEXT NOT NULL, accessed INTEGER NOT NULL, pinned INTEGER NOT NULL);
-          CREATE TABLE IF NOT EXISTS cleanup(path TEXT PRIMARY KEY);
+          CREATE TABLE IF NOT EXISTS cleanup(path TEXT PRIMARY KEY, retain_for_undo INTEGER NOT NULL DEFAULT 1);
           CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,name TEXT NOT NULL,pinned INTEGER NOT NULL,cover TEXT);
           CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -235,6 +235,20 @@ impl Library {
                 WHERE json_extract(json,'$.rawTitle') IS NULL;
               PRAGMA user_version=3;
               COMMIT;").map_err(err)?;
+        }
+        let cleanup_supports_retention: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('cleanup') WHERE name='retain_for_undo')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(err)?;
+        if !cleanup_supports_retention {
+            db.execute(
+                "ALTER TABLE cleanup ADD COLUMN retain_for_undo INTEGER NOT NULL DEFAULT 1",
+                [],
+            )
+            .map_err(err)?;
         }
         crate::history::install(&mut db)?;
         crate::metadata_ai::install(&mut db)?;
@@ -805,17 +819,21 @@ impl Library {
         self.recover_pending_undo()?;
         let db = self.connect()?;
         let paths = db
-            .prepare("SELECT path FROM cleanup")
+            .prepare("SELECT path,retain_for_undo FROM cleanup")
             .map_err(err)?
-            .query_map([], |r| r.get::<_, String>(0))
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
             .map_err(err)?
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(err)?;
         if paths.is_empty() {
             return Ok(());
         }
-        let mut quarantine = crate::storage_usage::Quarantine::load(self)?;
-        for path in paths {
+        let mut quarantine = paths
+            .iter()
+            .any(|(_, retain)| *retain)
+            .then(|| crate::storage_usage::Quarantine::load(self))
+            .transpose()?;
+        for (path, retain) in paths {
             let path = PathBuf::from(path);
             // Only previously generated app-owned source directories may be removed.
             if !path.starts_with(self.root.join("downloads/youtube"))
@@ -826,7 +844,15 @@ impl Library {
             {
                 continue;
             }
-            let removed = match quarantine.move_asset(&path) {
+            let moved = if retain {
+                quarantine
+                    .as_mut()
+                    .expect("retention requested")
+                    .move_asset(&path)
+            } else {
+                Ok(false)
+            };
+            let removed = match moved {
                 Ok(true) => true,
                 Ok(false) => fs::remove_dir_all(&path).is_ok() || !path.exists(),
                 Err(_) => false,

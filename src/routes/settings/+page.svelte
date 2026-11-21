@@ -472,7 +472,7 @@
     </label>
     <p class="text-xs text-zinc-500">
       The default is 5 GB (1 GB = 1,024³ bytes). Both cache limits apply together. Set either limit
-      to 0 to disable it. Clearing the cache preserves downloads.
+      to 0 to disable it. Clearing permanently deletes cached audio and preserves downloads.
     </p>
     {#if preferences.cacheStatus}<p class="text-xs text-zinc-400" role="status">
         {preferences.cacheStatus.tracks} tracks cached &middot; {(

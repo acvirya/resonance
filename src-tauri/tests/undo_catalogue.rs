@@ -32,7 +32,7 @@ fn undo_preserves_embedded_nul_unicode_and_expires_old_events() {
     assert_eq!(db.undo_history().unwrap().len(), 50);
 }
 #[tokio::test]
-async fn undo_clear_cache_restores_only_cache_and_does_not_change_downloads() {
+async fn clear_cache_releases_audio_without_adding_undo_and_preserves_downloads() {
     let dir = tempfile::tempdir().unwrap();
     let cache = tauri_app_lib::audio_cache::AudioCache::new(dir.path()).unwrap();
     for id in ["abcdefghijk", "12345678901"] {
@@ -54,10 +54,28 @@ async fn undo_clear_cache_restores_only_cache_and_does_not_change_downloads() {
             None,
         )
         .unwrap();
-    cache.clear().await.unwrap();
+    let cached = cache.lookup("abcdefghijk", None).await.unwrap();
+    let undo_ids = || {
+        cache
+            .library
+            .undo_history()
+            .unwrap()
+            .into_iter()
+            .map(|change| change.id)
+            .collect::<Vec<_>>()
+    };
+    let before = undo_ids();
+    let undo_bytes = cache.library.storage_usage().unwrap().undo_bytes;
+    let cleared = cache.clear().await.unwrap();
+    assert_eq!(cleared.tracks, 0);
+    assert_eq!(cleared.download_tracks, 1);
     assert!(cache.lookup("abcdefghijk", None).await.is_none());
-    undo(&cache.library);
-    assert!(cache.lookup("abcdefghijk", None).await.is_some());
+    assert!(!cached.path.exists());
+    assert_eq!(undo_ids(), before);
+    assert_eq!(
+        cache.library.storage_usage().unwrap().undo_bytes,
+        undo_bytes
+    );
     assert!(
         cache
             .library

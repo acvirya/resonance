@@ -373,7 +373,7 @@ impl Library {
                     }
                 } else if self.asset_dir(&source).exists() {
                     tx.execute(
-                        "INSERT OR IGNORE INTO cleanup VALUES(?1)",
+                        "INSERT OR IGNORE INTO cleanup(path) VALUES(?1)",
                         [self.asset_dir(&source).to_string_lossy().as_ref()],
                     )
                     .map_err(err)?;

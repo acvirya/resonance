@@ -51,7 +51,6 @@ export class PreferencesStore {
       .catch(() => {})
       .then(async () => {
         this.cacheStatus = await invoke<{ tracks: number; bytes: number }>('clear_audio_cache');
-        await undo.refresh();
       })
       .finally(() => {
         this.clearingCache = false;
