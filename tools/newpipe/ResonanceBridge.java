@@ -2,6 +2,7 @@
 // Independent NewPipeExtractor subprocess. No Spotube source is incorporated.
 import com.grack.nanojson.JsonWriter;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
@@ -16,13 +17,15 @@ import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLi
 import org.schabi.newpipe.extractor.stream.*;
 
 public final class ResonanceBridge {
+    private static final PrintStream OUTPUT = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+    private static final PrintStream ERRORS = new PrintStream(System.err, true, StandardCharsets.UTF_8);
     private static final String AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
         .followRedirects(HttpClient.Redirect.NORMAL).build();
     public static void main(String[] args) {
         try {
             if (args.length == 1 && args[0].equals("version")) {
-                System.out.println("NewPipeExtractor 0.27.1 / Resonance bridge 2"); return;
+                OUTPUT.println("NewPipeExtractor 0.27.1 / Resonance bridge 3"); return;
             }
             if (args.length < 2) throw new IllegalArgumentException("Missing operation/input");
             NewPipe.init(new Downloader() {
@@ -42,8 +45,8 @@ public final class ResonanceBridge {
                 }
             });
             switch (args[0]) {
-                case "search": search(args[1], args.length < 3 || args[2].equals("music")); break;
-                case "search-artists": searchArtists(args[1], args[2].equals("music")); break;
+                case "search": search(decodeQuery(args[1]), args.length < 3 || args[2].equals("music")); break;
+                case "search-artists": searchArtists(decodeQuery(args[1]), args[2].equals("music")); break;
                 case "channel-videos": channelVideos(args[1], Integer.parseInt(args[2]), Integer.parseInt(args[3])); break;
                 case "resolve": resolve(args[1]); break;
                 case "metadata": metadata(args[1]); break;
@@ -51,9 +54,12 @@ public final class ResonanceBridge {
                 default: throw new IllegalArgumentException("Unknown operation");
             }
         } catch (Exception error) {
-            System.err.println(error.getClass().getSimpleName() + ": " + error.getMessage());
+            ERRORS.println(error.getClass().getSimpleName() + ": " + error.getMessage());
             System.exit(1);
         }
+    }
+    private static String decodeQuery(String encoded) {
+        return new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
     }
     private static void search(String query, boolean music) throws Exception {
         var extractor = ServiceList.YouTube.getSearchExtractor(query,
@@ -65,7 +71,7 @@ public final class ResonanceBridge {
             entries.add(videoEntry(stream));
             if (entries.size() == 20) break;
         }
-        System.out.println(JsonWriter.string(Map.of("entries", entries)));
+        OUTPUT.println(JsonWriter.string(Map.of("entries", entries)));
     }
     private static Map<String,Object> videoEntry(StreamInfoItem stream) throws Exception {
         String id = YoutubeStreamLinkHandlerFactory.getInstance().getId(stream.getUrl());
@@ -93,7 +99,7 @@ public final class ResonanceBridge {
             entries.add(entry);
             if (entries.size() == 20) break;
         }
-        System.out.println(JsonWriter.string(Map.of("entries", entries)));
+        OUTPUT.println(JsonWriter.string(Map.of("entries", entries)));
     }
     private static void channelVideos(String id, int offset, int limit) throws Exception {
         if (!id.matches("UC[a-zA-Z0-9_-]{22}") || offset < 0 || offset > 30000 || limit != 30)
@@ -119,7 +125,7 @@ public final class ResonanceBridge {
             }
             break;
         }
-        System.out.println(JsonWriter.string(Map.of("channel_id", id, "channel", channel.getName(), "entries", entries)));
+        OUTPUT.println(JsonWriter.string(Map.of("channel_id", id, "channel", channel.getName(), "entries", entries)));
     }
     private static void resolve(String id) throws Exception {
         if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IllegalArgumentException("Invalid video ID");
@@ -132,7 +138,7 @@ public final class ResonanceBridge {
             .max(Comparator.<AudioStream>comparingInt(s -> s.getFormat() != null && s.getFormat().getSuffix().equals("m4a") ? 1 : 0)
                 .thenComparingInt(AudioStream::getAverageBitrate))
             .orElseThrow(() -> new IOException("No progressive audio stream"));
-        System.out.println(JsonWriter.string(Map.of("url", stream.getContent(), "http_headers",
+        OUTPUT.println(JsonWriter.string(Map.of("url", stream.getContent(), "http_headers",
             Map.of("User-Agent", AGENT, "Referer", "https://www.youtube.com/"))));
     }
     private static void videoText(String id) throws Exception {
@@ -140,7 +146,7 @@ public final class ResonanceBridge {
         var extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=" + id);
         extractor.fetchPage();
         var description = extractor.getDescription();
-        System.out.println(JsonWriter.string(Map.of("id", extractor.getId(), "title", extractor.getName(),
+        OUTPUT.println(JsonWriter.string(Map.of("id", extractor.getId(), "title", extractor.getName(),
             "description", description == null ? "" : description.content())));
     }
     private static void metadata(String id) throws Exception {
@@ -152,6 +158,6 @@ public final class ResonanceBridge {
             .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (response.statusCode() != 200) throw new IOException("Music HTTP " + response.statusCode());
-        System.out.println(response.body());
+        OUTPUT.println(response.body());
     }
 }

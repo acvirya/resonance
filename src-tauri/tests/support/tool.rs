@@ -1,4 +1,5 @@
 //! Deterministic executable fixture, excluded from normal application builds.
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{io::Write, path::PathBuf};
 const ARTIST: &str = "UC1234567890123456789012";
 const CHANNEL: &str = "UC0000000000000000000000";
@@ -10,7 +11,7 @@ fn main() {
         match args[index + 1].as_str() {
             "version" => println!("NewPipe fixture 1.0"),
             "search" => {
-                if args[index + 2].contains("bothfail") {
+                if search_query(&args[index + 2]).contains("bothfail") {
                     eprintln!("NewPipe failed");
                     std::process::exit(1);
                 }
@@ -20,7 +21,7 @@ fn main() {
                 );
             }
             "search-artists" => {
-                let query = &args[index + 2];
+                let query = search_query(&args[index + 2]);
                 let music = args[index + 3] == "music";
                 if query == "bothfail" || (query == "partial" && music) {
                     eprintln!("Artist search unavailable");
@@ -159,6 +160,10 @@ fn main() {
         "RESONANCE_FILE:{}",
         serde_json::to_string(&path.to_string_lossy()).unwrap()
     );
+}
+
+fn search_query(encoded: &str) -> String {
+    String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap()
 }
 
 fn write_wave(path: &std::path::Path) {

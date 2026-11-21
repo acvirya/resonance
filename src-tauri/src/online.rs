@@ -2,6 +2,7 @@
 pub mod artists;
 
 use crate::models::{AudioSource, Track};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -231,7 +232,15 @@ impl Tools {
             "ResonanceBridge",
             operation,
         ]);
-        args.extend(arguments.iter().map(|s| s.to_string()));
+        // The Windows Java 17 launcher decodes arguments using the system code page.
+        let search = matches!(operation, "search" | "search-artists");
+        args.extend(arguments.iter().enumerate().map(|(index, argument)| {
+            if search && index == 0 {
+                STANDARD.encode(argument)
+            } else {
+                argument.to_string()
+            }
+        }));
         self.capture_in(&root.join("jre/bin/java.exe"), &args, Some(&root))
             .await
     }

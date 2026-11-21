@@ -3,6 +3,21 @@ use tauri_app_lib::{online::Tools, stream_proxy::StreamProxy};
 
 #[tokio::test]
 #[ignore = "requires prepared bundle and access to YouTube"]
+async fn newpipe_artist_search_preserves_unicode_in_queries_and_results() {
+    let tools = Tools::default();
+    for query in ["Minato Aqua", "湊あくあ"] {
+        let artists = tools.search_artists(query).await.unwrap();
+        assert!(
+            artists.iter().any(|artist| {
+                artist.id == "UC1opHUrw8rvnsadT-iGp7Cg" && artist.name.contains("湊あくあ")
+            }),
+            "missing Japanese channel name for {query}: {artists:?}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires prepared bundle and access to YouTube"]
 async fn searches_artists_and_opens_real_channel_and_music_topic_catalogues() {
     use tauri_app_lib::{music_metadata::MusicMetadata, online::artists::ArtistSource};
     let tools = Tools::default();
