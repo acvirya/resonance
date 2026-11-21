@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { MetadataDraft } from '$lib/services/metadata-fields';
 
-  let { draft = $bindable() }: { draft: MetadataDraft } = $props();
+  let { draft = $bindable(), editAlbum = false }: { draft: MetadataDraft; editAlbum?: boolean } =
+    $props();
   const control =
     'min-h-11 w-full min-w-0 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white';
 </script>
@@ -73,6 +74,13 @@
       onclick={() => draft.artists.push({ name: '' })}>Add artist</button
     >
   </fieldset>
+
+  {#if editAlbum}
+    <label class="grid min-w-0 gap-1">
+      <span class="text-sm text-zinc-200">Album</span>
+      <input class={control} maxlength="240" bind:value={draft.album} />
+    </label>
+  {/if}
 
   <label class="grid min-w-0 gap-1">
     <span class="text-sm text-zinc-200">Context description</span>

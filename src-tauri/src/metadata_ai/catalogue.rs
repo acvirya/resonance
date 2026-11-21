@@ -1,5 +1,6 @@
 use super::{
-    MetadataEdits, Proposal, Result, apply_edits, apply_proposal, err, migration, write_track,
+    MetadataEditState, MetadataEdits, Proposal, Result, apply_edits, apply_proposal, err,
+    migration, write_track,
 };
 use crate::{
     history,
@@ -14,6 +15,8 @@ use std::time::Duration;
 #[serde(rename_all = "camelCase")]
 pub struct Configuration {
     pub auto_extract: bool,
+    #[serde(default)]
+    pub override_youtube_music: bool,
     pub model: String,
     pub provider: String,
     pub reasoning: String,
@@ -23,6 +26,7 @@ impl Default for Configuration {
     fn default() -> Self {
         Self {
             auto_extract: false,
+            override_youtube_music: false,
             model: "z-ai/glm-5.3-flash".into(),
             provider: String::new(),
             reasoning: "default".into(),
@@ -30,7 +34,7 @@ impl Default for Configuration {
     }
 }
 
-pub(crate) const SCHEMA_VERSION: i64 = 12;
+pub(crate) const SCHEMA_VERSION: i64 = 13;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = db
@@ -47,26 +51,21 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
         .map_err(err)?;
     if version < 10 {
         install_video_schema(&tx)?;
-    } else {
-        install_eligibility_index(&tx)?;
     }
     if version < 11 {
         tx.execute_batch(
             "ALTER TABLE metadata_jobs ADD COLUMN batch_id TEXT;
-         ALTER TABLE metadata_jobs ADD COLUMN batch_configuration TEXT;
-         DROP TRIGGER metadata_complete_update;
-         CREATE TRIGGER metadata_complete_update AFTER UPDATE OF json,title,artist ON tracks
-         WHEN NEW.in_library=1
-           AND EXISTS(SELECT 1 FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0
-                      AND status IN ('queued','running','failed') AND batch_configuration IS NULL)
-           AND NOT EXISTS(SELECT 1 FROM metadata_incomplete_tracks WHERE youtube_id=NEW.youtube_id)
-         BEGIN
-             DELETE FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0
-                 AND status IN ('queued','running','failed') AND batch_configuration IS NULL;
-         END;",
+         ALTER TABLE metadata_jobs ADD COLUMN batch_configuration TEXT;",
         )
         .map_err(err)?;
     }
+    install_eligibility_index(&tx)?;
+    tx.execute_batch(include_str!("eligibility.sql"))
+        .map_err(err)?;
+    tx.execute_batch(
+        "DELETE FROM settings WHERE key IN ('metadata_seed_cursor','metadata_seed_done');",
+    )
+    .map_err(err)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)
@@ -101,7 +100,6 @@ fn install_video_schema(tx: &Transaction<'_>) -> Result<()> {
     )
     .map_err(err)?;
     migration::catalogue(tx)?;
-    install_eligibility_index(tx)?;
     tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
     if had_jobs {
         tx.execute_batch(
@@ -122,19 +120,24 @@ fn install_video_schema(tx: &Transaction<'_>) -> Result<()> {
 }
 
 fn install_eligibility_index(tx: &Transaction<'_>) -> Result<()> {
-    // Keep the view used by the membership triggers identical to the partial index predicate.
-    let eligible = "in_library=1 AND json_extract(json,'$.metadata.extractionId') IS NULL
-        AND (
-          (NOT coalesce(json_extract(json,'$.metadata.manual.titles'),edited)
-            AND NOT coalesce(json_extract(json,'$.musicTitleAvailable'),json_extract(json,'$.musicMetadata'),0))
-          OR (trim(artist)='' AND NOT coalesce(json_extract(json,'$.metadata.manual.artists'),edited))
-        )";
+    // New and YouTube tracks use source metadata. A manual field or an applied extraction excludes the whole track.
+    let source =
+        "in_library=1 AND edited=0 AND json_extract(json,'$.metadata.extractionId') IS NULL";
+    let incomplete = format!("{source} AND (
+        NOT coalesce(json_extract(json,'$.musicTitleAvailable'),json_extract(json,'$.musicMetadata'),0)
+        OR trim(artist)='')");
     tx.execute_batch(&format!(
         "DROP INDEX IF EXISTS metadata_track_members;
-         CREATE INDEX IF NOT EXISTS metadata_incomplete_members ON tracks(youtube_id) WHERE {eligible};
+         DROP INDEX IF EXISTS metadata_incomplete_members;
+         DROP INDEX IF EXISTS metadata_source_members;
+         DROP VIEW IF EXISTS metadata_source_tracks;
+         CREATE INDEX metadata_source_members ON tracks(youtube_id) WHERE {source};
+         CREATE VIEW metadata_source_tracks AS
+         SELECT youtube_id FROM tracks INDEXED BY metadata_source_members WHERE {source};
+         CREATE INDEX metadata_incomplete_members ON tracks(youtube_id) WHERE {incomplete};
          DROP VIEW IF EXISTS metadata_incomplete_tracks;
          CREATE VIEW metadata_incomplete_tracks AS
-         SELECT youtube_id FROM tracks INDEXED BY metadata_incomplete_members WHERE {eligible};"
+         SELECT youtube_id FROM tracks INDEXED BY metadata_incomplete_members WHERE {incomplete};"
     ))
     .map_err(err)
 }
@@ -158,6 +161,7 @@ pub struct JobPage {
 #[serde(rename_all = "camelCase")]
 pub struct JobRow {
     pub track: Track,
+    pub edit_state: MetadataEditState,
     pub token: Option<String>,
     pub status: String,
     pub replace_edits: bool,
@@ -262,8 +266,11 @@ impl Library {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
-        let old_auto = has_setting(&tx, "metadata_auto")?;
         let mut configuration = configuration(&tx)?;
+        let old_policy = (
+            configuration.auto_extract,
+            configuration.override_youtube_music,
+        );
         let old_route = (configuration.model.clone(), configuration.provider.clone());
         update(&mut configuration);
         if old_route.0 != configuration.model || old_route.1 != configuration.provider {
@@ -272,10 +279,17 @@ impl Library {
         }
         let json = serde_json::to_string(&configuration).map_err(err)?;
         set_setting(&tx, "metadata_configuration", &json)?;
-        if configuration.auto_extract != old_auto {
-            tx.execute("DELETE FROM settings WHERE key IN ('metadata_auto','metadata_seed_cursor','metadata_seed_done')", []).map_err(err)?;
+        if (
+            configuration.auto_extract,
+            configuration.override_youtube_music,
+        ) != old_policy
+        {
+            tx.execute("DELETE FROM settings WHERE key IN ('metadata_auto','metadata_override_youtube_music','metadata_seed_cursor','metadata_seed_done')", []).map_err(err)?;
             if configuration.auto_extract {
                 set_setting(&tx, "metadata_auto", "1")?;
+            }
+            if configuration.override_youtube_music {
+                set_setting(&tx, "metadata_override_youtube_music", "1")?;
             }
         }
         tx.commit().map_err(err)
@@ -329,12 +343,19 @@ impl Library {
                 |r| r.get(0),
             )
             .map_err(err)?;
+        let candidates = if has_setting(&tx, "metadata_override_youtube_music")? {
+            "metadata_source_tracks"
+        } else {
+            "metadata_incomplete_tracks"
+        };
         let last: Option<String> = tx
             .query_row(
-                "SELECT max(youtube_id) FROM (
-                 SELECT youtube_id FROM metadata_incomplete_tracks
+                &format!(
+                    "SELECT max(youtube_id) FROM (
+                 SELECT youtube_id FROM {candidates}
                  WHERE youtube_id>?1 ORDER BY youtube_id LIMIT 250
-             )",
+             )"
+                ),
                 [&cursor],
                 |r| r.get(0),
             )
@@ -346,10 +367,12 @@ impl Library {
         };
         let seeded = tx
             .execute(
-                "INSERT INTO metadata_jobs(youtube_id,token,created)
-             SELECT youtube_id,lower(hex(randomblob(16))),?3 FROM metadata_incomplete_tracks
+                &format!(
+                    "INSERT INTO metadata_jobs(youtube_id,token,created)
+             SELECT youtube_id,lower(hex(randomblob(16))),?3 FROM {candidates}
              WHERE youtube_id>?1 AND youtube_id<=?2
-             ON CONFLICT(youtube_id) DO NOTHING",
+             ON CONFLICT(youtube_id) DO NOTHING"
+                ),
                 params![cursor, last, now()],
             )
             .map_err(err)?;
@@ -525,7 +548,8 @@ impl Library {
         let current = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM metadata_jobs
-             WHERE youtube_id=?1 AND token=?2 AND status='running')",
+             WHERE youtube_id=?1 AND token=?2 AND status='running' AND
+               (manual=1 OR EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=?1)))",
                 params![id, work.token],
                 |r| r.get::<_, bool>(0),
             )
@@ -563,6 +587,8 @@ impl Library {
                  WHERE youtube_id=?1 AND token=?2",
                 params![id,work.token,status,proposal,error,due]
             ).map_err(err)?;
+        } else {
+            tx.execute("DELETE FROM metadata_jobs WHERE youtube_id=?1 AND token=?2 AND status='running' AND manual=0", params![id, work.token]).map_err(err)?;
         }
         tx.commit().map_err(err)
     }
@@ -637,7 +663,13 @@ impl Library {
                 "Apply AI metadata"
             },
         )?;
-        apply_proposal(&mut track, token.into(), proposal, replace);
+        apply_proposal(
+            &mut track,
+            token.into(),
+            proposal,
+            replace,
+            has_setting(&tx, "metadata_override_youtube_music")?,
+        );
         apply_edits(&mut track, edits)?;
         write_track(&tx, &track)?;
         history::finish(&tx)?;
@@ -648,9 +680,11 @@ impl Library {
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
         let condition = match category {
-            Category::Queue => "m.status IN ('queued','running','submitted','failed')",
+            Category::Queue => "m.status IN ('queued','running','submitted','failed')
+                AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_auto_tracks WHERE youtube_id=t.youtube_id))",
             Category::Confirmation => {
-                "m.status='ready' AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')"
+                "m.status='ready' AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')
+                   AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=t.youtube_id))"
             }
             Category::Extracted => "json_extract(t.json,'$.metadata.extractionId') IS NOT NULL",
         };
@@ -693,13 +727,14 @@ impl Library {
         let items = rows
             .map(|row| {
                 let (json, token, status, replace_edits, error, proposal) = row.map_err(err)?;
-                let track = serde_json::from_str(&json).map_err(err)?;
+                let track: Track = serde_json::from_str(&json).map_err(err)?;
                 let proposal = proposal
                     .as_deref()
                     .map(serde_json::from_str)
                     .transpose()
                     .map_err(err)?;
                 Ok(JobRow {
+                    edit_state: track.metadata_edit_state(),
                     track,
                     token,
                     status: if matches!(category, Category::Extracted) {
@@ -775,7 +810,7 @@ const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_
          WHERE job.status='queued' AND job.due<=?1 AND member.in_library=1
            AND COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='metadata_retry_at'),0)<=?1
            AND job.manual>=?2
-           AND (job.manual=1 OR EXISTS(SELECT 1 FROM metadata_incomplete_tracks i WHERE i.youtube_id=job.youtube_id))
+           AND (job.manual=1 OR EXISTS(SELECT 1 FROM metadata_auto_tracks i WHERE i.youtube_id=job.youtube_id))
            AND (NOT ?3 OR 4 > (SELECT count(*) FROM metadata_jobs WHERE status='submitted'))
          ORDER BY job.manual DESC,job.due,job.created,job.youtube_id LIMIT 1)
     )";
@@ -825,6 +860,7 @@ fn ready_proposal(tx: &Transaction<'_>, id: &str, token: &str) -> Result<(String
     tx.query_row(
         "SELECT t.json,m.proposal,m.replace_edits FROM metadata_jobs m JOIN tracks t USING(youtube_id)
          WHERE t.in_library=1 AND m.youtube_id=?1 AND m.token=?2 AND m.status='ready'
+         AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_source_tracks WHERE youtube_id=?1))
          AND m.token IS NOT json_extract(t.json,'$.metadata.extractionId')",
         params![id,token], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional().map_err(err)?.ok_or_else(|| "Usulan metadata sudah berubah atau lagu telah dihapus".into())

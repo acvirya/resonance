@@ -161,7 +161,7 @@
   {@const meta = job.track.metadata}
   {@const fields = meta?.extractionId ? meta : undefined}
   <dl class="grid gap-2 text-xs sm:grid-cols-3">
-    {#each [['Title', job.track.title, meta?.manual.titles, fields?.titles?.length], ['Artist', job.track.artist || 'Unknown Artist', meta?.manual.artists, fields?.artists?.length], ['Album', job.track.album || '—', false, false]] as [label, value, manual, ai] (label)}
+    {#each [['Title', job.track.title, meta?.manual.titles, fields?.titles?.length], ['Artist', job.track.artist || 'Unknown Artist', meta?.manual.artists, fields?.artists?.length], ['Album', job.track.album || '—', meta?.manual.album, undefined]] as [label, value, manual, ai] (label)}
       <div class="min-w-0">
         <dt class="text-zinc-400">{label} · {manual ? 'Manual' : ai != null ? 'AI' : 'YouTube'}</dt>
         <dd class="mt-1 wrap-anywhere text-zinc-200">{value}</dd>
@@ -252,6 +252,9 @@
           {@const id = job.track.youtubeId}
           {@const token = job.token}
           {@const proposal = job.proposal}
+          {@const editSource = { new: 'New', youtube: 'YouTube', ai: 'AI', user: 'User' }[
+            job.editState
+          ]}
           {@const detailsId = `${category.id}:${job.track.id}:${token ?? ''}`}
           <article class="min-w-0 space-y-3 rounded-xl border border-zinc-800 p-3">
             <div class="flex min-w-0 flex-wrap items-center gap-3">
@@ -261,7 +264,7 @@
                 <p class="text-xs wrap-anywhere text-zinc-400">
                   {job.track.artist || 'Unknown Artist'} · {job.status === 'queued' && job.error
                     ? 'Waiting to retry'
-                    : labels[job.status]}
+                    : labels[job.status]} · {editSource}
                 </p>
                 {#if job.error}<p class="mt-1 text-xs wrap-anywhere text-amber-300">
                     {job.error}

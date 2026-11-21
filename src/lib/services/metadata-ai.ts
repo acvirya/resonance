@@ -25,6 +25,8 @@ export const metadataAi = {
   setKey: (provider: MetadataKey, value: string | null) =>
     invoke<void>('metadata_set_key', { provider, value }),
   setAuto: (enabled: boolean) => invoke<void>('metadata_set_auto', { enabled }),
+  setOverrideYoutubeMusic: (overrideYoutubeMusic: boolean) =>
+    invoke<void>('metadata_set_auto', { overrideYoutubeMusic }),
   models: (refresh = false) => invoke<MetadataModel[]>('metadata_models', { refresh }),
   routes: (model: string, refresh = false) =>
     invoke<MetadataRoute[]>('metadata_model_routes', { model, refresh }),

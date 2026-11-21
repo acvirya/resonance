@@ -94,7 +94,9 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await page.goto('/settings');
   const settings = page.getByRole('region', { name: 'AI metadata' });
   const auto = settings.getByRole('checkbox', { name: /auto-extract metadata/i });
+  const override = settings.getByRole('checkbox', { name: /override youtube music metadata/i });
   await expect(auto).not.toBeChecked();
+  await expect(override).toBeDisabled();
   {
     const input = settings.getByLabel('OpenRouter API key');
     await expect(input).toHaveAttribute('type', 'password');
@@ -105,9 +107,16 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   }
   await auto.check();
   await expect(auto).toBeChecked();
+  await expect(override).not.toBeChecked();
+  await override.check();
+  await expect(override).toBeChecked();
+  await expect(auto).toBeChecked();
   expect(
     await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
   ).not.toContain('synthetic-credential-only');
+  await page.reload();
+  await expect(auto).toBeChecked();
+  await expect(override).toBeChecked();
 
   // Follow the normal track action after the fixture catalogue loads.
   await page.getByRole('link', { name: 'Library', exact: true }).click();
@@ -116,6 +125,12 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
   const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
+  await editor.getByLabel('Album', { exact: true }).fill('My album');
+  await editor.getByRole('button', { name: 'Save metadata' }).click();
+  await expect(editor).not.toBeVisible();
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  await expect(editor.getByLabel('Album', { exact: true })).toHaveValue('My album');
   await editor.getByRole('button', { name: 'Extract with AI' }).click();
   await expect(editor.getByText(/dapat mengganti judul, artis, dan deskripsi/)).toBeVisible();
   await editor.getByRole('button', { name: 'Queue AI extraction' }).click();

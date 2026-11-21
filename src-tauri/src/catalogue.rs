@@ -283,6 +283,8 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
             return Err("Metadata backup tidak valid".into());
         }
         item.track = portable(item.track.clone())?;
+        item.edited =
+            item.track.metadata_edit_state() == crate::metadata_ai::MetadataEditState::User;
         if !ids.insert(item.track.youtube_id.clone().unwrap()) {
             return Err("ID track ganda dalam backup".into());
         }

@@ -68,7 +68,7 @@ pub(crate) fn old_track(mut json: Value, edited: bool) -> Result<(Track, bool)> 
         .filter(|value| value.pointer("/manual/titles").is_some())
     {
         let compact: TrackMetadata = serde_json::from_value(saved.clone()).map_err(err)?;
-        if !track.music_metadata {
+        if !track.music_metadata && !compact.manual.album {
             track.album = None;
         }
         if compact.extraction_id.is_some() {
@@ -113,6 +113,7 @@ pub(crate) fn old_track(mut json: Value, edited: bool) -> Result<(Track, bool)> 
         titles: manual_flag("/manual/title") || field("/overrides/titles").is_some(),
         artists: manual_flag("/manual/artist") || field("/overrides/artists").is_some(),
         context_description: field("/overrides/contextDescription").is_some(),
+        album: false,
     };
     if !manual.any() {
         return Ok((track, false));

@@ -104,7 +104,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     assert_eq!(
         sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        12
+        13
     );
     assert_eq!(
         sql.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
@@ -272,4 +272,38 @@ fn eligibility_index_upgrade_preserves_saved_route_and_jobs() {
     assert_eq!(config.reasoning, "high");
     let work = db.claim_metadata().unwrap().unwrap();
     assert_eq!(work.track.youtube_id.as_deref(), Some("abcdefghijk"));
+}
+
+#[test]
+fn old_auto_configuration_keeps_its_policy_and_manual_jobs_on_upgrade() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Library::new(root.path()).unwrap();
+    db.remember(track(), "add").unwrap();
+    db.enqueue_metadata("abcdefghijk", true).unwrap();
+    db.configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    drop(db);
+
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute_batch(
+        "PRAGMA user_version=12;
+         UPDATE settings SET value=json_remove(value,'$.overrideYoutubeMusic') WHERE key='metadata_configuration';
+         INSERT INTO settings(key,value) VALUES('metadata_seed_done','1');",
+    ).unwrap();
+    drop(sql);
+
+    let db = Library::new(root.path()).unwrap();
+    let config = db.metadata_configuration().unwrap();
+    assert!(config.auto_extract);
+    assert!(!config.override_youtube_music);
+    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(
+        db.claim_metadata()
+            .unwrap()
+            .unwrap()
+            .track
+            .youtube_id
+            .as_deref(),
+        Some("abcdefghijk")
+    );
 }

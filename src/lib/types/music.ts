@@ -16,8 +16,10 @@ export interface Track {
   title: string;
   /** Source title, preferring YouTube Music; never exposed in the editor. */
   rawTitle?: string;
-  /** Exact Music metadata lookup completed; absent on legacy snapshots. */
+  /** Source includes YouTube Music metadata, possibly from a partial search result. */
   musicMetadata?: boolean;
+  /** Exact Music metadata lookup succeeded and is persisted. */
+  musicMetadataResolved?: boolean;
   musicTitleAvailable?: boolean;
   metadata?: TrackMetadata;
   artist?: string;

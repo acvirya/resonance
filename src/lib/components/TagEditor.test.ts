@@ -27,8 +27,7 @@ it('saves a typed edit over IPC and closes only after success', async () => {
   library.recordPlay(track);
   vi.mocked(invoke).mockResolvedValue({ ...track, title: 'New' });
   render(TagEditor);
-  expect(screen.getByRole('dialog').querySelector('dt')).toHaveTextContent('Album · YouTube Music');
-  expect(screen.getByText('Music source album')).toBeVisible();
+  expect(screen.getByLabelText('Album')).toHaveValue('Music source album');
   expect(screen.queryByLabelText(/raw|uploader/i)).toBeNull();
   expect(screen.queryByDisplayValue('Source Music Title')).toBeNull();
   await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'New' } });

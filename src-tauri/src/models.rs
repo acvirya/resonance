@@ -21,9 +21,12 @@ pub struct Track {
     /// Source title; Music takes precedence. Never changed by catalogue edits.
     #[serde(default)]
     pub raw_title: Option<String>,
-    /// True after an exact YouTube Music metadata lookup.
+    /// Source metadata includes information supplied by YouTube Music.
     #[serde(default)]
     pub music_metadata: bool,
+    /// An exact lookup succeeded. Search results and artist pages may have only partial metadata.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub music_metadata_resolved: bool,
     /// A song title was supplied, independently of the raw upload title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music_title_available: Option<bool>,

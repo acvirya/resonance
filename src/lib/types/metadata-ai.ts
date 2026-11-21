@@ -5,6 +5,7 @@ export type MetadataKey = 'openRouter';
 
 export interface MetadataConfiguration {
   autoExtract: boolean;
+  overrideYoutubeMusic: boolean;
   model: string;
   provider: string;
   reasoning: string;
@@ -63,16 +64,17 @@ export interface MetadataProposal {
   fields: MetadataFields;
 }
 
-export type MetadataEdits = MetadataFields;
+export type MetadataEdits = MetadataFields & { album?: string | null };
 
 export interface TrackMetadata extends MetadataFields {
   source: { title: string; artist: string | null };
-  manual: { titles: boolean; artists: boolean; contextDescription: boolean };
+  manual: { titles: boolean; artists: boolean; contextDescription: boolean; album?: boolean };
   extractionId?: string;
 }
 
 export interface MetadataJob {
   track: Track;
+  editState: 'new' | 'youtube' | 'ai' | 'user';
   token: string | null;
   status: 'queued' | 'running' | 'submitted' | 'failed' | 'ready' | 'extracted';
   replaceEdits: boolean;

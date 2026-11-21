@@ -47,6 +47,13 @@
     input.checked = settings?.configuration.autoExtract ?? false;
     void change(() => metadataAi.setAuto(enabled));
   }
+
+  function toggleOverride(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const enabled = input.checked;
+    input.checked = settings?.configuration.overrideYoutubeMusic ?? false;
+    void change(() => metadataAi.setOverrideYoutubeMusic(enabled));
+  }
 </script>
 
 <section class="panel space-y-4" aria-labelledby="metadata-settings-title">
@@ -67,6 +74,22 @@
         <span class="block text-sm text-zinc-400">
           Queues Collections tracks that are missing a music title or artist. Review the results in
           Metadata Manager.
+        </span>
+      </span>
+    </label>
+    <label class="flex items-start gap-3">
+      <input
+        type="checkbox"
+        class="mt-1 size-4 accent-emerald-400"
+        checked={settings.configuration.overrideYoutubeMusic}
+        disabled={busy || !settings.configuration.autoExtract}
+        onchange={toggleOverride}
+      />
+      <span>
+        <span class="block text-sm font-medium">Override YouTube Music metadata</span>
+        <span class="block text-sm text-zinc-400">
+          Also queues tracks with a YouTube Music title and artist. Approving a suggestion can
+          replace both. Tracks with manual edits are skipped.
         </span>
       </span>
     </label>

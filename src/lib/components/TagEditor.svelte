@@ -71,13 +71,7 @@
     class="min-w-0 space-y-4"
   >
     <fieldset class="min-w-0" disabled={saving}>
-      {#if track.album}
-        <dl class="mb-3 text-sm">
-          <dt class="text-zinc-400">Album <span aria-hidden="true">·</span> YouTube Music</dt>
-          <dd class="wrap-anywhere">{track.album}</dd>
-        </dl>
-      {/if}
-      <MetadataFieldsEditor bind:draft />
+      <MetadataFieldsEditor bind:draft editAlbum />
     </fieldset>
     {#if track.youtubeId}
       <div class="-mt-2 space-y-2 text-right">

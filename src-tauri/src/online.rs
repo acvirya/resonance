@@ -615,6 +615,7 @@ fn parse_youtube_entries(entries: &[Value], music_metadata: bool, limit: usize) 
             title: title.trim().into(),
             raw_title: Some(title.trim().into()),
             music_metadata,
+            music_metadata_resolved: false,
             music_title_available: Some(
                 entry["track"]
                     .as_str()
@@ -954,10 +955,23 @@ pub async fn online_metadata(
     state: tauri::State<'_, OnlineState>,
     youtube_id: String,
 ) -> Result<Track, String> {
-    let track = state.metadata.fetch(&youtube_id, &state.tools).await?;
-    match state.library() {
-        Ok(library) => library.run(move |db| db.remember(track, "remember")).await,
-        Err(_) => Ok(track),
+    state.track_metadata(youtube_id).await
+}
+
+impl OnlineState {
+    async fn track_metadata(&self, youtube_id: String) -> Result<Track, String> {
+        let Ok(library) = self.library() else {
+            return self.metadata.fetch(&youtube_id, &self.tools).await;
+        };
+        let id = youtube_id.clone();
+        if let Some(track) = library.run(move |db| db.get(&id)).await?
+            && (track.music_metadata_resolved || track.has_extracted_metadata())
+        {
+            return Ok(track);
+        }
+        let mut track = self.metadata.fetch(&youtube_id, &self.tools).await?;
+        track.music_metadata_resolved = true;
+        library.run(move |db| db.remember(track, "remember")).await
     }
 }
 #[tauri::command]
@@ -1110,6 +1124,89 @@ pub fn cancel_download(state: tauri::State<'_, OnlineState>, job_id: String) -> 
 #[cfg(test)]
 mod preparation_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn exact_source_and_applied_ai_metadata_are_reused_before_requesting_youtube_music() {
+        use crate::metadata_ai::{Outcome, Usage};
+        use axum::{Router, routing::post};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = crate::audio_cache::AudioCache::new(dir.path()).unwrap();
+        let mut state = OnlineState::with_cache(
+            Tools::external("missing-tool".into(), "missing-ffmpeg".into()),
+            cache,
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let requests = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = requests.clone();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route(
+                    "/next",
+                    post(move || {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        async { include_str!("../tests/fixtures/music-next.json") }
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        state.metadata = crate::music_metadata::MusicMetadata::for_test(url.clone());
+        let id = "abcdefghijk";
+        let source = state.track_metadata(id.into()).await.unwrap();
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        state.metadata = crate::music_metadata::MusicMetadata::for_test(url.clone());
+        assert!(
+            state
+                .track_metadata(id.into())
+                .await
+                .unwrap()
+                .music_metadata_resolved
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        let library = state.library().unwrap();
+        library.remember(source, "add").unwrap();
+        let sql = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
+        // Model an older track that has AI metadata without a stored exact lookup marker.
+        sql.execute(
+            "UPDATE tracks SET json=json_remove(json,'$.musicMetadataResolved')",
+            [],
+        )
+        .unwrap();
+        drop(sql);
+        library.enqueue_metadata(id, true).unwrap();
+        let job = library.claim_metadata().unwrap().unwrap();
+        let proposal = serde_json::from_value(serde_json::json!({
+            "fields": {"titles": [{"name": "AI title", "textLanguage": "English"}]}
+        }))
+        .unwrap();
+        library
+            .finish_metadata(
+                &job,
+                &library.metadata_configuration().unwrap(),
+                &Outcome {
+                    usage: Usage::default(),
+                    result: Ok(proposal),
+                },
+            )
+            .unwrap();
+        library
+            .approve_metadata_with_edits(id, &job.token, true, Default::default())
+            .unwrap();
+        state.metadata = crate::music_metadata::MusicMetadata::for_test(url);
+        assert_eq!(
+            state.track_metadata(id.into()).await.unwrap().title,
+            "AI title"
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+
     #[tokio::test]
     async fn cancellation_before_registration_is_retained_and_cached_preparation_needs_no_extractor()
      {

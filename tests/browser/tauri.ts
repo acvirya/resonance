@@ -198,6 +198,7 @@ export async function installTauriFixture(
       const metadataKeys = new Set(metadataRetryAt ? ['openRouter'] : []);
       const metadataConfig: MetadataConfiguration = {
         autoExtract: false,
+        overrideYoutubeMusic: false,
         model: 'z-ai/glm-5.3-flash',
         provider: 'relace/fp4',
         reasoning: 'low',
@@ -258,7 +259,9 @@ export async function installTauriFixture(
                 else metadataKeys.delete(String(args.provider));
                 return;
               case 'metadata_set_auto':
-                metadataConfig.autoExtract = !!args.enabled;
+                if (typeof args.enabled === 'boolean') metadataConfig.autoExtract = args.enabled;
+                if (typeof args.overrideYoutubeMusic === 'boolean')
+                  metadataConfig.overrideYoutubeMusic = args.overrideYoutubeMusic;
                 localStorage.setItem(
                   '__fixture_metadata_configuration',
                   JSON.stringify(metadataConfig),
@@ -332,6 +335,13 @@ export async function installTauriFixture(
                       items: [
                         {
                           track,
+                          editState: Object.values(track.metadata?.manual ?? {}).some(Boolean)
+                            ? 'user'
+                            : track.metadata?.extractionId
+                              ? 'ai'
+                              : track.musicMetadata
+                                ? 'youtube'
+                                : 'new',
                           token: 'test-token',
                           status: metadataState,
                           error: metadataState === 'queued' ? 'OpenRouter rate limit' : null,
@@ -346,7 +356,7 @@ export async function installTauriFixture(
               case 'metadata_approve': {
                 const approving = command === 'metadata_approve';
                 const previous = all().find((item) => item.youtubeId === args.youtubeId)!;
-                const edits = args.edits as MetadataEdits;
+                const { album, ...edits } = args.edits as MetadataEdits;
                 const fields = {
                   ...previous.metadata,
                   ...(approving ? proposal.fields : {}),
@@ -356,6 +366,7 @@ export async function installTauriFixture(
                   ...previous,
                   title: fields.titles?.[0]?.name ?? previous.title,
                   artist: fields.artists?.join(', ') ?? previous.artist,
+                  album: album === undefined ? previous.album : (album ?? undefined),
                   edited: true,
                   metadata: {
                     ...fields,
@@ -364,9 +375,12 @@ export async function installTauriFixture(
                       artist: previous.artist ?? null,
                     },
                     manual: {
-                      titles: edits.titles !== undefined,
-                      artists: edits.artists !== undefined,
-                      contextDescription: edits.contextDescription !== undefined,
+                      titles: edits.titles !== undefined || !!previous.metadata?.manual.titles,
+                      artists: edits.artists !== undefined || !!previous.metadata?.manual.artists,
+                      contextDescription:
+                        edits.contextDescription !== undefined ||
+                        !!previous.metadata?.manual.contextDescription,
+                      album: album !== undefined || !!previous.metadata?.manual.album,
                     },
                     extractionId: approving ? 'test-token' : previous.metadata?.extractionId,
                   },

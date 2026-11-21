@@ -52,11 +52,52 @@ struct ManualFields {
     titles: bool,
     artists: bool,
     context_description: bool,
+    #[serde(default)]
+    album: bool,
 }
 
 impl ManualFields {
     fn any(&self) -> bool {
-        self.titles || self.artists || self.context_description
+        self.titles || self.artists || self.context_description || self.album
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MetadataEditState {
+    New,
+    Youtube,
+    Ai,
+    User,
+}
+
+impl Track {
+    pub fn metadata_edit_state(&self) -> MetadataEditState {
+        if self
+            .metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.manual.any())
+        {
+            MetadataEditState::User
+        } else if self.has_extracted_metadata() {
+            MetadataEditState::Ai
+        } else if self.music_metadata {
+            MetadataEditState::Youtube
+        } else {
+            MetadataEditState::New
+        }
+    }
+
+    pub(crate) fn has_extracted_metadata(&self) -> bool {
+        self.metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.extraction_id.is_some())
+    }
+
+    pub(crate) fn has_manual_album(&self) -> bool {
+        self.metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.manual.album)
     }
 }
 
@@ -125,7 +166,7 @@ fn project(track: &mut Track, metadata: TrackMetadata) {
         (metadata.manual.any() || metadata.extraction_id.is_some()).then_some(metadata);
 }
 
-pub(crate) fn manual_edit(track: &mut Track, requested: Track) {
+pub(crate) fn manual_edit(track: &mut Track, requested: Track) -> Result<()> {
     let mut metadata = metadata_for(track);
     let title = requested.title.trim();
     if !title.is_empty() && track.title != title {
@@ -137,7 +178,28 @@ pub(crate) fn manual_edit(track: &mut Track, requested: Track) {
         metadata.fields.artists = artist.into_iter().collect();
         metadata.manual.artists = true;
     }
+    let album = optional_text(requested.album);
+    if track.album != album {
+        set_manual_album(track, &mut metadata, album)?;
+    }
     project(track, metadata);
+    Ok(())
+}
+
+fn set_manual_album(
+    track: &mut Track,
+    metadata: &mut TrackMetadata,
+    album: Option<String>,
+) -> Result<()> {
+    if album
+        .as_ref()
+        .is_some_and(|text| text.chars().count() > 240)
+    {
+        return Err("Judul album maksimal 240 karakter".into());
+    }
+    track.album = album;
+    metadata.manual.album = true;
+    Ok(())
 }
 
 fn take_edit<T: serde::de::DeserializeOwned>(
@@ -158,6 +220,7 @@ fn apply_edits(track: &mut Track, mut edits: MetadataEdits) -> Result<()> {
     let titles: Option<Vec<LocalizedTitle>> = take_edit(&mut edits, "titles")?;
     let artists: Option<Vec<String>> = take_edit(&mut edits, "artists")?;
     let context: Option<Option<String>> = take_edit(&mut edits, "contextDescription")?;
+    let album: Option<Option<String>> = take_edit(&mut edits, "album")?;
     let valid = |text: &str, limit| !text.trim().is_empty() && text.chars().count() <= limit;
     if !edits.is_empty()
         || titles.as_ref().is_some_and(|items| {
@@ -189,6 +252,9 @@ fn apply_edits(track: &mut Track, mut edits: MetadataEdits) -> Result<()> {
         metadata.fields.context_description = optional_text(context);
         metadata.manual.context_description = true;
     }
+    if let Some(album) = album {
+        set_manual_album(track, &mut metadata, optional_text(album))?;
+    }
     project(track, metadata);
     Ok(())
 }
@@ -200,7 +266,13 @@ pub(crate) fn refresh_source(track: &mut Track, saved: &mut Track) {
     }
 }
 
-fn apply_proposal(track: &mut Track, extraction_id: String, proposal: Proposal, replace: bool) {
+fn apply_proposal(
+    track: &mut Track,
+    extraction_id: String,
+    proposal: Proposal,
+    replace: bool,
+    override_youtube_music: bool,
+) {
     let mut metadata = metadata_for(track);
     let Fields {
         mut titles,
@@ -209,7 +281,11 @@ fn apply_proposal(track: &mut Track, extraction_id: String, proposal: Proposal, 
     } = proposal.fields;
     if !titles.is_empty() && (replace || !metadata.manual.titles) {
         let has_music_title = track.music_title_available.unwrap_or(track.music_metadata);
-        if !replace && has_music_title && titles[0].name != metadata.source.title {
+        if !replace
+            && !override_youtube_music
+            && has_music_title
+            && titles[0].name != metadata.source.title
+        {
             let canonical = titles
                 .iter()
                 .position(|title| title.name == metadata.source.title)
@@ -222,7 +298,9 @@ fn apply_proposal(track: &mut Track, extraction_id: String, proposal: Proposal, 
         metadata.manual.titles = false;
     }
     if !artists.is_empty()
-        && (replace || (!metadata.manual.artists && metadata.source.artist.is_none()))
+        && (replace
+            || (!metadata.manual.artists
+                && (override_youtube_music || metadata.source.artist.is_none())))
     {
         metadata.fields.artists = artists;
         metadata.manual.artists = false;
@@ -271,7 +349,7 @@ fn normalize_artists(artists: Vec<String>) -> Vec<String> {
 }
 
 pub(crate) fn write_track(db: &Connection, track: &Track) -> Result<()> {
-    let edited = track.metadata.as_ref().is_some_and(|m| m.manual.any());
+    let edited = track.metadata_edit_state() == MetadataEditState::User;
     db.execute(
         "UPDATE tracks SET edited=?2,json=?3,title=?4,artist=?5,album=?6 WHERE youtube_id=?1",
         params![

@@ -57,7 +57,7 @@ pub fn canonical(mut track: Track) -> Result<Track> {
         .artist
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
-    track.album = if track.music_metadata {
+    track.album = if track.music_metadata || track.has_manual_album() {
         track
             .album
             .map(|name| name.trim().to_owned())
@@ -381,10 +381,10 @@ impl Library {
             .await
             .map_err(err)?
     }
-    pub(crate) fn upsert(db: &Connection, track: Track, refresh: bool) -> Result<Track> {
-        let mut track = canonical(track)?;
+    pub(crate) fn upsert(db: &Connection, mut track: Track, refresh: bool) -> Result<Track> {
         // IPC snapshots are not authoritative for provenance or previous suggestions.
         track.metadata = None;
+        let mut track = canonical(track)?;
         let previous: Option<String> = db
             .query_row(
                 "SELECT json FROM tracks WHERE youtube_id=?1",
@@ -395,9 +395,15 @@ impl Library {
             .map_err(err)?;
         if let Some(json) = previous {
             let mut saved: Track = serde_json::from_str(&json).map_err(err)?;
-            let upgrade = track.music_metadata && (refresh || !saved.music_metadata);
+            let upgrade = track.music_metadata
+                && !saved.has_extracted_metadata()
+                && ((!saved.music_metadata_resolved && refresh) || !saved.music_metadata);
             if upgrade {
-                track.album = track.album.or(saved.album.take());
+                track.album = if saved.has_manual_album() {
+                    saved.album.take()
+                } else {
+                    track.album.or(saved.album.take())
+                };
                 crate::metadata_ai::refresh_source(&mut track, &mut saved);
             } else {
                 track.title = saved.title;
@@ -409,9 +415,10 @@ impl Library {
             // and personal edits must never overwrite it (including after an edit).
             if !upgrade {
                 track.raw_title = saved.raw_title;
+                track.music_metadata = saved.music_metadata;
+                track.music_metadata_resolved = saved.music_metadata_resolved;
                 track.music_title_available = saved.music_title_available;
             }
-            track.music_metadata |= saved.music_metadata;
             if track.duration <= 0. || (!upgrade && saved.duration > 0.) {
                 track.duration = saved.duration;
             }
@@ -520,7 +527,7 @@ impl Library {
                 )
                 .map_err(err)?;
             let mut current = serde_json::from_str(&json).map_err(err)?;
-            crate::metadata_ai::manual_edit(&mut current, requested);
+            crate::metadata_ai::manual_edit(&mut current, requested)?;
             current
         } else {
             Self::upsert(&tx, track, action == "remember")?

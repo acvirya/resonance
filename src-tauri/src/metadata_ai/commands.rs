@@ -313,10 +313,20 @@ pub async fn metadata_set_key(
 pub async fn metadata_set_auto(
     library: State<'_, Library>,
     ai: State<'_, MetadataAi>,
-    enabled: bool,
+    enabled: Option<bool>,
+    override_youtube_music: Option<bool>,
 ) -> Result<()> {
     library
-        .run(move |library| library.configure_metadata(|config| config.auto_extract = enabled))
+        .run(move |library| {
+            library.configure_metadata(|config| {
+                if let Some(enabled) = enabled {
+                    config.auto_extract = enabled;
+                }
+                if let Some(override_youtube_music) = override_youtube_music {
+                    config.override_youtube_music = override_youtube_music;
+                }
+            })
+        })
         .await?;
     ai.seed.notify_one();
     ai.wake.notify_one();
@@ -333,10 +343,10 @@ pub async fn metadata_set_model(
 ) -> Result<()> {
     ai.providers
         .settings(&Configuration {
-            auto_extract: false,
             model: model.clone(),
             provider: provider.clone(),
             reasoning: reasoning.clone(),
+            ..Configuration::default()
         })
         .await
         .map_err(|error| error.message)?;

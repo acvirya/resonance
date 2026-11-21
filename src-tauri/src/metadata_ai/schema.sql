@@ -27,37 +27,6 @@ CREATE TABLE IF NOT EXISTS metadata_usage (
 );
 CREATE INDEX IF NOT EXISTS metadata_usage_track ON metadata_usage(youtube_id,id DESC);
 
-CREATE TRIGGER metadata_member_insert AFTER INSERT ON tracks
-WHEN NEW.in_library=1
-AND EXISTS(SELECT 1 FROM settings WHERE key='metadata_auto')
-AND EXISTS(SELECT 1 FROM metadata_incomplete_tracks WHERE youtube_id=NEW.youtube_id)
-BEGIN
-    INSERT INTO metadata_jobs(youtube_id,token,created)
-    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000)
-    ON CONFLICT(youtube_id) DO NOTHING;
-END;
-CREATE TRIGGER metadata_member_update AFTER UPDATE OF in_library ON tracks
-WHEN NEW.in_library=1 AND OLD.in_library=0
-AND EXISTS(SELECT 1 FROM settings WHERE key='metadata_auto')
-AND EXISTS(SELECT 1 FROM metadata_incomplete_tracks WHERE youtube_id=NEW.youtube_id)
-BEGIN
-    INSERT INTO metadata_jobs(youtube_id,token,created)
-    VALUES(NEW.youtube_id,lower(hex(randomblob(16))),unixepoch()*1000)
-    ON CONFLICT(youtube_id) DO NOTHING;
-END;
-CREATE TRIGGER metadata_complete_update AFTER UPDATE OF json,title,artist ON tracks
-WHEN NEW.in_library=1
-AND EXISTS(SELECT 1 FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0 AND status IN ('queued','running','failed'))
-AND NOT EXISTS(SELECT 1 FROM metadata_incomplete_tracks WHERE youtube_id=NEW.youtube_id)
-BEGIN
-    DELETE FROM metadata_jobs WHERE youtube_id=NEW.youtube_id AND manual=0 AND status IN ('queued','running','failed');
-END;
-CREATE TRIGGER metadata_member_remove AFTER UPDATE OF in_library ON tracks
-WHEN OLD.in_library=1 AND NEW.in_library=0
-BEGIN
-    DELETE FROM metadata_jobs WHERE youtube_id=OLD.youtube_id;
-END;
-
 -- Include multilingual titles in the existing FTS index.
 CREATE VIEW searchable_tracks AS
 SELECT t.rowid,t.youtube_id,

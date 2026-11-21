@@ -22,3 +22,13 @@ test('sends changed titles, deduplicates names, and clears context explicitly', 
   draft.artists = [];
   expect(changedMetadata(draft, fields).artists).toEqual([]);
 });
+
+test('sends an album-only edit and distinguishes clearing from leaving the album untouched', () => {
+  const initial = { ...fields, album: 'Source album' };
+  const draft = createMetadataDraft(initial);
+  expect(changedMetadata(draft, initial)).toEqual({});
+  draft.album = ' Personal album ';
+  expect(changedMetadata(draft, initial)).toEqual({ album: 'Personal album' });
+  draft.album = '';
+  expect(changedMetadata(draft, initial)).toEqual({ album: null });
+});
