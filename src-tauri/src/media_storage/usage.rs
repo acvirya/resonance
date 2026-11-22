@@ -1,5 +1,5 @@
 //! Measured filesystem usage runs on a worker, independently of the asset writer lock.
-use crate::library::Library;
+use super::{Asset, MediaStorage};
 use serde::Serialize;
 use std::{
     fs,
@@ -63,7 +63,7 @@ pub struct StorageUsage {
     pub low_disk: bool,
     pub reserve_bytes: u64,
 }
-impl Library {
+impl MediaStorage {
     pub fn storage_usage(&self) -> Result<StorageUsage, String> {
         // Keep one connection for data_version: a different connection's counter is unrelated.
         // No transaction or asset lock is held during the directory traversal.
@@ -80,8 +80,7 @@ impl Library {
             .map_err(|e| e.to_string())?;
         let mut audio = std::collections::HashMap::new();
         for json in assets {
-            let asset: crate::library::Asset =
-                serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            let asset: Asset = serde_json::from_str(&json).map_err(|e| e.to_string())?;
             if asset.valid() {
                 audio.insert(
                     self.asset_dir(&asset.youtube_id)
@@ -154,7 +153,7 @@ impl Library {
     }
 }
 #[tauri::command]
-pub async fn storage_usage(state: tauri::State<'_, Library>) -> Result<StorageUsage, String> {
+pub async fn storage_usage(state: tauri::State<'_, MediaStorage>) -> Result<StorageUsage, String> {
     state.run(|db| db.storage_usage()).await
 }
 
@@ -166,11 +165,11 @@ pub(crate) struct Quarantine {
     folders: std::collections::VecDeque<(PathBuf, u64)>,
 }
 impl Quarantine {
-    pub(crate) fn load(db: &Library) -> Result<Self, String> {
+    pub(crate) fn load(db: &MediaStorage) -> Result<Self, String> {
         let connection = db.connect()?;
         let mut statement = connection.prepare("SELECT m.event_id,m.youtube_id FROM undo_media m JOIN undo_events e ON e.id=m.event_id WHERE e.created>=?1 ORDER BY e.rowid DESC").map_err(|e| e.to_string())?;
         let rows = statement
-            .query_map([crate::library::now() - 86_400_000], |r| {
+            .query_map([crate::persistence::now() - 86_400_000], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })
             .map_err(|e| e.to_string())?;
@@ -186,7 +185,7 @@ impl Quarantine {
                 db.root()
                     .join("undo")
                     .join(event)
-                    .join(crate::library::source_key(&source))
+                    .join(crate::persistence::source_key(&source))
             });
         }
         let mut folders = Vec::new();

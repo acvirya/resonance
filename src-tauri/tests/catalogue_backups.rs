@@ -1,12 +1,9 @@
-use tauri_app_lib::{
-    catalogue_backups,
-    library::{Library, Query},
-};
+use tauri_app_lib::catalogue::{Catalogue, Query, backups as catalogue_backups};
 
 #[test]
 fn daily_snapshots_are_bounded_and_skip_until_next_day() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     assert!(db.automatic_backup("daily", false).unwrap());
     assert!(!db.automatic_backup("daily", false).unwrap());
     for _ in 0..9 {
@@ -79,7 +76,7 @@ fn pre_migration_snapshot_includes_committed_wal_and_leaves_original_untouched()
 fn restore_preview_is_read_only_and_digest_pins_the_confirmed_contents() {
     let root = tempfile::tempdir().unwrap();
     let files = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let path = files.path().join("backup.json");
     let document = serde_json::json!({"format":"resonance-catalogue","version":1,
         "tracks":[{"track":{"id":"youtube:abcdefghijk","youtubeId":"abcdefghijk","source":"youtube","title":"Title","duration":30},"favorite":true,"edited":true,"added":1}],

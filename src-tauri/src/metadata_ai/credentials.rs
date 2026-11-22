@@ -1,5 +1,5 @@
 use super::Result;
-use crate::library::{Library, source_key};
+use crate::{catalogue::Catalogue, persistence::source_key};
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
@@ -10,7 +10,7 @@ pub enum ProviderKey {
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-fn entry(library: &Library, provider: ProviderKey) -> Result<keyring::Entry> {
+fn entry(library: &Catalogue, provider: ProviderKey) -> Result<keyring::Entry> {
     let profile = source_key(&library.root().to_string_lossy());
     let account = match provider {
         ProviderKey::OpenRouter => "openrouter",
@@ -20,7 +20,7 @@ fn entry(library: &Library, provider: ProviderKey) -> Result<keyring::Entry> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn get(library: &Library, provider: ProviderKey) -> Result<Option<Zeroizing<String>>> {
+pub(super) fn get(library: &Catalogue, provider: ProviderKey) -> Result<Option<Zeroizing<String>>> {
     match entry(library, provider)?.get_password() {
         Ok(password) => Ok(Some(Zeroizing::new(password))),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -30,7 +30,7 @@ pub(super) fn get(library: &Library, provider: ProviderKey) -> Result<Option<Zer
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn set(
-    library: &Library,
+    library: &Catalogue,
     provider: ProviderKey,
     value: Option<Zeroizing<String>>,
 ) -> Result<()> {
@@ -54,12 +54,12 @@ pub(super) fn set(
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-pub(super) fn get(_: &Library, _: ProviderKey) -> Result<Option<Zeroizing<String>>> {
+pub(super) fn get(_: &Catalogue, _: ProviderKey) -> Result<Option<Zeroizing<String>>> {
     Err("API key storage is unavailable on this platform".into())
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-pub(super) fn set(_: &Library, _: ProviderKey, _: Option<Zeroizing<String>>) -> Result<()> {
+pub(super) fn set(_: &Catalogue, _: ProviderKey, _: Option<Zeroizing<String>>) -> Result<()> {
     Err("API key storage is unavailable on this platform".into())
 }
 
@@ -70,8 +70,8 @@ mod tests {
     #[test]
     fn credential_manager_round_trip_is_profile_scoped() {
         let temp = tempfile::tempdir().unwrap();
-        let library = Library::new(&temp.path().join("one")).unwrap();
-        let other = Library::new(&temp.path().join("two")).unwrap();
+        let library = Catalogue::new(&temp.path().join("one")).unwrap();
+        let other = Catalogue::new(&temp.path().join("two")).unwrap();
         let key = "fake-metadata-key-used-only-in-tests";
         assert!(
             set(

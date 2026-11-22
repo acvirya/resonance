@@ -1,34 +1,35 @@
 use tauri_app_lib::{
-    library::{Library, Query},
+    catalogue::{Catalogue, Query},
     models::Track,
 };
 fn track(id: &str, title: &str) -> Track {
     serde_json::from_value(serde_json::json!({"id":"old","source":"youtube","youtubeId":id,"title":title,"rawTitle":"Raw source","musicMetadata":true,"artist":"Artist","duration":120,"coverUrl":"https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"})).unwrap()
 }
-fn add(db: &Library, id: &str) {
+fn add(db: &Catalogue, id: &str) {
     db.remember(track(id, id), "add").unwrap();
 }
-fn asset(db: &Library, id: &str) {
+fn asset(db: &Catalogue, id: &str) {
     add(db, id);
     let path = db.root().join("staging/source");
     std::fs::write(&path, b"immutable bytes").unwrap();
-    db.publish(
-        id,
-        &path,
-        "m4a",
-        "audio/mp4",
-        true,
-        db.generation(id).unwrap().unwrap(),
-        Some(b"cover"),
-    )
-    .unwrap();
+    db.storage()
+        .publish(
+            id,
+            &path,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.storage().generation(id).unwrap().unwrap(),
+            Some(b"cover"),
+        )
+        .unwrap();
     std::fs::remove_file(path).unwrap();
 }
 #[test]
 fn portable_backup_round_trips_edits_favorites_order_pin_cover_but_never_audio() {
     let root = tempfile::tempdir().unwrap();
     let files = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     asset(&db, "abcdefghijk");
     add(&db, "12345678901");
     let t = db.get("abcdefghijk").unwrap().unwrap();
@@ -61,7 +62,7 @@ fn portable_backup_round_trips_edits_favorites_order_pin_cover_but_never_audio()
             && !contents.contains("uploader")
     );
     let restored_root = tempfile::tempdir().unwrap();
-    let restored = Library::new(restored_root.path()).unwrap();
+    let restored = Catalogue::new(restored_root.path()).unwrap();
     restored.import_catalogue(&path).unwrap();
     let t = restored.get("abcdefghijk").unwrap().unwrap();
     assert!(t.in_library && t.is_favorite == Some(true) && !t.downloaded);
@@ -87,13 +88,13 @@ fn portable_backup_round_trips_edits_favorites_order_pin_cover_but_never_audio()
 #[test]
 fn import_merges_without_removing_other_collections_or_audio_and_is_one_undo() {
     let incoming = tempfile::tempdir().unwrap();
-    let db = Library::new(incoming.path()).unwrap();
+    let db = Catalogue::new(incoming.path()).unwrap();
     add(&db, "abcdefghijk");
     let files = tempfile::tempdir().unwrap();
     let path = files.path().join("backup.json");
     db.export_catalogue(&path).unwrap();
     let dest = tempfile::tempdir().unwrap();
-    let target = Library::new(dest.path()).unwrap();
+    let target = Catalogue::new(dest.path()).unwrap();
     asset(&target, "abcdefghijk");
     add(&target, "ABCDEFGHIJK");
     let mut original = target.get("abcdefghijk").unwrap().unwrap();
@@ -112,7 +113,7 @@ fn import_merges_without_removing_other_collections_or_audio_and_is_one_undo() {
 #[test]
 fn malformed_version_duplicate_ids_references_and_external_paths_are_rejected_atomically() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let files = tempfile::tempdir().unwrap();
     let path = files.path().join("bad.json");
     let valid = serde_json::json!({"format":"resonance-catalogue","version":1,"tracks":[{"track":track("abcdefghijk","Original"),"favorite":true,"edited":true,"added":1}],"playlists":[]});
@@ -142,22 +143,29 @@ fn malformed_version_duplicate_ids_references_and_external_paths_are_rejected_at
 #[test]
 fn repair_rebuilds_manifest_and_cover_state_then_preserves_catalogue_when_audio_is_missing() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     asset(&db, "abcdefghijk");
     db.remember(track("abcdefghijk", "Original"), "favorite")
         .unwrap();
-    let directory = db.asset_dir("abcdefghijk");
-    let a = db.asset("abcdefghijk").unwrap().unwrap();
+    let directory = db.storage().asset_dir("abcdefghijk");
+    let a = db.storage().asset("abcdefghijk").unwrap().unwrap();
     std::fs::remove_file(directory.join("manifest.json")).unwrap();
     std::fs::remove_file(directory.join(a.cover.as_ref().unwrap())).unwrap();
-    let report = db.audit_catalogue(false).unwrap();
+    let report = db.storage().audit_catalogue(false).unwrap();
     assert_eq!((report.manifests, report.covers), (1, 1));
     assert!(!directory.join("manifest.json").exists());
-    db.audit_catalogue(true).unwrap();
+    db.storage().audit_catalogue(true).unwrap();
     assert!(directory.join("manifest.json").exists());
-    assert!(db.asset("abcdefghijk").unwrap().unwrap().cover.is_none());
+    assert!(
+        db.storage()
+            .asset("abcdefghijk")
+            .unwrap()
+            .unwrap()
+            .cover
+            .is_none()
+    );
     std::fs::remove_file(directory.join(format!("{}.{}", a.sha256, a.extension))).unwrap();
-    assert_eq!(db.audit_catalogue(true).unwrap().missing, 1);
+    assert_eq!(db.storage().audit_catalogue(true).unwrap().missing, 1);
     let t = db.get("abcdefghijk").unwrap().unwrap();
     assert!(t.in_library && t.is_favorite == Some(true) && !t.downloaded);
     assert_eq!(
@@ -173,20 +181,21 @@ fn repair_rebuilds_manifest_and_cover_state_then_preserves_catalogue_when_audio_
 #[test]
 fn repair_detects_same_size_corruption_and_recovers_only_valid_owned_manifests() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     asset(&db, "abcdefghijk");
     asset(&db, "12345678901");
-    let a = db.asset("abcdefghijk").unwrap().unwrap();
+    let a = db.storage().asset("abcdefghijk").unwrap().unwrap();
     let path = db
+        .storage()
         .asset_dir("abcdefghijk")
         .join(format!("{}.{}", a.sha256, a.extension));
     std::fs::write(path, b"corrupted bytes").unwrap();
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     sql.execute("DELETE FROM assets WHERE youtube_id='12345678901'", [])
         .unwrap();
-    let report = db.audit_catalogue(false).unwrap();
+    let report = db.storage().audit_catalogue(false).unwrap();
     assert_eq!((report.corrupt, report.recovered), (1, 1));
-    db.audit_catalogue(true).unwrap();
+    db.storage().audit_catalogue(true).unwrap();
     assert!(!db.get("abcdefghijk").unwrap().unwrap().downloaded);
     assert!(db.get("12345678901").unwrap().unwrap().downloaded);
     assert_eq!(db.query(Query::default()).unwrap().total, 2);
@@ -194,24 +203,24 @@ fn repair_detects_same_size_corruption_and_recovers_only_valid_owned_manifests()
 #[test]
 fn repair_rejects_manifest_path_traversal_and_does_not_touch_external_files() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     asset(&db, "abcdefghijk");
     let outside = tempfile::tempdir().unwrap();
     let external = outside.path().join("secret");
     std::fs::write(&external, b"protected").unwrap();
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
-    let mut a = serde_json::to_value(db.asset("abcdefghijk").unwrap().unwrap()).unwrap();
+    let mut a = serde_json::to_value(db.storage().asset("abcdefghijk").unwrap().unwrap()).unwrap();
     a["extension"] = "../../secret".into();
     a["cover"] = "../../secret".into();
     sql.execute("UPDATE assets SET json=?1", [a.to_string()])
         .unwrap();
     std::fs::write(
-        db.asset_dir("abcdefghijk").join("manifest.json"),
+        db.storage().asset_dir("abcdefghijk").join("manifest.json"),
         a.to_string(),
     )
     .unwrap();
-    db.audit_catalogue(true).unwrap();
-    assert!(db.asset("abcdefghijk").unwrap().is_none());
+    db.storage().audit_catalogue(true).unwrap();
+    assert!(db.storage().asset("abcdefghijk").unwrap().is_none());
     assert_eq!(std::fs::read(external).unwrap(), b"protected");
     assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
 }
@@ -220,11 +229,12 @@ fn repair_rejects_manifest_path_traversal_and_does_not_touch_external_files() {
 fn audit_can_cancel_during_hashing_without_blocking_writers_or_publishing_repairs() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     asset(&db, "abcdefghijk");
-    std::fs::remove_file(db.asset_dir("abcdefghijk").join("manifest.json")).unwrap();
+    std::fs::remove_file(db.storage().asset_dir("abcdefghijk").join("manifest.json")).unwrap();
     let cancel = AtomicBool::new(false);
     let report = db
+        .storage()
         .audit_catalogue_controlled(true, &cancel, |p| {
             if p.bytes > 0 {
                 // A writer must complete even inside the hash progress callback.
@@ -236,18 +246,24 @@ fn audit_can_cancel_during_hashing_without_blocking_writers_or_publishing_repair
         .unwrap();
     assert!(report.cancelled);
     assert!(db.get("12345678901").unwrap().unwrap().in_library);
-    assert!(!db.asset_dir("abcdefghijk").join("manifest.json").exists());
-    assert!(db.audit_catalogue(true).unwrap().repaired);
+    assert!(
+        !db.storage()
+            .asset_dir("abcdefghijk")
+            .join("manifest.json")
+            .exists()
+    );
+    assert!(db.storage().audit_catalogue(true).unwrap().repaired);
 }
 #[test]
 fn audit_revalidates_generation_before_repair_and_never_resurrects_removed_download() {
     use std::sync::atomic::AtomicBool;
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     asset(&db, "abcdefghijk");
-    std::fs::remove_file(db.asset_dir("abcdefghijk").join("manifest.json")).unwrap();
+    std::fs::remove_file(db.storage().asset_dir("abcdefghijk").join("manifest.json")).unwrap();
     let mut changed = false;
     let report = db
+        .storage()
         .audit_catalogue_controlled(true, &AtomicBool::new(false), |p| {
             if p.phase == "validating" && !changed {
                 changed = true;
@@ -256,20 +272,21 @@ fn audit_revalidates_generation_before_repair_and_never_resurrects_removed_downl
         })
         .unwrap();
     assert!(changed && report.skipped > 0);
-    assert!(db.asset("abcdefghijk").unwrap().is_none());
+    assert!(db.storage().asset("abcdefghijk").unwrap().is_none());
     assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
 }
 #[test]
 fn audit_revalidates_file_stamps_before_writing_manifest() {
     use std::sync::atomic::AtomicBool;
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     asset(&db, "abcdefghijk");
-    let a = db.asset("abcdefghijk").unwrap().unwrap();
-    let dir = db.asset_dir("abcdefghijk");
+    let a = db.storage().asset("abcdefghijk").unwrap().unwrap();
+    let dir = db.storage().asset_dir("abcdefghijk");
     std::fs::remove_file(dir.join("manifest.json")).unwrap();
     let mut changed = false;
     let report = db
+        .storage()
         .audit_catalogue_controlled(true, &AtomicBool::new(false), |p| {
             if p.phase == "validating" && !changed {
                 changed = true;
@@ -283,33 +300,35 @@ fn audit_revalidates_file_stamps_before_writing_manifest() {
         .unwrap();
     assert!(changed && report.skipped > 0);
     assert!(!dir.join("manifest.json").exists());
-    assert!(db.audit_catalogue(false).unwrap().corrupt > 0);
+    assert!(db.storage().audit_catalogue(false).unwrap().corrupt > 0);
 }
 
 #[test]
 fn repair_allows_redownload_to_replace_same_size_corruption_under_the_original_hash() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     asset(&db, "abcdefghijk");
-    let original = db.asset("abcdefghijk").unwrap().unwrap();
+    let original = db.storage().asset("abcdefghijk").unwrap().unwrap();
     let path = db
+        .storage()
         .asset_dir("abcdefghijk")
         .join(format!("{}.{}", original.sha256, original.extension));
     std::fs::write(&path, b"corrupted bytes").unwrap();
-    assert_eq!(db.audit_catalogue(true).unwrap().corrupt, 1);
+    assert_eq!(db.storage().audit_catalogue(true).unwrap().corrupt, 1);
     let source = root.path().join("staging/redownload");
     std::fs::write(&source, b"immutable bytes").unwrap();
-    db.publish(
-        "abcdefghijk",
-        &source,
-        "m4a",
-        "audio/mp4",
-        true,
-        db.generation("abcdefghijk").unwrap().unwrap(),
-        None,
-    )
-    .unwrap();
+    db.storage()
+        .publish(
+            "abcdefghijk",
+            &source,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.storage().generation("abcdefghijk").unwrap().unwrap(),
+            None,
+        )
+        .unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"immutable bytes");
-    let report = db.audit_catalogue(false).unwrap();
+    let report = db.storage().audit_catalogue(false).unwrap();
     assert_eq!((report.corrupt, report.manifests), (0, 0));
 }

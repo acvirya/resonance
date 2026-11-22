@@ -1,5 +1,6 @@
 use tauri_app_lib::{
-    library::{Library, Query},
+    catalogue::{Catalogue, Query},
+    media_storage::Publication,
     models::Track,
 };
 fn track(n: u8) -> Track {
@@ -8,7 +9,7 @@ fn track(n: u8) -> Track {
 #[test]
 fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let result = db
         .track_batch_new_playlist(vec![track(0), track(1)], "New selection")
         .unwrap();
@@ -33,7 +34,7 @@ fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
 #[test]
 fn selection_is_atomic_deduplicated_and_undone_as_one_change() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let tracks = vec![track(0), track(1), track(0)];
     let result = db.track_batch(tracks.clone(), "add", None).unwrap();
     assert_eq!(db.undo_history().unwrap().len(), 1);
@@ -56,7 +57,7 @@ fn selection_is_atomic_deduplicated_and_undone_as_one_change() {
 #[test]
 fn missing_track_does_not_keep_stale_membership_or_assets_after_removal() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let mut stale = track(0);
     stale.in_library = true;
     stale.is_favorite = Some(true);
@@ -74,7 +75,7 @@ fn missing_track_does_not_keep_stale_membership_or_assets_after_removal() {
 #[test]
 fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let tracks = vec![track(0), track(1)];
     db.playlist_mutate("p", "create", Some("Playlist".into()), None, None)
         .unwrap();
@@ -85,16 +86,17 @@ fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
     std::fs::write(&audio, b"immutable audio bytes").unwrap();
     for t in &tracks {
         let id = t.youtube_id.as_ref().unwrap();
-        db.publish(
-            id,
-            &audio,
-            "m4a",
-            "audio/mp4",
-            true,
-            db.generation(id).unwrap().unwrap(),
-            None,
-        )
-        .unwrap();
+        db.storage()
+            .publish(
+                id,
+                &audio,
+                "m4a",
+                "audio/mp4",
+                true,
+                db.storage().generation(id).unwrap().unwrap(),
+                None,
+            )
+            .unwrap();
     }
     let before = db.undo_history().unwrap().len();
     let result = db.track_batch(tracks.clone(), "remove", None).unwrap();
@@ -138,22 +140,25 @@ fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
 #[test]
 fn asynchronous_download_publications_join_one_intent_and_cannot_publish_after_undo() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let tracks = vec![track(0), track(1), track(2)];
     let result = db.track_batch(tracks.clone(), "download", None).unwrap();
     let event = result.change_id;
     assert!(result.tracks.iter().all(|t| t.in_library && !t.downloaded));
-    let grouped = db.clone().with_download_group(Some(event.clone())).unwrap();
+    let publication = Publication::grouped(Some(event.clone())).unwrap();
     let audio = root.path().join("staging/source");
     std::fs::write(&audio, b"immutable audio bytes").unwrap();
     let (_, receiver) = tokio::sync::watch::channel(false);
     let generations: Vec<_> = tracks
         .iter()
-        .map(|t| grouped.prepare_download(t.clone(), &receiver).unwrap())
+        .map(|t| {
+            db.prepare_download(t.clone(), &publication, &receiver)
+                .unwrap()
+        })
         .collect();
     for (i, t) in tracks.iter().take(2).enumerate() {
-        grouped
-            .publish(
+        db.storage()
+            .publish_with(
                 t.youtube_id.as_ref().unwrap(),
                 &audio,
                 "m4a",
@@ -161,6 +166,7 @@ fn asynchronous_download_publications_join_one_intent_and_cannot_publish_after_u
                 true,
                 generations[i],
                 None,
+                &publication,
             )
             .unwrap();
     }
@@ -170,19 +176,23 @@ fn asynchronous_download_publications_join_one_intent_and_cannot_publish_after_u
     assert!(!db.get("abcdefghij0").unwrap().unwrap().downloaded);
     assert_eq!(db.query(Query::default()).unwrap().total, 0);
     assert!(
-        grouped
-            .publish(
+        db.storage()
+            .publish_with(
                 "abcdefghij2",
                 &audio,
                 "m4a",
                 "audio/mp4",
                 true,
                 generations[2],
-                None
+                None,
+                &publication
             )
             .err()
             .unwrap()
             .contains("cancelled")
     );
-    assert!(grouped.prepare_download(track(2), &receiver).is_err());
+    assert!(
+        db.prepare_download(track(2), &publication, &receiver)
+            .is_err()
+    );
 }

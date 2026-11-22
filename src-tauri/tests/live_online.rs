@@ -1,4 +1,5 @@
 //! Opt-in network smoke tests using only the application's bundled components.
+use tauri_app_lib::catalogue::Catalogue;
 use tauri_app_lib::{
     stream_proxy::StreamProxy,
     youtube_resolver::{Tools, YoutubeResolver},
@@ -89,12 +90,11 @@ async fn searches_youtube_and_music_and_streams_real_audio_bytes() {
 #[tokio::test]
 #[ignore = "requires prepared bundle and access to YouTube"]
 async fn caches_a_complete_live_stream_and_serves_it_after_cache_restart() {
-    use tauri_app_lib::audio_cache::AudioCache;
     let tools = YoutubeResolver::new(Tools::default());
     let id = std::env::var("RESONANCE_LIVE_VIDEO").unwrap_or("jNQXAC9IVRw".into());
     let (_, stream) = tools.resolve_with_provider(&id, None, true).await.unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let cache = AudioCache::new(directory.path()).unwrap();
+    let cache = Catalogue::new(directory.path()).unwrap().audio_cache();
     let proxy = StreamProxy::start().unwrap();
     let url = proxy
         .register_caching(stream, id.clone(), cache.clone())
@@ -119,7 +119,7 @@ async fn caches_a_complete_live_stream_and_serves_it_after_cache_restart() {
     })
     .await
     .expect("complete CDN response should be cached");
-    let restored = AudioCache::new(directory.path()).unwrap();
+    let restored = Catalogue::new(directory.path()).unwrap().audio_cache();
     let audio = restored.lookup(&id, None).await.unwrap();
     assert_eq!(audio.bytes, bytes.len() as u64);
     let url = proxy.register_cached(audio).unwrap();
@@ -137,15 +137,13 @@ async fn caches_a_complete_live_stream_and_serves_it_after_cache_restart() {
 #[ignore = "requires prepared bundle and access to YouTube"]
 async fn downloads_native_audio_and_sidecar_then_reuses_the_same_asset_without_extractors() {
     use sha2::{Digest, Sha256};
-    use tauri_app_lib::{
-        audio_cache::AudioCache,
-        online::{OnlineState, download_managed},
-    };
+    use tauri_app_lib::online::{OnlineState, download_managed};
     let id = std::env::var("RESONANCE_LIVE_VIDEO").unwrap_or("jNQXAC9IVRw".into());
     let directory = tempfile::tempdir().unwrap();
-    let cache = AudioCache::new(directory.path()).unwrap();
+    let catalogue = Catalogue::new(directory.path()).unwrap();
     let state =
-        OnlineState::with_cache(YoutubeResolver::new(Tools::default()), cache.clone()).unwrap();
+        OnlineState::with_catalogue(YoutubeResolver::new(Tools::default()), catalogue.clone())
+            .unwrap();
     let track=serde_json::from_value(serde_json::json!({"id":format!("youtube:{id}"),"youtubeId":id,"source":"youtube","title":"Live fixture","duration":0})).unwrap();
     let downloaded = tokio::time::timeout(
         std::time::Duration::from_secs(90),
@@ -155,15 +153,15 @@ async fn downloads_native_audio_and_sidecar_then_reuses_the_same_asset_without_e
     .unwrap()
     .unwrap();
     assert!(downloaded.in_library && downloaded.downloaded);
-    let asset = cache.library.asset(&id).unwrap().unwrap();
+    let asset = catalogue.storage().asset(&id).unwrap().unwrap();
     let bytes = std::fs::read(downloaded.file_path.as_ref().unwrap()).unwrap();
     assert_eq!(asset.sha256, format!("{:x}", Sha256::digest(&bytes)));
     assert!(
         asset.cover.is_some(),
         "YouTube thumbnail should be stored alongside the audio"
     );
-    let restored = AudioCache::new(directory.path()).unwrap();
-    let offline = OnlineState::with_cache(
+    let restored = Catalogue::new(directory.path()).unwrap();
+    let offline = OnlineState::with_catalogue(
         YoutubeResolver::new(Tools::external(
             "missing-extractor".into(),
             "missing-ffmpeg".into(),

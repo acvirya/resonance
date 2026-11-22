@@ -1,18 +1,19 @@
 //! Own process for fault injection; never starts or terminates the user's application.
-use tauri_app_lib::library::Library;
+use tauri_app_lib::catalogue::Catalogue;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let db = Library::new(std::path::Path::new(&args[2])).unwrap();
+    let db = Catalogue::new(std::path::Path::new(&args[2])).unwrap();
     let result = match args[1].as_str() {
         "open" => db.query(Default::default()).map(|_| ()),
         "publish" => db
+            .storage()
             .publish(
                 "abcdefghijk",
                 &db.root().join("staging/source"),
                 "m4a",
                 "audio/mp4",
                 true,
-                db.generation("abcdefghijk").unwrap().unwrap(),
+                db.storage().generation("abcdefghijk").unwrap().unwrap(),
                 Some(b"artwork"),
             )
             .map(|_| ()),

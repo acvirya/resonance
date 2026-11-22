@@ -266,7 +266,7 @@ async fn music_extractor_metadata_persists_separately_from_video_and_personal_ti
     assert_eq!(fallback.raw_title.as_deref(), Some(fallback.title.as_str()));
     assert!(fallback.artist.is_none());
     let root = tempfile::tempdir().unwrap();
-    let library = tauri_app_lib::library::Library::new(root.path()).unwrap();
+    let library = tauri_app_lib::catalogue::Catalogue::new(root.path()).unwrap();
     let video = parse_search(
         r#"{"entries":[{"id":"abcdefghijk","title":"Video Title","uploader":"Channel"}]}"#,
     )

@@ -1,18 +1,18 @@
 use tauri_app_lib::{
-    library::{Library, Query},
+    catalogue::{Catalogue, Query},
     models::Track,
 };
 fn track(id: &str) -> Track {
     serde_json::from_value(serde_json::json!({"id":"legacy","source":"youtube","youtubeId":id,"title":"Original","duration":60})).unwrap()
 }
-fn undo(db: &Library) {
+fn undo(db: &Catalogue) {
     db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
 }
 
 #[test]
 fn undo_preserves_embedded_nul_unicode_and_expires_old_events() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.playlist_mutate("mix", "create", Some("未だ\0青い '".into()), None, None)
         .unwrap();
     db.playlist_mutate("mix", "rename", Some("New".into()), None, None)
@@ -34,30 +34,34 @@ fn undo_preserves_embedded_nul_unicode_and_expires_old_events() {
 #[tokio::test]
 async fn clear_cache_releases_audio_without_adding_undo_and_preserves_downloads() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = tauri_app_lib::audio_cache::AudioCache::new(dir.path()).unwrap();
+    let catalogue = Catalogue::new(dir.path()).unwrap();
+    let cache = catalogue.audio_cache();
     for id in ["abcdefghijk", "12345678901"] {
-        cache.library.remember(track(id), "add").unwrap();
+        catalogue.remember(track(id), "add").unwrap();
         let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();
     }
     let audio = cache.lookup("12345678901", None).await.unwrap();
-    cache
-        .library
+    catalogue
+        .storage()
         .publish(
             "12345678901",
             &audio.path,
             "m4a",
             "audio/mp4",
             true,
-            cache.library.generation("12345678901").unwrap().unwrap(),
+            catalogue
+                .storage()
+                .generation("12345678901")
+                .unwrap()
+                .unwrap(),
             None,
         )
         .unwrap();
     let cached = cache.lookup("abcdefghijk", None).await.unwrap();
     let undo_ids = || {
-        cache
-            .library
+        catalogue
             .undo_history()
             .unwrap()
             .into_iter()
@@ -65,7 +69,7 @@ async fn clear_cache_releases_audio_without_adding_undo_and_preserves_downloads(
             .collect::<Vec<_>>()
     };
     let before = undo_ids();
-    let undo_bytes = cache.library.storage_usage().unwrap().undo_bytes;
+    let undo_bytes = catalogue.storage().storage_usage().unwrap().undo_bytes;
     let cleared = cache.clear().await.unwrap();
     assert_eq!(cleared.tracks, 0);
     assert_eq!(cleared.download_tracks, 1);
@@ -73,30 +77,23 @@ async fn clear_cache_releases_audio_without_adding_undo_and_preserves_downloads(
     assert!(!cached.path.exists());
     assert_eq!(undo_ids(), before);
     assert_eq!(
-        cache.library.storage_usage().unwrap().undo_bytes,
+        catalogue.storage().storage_usage().unwrap().undo_bytes,
         undo_bytes
     );
-    assert!(
-        cache
-            .library
-            .get("12345678901")
-            .unwrap()
-            .unwrap()
-            .downloaded
-    );
+    assert!(catalogue.get("12345678901").unwrap().unwrap().downloaded);
 }
 
 #[test]
 fn undo_existing_upsert_preserves_membership_metadata_and_history_across_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let original = db.remember(track("abcdefghijk"), "add").unwrap();
     let favorited = db.remember(original, "favorite").unwrap();
     let mut edited = favorited.clone();
     edited.title = "Edited ' title".into();
     db.remember(edited, "metadata").unwrap();
     db.remember(favorited, "recent").unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     undo(&db);
     let restored = db.get("abcdefghijk").unwrap().unwrap();
     assert_eq!(restored.title, "Original");
@@ -119,7 +116,7 @@ fn undo_existing_upsert_preserves_membership_metadata_and_history_across_restart
 #[test]
 fn undo_favorite_auto_add_and_playlist_cascade_is_lifo_and_atomic() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track("abcdefghijk"), "favorite").unwrap();
     undo(&db);
     let restored = db.get("abcdefghijk").unwrap().unwrap();
@@ -157,7 +154,7 @@ fn undo_favorite_auto_add_and_playlist_cascade_is_lifo_and_atomic() {
 #[test]
 fn undo_removal_restores_audio_cover_favorite_and_playlist_without_rewriting_audio() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track("abcdefghijk"), "favorite").unwrap();
     db.playlist_mutate("test", "create", Some("Mix".into()), None, None)
         .unwrap();
@@ -166,17 +163,18 @@ fn undo_removal_restores_audio_cover_favorite_and_playlist_without_rewriting_aud
     let audio = dir.path().join("staging/test.m4a");
     std::fs::write(&audio, b"immutable audio").unwrap();
     let asset = db
+        .storage()
         .publish(
             "abcdefghijk",
             &audio,
             "m4a",
             "audio/mp4",
             true,
-            db.generation("abcdefghijk").unwrap().unwrap(),
+            db.storage().generation("abcdefghijk").unwrap().unwrap(),
             Some(b"cover"),
         )
         .unwrap();
-    let source = db.asset_dir("abcdefghijk");
+    let source = db.storage().asset_dir("abcdefghijk");
     db.remove("abcdefghijk").unwrap();
     assert!(!source.exists());
     undo(&db);
@@ -207,20 +205,21 @@ fn undo_removal_restores_audio_cover_favorite_and_playlist_without_rewriting_aud
 #[test]
 fn undo_after_audio_eviction_restores_catalogue_without_claiming_offline_availability() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track("abcdefghijk"), "favorite").unwrap();
     let source = dir.path().join("staging/audio");
     std::fs::write(&source, b"data").unwrap();
-    db.publish(
-        "abcdefghijk",
-        &source,
-        "m4a",
-        "audio/mp4",
-        true,
-        db.generation("abcdefghijk").unwrap().unwrap(),
-        None,
-    )
-    .unwrap();
+    db.storage()
+        .publish(
+            "abcdefghijk",
+            &source,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.storage().generation("abcdefghijk").unwrap().unwrap(),
+            None,
+        )
+        .unwrap();
     db.remove("abcdefghijk").unwrap();
     let undo_root = dir.path().join("undo");
     assert!(undo_root.starts_with(dir.path()));
@@ -228,7 +227,7 @@ fn undo_after_audio_eviction_restores_catalogue_without_claiming_offline_availab
     undo(&db);
     let restored = db.get("abcdefghijk").unwrap().unwrap();
     assert!(restored.in_library && restored.is_favorite == Some(true));
-    assert!(!restored.downloaded && db.asset("abcdefghijk").unwrap().is_none());
+    assert!(!restored.downloaded && db.storage().asset("abcdefghijk").unwrap().is_none());
 }
 
 fn downgrade_attempts(root: &std::path::Path) -> rusqlite::Connection {
@@ -245,7 +244,7 @@ fn downgrade_attempts(root: &std::path::Path) -> rusqlite::Connection {
 #[test]
 fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_history() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track("abcdefghijk"), "favorite").unwrap();
     db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
         .unwrap();
@@ -254,13 +253,14 @@ fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_histo
     let source = dir.path().join("staging/source");
     std::fs::write(&source, b"immutable audio").unwrap();
     let asset = db
+        .storage()
         .publish(
             "abcdefghijk",
             &source,
             "m4a",
             "audio/mp4",
             true,
-            db.generation("abcdefghijk").unwrap().unwrap(),
+            db.storage().generation("abcdefghijk").unwrap().unwrap(),
             Some(b"cover"),
         )
         .unwrap();
@@ -270,13 +270,13 @@ fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_histo
     let before = serde_json::to_value(db.get("abcdefghijk").unwrap()).unwrap();
     let playlists = serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap();
     let history = serde_json::to_value(db.undo_history().unwrap()).unwrap();
-    let asset_dir = db.asset_dir("abcdefghijk");
+    let asset_dir = db.storage().asset_dir("abcdefghijk");
     let manifest = std::fs::read(asset_dir.join("manifest.json")).unwrap();
     drop(db);
     drop(downgrade_attempts(dir.path()));
 
     for _ in 0..2 {
-        let db = Library::new(dir.path()).unwrap();
+        let db = Catalogue::new(dir.path()).unwrap();
         assert_eq!(
             serde_json::to_value(db.get("abcdefghijk").unwrap()).unwrap(),
             before
@@ -318,7 +318,7 @@ fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_histo
             manifest
         );
     }
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     undo(&db);
     let restored = db.get("abcdefghijk").unwrap().unwrap();
     assert_eq!(restored.title, "Original");
@@ -334,25 +334,26 @@ fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_histo
 
 #[test]
 fn legacy_pending_undo_can_be_retried_without_losing_quarantined_or_partly_restored_audio() {
-    use tauri_app_lib::library::source_key;
+    use tauri_app_lib::media_storage::source_key;
     for already_moved in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let db = Library::new(dir.path()).unwrap();
+        let db = Catalogue::new(dir.path()).unwrap();
         db.remember(track("abcdefghijk"), "favorite").unwrap();
         let source = dir.path().join("staging/source");
         std::fs::write(&source, b"immutable audio").unwrap();
         let asset = db
+            .storage()
             .publish(
                 "abcdefghijk",
                 &source,
                 "m4a",
                 "audio/mp4",
                 true,
-                db.generation("abcdefghijk").unwrap().unwrap(),
+                db.storage().generation("abcdefghijk").unwrap().unwrap(),
                 Some(b"cover"),
             )
             .unwrap();
-        let active = db.asset_dir("abcdefghijk");
+        let active = db.storage().asset_dir("abcdefghijk");
         db.remove("abcdefghijk").unwrap();
         let history = db.undo_history().unwrap();
         let event = history[0].id.clone();
@@ -373,7 +374,7 @@ fn legacy_pending_undo_can_be_retried_without_losing_quarantined_or_partly_resto
             .unwrap();
         drop(sql);
 
-        let db = Library::new(dir.path()).unwrap();
+        let db = Catalogue::new(dir.path()).unwrap();
         assert_eq!(
             serde_json::to_value(db.undo_history().unwrap()).unwrap(),
             serde_json::to_value(history).unwrap()
@@ -399,8 +400,8 @@ fn legacy_pending_undo_can_be_retried_without_losing_quarantined_or_partly_resto
             std::fs::read(active.join(asset.cover.unwrap())).unwrap(),
             b"cover"
         );
-        assert_eq!(db.audit_catalogue(false).unwrap().corrupt, 0);
-        let db = Library::new(dir.path()).unwrap();
+        assert_eq!(db.storage().audit_catalogue(false).unwrap().corrupt, 0);
+        let db = Catalogue::new(dir.path()).unwrap();
         assert!(db.get("abcdefghijk").unwrap().unwrap().downloaded);
     }
 }

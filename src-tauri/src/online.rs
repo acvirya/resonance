@@ -1,6 +1,8 @@
 //! Application commands coordinating the YouTube resolver, catalogue, and audio assets.
 
 use crate::{
+    catalogue::Catalogue,
+    media_storage::cache::AudioCache,
     models::Track,
     youtube_resolver::{
         Provider, ToolStatus, YoutubeResolver,
@@ -29,7 +31,8 @@ struct Preparation {
 pub struct OnlineState {
     resolver: YoutubeResolver,
     pub proxy: crate::stream_proxy::StreamProxy,
-    pub cache: Option<crate::audio_cache::AudioCache>,
+    catalogue: Option<Catalogue>,
+    pub cache: Option<AudioCache>,
     jobs: Mutex<HashMap<String, (String, watch::Sender<bool>)>>,
     source_locks: tokio::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
     slots: Semaphore,
@@ -40,6 +43,7 @@ impl OnlineState {
         Ok(Self {
             resolver,
             proxy: crate::stream_proxy::StreamProxy::start()?,
+            catalogue: None,
             cache: None,
             jobs: Mutex::new(HashMap::new()),
             source_locks: tokio::sync::Mutex::new(HashMap::new()),
@@ -47,10 +51,9 @@ impl OnlineState {
             preparations: Mutex::new(HashMap::new()),
         })
     }
-    pub fn library(&self) -> Result<&crate::library::Library, String> {
-        self.cache
+    pub fn catalogue(&self) -> Result<&Catalogue, String> {
+        self.catalogue
             .as_ref()
-            .map(|cache| &cache.library)
             .ok_or("The library is unavailable".into())
     }
     pub fn cancel_source(&self, id: &str) -> Result<(), String> {
@@ -61,12 +64,10 @@ impl OnlineState {
         }
         Ok(())
     }
-    pub fn with_cache(
-        resolver: YoutubeResolver,
-        cache: crate::audio_cache::AudioCache,
-    ) -> Result<Self, String> {
+    pub fn with_catalogue(resolver: YoutubeResolver, catalogue: Catalogue) -> Result<Self, String> {
         let mut state = Self::new(resolver)?;
-        state.cache = Some(cache);
+        state.cache = Some(catalogue.audio_cache());
+        state.catalogue = Some(catalogue);
         Ok(state)
     }
 }
@@ -106,7 +107,7 @@ pub async fn online_artist_tracks(
 
 impl OnlineState {
     async fn with_saved_tracks(&self, tracks: Vec<Track>) -> Result<Vec<Track>, String> {
-        match self.library() {
+        match self.catalogue() {
             Ok(library) => {
                 library
                     .run(move |db| {
@@ -285,42 +286,6 @@ pub struct ResolvedStream {
 }
 
 #[tauri::command]
-pub async fn configure_audio_cache(
-    state: tauri::State<'_, OnlineState>,
-    options: crate::audio_cache::CacheOptions,
-) -> Result<crate::audio_cache::CacheStatus, String> {
-    state
-        .cache
-        .as_ref()
-        .ok_or("The audio cache is unavailable")?
-        .configure(options)
-        .await
-}
-#[tauri::command]
-pub async fn clear_audio_cache(
-    state: tauri::State<'_, OnlineState>,
-) -> Result<crate::audio_cache::CacheStatus, String> {
-    state
-        .cache
-        .as_ref()
-        .ok_or("The audio cache is unavailable")?
-        .clear()
-        .await
-}
-
-#[tauri::command]
-pub async fn audio_cache_status(
-    state: tauri::State<'_, OnlineState>,
-) -> Result<crate::audio_cache::CacheStatus, String> {
-    Ok(state
-        .cache
-        .as_ref()
-        .ok_or("The audio cache is unavailable")?
-        .status()
-        .await)
-}
-
-#[tauri::command]
 pub async fn online_metadata(
     state: tauri::State<'_, OnlineState>,
     youtube_id: String,
@@ -330,7 +295,7 @@ pub async fn online_metadata(
 
 impl OnlineState {
     async fn track_metadata(&self, youtube_id: String) -> Result<Track, String> {
-        let Ok(library) = self.library() else {
+        let Ok(library) = self.catalogue() else {
             return self.resolver.music_metadata(&youtube_id).await;
         };
         let id = youtube_id.clone();
@@ -355,7 +320,7 @@ pub async fn online_status(
 pub async fn diagnostics_export(
     app: tauri::AppHandle,
     resolver: tauri::State<'_, YoutubeResolver>,
-    library: tauri::State<'_, crate::library::Library>,
+    library: tauri::State<'_, crate::catalogue::Catalogue>,
     path: String,
 ) -> Result<(), String> {
     let tools = serde_json::to_value(resolver.diagnostics().await).map_err(|e| e.to_string())?;
@@ -367,7 +332,7 @@ pub async fn diagnostics_export(
         })
     }).into_iter().collect::<serde_json::Map<String, serde_json::Value>>();
     let report = serde_json::json!({"format":"resonance-diagnostics","version":1,"appVersion":app.package_info().version.to_string(),
-        "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"created":crate::library::now(),
+        "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"created":crate::persistence::now(),
         "tools":versions,"bundledTools":serde_json::from_str::<serde_json::Value>(include_str!("../../tools/online/artifacts.lock.json")).map_err(|e|e.to_string())?["versions"],
         "operations":crate::diagnostics::events(),"limit":256});
     library
@@ -401,7 +366,7 @@ pub async fn download_track(
     youtube_id: String,
     metadata_snapshot: Track,
     undo_group_id: Option<String>,
-    automatic_scope: Option<crate::library::AutomaticDownloadScope>,
+    automatic_scope: Option<crate::catalogue::AutomaticDownloadScope>,
 ) -> Result<Track, String> {
     download_managed_grouped(
         &state,
@@ -442,7 +407,7 @@ async fn download_managed_grouped(
     youtube_id: String,
     metadata_snapshot: Track,
     undo_group_id: Option<String>,
-    automatic_scope: Option<crate::library::AutomaticDownloadScope>,
+    automatic_scope: Option<crate::catalogue::AutomaticDownloadScope>,
     progress: impl Fn(DownloadProgress),
 ) -> Result<Track, String> {
     video_url(&youtube_id)?;
@@ -466,18 +431,23 @@ async fn download_managed_grouped(
         percent: None,
     });
     let result=async {
-        let library=state.library()?.clone();
-        let library=if automatic_scope.is_some() {
-            library.for_automatic_download()
+        let library=state.catalogue()?.clone();
+        use crate::media_storage::Publication;
+        let publication = if automatic_scope.is_some() {
+            Publication::Automatic
         } else {
-            library.with_download_group(undo_group_id)?
+            Publication::grouped(undo_group_id)?
         };
+        let storage = library.storage().clone();
         let snapshot=metadata_snapshot.clone();
         let source=youtube_id.clone();
         let preparation_cancel=receiver.clone();
-        let generation=library.run(move|db|match automatic_scope {
-            Some(scope) => db.prepare_automatic_download(&source, scope),
-            None => db.prepare_download(snapshot,&preparation_cancel),
+        let (generation, publication) = library.run(move |db| {
+            let generation = match automatic_scope {
+                Some(scope) => db.prepare_automatic_download(&source, scope),
+                None => db.prepare_download(snapshot, &publication, &preparation_cancel),
+            }?;
+            Ok((generation, publication))
         }).await?;
         let source_lock={
             let mut locks=state.source_locks.lock().await;
@@ -491,21 +461,18 @@ async fn download_managed_grouped(
         progress(DownloadProgress{job_id:job_id.clone(),stage:"resolving".into(),percent:None});
         // Complete cache objects are promoted in place, even if caching has since been disabled.
         let id=youtube_id.clone();
-        let existing=library.run(move|db|{
-            Ok(db.asset(&id)?.filter(|a|std::fs::metadata(db.asset_dir(&id).join(format!("{}.{}",a.sha256,a.extension))).is_ok_and(|m|m.is_file()&&m.len()==a.bytes)))
-        }).await?;
-        if automatic_scope.is_some() && existing.as_ref().is_some_and(|asset| asset.pinned) {
+        let existing = storage.run(move |media| media.available_asset(&id)).await?;
+        if automatic_scope.is_some() && existing.as_ref().is_some_and(|(asset, _)| asset.pinned) {
             let id=youtube_id.clone();
             return library.run(move|db|db.get(&id)?.ok_or("Track not found".into())).await;
         }
         if automatic_scope.is_some() && existing.is_none() {
-            library.run(|db|crate::storage_usage::ensure_space(db.root(), 0)).await?;
+            storage.run(|media| media.ensure_space(0)).await?;
         }
         let cover_url=metadata_snapshot.cover_url.clone().unwrap_or_else(||format!("https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"));
         let cover_future=crate::downloads::fetch_artwork(&cover_url);
         let audio_future=async {
-            if let Some(asset)=existing {
-                let path=library.asset_dir(&youtube_id).join(format!("{}.{}",asset.sha256,asset.extension));
+            if let Some((asset, path))=existing {
                 return Ok::<_,String>((None,path,asset.extension,asset.content_type));
             }
             let (_,stream)=state.resolver.resolve_with_provider(&youtube_id,None,true).await?;
@@ -514,11 +481,10 @@ async fn download_managed_grouped(
             for (name,value) in stream.headers{request=request.header(name,value);}
             let response=request.send().await.map_err(|e|e.to_string())?.error_for_status().map_err(|e|e.to_string())?;
             let expected=response.content_length();
-            crate::storage_usage::ensure_space(library.root(), expected.unwrap_or(8 * 1024 * 1024).saturating_mul(2))?;
+            storage.ensure_space(expected.unwrap_or(8 * 1024 * 1024).saturating_mul(2))?;
             let mime=response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|h|h.to_str().ok()).unwrap_or("audio/webm").to_string();
-            let extension=crate::audio_cache::audio_extension(&mime).ok_or("Unsupported audio format")?.to_string();
-            let root=library.root().join("staging");
-            let temp=tokio::task::spawn_blocking(move||tempfile::NamedTempFile::new_in(root)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+            let extension=crate::media_storage::cache::audio_extension(&mime).ok_or("Unsupported audio format")?.to_string();
+            let temp = storage.run(|media| media.stage()).await?;
             let mut file=tokio::fs::File::from_std(temp.reopen().map_err(|e|e.to_string())?);
             use futures_util::StreamExt;
             use tokio::io::AsyncWriteExt;
@@ -526,7 +492,7 @@ async fn download_managed_grouped(
             let mut last_progress=std::time::Instant::now()-Duration::from_secs(1);
             while let Some(chunk)=tokio::time::timeout(Duration::from_secs(30),chunks.next()).await.map_err(|_|"The download connection is not responding")? {
                 let chunk=chunk.map_err(|e|e.to_string())?;
-                if written / (8*1024*1024) != (written + chunk.len() as u64) / (8*1024*1024) { crate::storage_usage::ensure_space(library.root(), chunk.len() as u64)?; }
+                if written / (8*1024*1024) != (written + chunk.len() as u64) / (8*1024*1024) { storage.ensure_space(chunk.len() as u64)?; }
                 file.write_all(&chunk).await.map_err(|e|e.to_string())?;written+=chunk.len() as u64;
                 if last_progress.elapsed()>=Duration::from_millis(200) { progress(DownloadProgress{job_id:job_id.clone(),stage:"downloading".into(),percent:expected.filter(|n|*n>0).map(|n|(written as f64/n as f64*100.).min(99.))});last_progress=std::time::Instant::now(); }
             }
@@ -543,7 +509,7 @@ async fn download_managed_grouped(
         let id=youtube_id.clone();
         library.run(move|db|{
             let _temp=temp;
-            db.publish(&id,&path,&extension,&mime,true,generation,artwork.as_deref())?;
+            db.storage().publish_with(&id,&path,&extension,&mime,true,generation,artwork.as_deref(),&publication)?;
             db.get(&id)?.ok_or("Track not found".into())
         }).await
     }.await;
@@ -575,13 +541,13 @@ mod preparation_tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let dir = tempfile::tempdir().unwrap();
-        let cache = crate::audio_cache::AudioCache::new(dir.path()).unwrap();
-        let mut state = OnlineState::with_cache(
+        let catalogue = Catalogue::new(dir.path()).unwrap();
+        let mut state = OnlineState::with_catalogue(
             YoutubeResolver::new(Tools::external(
                 "missing-tool".into(),
                 "missing-ffmpeg".into(),
             )),
-            cache,
+            catalogue,
         )
         .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -615,7 +581,7 @@ mod preparation_tests {
                 .music_metadata_resolved
         );
         assert_eq!(requests.load(Ordering::SeqCst), 1);
-        let library = state.library().unwrap();
+        let library = state.catalogue().unwrap();
         library.remember(source, "add").unwrap();
         let sql = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
         // Model an older track that has AI metadata without a stored exact lookup marker.
@@ -657,13 +623,13 @@ mod preparation_tests {
     async fn cancellation_before_registration_is_retained_and_cached_preparation_needs_no_extractor()
      {
         let dir = tempfile::tempdir().unwrap();
-        let cache = crate::audio_cache::AudioCache::new(dir.path()).unwrap();
-        let state = OnlineState::with_cache(
+        let catalogue = Catalogue::new(dir.path()).unwrap();
+        let state = OnlineState::with_catalogue(
             YoutubeResolver::new(Tools::external(
                 "missing-tool".into(),
                 "missing-ffmpeg".into(),
             )),
-            cache.clone(),
+            catalogue.clone(),
         )
         .unwrap();
         state.cancel_preparation("early").unwrap();
@@ -679,6 +645,7 @@ mod preparation_tests {
                 .unwrap()
                 .contains("unavailable offline")
         );
+        let cache = catalogue.audio_cache();
         let mut writer = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();

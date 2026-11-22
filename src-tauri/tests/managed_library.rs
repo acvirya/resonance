@@ -1,7 +1,8 @@
 use sha2::{Digest, Sha256};
 use tauri_app_lib::{
-    audio_cache::{AudioCache, CacheOptions},
-    library::{AutomaticDownloadScope, ImportTrack, Library, Query, source_key},
+    catalogue::{AutomaticDownloadScope, Catalogue, ImportTrack, Query},
+    media_storage::cache::CacheOptions,
+    media_storage::{Publication, source_key},
     models::Track,
 };
 fn track(id: &str, title: &str) -> Track {
@@ -11,8 +12,9 @@ fn track(id: &str, title: &str) -> Track {
 async fn automatic_download_pages_skip_pinned_audio_and_require_current_membership() {
     use AutomaticDownloadScope::{Collections, Favorites};
     let dir = tempfile::tempdir().unwrap();
-    let cache = AudioCache::new(dir.path()).unwrap();
-    let db = &cache.library;
+    let catalogue = Catalogue::new(dir.path()).unwrap();
+    let cache = catalogue.audio_cache();
+    let db = &catalogue;
     for i in 0..102 {
         let id = format!("{i:011}");
         db.remember(track(&id, "Same title"), "add").unwrap();
@@ -33,9 +35,8 @@ async fn automatic_download_pages_skip_pinned_audio_and_require_current_membersh
         .into_iter()
         .map(|change| change.id)
         .collect();
-    db.clone()
-        .for_automatic_download()
-        .publish(
+    db.storage()
+        .publish_with(
             id,
             &cached.path,
             "m4a",
@@ -43,6 +44,7 @@ async fn automatic_download_pages_skip_pinned_audio_and_require_current_membersh
             true,
             db.prepare_automatic_download(id, Collections).unwrap(),
             None,
+            &Publication::Automatic,
         )
         .unwrap();
     assert_eq!(
@@ -70,7 +72,7 @@ async fn automatic_download_pages_skip_pinned_audio_and_require_current_membersh
     let prior = db.undo_history().unwrap().len();
     assert_eq!(
         db.prepare_automatic_download(favorite, Favorites).unwrap(),
-        db.generation(favorite).unwrap().unwrap()
+        db.storage().generation(favorite).unwrap().unwrap()
     );
     assert_eq!(db.undo_history().unwrap().len(), prior);
     db.remember(track(favorite, "Same title"), "favorite")
@@ -89,28 +91,32 @@ async fn automatic_download_pages_skip_pinned_audio_and_require_current_membersh
 #[tokio::test]
 async fn offline_filter_is_paged_and_availability_checks_actual_files_including_cache() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = AudioCache::new(dir.path()).unwrap();
+    let catalogue = Catalogue::new(dir.path()).unwrap();
+    let cache = catalogue.audio_cache();
     for id in ["abcdefghijk", "12345678901"] {
-        cache.library.remember(track(id, id), "add").unwrap();
+        catalogue.remember(track(id, id), "add").unwrap();
         let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();
     }
     let audio = cache.lookup("abcdefghijk", None).await.unwrap();
-    cache
-        .library
+    catalogue
+        .storage()
         .publish(
             "abcdefghijk",
             &audio.path,
             "m4a",
             "audio/mp4",
             true,
-            cache.library.generation("abcdefghijk").unwrap().unwrap(),
+            catalogue
+                .storage()
+                .generation("abcdefghijk")
+                .unwrap()
+                .unwrap(),
             None,
         )
         .unwrap();
-    let page = cache
-        .library
+    let page = catalogue
         .query(Query {
             offline_only: Some(true),
             limit: Some(1),
@@ -120,39 +126,47 @@ async fn offline_filter_is_paged_and_availability_checks_actual_files_including_
     assert_eq!(page.total, 1);
     assert_eq!(page.tracks[0].youtube_id.as_deref(), Some("abcdefghijk"));
     assert_eq!(
-        cache
-            .library
+        catalogue
+            .storage()
             .available_audio_ids(&["12345678901".into(), "zyxwvutsrqp".into()])
             .unwrap(),
         vec!["12345678901"]
     );
     let ids = ["abcdefghijk".into(), "12345678901".into()];
-    assert_eq!(cache.library.available_audio_ids(&ids).unwrap().len(), 2);
+    assert_eq!(
+        catalogue.storage().available_audio_ids(&ids).unwrap().len(),
+        2
+    );
     std::fs::remove_file(audio.path).unwrap();
     assert_eq!(
-        cache.library.available_audio_ids(&ids).unwrap(),
+        catalogue.storage().available_audio_ids(&ids).unwrap(),
         vec!["12345678901"]
     );
 }
 #[tokio::test]
 async fn byte_budget_and_track_limit_evict_lru_but_never_downloads() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = AudioCache::new(dir.path()).unwrap();
+    let catalogue = Catalogue::new(dir.path()).unwrap();
+    let cache = catalogue.audio_cache();
     for id in ["abcdefghijk", "12345678901", "ABCDEFGHIJK"] {
         let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();
     }
     let pinned = cache.lookup("abcdefghijk", None).await.unwrap();
-    cache
-        .library
+    catalogue
+        .storage()
         .publish(
             "abcdefghijk",
             &pinned.path,
             "m4a",
             "audio/mp4",
             true,
-            cache.library.generation("abcdefghijk").unwrap().unwrap(),
+            catalogue
+                .storage()
+                .generation("abcdefghijk")
+                .unwrap()
+                .unwrap(),
             None,
         )
         .unwrap();
@@ -185,8 +199,9 @@ async fn byte_budget_and_track_limit_evict_lru_but_never_downloads() {
         .unwrap();
     assert_eq!(status.tracks, 1);
     assert_eq!(
-        AudioCache::new(dir.path())
+        Catalogue::new(dir.path())
             .unwrap()
+            .audio_cache()
             .status()
             .await
             .max_bytes,
@@ -199,7 +214,7 @@ async fn byte_budget_and_track_limit_evict_lru_but_never_downloads() {
 #[test]
 fn delete_download_preserves_catalogue_relations_and_blocks_stale_publication() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let track = db
         .remember(track("abcdefghijk", "Keep me"), "favorite")
         .unwrap();
@@ -209,40 +224,42 @@ fn delete_download_preserves_catalogue_relations_and_blocks_stale_publication() 
         .unwrap();
     let source = dir.path().join("source.m4a");
     std::fs::write(&source, b"data").unwrap();
-    let generation = db.generation("abcdefghijk").unwrap().unwrap();
-    db.publish(
-        "abcdefghijk",
-        &source,
-        "m4a",
-        "audio/mp4",
-        true,
-        generation,
-        Some(b"cover"),
-    )
-    .unwrap();
-    let updated = db.remove_download("abcdefghijk").unwrap();
-    assert!(updated.in_library && updated.is_favorite.unwrap() && !updated.downloaded);
-    assert!(updated.file_path.is_none());
-    assert_eq!(db.playlists(None).unwrap()[0].tracks.len(), 1);
-    assert!(
-        db.publish(
+    let generation = db.storage().generation("abcdefghijk").unwrap().unwrap();
+    db.storage()
+        .publish(
             "abcdefghijk",
             &source,
             "m4a",
             "audio/mp4",
             true,
             generation,
-            None
+            Some(b"cover"),
         )
-        .is_err()
+        .unwrap();
+    let updated = db.remove_download("abcdefghijk").unwrap();
+    assert!(updated.in_library && updated.is_favorite.unwrap() && !updated.downloaded);
+    assert!(updated.file_path.is_none());
+    assert_eq!(db.playlists(None).unwrap()[0].tracks.len(), 1);
+    assert!(
+        db.storage()
+            .publish(
+                "abcdefghijk",
+                &source,
+                "m4a",
+                "audio/mp4",
+                true,
+                generation,
+                None
+            )
+            .is_err()
     );
-    assert!(!db.asset_dir("abcdefghijk").exists());
+    assert!(!db.storage().asset_dir("abcdefghijk").exists());
     assert!(source.exists());
 }
 #[test]
 fn favorites_belong_to_library_and_removal_clears_relations_but_preserves_history() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let favorite = db
         .remember(track("abcdefghijk", "Song"), "favorite")
         .unwrap();
@@ -261,7 +278,7 @@ fn favorites_belong_to_library_and_removal_clears_relations_but_preserves_histor
     let item = db.remember(favorite, "add").unwrap();
     assert!(item.in_library);
     db.remember(item.clone(), "recent").unwrap();
-    db.playlists(Some(vec![tauri_app_lib::library::Playlist {
+    db.playlists(Some(vec![tauri_app_lib::catalogue::Playlist {
         id: "mix".into(),
         name: "Mix".into(),
         pinned: Some(true),
@@ -287,7 +304,7 @@ fn favorites_belong_to_library_and_removal_clears_relations_but_preserves_histor
 #[test]
 fn metadata_requires_saved_membership_and_rejected_edits_leave_no_changes() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     assert!(
         db.remember(track("abcdefghijk", "Rejected"), "metadata")
             .is_err()
@@ -315,7 +332,7 @@ fn metadata_requires_saved_membership_and_rejected_edits_leave_no_changes() {
 #[test]
 fn unfavorite_and_playlist_removal_keep_library_and_history_alone_does_not_add() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let song = track("abcdefghijk", "Song");
     assert!(!db.remember(song.clone(), "recent").unwrap().in_library);
     assert!(db.remember(song.clone(), "favorite").unwrap().in_library);
@@ -327,7 +344,7 @@ fn unfavorite_and_playlist_removal_keep_library_and_history_alone_does_not_add()
     db.playlist_mutate("mix", "toggle", None, None, Some(song.clone()))
         .unwrap();
     assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
-    assert!(db.generation("abcdefghijk").unwrap().is_some());
+    assert!(db.storage().generation("abcdefghijk").unwrap().is_some());
     db.playlist_mutate("mix", "toggle", None, None, Some(song))
         .unwrap();
     assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
@@ -337,7 +354,7 @@ fn unfavorite_and_playlist_removal_keep_library_and_history_alone_does_not_add()
 #[test]
 fn upgrades_existing_favorites_playlists_and_downloads_once_without_restoring_removed_tracks() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     for id in ["abcdefghijk", "playlist001", "download001", "history0001"] {
         db.remember(track(id, id), "recent").unwrap();
     }
@@ -352,13 +369,13 @@ fn upgrades_existing_favorites_playlists_and_downloads_once_without_restoring_re
     )
     .unwrap();
     drop(sql);
-    let upgraded = Library::new(dir.path()).unwrap();
+    let upgraded = Catalogue::new(dir.path()).unwrap();
     for id in ["abcdefghijk", "playlist001", "download001"] {
         assert!(upgraded.get(id).unwrap().unwrap().in_library);
     }
     assert!(!upgraded.get("history0001").unwrap().unwrap().in_library);
     upgraded.remove("abcdefghijk").unwrap();
-    let restarted = Library::new(dir.path()).unwrap();
+    let restarted = Catalogue::new(dir.path()).unwrap();
     assert!(!restarted.get("abcdefghijk").unwrap().unwrap().in_library);
     restarted
         .import(vec![ImportTrack {
@@ -373,13 +390,14 @@ fn upgrades_existing_favorites_playlists_and_downloads_once_without_restoring_re
 #[test]
 fn immutable_assets_are_deduplicated_case_safe_and_deleted_with_sidecars() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let source = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(source.path(), b"original audio").unwrap();
     db.remember(track("aB3xY7pQ_2k", "Original"), "add")
         .unwrap();
-    let generation = db.generation("aB3xY7pQ_2k").unwrap().unwrap();
+    let generation = db.storage().generation("aB3xY7pQ_2k").unwrap().unwrap();
     let first = db
+        .storage()
         .publish(
             "aB3xY7pQ_2k",
             source.path(),
@@ -395,6 +413,7 @@ fn immutable_assets_are_deduplicated_case_safe_and_deleted_with_sidecars() {
         format!("{:x}", Sha256::digest(b"original audio"))
     );
     let second = db
+        .storage()
         .publish(
             "aB3xY7pQ_2k",
             source.path(),
@@ -409,7 +428,7 @@ fn immutable_assets_are_deduplicated_case_safe_and_deleted_with_sidecars() {
     assert_eq!(second.extension, "opus");
     assert!(second.pinned);
     assert_ne!(source_key("aB3xY7pQ_2k"), source_key("ab3xy7pq_2k"));
-    let directory = db.asset_dir("aB3xY7pQ_2k");
+    let directory = db.storage().asset_dir("aB3xY7pQ_2k");
     assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 3);
     let mut edited = track("aB3xY7pQ_2k", "Edited");
     edited.artist = Some("Artist".into());
@@ -425,35 +444,37 @@ fn immutable_assets_are_deduplicated_case_safe_and_deleted_with_sidecars() {
     assert!(!directory.exists());
     assert!(source.path().exists());
     assert!(
-        db.publish(
-            "aB3xY7pQ_2k",
-            source.path(),
-            "opus",
-            "audio/ogg",
-            true,
-            generation,
-            None
-        )
-        .is_err()
+        db.storage()
+            .publish(
+                "aB3xY7pQ_2k",
+                source.path(),
+                "opus",
+                "audio/ogg",
+                true,
+                generation,
+                None
+            )
+            .is_err()
     );
     db.remember(track("aB3xY7pQ_2k", "Again"), "add").unwrap();
     assert!(
-        db.publish(
-            "aB3xY7pQ_2k",
-            source.path(),
-            "opus",
-            "audio/ogg",
-            true,
-            generation,
-            None
-        )
-        .is_err()
+        db.storage()
+            .publish(
+                "aB3xY7pQ_2k",
+                source.path(),
+                "opus",
+                "audio/ogg",
+                true,
+                generation,
+                None
+            )
+            .is_err()
     );
 }
 #[test]
 fn migration_is_idempotent_and_queries_are_bounded_and_indexed() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     for batch in 0..400 {
         let tracks = (0..250)
             .map(|i| {
@@ -511,7 +532,8 @@ fn migration_is_idempotent_and_queries_are_bounded_and_indexed() {
 #[tokio::test]
 async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = AudioCache::new(dir.path()).unwrap();
+    let catalogue = Catalogue::new(dir.path()).unwrap();
+    let cache = catalogue.audio_cache();
     cache
         .configure(CacheOptions {
             enabled: true,
@@ -525,7 +547,7 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();
     }
-    let db = &cache.library;
+    let db = &catalogue;
     db.remember(track("abcdefghijk", "Downloaded"), "favorite")
         .unwrap();
     db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
@@ -539,16 +561,17 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
     )
     .unwrap();
     let downloaded = cache.lookup("abcdefghijk", None).await.unwrap();
-    db.publish(
-        "abcdefghijk",
-        &downloaded.path,
-        "m4a",
-        "audio/mp4",
-        true,
-        db.generation("abcdefghijk").unwrap().unwrap(),
-        Some(b"cover"),
-    )
-    .unwrap();
+    db.storage()
+        .publish(
+            "abcdefghijk",
+            &downloaded.path,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.storage().generation("abcdefghijk").unwrap().unwrap(),
+            Some(b"cover"),
+        )
+        .unwrap();
     db.remember(track("12345678901", "Cached"), "add").unwrap();
     let removed_path = cache.lookup("12345678901", None).await.unwrap().path;
     assert_eq!(cache.status().await.tracks, 1);
@@ -561,7 +584,7 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
     assert!(cache.lookup("12345678901", None).await.is_none());
     assert_eq!(std::fs::read(&downloaded.path).unwrap(), b"data");
     assert_eq!(
-        std::fs::read(db.asset_dir("abcdefghijk").join("cover.jpg")).unwrap(),
+        std::fs::read(db.storage().asset_dir("abcdefghijk").join("cover.jpg")).unwrap(),
         b"cover"
     );
     let saved = db.get("abcdefghijk").unwrap().unwrap();
@@ -569,7 +592,12 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
     assert!(db.get("12345678901").unwrap().unwrap().in_library);
     assert_eq!(db.playlists(None).unwrap()[0].tracks.len(), 1);
     assert_eq!(
-        AudioCache::new(dir.path()).unwrap().status().await.limit,
+        Catalogue::new(dir.path())
+            .unwrap()
+            .audio_cache()
+            .status()
+            .await
+            .limit,
         42
     );
 }
@@ -577,24 +605,26 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
 #[tokio::test]
 async fn cache_promotion_survives_eviction_and_disable_and_removal_blocks_late_writers() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = AudioCache::new(dir.path()).unwrap();
+    let catalogue = Catalogue::new(dir.path()).unwrap();
+    let cache = catalogue.audio_cache();
     let mut writer = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
     writer.write(b"data").await.unwrap();
     writer.finish().await.unwrap();
     let original = cache.lookup("abcdefghijk", None).await.unwrap();
-    let db = &cache.library;
+    let db = &catalogue;
     db.remember(track("abcdefghijk", "Song"), "add").unwrap();
-    let generation = db.generation("abcdefghijk").unwrap().unwrap();
-    db.publish(
-        "abcdefghijk",
-        &original.path,
-        "m4a",
-        "audio/mp4",
-        true,
-        generation,
-        None,
-    )
-    .unwrap();
+    let generation = db.storage().generation("abcdefghijk").unwrap().unwrap();
+    db.storage()
+        .publish(
+            "abcdefghijk",
+            &original.path,
+            "m4a",
+            "audio/mp4",
+            true,
+            generation,
+            None,
+        )
+        .unwrap();
     cache
         .configure(CacheOptions {
             enabled: false,
@@ -626,7 +656,7 @@ async fn cache_promotion_survives_eviction_and_disable_and_removal_blocks_late_w
 #[test]
 fn incremental_playlists_share_metadata_and_page_in_saved_order() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
         .unwrap();
     for i in 0..205 {
@@ -697,15 +727,18 @@ fn incremental_playlists_share_metadata_and_page_in_saved_order() {
 #[test]
 fn cancelled_download_preparation_cannot_restore_removed_membership() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let song = track("abcdefghijk", "Song");
     db.remember(song.clone(), "add").unwrap();
     let (cancel, receiver) = tokio::sync::watch::channel(false);
     cancel.send(true).unwrap();
     db.remove("abcdefghijk").unwrap();
-    assert!(db.prepare_download(song, &receiver).is_err());
+    assert!(
+        db.prepare_download(song, &Publication::Manual, &receiver)
+            .is_err()
+    );
     assert!(!db.get("abcdefghijk").unwrap().unwrap().in_library);
-    assert!(db.generation("abcdefghijk").unwrap().is_none());
+    assert!(db.storage().generation("abcdefghijk").unwrap().is_none());
 }
 #[tokio::test]
 async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes() {
@@ -714,17 +747,18 @@ async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes()
         youtube_resolver::{Tools, YoutubeResolver},
     };
     let dir = tempfile::tempdir().unwrap();
-    let cache = AudioCache::new(dir.path()).unwrap();
+    let catalogue = Catalogue::new(dir.path()).unwrap();
+    let cache = catalogue.audio_cache();
     let mut writer = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
     writer.write(b"data").await.unwrap();
     writer.finish().await.unwrap();
     let original = cache.lookup("abcdefghijk", None).await.unwrap();
-    let state = OnlineState::with_cache(
+    let state = OnlineState::with_catalogue(
         YoutubeResolver::new(Tools::external(
             "missing-yt-dlp".into(),
             "missing-ffmpeg".into(),
         )),
-        cache,
+        catalogue,
     )
     .unwrap();
     let mut song = track("abcdefghijk", "Title");
@@ -749,20 +783,27 @@ async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes()
     );
     assert_eq!(std::fs::read(&original.path).unwrap(), b"data");
     assert_eq!(
-        std::fs::read_dir(state.library().unwrap().asset_dir("abcdefghijk"))
-            .unwrap()
-            .count(),
+        std::fs::read_dir(
+            state
+                .catalogue()
+                .unwrap()
+                .storage()
+                .asset_dir("abcdefghijk")
+        )
+        .unwrap()
+        .count(),
         2
     );
 }
 #[test]
 fn recovers_a_manifest_published_before_database_commit_without_duplicate_audio() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track("abcdefghijk", "Song"), "add").unwrap();
     let source = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(source.path(), b"audio").unwrap();
     let old = db
+        .storage()
         .publish(
             "abcdefghijk",
             source.path(),
@@ -777,6 +818,7 @@ fn recovers_a_manifest_published_before_database_commit_without_duplicate_audio(
     conn.execute("DELETE FROM assets", []).unwrap();
     std::fs::write(source.path(), b"a different extraction").unwrap();
     let recovered = db
+        .storage()
         .publish(
             "abcdefghijk",
             source.path(),
@@ -791,7 +833,7 @@ fn recovers_a_manifest_published_before_database_commit_without_duplicate_audio(
     assert_eq!(recovered.extension, "opus");
     assert!(recovered.pinned);
     assert_eq!(
-        std::fs::read_dir(db.asset_dir("abcdefghijk"))
+        std::fs::read_dir(db.storage().asset_dir("abcdefghijk"))
             .unwrap()
             .count(),
         2
@@ -802,7 +844,7 @@ fn recovers_a_manifest_published_before_database_commit_without_duplicate_audio(
 fn migrates_private_legacy_cache_once_and_preserves_a_corrupt_index() {
     let root = tempfile::tempdir().unwrap();
     let old = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let audio = old.path().join("abcdefghijk.m4a");
     std::fs::write(&audio, b"cached audio").unwrap();
     let index = old.path().join("index.json");
@@ -820,12 +862,13 @@ fn migrates_private_legacy_cache_once_and_preserves_a_corrupt_index() {
     db.migrate_legacy_cache(old.path()).unwrap();
     db.migrate_legacy_cache(old.path()).unwrap();
     assert!(!index.exists() && !audio.exists());
-    let asset = db.asset("abcdefghijk").unwrap().unwrap();
+    let asset = db.storage().asset("abcdefghijk").unwrap().unwrap();
     assert!(!asset.pinned);
     assert!(!db.get("abcdefghijk").unwrap().unwrap().in_library);
     assert_eq!(
         std::fs::read(
-            db.asset_dir("abcdefghijk")
+            db.storage()
+                .asset_dir("abcdefghijk")
                 .join(format!("{}.m4a", asset.sha256))
         )
         .unwrap(),
@@ -834,9 +877,9 @@ fn migrates_private_legacy_cache_once_and_preserves_a_corrupt_index() {
 }
 #[test]
 fn legacy_playlist_migration_is_bounded_retryable_and_preserves_order() {
-    use tauri_app_lib::library::Playlist;
+    use tauri_app_lib::catalogue::Playlist;
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let batch = |offset: usize, count: usize| Playlist {
         id: "legacy".into(),
         name: "Legacy".into(),
@@ -875,11 +918,12 @@ fn legacy_playlist_migration_is_bounded_retryable_and_preserves_order() {
 #[test]
 fn repairs_truncated_assets_without_publishing_a_second_audio_file() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track("abcdefghijk", "Song"), "add").unwrap();
     let source = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(source.path(), b"original audio").unwrap();
     let asset = db
+        .storage()
         .publish(
             "abcdefghijk",
             source.path(),
@@ -891,22 +935,24 @@ fn repairs_truncated_assets_without_publishing_a_second_audio_file() {
         )
         .unwrap();
     let path = db
+        .storage()
         .asset_dir("abcdefghijk")
         .join(format!("{}.opus", asset.sha256));
     std::fs::write(&path, b"truncated").unwrap();
-    db.publish(
-        "abcdefghijk",
-        source.path(),
-        "opus",
-        "audio/ogg",
-        true,
-        0,
-        None,
-    )
-    .unwrap();
+    db.storage()
+        .publish(
+            "abcdefghijk",
+            source.path(),
+            "opus",
+            "audio/ogg",
+            true,
+            0,
+            None,
+        )
+        .unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"original audio");
     assert_eq!(
-        std::fs::read_dir(db.asset_dir("abcdefghijk"))
+        std::fs::read_dir(db.storage().asset_dir("abcdefghijk"))
             .unwrap()
             .count(),
         2
@@ -916,7 +962,7 @@ fn repairs_truncated_assets_without_publishing_a_second_audio_file() {
 #[test]
 fn music_enrichment_preserves_raw_title_and_personal_edits_across_stale_actions() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let original = db
         .remember(track("abcdefghijk", "Video Title"), "add")
         .unwrap();
@@ -938,7 +984,7 @@ fn music_enrichment_preserves_raw_title_and_personal_edits_across_stale_actions(
     db.remember(music, "remember").unwrap();
     db.remember(original, "favorite").unwrap();
     drop(db);
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let saved = db.get("abcdefghijk").unwrap().unwrap();
     assert_eq!(saved.title, "Personal Title");
     assert_eq!(saved.artist.as_deref(), Some("Personal Artist"));
@@ -950,7 +996,7 @@ fn music_enrichment_preserves_raw_title_and_personal_edits_across_stale_actions(
 #[test]
 fn music_metadata_upgrades_unedited_video_and_missing_artist_stays_empty() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let original = db
         .remember(track("abcdefghijk", "Raw Video"), "add")
         .unwrap();
@@ -969,7 +1015,7 @@ fn music_metadata_upgrades_unedited_video_and_missing_artist_stays_empty() {
 #[test]
 fn migrates_legacy_source_titles_and_untrusted_artists_once_with_fts_updates() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track("abcdefghijk", "Original"), "add")
         .unwrap();
     db.remember(track("12345678901", "Personal"), "add")
@@ -981,7 +1027,7 @@ fn migrates_legacy_source_titles_and_untrusted_artists_once_with_fts_updates() {
       UPDATE tracks SET edited=1,artist='Personal Artist',json=json_set(json,'$.artist','Personal Artist') WHERE youtube_id='12345678901';"#).unwrap();
     drop(sql);
     drop(db);
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     let original = db.get("abcdefghijk").unwrap().unwrap();
     assert_eq!(original.raw_title.as_deref(), Some("Original"));
     assert!(original.artist.is_none());
@@ -1001,7 +1047,7 @@ fn migrates_legacy_source_titles_and_untrusted_artists_once_with_fts_updates() {
     let mut edit = original;
     edit.artist = Some("New Artist".into());
     db.remember(edit, "metadata").unwrap();
-    let restarted = Library::new(dir.path()).unwrap();
+    let restarted = Catalogue::new(dir.path()).unwrap();
     assert_eq!(
         restarted
             .get("abcdefghijk")
@@ -1014,7 +1060,7 @@ fn migrates_legacy_source_titles_and_untrusted_artists_once_with_fts_updates() {
 }
 
 // Opt-in measurement reuses the 100k regression fixture instead of reseeding it for each metric.
-fn mod_result_benchmark(db: &Library, root: &std::path::Path, destination: &std::path::Path) {
+fn mod_result_benchmark(db: &Catalogue, root: &std::path::Path, destination: &std::path::Path) {
     use std::time::Instant;
     fn distribution(mut values: Vec<f64>) -> serde_json::Value {
         values.sort_by(f64::total_cmp);
@@ -1026,7 +1072,7 @@ fn mod_result_benchmark(db: &Library, root: &std::path::Path, destination: &std:
     let mut page = Vec::new();
     for _ in 0..20 {
         let began = Instant::now();
-        let reopened = Library::new(root).unwrap();
+        let reopened = Catalogue::new(root).unwrap();
         reopened
             .query(Query {
                 limit: Some(200),
@@ -1061,7 +1107,7 @@ fn mod_result_benchmark(db: &Library, root: &std::path::Path, destination: &std:
     };
     #[cfg(not(windows))]
     let memory = serde_json::Value::Null;
-    let output = serde_json::json!({"tracks":100000,"build":"debug; native Library calls; warmed OS cache; no Tauri process/webview startup", "startupOpenAndFirstPage":distribution(startup),"search":distribution(search),"favoriteMutation":distribution(click),"lastPage":distribution(page),"nativeProcessMemoryBytes":memory});
+    let output = serde_json::json!({"tracks":100000,"build":"debug; native Catalogue calls; warmed OS cache; no Tauri process/webview startup", "startupOpenAndFirstPage":distribution(startup),"search":distribution(search),"favoriteMutation":distribution(click),"lastPage":distribution(page),"nativeProcessMemoryBytes":memory});
     std::fs::write(destination, serde_json::to_vec_pretty(&output).unwrap()).unwrap();
     println!("Native benchmark: {output}");
 }

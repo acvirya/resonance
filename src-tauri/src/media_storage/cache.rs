@@ -1,10 +1,11 @@
 //! Complete, immutable cache objects share the managed library asset store.
-use crate::library::Library;
+use super::MediaStorage;
+use crate::persistence::now;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tokio::io::AsyncWriteExt;
@@ -28,12 +29,19 @@ impl Default for CacheOptions {
         }
     }
 }
+type RegisterSource = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
 #[derive(Clone)]
 pub struct AudioCache {
-    pub library: Library,
-    active: Arc<Mutex<HashSet<String>>>,
+    storage: MediaStorage,
+    register_source: Arc<RegisterSource>,
+}
+
+#[derive(Default)]
+pub(super) struct CacheTransfers {
+    active: Mutex<HashSet<String>>,
     // Serialize clearing against cache publication and invalidate older transfers.
-    publication: Arc<Mutex<u64>>,
+    publication: Mutex<u64>,
 }
 #[derive(Clone)]
 pub struct CachedAudio {
@@ -77,12 +85,14 @@ pub fn audio_extension(content_type: &str) -> Option<&'static str> {
     }
 }
 impl AudioCache {
-    pub fn new(root: &Path) -> Result<Self, String> {
-        Ok(Self {
-            library: Library::new(root)?,
-            active: Arc::default(),
-            publication: Arc::default(),
-        })
+    pub(crate) fn new(
+        storage: MediaStorage,
+        register_source: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            storage,
+            register_source: Arc::new(register_source),
+        }
     }
     pub(crate) fn options(db: &rusqlite::Connection) -> Result<CacheOptions, String> {
         let json: Option<String> = db
@@ -95,8 +105,8 @@ impl AudioCache {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default())
     }
-    fn status_sync(library: &Library) -> Result<CacheStatus, String> {
-        let db = library.connect()?;
+    fn status_sync(storage: &MediaStorage) -> Result<CacheStatus, String> {
+        let db = storage.connect()?;
         let options = Self::options(&db)?;
         let (tracks,bytes)=db.query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=0",[],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,i64>(1)? as u64))).map_err(|e|e.to_string())?;
         let (download_tracks, download_bytes) = db.query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=1", [], |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as u64))).map_err(|e| e.to_string())?;
@@ -111,17 +121,20 @@ impl AudioCache {
         })
     }
     pub async fn configure(&self, options: CacheOptions) -> Result<CacheStatus, String> {
-        self.library.run(move|library|{library.connect()?.execute("INSERT INTO settings(key,value) VALUES('cache',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(&options).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;Self::evict(&library,options)?;Self::status_sync(&library)}).await
+        self.storage.run(move|storage|{storage.connect()?.execute("INSERT INTO settings(key,value) VALUES('cache',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(&options).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;Self::evict(&storage,options)?;Self::status_sync(&storage)}).await
     }
     pub async fn clear(&self) -> Result<CacheStatus, String> {
-        let publication = self.publication.clone();
-        self.library
-            .run(move |library| {
-                let mut generation = publication.lock().map_err(|e| e.to_string())?;
+        self.storage
+            .run(move |storage| {
+                let mut generation = storage
+                    .cache_transfers
+                    .publication
+                    .lock()
+                    .map_err(|e| e.to_string())?;
                 *generation = generation.wrapping_add(1);
                 // Evict unpinned assets without changing the user's cache preferences.
                 Self::evict_with_retention(
-                    &library,
+                    &storage,
                     CacheOptions {
                         enabled: false,
                         limit: 0,
@@ -129,20 +142,20 @@ impl AudioCache {
                     },
                     false,
                 )?;
-                Self::status_sync(&library)
+                Self::status_sync(&storage)
             })
             .await
     }
-    pub(crate) fn evict(library: &Library, options: CacheOptions) -> Result<(), String> {
-        Self::evict_with_retention(library, options, true)
+    pub(crate) fn evict(storage: &MediaStorage, options: CacheOptions) -> Result<(), String> {
+        Self::evict_with_retention(storage, options, true)
     }
     fn evict_with_retention(
-        library: &Library,
+        storage: &MediaStorage,
         options: CacheOptions,
         retain_for_undo: bool,
     ) -> Result<(), String> {
-        let _guard = library.assets.lock().map_err(|e| e.to_string())?;
-        let mut connection = library.connect()?;
+        let _guard = storage.lock_assets()?;
+        let mut connection = storage.connect()?;
         let db = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -171,24 +184,16 @@ impl AudioCache {
             {
                 break;
             }
-            let path = library.asset_dir(&id);
-            db.execute(
-                "INSERT INTO cleanup(path,retain_for_undo) VALUES(?1,?2)
-                 ON CONFLICT(path) DO UPDATE SET retain_for_undo=min(cleanup.retain_for_undo,excluded.retain_for_undo)",
-                params![path.to_string_lossy().as_ref(), retain_for_undo],
-            )
-            .map_err(|e| e.to_string())?;
-            db.execute("DELETE FROM assets WHERE youtube_id=?1", [id])
-                .map_err(|e| e.to_string())?;
+            storage.schedule_removal(&db, &id, retain_for_undo)?;
             count = count.saturating_sub(1);
             bytes = bytes.saturating_sub(size);
         }
         db.commit().map_err(|e| e.to_string())?;
-        library.retry_cleanup()
+        storage.retry_cleanup()
     }
     pub async fn status(&self) -> CacheStatus {
-        self.library
-            .run(|library| Self::status_sync(&library))
+        self.storage
+            .run(|storage| Self::status_sync(&storage))
             .await
             .unwrap_or(CacheStatus {
                 enabled: true,
@@ -203,12 +208,12 @@ impl AudioCache {
     pub async fn lookup(&self, id: &str, extension: Option<&str>) -> Option<CachedAudio> {
         let id = id.to_string();
         let extension = extension.map(str::to_string);
-        self.library
-            .run(move |library| {
+        self.storage
+            .run(move |storage| {
                 crate::models::validate_youtube_id(&id)?;
-                let db = library.connect()?;
+                let db = storage.connect()?;
                 let options = Self::options(&db)?;
-                let Some(asset) = library.asset(&id)? else {
+                let Some((asset, path)) = storage.available_on(&db, &id)? else {
                     return Ok(None);
                 };
                 if (!options.enabled && !asset.pinned)
@@ -216,15 +221,9 @@ impl AudioCache {
                 {
                     return Ok(None);
                 }
-                let path = library
-                    .asset_dir(&id)
-                    .join(format!("{}.{}", asset.sha256, asset.extension));
-                if !std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == asset.bytes) {
-                    return Ok(None);
-                }
                 db.execute(
                     "UPDATE assets SET accessed=?2 WHERE youtube_id=?1",
-                    params![id, crate::library::now()],
+                    params![id, now()],
                 )
                 .map_err(|e| e.to_string())?;
                 Ok(Some(CachedAudio {
@@ -245,28 +244,42 @@ impl AudioCache {
             return None;
         }
         // Playback must not wait on bulk eviction in the blocking pool.
-        let cache_generation = *self.publication.try_lock().ok()?;
-        if !self.active.lock().ok()?.insert(id.into()) {
+        let cache_generation = *self.storage.cache_transfers.publication.try_lock().ok()?;
+        if !self
+            .storage
+            .cache_transfers
+            .active
+            .lock()
+            .ok()?
+            .insert(id.into())
+        {
             return None;
         }
         let source = id.to_string();
-        let setup=self.library.run(move|library|{
-    crate::storage_usage::ensure_space(library.root(), bytes.saturating_mul(2))?;
-    let options=Self::options(&library.connect()?)?;
-    if !options.enabled || (options.max_bytes>0 && bytes>options.max_bytes){return Err("The cache is disabled or the audio exceeds its size limit".into())}
-    if library.get(&source)?.is_none(){library.remember(serde_json::from_value(serde_json::json!({"id":format!("youtube:{source}"),"youtubeId":source,"source":"youtube","title":source,"duration":0})).map_err(|e|e.to_string())?,"remember")?;}
-    let generation=library.generation(&source)?.ok_or("The track was removed")?;
-    let temp=tempfile::NamedTempFile::new_in(library.root().join("staging")).map_err(|e|e.to_string())?;
-    Ok((generation,temp))
-  }).await;
+        let register_source = self.register_source.clone();
+        let setup = self
+            .storage
+            .run(move |storage| {
+                storage.ensure_space(bytes.saturating_mul(2))?;
+                let options = Self::options(&storage.connect()?)?;
+                if !options.enabled || (options.max_bytes > 0 && bytes > options.max_bytes) {
+                    return Err("The cache is disabled or the audio exceeds its size limit".into());
+                }
+                register_source(&source)?;
+                let generation = storage
+                    .generation(&source)?
+                    .ok_or("The track was removed")?;
+                Ok((generation, storage.stage()?))
+            })
+            .await;
         let Ok((generation, temp)) = setup else {
-            self.active.lock().ok()?.remove(id);
+            self.storage.cache_transfers.active.lock().ok()?.remove(id);
             return None;
         };
         let file = match temp.reopen() {
             Ok(f) => tokio::fs::File::from_std(f),
             Err(_) => {
-                self.active.lock().ok()?.remove(id);
+                self.storage.cache_transfers.active.lock().ok()?.remove(id);
                 return None;
             }
         };
@@ -292,7 +305,7 @@ impl CacheWriter {
         if self.written / (8 * 1024 * 1024)
             != (self.written + bytes.len() as u64) / (8 * 1024 * 1024)
         {
-            crate::storage_usage::ensure_space(self.cache.library.root(), bytes.len() as u64)?;
+            self.cache.storage.ensure_space(bytes.len() as u64)?;
         }
         self.file
             .as_mut()
@@ -316,28 +329,31 @@ impl CacheWriter {
         let mime = self.content_type.clone();
         let generation = self.generation;
         let cache_generation = self.cache_generation;
-        let publication = self.cache.publication.clone();
         let temp = self.temp.take().ok_or("The cache is closed")?;
         self.cache
-            .library
-            .run(move |library| {
-                let current = publication.lock().map_err(|e| e.to_string())?;
+            .storage
+            .run(move |storage| {
+                let current = storage
+                    .cache_transfers
+                    .publication
+                    .lock()
+                    .map_err(|e| e.to_string())?;
                 if *current != cache_generation {
                     return Ok(());
                 }
-                let options = AudioCache::options(&library.connect()?)?;
+                let options = AudioCache::options(&storage.connect()?)?;
                 if !options.enabled {
                     return Ok(());
                 }
-                library.publish(&id, temp.path(), &ext, &mime, false, generation, None)?;
-                AudioCache::evict(&library, options)
+                storage.publish(&id, temp.path(), &ext, &mime, false, generation, None)?;
+                AudioCache::evict(&storage, options)
             })
             .await
     }
 }
 impl Drop for CacheWriter {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.cache.active.lock() {
+        if let Ok(mut active) = self.cache.storage.cache_transfers.active.lock() {
             active.remove(&self.id);
         }
     }
@@ -345,6 +361,7 @@ impl Drop for CacheWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalogue::Catalogue;
     async fn add(cache: &AudioCache, id: &str) {
         let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
@@ -353,10 +370,18 @@ mod tests {
     #[tokio::test]
     async fn clear_invalidates_inflight_writers_but_allows_new_cache_entries() {
         let dir = tempfile::tempdir().unwrap();
-        let cache = AudioCache::new(dir.path()).unwrap();
+        let catalogue = Catalogue::new(dir.path()).unwrap();
+        let cache = catalogue.audio_cache();
+        let settings_cache = catalogue.audio_cache();
         let mut late = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
         late.write(b"late").await.unwrap();
-        let status = cache.clone().clear().await.unwrap();
+        assert!(
+            settings_cache
+                .begin("abcdefghijk", "audio/mp4", 4)
+                .await
+                .is_none()
+        );
+        let status = settings_cache.clear().await.unwrap();
         assert_eq!(status.tracks, 0);
         assert!(status.enabled);
         assert_eq!(status.limit, 500);
@@ -372,7 +397,7 @@ mod tests {
     #[tokio::test]
     async fn persists_complete_objects_rejects_partial_and_evicts_lru() {
         let dir = tempfile::tempdir().unwrap();
-        let cache = AudioCache::new(dir.path()).unwrap();
+        let cache = Catalogue::new(dir.path()).unwrap().audio_cache();
         assert_eq!(cache.status().await.limit, 500);
         add(&cache, "abcdefghijk").await;
         assert!(cache.lookup("abcdefghijk", Some("mp3")).await.is_none());
@@ -381,7 +406,7 @@ mod tests {
         partial.write(b"abc").await.unwrap();
         assert!(partial.finish().await.is_err());
         assert!(cache.lookup("12345678901", None).await.is_none());
-        let restored = AudioCache::new(dir.path()).unwrap();
+        let restored = Catalogue::new(dir.path()).unwrap().audio_cache();
         assert!(restored.lookup("abcdefghijk", None).await.is_some());
         restored
             .configure(CacheOptions {

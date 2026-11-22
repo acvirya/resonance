@@ -180,7 +180,7 @@ struct Progress {
 pub async fn update_install(
     app: tauri::AppHandle,
     state: tauri::State<'_, Updates>,
-    library: tauri::State<'_, crate::library::Library>,
+    library: tauri::State<'_, crate::catalogue::Catalogue>,
     offer_id: String,
 ) -> Result<()> {
     let _busy = Busy::acquire(&state.busy)?;
@@ -198,7 +198,7 @@ pub async fn update_install(
         .run(|db| db.automatic_backup("before-update", true))
         .await?;
     library
-        .run(|db| crate::storage_usage::ensure_space(db.root(), 1024 * 1024 * 1024))
+        .run(|db| crate::media_storage::usage::ensure_space(db.root(), 1024 * 1024 * 1024))
         .await?;
     let mut received = 0u64;
     let mut last = Instant::now();

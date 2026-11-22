@@ -1,6 +1,6 @@
 //! Seed an isolated native profile; no browser fixture or IPC interception is involved.
 use tauri_app_lib::{
-    library::{ImportTrack, Library},
+    catalogue::{Catalogue, ImportTrack},
     models::Track,
 };
 fn main() {
@@ -8,7 +8,7 @@ fn main() {
     let root = std::path::PathBuf::from(&args[1]);
     assert!(root.is_absolute());
     let count: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100_000);
-    let db = Library::new(&root.join("music-library")).unwrap();
+    let db = Catalogue::new(&root.join("music-library")).unwrap();
     for offset in (0..count).step_by(250) {
         db.import((offset..(offset+250).min(count)).map(|i| ImportTrack {
             track: serde_json::from_value::<Track>(serde_json::json!({"id":format!("youtube:{i:011}"),"youtubeId":format!("{i:011}"),"source":"youtube","title":format!("Song {i:05}"),"rawTitle":format!("Song {i:05}"),"musicMetadata":true,"artist":"Benchmark Artist","duration":30})).unwrap(),
@@ -34,16 +34,17 @@ fn main() {
     std::fs::write(&path, wav).unwrap();
     for i in 0..count.min(3) {
         let id = format!("{i:011}");
-        db.publish(
-            &id,
-            &path,
-            "wav",
-            "audio/wav",
-            true,
-            db.generation(&id).unwrap().unwrap(),
-            None,
-        )
-        .unwrap();
+        db.storage()
+            .publish(
+                &id,
+                &path,
+                "wav",
+                "audio/wav",
+                true,
+                db.storage().generation(&id).unwrap().unwrap(),
+                None,
+            )
+            .unwrap();
     }
     println!("Seeded {count} tracks in {}", root.display());
 }

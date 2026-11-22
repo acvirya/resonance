@@ -1,6 +1,6 @@
 use serde_json::json;
 use tauri_app_lib::{
-    library::{Library, Query},
+    catalogue::{Catalogue, Query},
     metadata_ai::{Category, Failure, MetadataEditState, Outcome, Proposal, Usage},
     models::Track,
 };
@@ -12,7 +12,7 @@ const PLAYBACK: &str = "zyxwvutsrqp";
 #[test]
 fn video_metadata_approval_indexes_language_variants_and_keeps_youtube_music_album() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let mut incomplete = missing_title(SONG);
     incomplete.artist = None;
     db.configure_metadata(|config| config.auto_extract = true)
@@ -48,7 +48,7 @@ fn video_metadata_approval_indexes_language_variants_and_keeps_youtube_music_alb
     .unwrap();
     drop(db);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let saved = db.get(SONG).unwrap().unwrap();
     assert_eq!(saved.title, "致川流的无名诗");
     assert_eq!(saved.artist.as_deref(), Some("Akie 秋绘"));
@@ -120,7 +120,7 @@ fn success() -> Outcome {
 #[test]
 fn missing_music_metadata_queues_with_opt_in_and_recovers_after_restart() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(missing_title(SONG), "add").unwrap();
     db.remember(track("completed__"), "add").unwrap();
     db.remember(missing_title(OTHER), "recent").unwrap();
@@ -148,7 +148,7 @@ fn missing_music_metadata_queues_with_opt_in_and_recovers_after_restart() {
     assert_eq!(claimed.input_title, "Official lookup title");
     drop(db);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.recover_metadata_jobs().unwrap();
     db.configure_metadata(|config| config.auto_extract = false)
         .unwrap();
@@ -163,7 +163,7 @@ fn missing_music_metadata_queues_with_opt_in_and_recovers_after_restart() {
 #[test]
 fn seeds_only_indexed_gaps_and_queues_new_collection_tracks_in_the_same_write() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     sql.execute(
         "WITH RECURSIVE fixture(n) AS (
@@ -210,7 +210,7 @@ fn seeds_only_indexed_gaps_and_queues_new_collection_tracks_in_the_same_write() 
 #[test]
 fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_edits() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(SONG), "add").unwrap();
     let mut protected = missing_title(OTHER);
     protected.artist = None;
@@ -245,7 +245,7 @@ fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_ed
     assert_eq!(db.remember(incoming, "remember").unwrap().title, "AI title");
     drop(db);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     assert!(db.metadata_configuration().unwrap().override_youtube_music);
     for override_youtube_music in [false, true] {
         db.configure_metadata(|config| config.override_youtube_music = override_youtube_music)
@@ -278,7 +278,7 @@ fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_ed
 #[test]
 fn enabling_both_scan_settings_reuses_existing_jobs_across_policy_changes() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(SONG), "add").unwrap();
     db.configure_metadata(|config| {
         config.auto_extract = true;
@@ -336,7 +336,7 @@ fn enabling_both_scan_settings_reuses_existing_jobs_across_policy_changes() {
 #[test]
 fn removed_jobs_leave_no_record_and_rescan_only_queues_one_job_per_track() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(missing_title(OTHER), "add").unwrap();
     db.enqueue_metadata(OTHER, true).unwrap();
     let reviewed = db.claim_metadata().unwrap().unwrap();
@@ -372,7 +372,7 @@ fn removed_jobs_leave_no_record_and_rescan_only_queues_one_job_per_track() {
     assert_eq!(db.seed_metadata_jobs().unwrap(), None);
     assert!(db.claim_metadata().unwrap().is_none());
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     assert_eq!(db.seed_metadata_jobs().unwrap(), None);
     assert!(db.claim_metadata().unwrap().is_none());
     db.configure_metadata(|config| config.override_youtube_music = true)
@@ -414,7 +414,7 @@ fn removed_jobs_leave_no_record_and_rescan_only_queues_one_job_per_track() {
 #[test]
 fn older_queue_migration_recovers_removed_jobs_without_reopening_rejected_results() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(missing_title(SONG), "add").unwrap();
     db.remember(missing_title(OTHER), "add").unwrap();
     db.remember(missing_title(PLAYBACK), "add").unwrap();
@@ -438,7 +438,7 @@ fn older_queue_migration_recovers_removed_jobs_without_reopening_rejected_result
     .unwrap();
     drop(sql);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     assert_eq!(db.seed_metadata_jobs().unwrap(), Some(2));
     for id in [SONG, OTHER] {
         let work = db.claim_metadata().unwrap().unwrap();
@@ -452,7 +452,7 @@ fn older_queue_migration_recovers_removed_jobs_without_reopening_rejected_result
 #[test]
 fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_missing_jobs() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let config = db.metadata_configuration().unwrap();
     let queued = "queue______";
     let retry = "retry______";
@@ -575,7 +575,7 @@ fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_mi
 #[test]
 fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(missing_title(SONG), "add").unwrap();
     db.edit_metadata(
         SONG,
@@ -661,7 +661,7 @@ fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
 #[test]
 fn album_only_edit_invalidates_in_flight_auto_result_and_explicit_extraction_still_works() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let mut shallow = missing_title(SONG);
     shallow.music_metadata = false;
     shallow.artist = None;
@@ -705,7 +705,7 @@ fn album_only_edit_invalidates_in_flight_auto_result_and_explicit_extraction_sti
 #[test]
 fn reset_recovers_the_source_snapshot_after_playback_upgrade_and_restart() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let mut shallow = track(SONG);
     shallow.title = "Video title".into();
     shallow.artist = None;
@@ -724,7 +724,7 @@ fn reset_recovers_the_source_snapshot_after_playback_upgrade_and_restart() {
     db.remember(track(SONG), "remember").unwrap();
     drop(db);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.reset_metadata(SONG, None).unwrap();
     let reset = db.get(SONG).unwrap().unwrap();
     assert_eq!(reset.title, "Music title");
@@ -754,7 +754,7 @@ fn reset_recovers_the_source_snapshot_after_playback_upgrade_and_restart() {
 #[test]
 fn reset_discards_pending_ai_and_can_restore_a_legacy_album_without_guessing() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(SONG), "add").unwrap();
     db.edit_metadata(SONG, [("album".into(), json!("Manual album"))].into())
         .unwrap();
@@ -821,7 +821,7 @@ fn reset_discards_pending_ai_and_can_restore_a_legacy_album_without_guessing() {
 #[test]
 fn reset_keeps_extracted_tracks_without_a_local_job_out_of_future_automatic_scans() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(missing_title(SONG), "add").unwrap();
     db.enqueue_metadata(SONG, false).unwrap();
     let job = db.claim_metadata().unwrap().unwrap();
@@ -850,7 +850,7 @@ fn reset_keeps_extracted_tracks_without_a_local_job_out_of_future_automatic_scan
 #[test]
 fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(SONG), "add").unwrap();
     db.remember(track(OTHER), "add").unwrap();
     db.remember(missing_title(PLAYBACK), "add").unwrap();
@@ -871,7 +871,7 @@ fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
     .unwrap();
     drop(sql);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
     let pending = db.metadata_jobs(Category::Queue, "", 0).unwrap();
     assert_eq!(pending.total, 2);
@@ -892,7 +892,7 @@ fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
 #[test]
 fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(&root.path().join("profile")).unwrap();
+    let db = Catalogue::new(&root.path().join("profile")).unwrap();
     db.remember(track(SONG), "add").unwrap();
     let mut personal = db.get(SONG).unwrap().unwrap();
     personal.title = "User title".into();
@@ -933,7 +933,7 @@ fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
             .total,
         0
     );
-    let query_alias = |db: &Library| {
+    let query_alias = |db: &Catalogue| {
         db.query(Query {
             scope: Some("library".into()),
             search: Some("Searchable alias".into()),
@@ -984,7 +984,7 @@ fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
 
     let backup = root.path().join("catalogue.json");
     db.export_catalogue(&backup).unwrap();
-    let restored = Library::new(&root.path().join("restored")).unwrap();
+    let restored = Catalogue::new(&root.path().join("restored")).unwrap();
     restored.import_catalogue(&backup).unwrap();
     assert_eq!(query_alias(&restored), 1);
     let restored_track = restored.get(SONG).unwrap().unwrap();
@@ -1010,7 +1010,7 @@ fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
 #[test]
 fn automatic_approval_replaces_the_source_title_and_partial_extraction_preserves_other_fields() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let mut lacking_artist = track(SONG);
     lacking_artist.artist = None;
     db.remember(lacking_artist, "add").unwrap();
@@ -1059,7 +1059,7 @@ fn automatic_approval_replaces_the_source_title_and_partial_extraction_preserves
 #[test]
 fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(SONG), "add").unwrap();
     db.enqueue_metadata(SONG, false).unwrap();
     let configuration = db.metadata_configuration().unwrap();
@@ -1108,7 +1108,7 @@ fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
 fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
     use std::time::Duration;
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(SONG), "add").unwrap();
     db.remember(track("12345678901"), "add").unwrap();
     db.enqueue_metadata(SONG, false).unwrap();
@@ -1130,7 +1130,7 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
     assert!(db.claim_metadata().unwrap().is_none());
     drop(db);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.recover_metadata_jobs().unwrap();
     assert_eq!(db.metadata_retry_at().unwrap(), Some(retry_at));
     let jobs = db.metadata_jobs(Category::Queue, "", 0).unwrap();
@@ -1163,7 +1163,7 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
 #[test]
 fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.configure_metadata(|config| {
         config.model = "provider/model:batch".into();
         config.provider = "fixture/provider".into();
@@ -1204,7 +1204,7 @@ fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
     let interrupted_poll = db.claim_metadata().unwrap().unwrap();
     assert!(interrupted_poll.batch.is_some());
     drop(db);
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.recover_metadata_jobs().unwrap();
     db.configure_metadata(|config| config.model = "provider/replacement".into())
         .unwrap();
@@ -1234,7 +1234,7 @@ fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
 #[test]
 fn interrupted_batch_submission_requires_explicit_retry() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(SONG), "add").unwrap();
     db.enqueue_metadata(SONG, true).unwrap();
     let work = db.claim_metadata().unwrap().unwrap();
@@ -1243,7 +1243,7 @@ fn interrupted_batch_submission_requires_explicit_retry() {
     assert!(db.begin_metadata_batch(&work, &config).unwrap());
     drop(db);
 
-    let reopened = Library::new(root.path()).unwrap();
+    let reopened = Catalogue::new(root.path()).unwrap();
     reopened.recover_metadata_jobs().unwrap();
     assert!(reopened.claim_metadata().unwrap().is_none());
     let jobs = reopened.metadata_jobs(Category::Queue, "", 0).unwrap();

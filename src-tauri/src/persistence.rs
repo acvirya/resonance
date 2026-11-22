@@ -1,0 +1,44 @@
+//! Shared profile database connection policy.
+use rusqlite::Connection;
+use sha2::{Digest, Sha256};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone)]
+pub(crate) struct Database {
+    root: Arc<PathBuf>,
+}
+impl Database {
+    pub(crate) fn new(root: &Path) -> Self {
+        Self {
+            root: Arc::new(root.to_path_buf()),
+        }
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub(crate) fn connect(&self) -> Result<Connection> {
+        let db = Connection::open(self.root.join("data/local.db")).map_err(err)?;
+        db.busy_timeout(Duration::from_secs(10)).map_err(err)?;
+        db.execute_batch("PRAGMA foreign_keys=ON;").map_err(err)?;
+        Ok(db)
+    }
+}
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+pub fn source_key(id: &str) -> String {
+    format!("{:x}", Sha256::digest(id.as_bytes()))
+}
+
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}

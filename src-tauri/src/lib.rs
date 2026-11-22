@@ -1,20 +1,16 @@
-pub mod audio_cache;
 pub mod catalogue;
-pub mod catalogue_backups;
 pub mod desktop;
 pub mod diagnostics;
 pub mod downloads;
 pub mod history;
-pub mod library;
+pub mod media_storage;
 pub mod metadata_ai;
 pub mod models;
 pub mod online;
+mod persistence;
 mod profile;
 mod recovery_test;
-pub mod storage_audit;
-pub mod storage_usage;
 pub mod stream_proxy;
-pub mod track_batch;
 pub mod updates;
 pub mod youtube_resolver;
 
@@ -29,7 +25,7 @@ pub fn run() {
             assert!(root.is_absolute(), "Test profile must be absolute");
             context.config_mut().identifier = format!(
                 "com.virya.resonance-test-{}",
-                &crate::library::source_key(&root.to_string_lossy())[..12]
+                &crate::persistence::source_key(&root.to_string_lossy())[..12]
             );
             for window in &mut context.config_mut().app.windows {
                 window.data_directory = Some(root.join("webview"));
@@ -64,16 +60,19 @@ pub fn run() {
                 youtube_resolver::Tools::bundled(&installed)
             };
             let resolver = youtube_resolver::YoutubeResolver::new(tools);
-            let cache = audio_cache::AudioCache::new(&root).map_err(std::io::Error::other)?;
-            cache.library.start_maintenance();
+            let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
+            app.manage(catalogue.audio_cache());
+            catalogue.start_maintenance();
             let metadata =
                 metadata_ai::MetadataAi::new(resolver.clone()).map_err(std::io::Error::other)?;
-            metadata.start(app.handle().clone(), cache.library.clone());
+            metadata.start(app.handle().clone(), catalogue.clone());
             app.manage(metadata);
-            app.manage(cache.library.clone());
+            app.manage(catalogue.storage().clone());
+            app.manage(catalogue.clone());
             app.manage(resolver.clone());
             app.manage(
-                online::OnlineState::with_cache(resolver, cache).map_err(std::io::Error::other)?,
+                online::OnlineState::with_catalogue(resolver, catalogue)
+                    .map_err(std::io::Error::other)?,
             );
             desktop::setup(app)?;
             // Open the WebView only after native state and the profile are ready.
@@ -121,32 +120,32 @@ pub fn run() {
             updates::update_status,
             updates::update_check,
             updates::update_install,
-            track_batch::track_batch,
-            track_batch::playlist_memberships_many,
-            catalogue::catalogue_export,
-            catalogue::catalogue_import,
-            catalogue::catalogue_preview,
-            catalogue_backups::catalogue_backups,
-            storage_audit::catalogue_audit,
-            storage_audit::cancel_catalogue_audit,
-            storage_usage::storage_usage,
+            catalogue::batch::track_batch,
+            catalogue::batch::playlist_memberships_many,
+            catalogue::backup::catalogue_export,
+            catalogue::backup::catalogue_import,
+            catalogue::backup::catalogue_preview,
+            catalogue::backups::catalogue_backups,
+            media_storage::audit::catalogue_audit,
+            media_storage::audit::cancel_catalogue_audit,
+            media_storage::usage::storage_usage,
             history::undo_history,
             history::undo_change,
-            library::commands::playlist_catalogue,
-            library::commands::playlist_mutate,
-            library::commands::playlist_memberships,
-            library::commands::library_query,
-            library::commands::automatic_download_candidates,
-            library::commands::available_audio_ids,
-            library::commands::library_action,
-            library::commands::library_import,
-            library::commands::library_tracks,
-            library::commands::library_remove,
-            library::commands::delete_download,
-            library::commands::library_migrate_asset,
-            library::commands::library_cover,
-            library::commands::library_migrate_playlist,
-            library::commands::library_migration,
+            catalogue::commands::playlist_catalogue,
+            catalogue::commands::playlist_mutate,
+            catalogue::commands::playlist_memberships,
+            catalogue::commands::library_query,
+            catalogue::commands::automatic_download_candidates,
+            media_storage::commands::available_audio_ids,
+            catalogue::commands::library_action,
+            catalogue::commands::library_import,
+            catalogue::commands::library_tracks,
+            catalogue::commands::library_remove,
+            catalogue::commands::delete_download,
+            catalogue::commands::library_migrate_asset,
+            media_storage::commands::library_cover,
+            catalogue::commands::library_migrate_playlist,
+            catalogue::commands::library_migration,
             desktop::desktop_status,
             desktop::set_close_behavior,
             desktop::set_mini_player,
@@ -163,9 +162,9 @@ pub fn run() {
             online::online_status,
             online::download_track,
             online::cancel_download,
-            online::configure_audio_cache,
-            online::audio_cache_status,
-            online::clear_audio_cache,
+            media_storage::commands::configure_audio_cache,
+            media_storage::commands::audio_cache_status,
+            media_storage::commands::clear_audio_cache,
         ])
         .run(context)
         .expect("error while running tauri application");

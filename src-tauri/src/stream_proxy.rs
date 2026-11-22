@@ -1,5 +1,5 @@
 //! Loopback-only streaming bridge: forwards ranges and extractor headers without buffering a file.
-use crate::audio_cache::{AudioCache, CachedAudio};
+use crate::media_storage::cache::{AudioCache, CachedAudio};
 use crate::youtube_resolver::{StreamInfo, stream_redirect_policy};
 use axum::{
     Router,
@@ -176,7 +176,7 @@ impl StreamProxy {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_string();
-        if crate::audio_cache::audio_extension(&content_type).is_none() || total == 0 {
+        if crate::media_storage::cache::audio_extension(&content_type).is_none() || total == 0 {
             return Err("Invalid audio format".into());
         }
         let limit = total.min(PREPARE_BYTES as u64) as usize;
@@ -511,7 +511,9 @@ mod tests {
     #[tokio::test]
     async fn prepares_only_a_prefix_reuses_it_and_cancels_without_a_background_download() {
         let dir = tempfile::tempdir().unwrap();
-        let cache = AudioCache::new(dir.path()).unwrap();
+        let cache = crate::catalogue::Catalogue::new(dir.path())
+            .unwrap()
+            .audio_cache();
         let ranges = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = ranges.clone();
         let data = axum::body::Bytes::from(vec![42u8; PREPARE_BYTES * 2]);
@@ -620,7 +622,9 @@ mod tests {
     async fn caches_the_playback_transfer_once_then_plays_and_seeks_without_network() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let dir = tempfile::tempdir().unwrap();
-        let cache = AudioCache::new(dir.path()).unwrap();
+        let cache = crate::catalogue::Catalogue::new(dir.path())
+            .unwrap()
+            .audio_cache();
         let count = Arc::new(AtomicUsize::new(0));
         let server_count = count.clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

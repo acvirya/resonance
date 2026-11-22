@@ -5,7 +5,7 @@ use super::{
     Category, Configuration, Failure, JobPage, MetadataEdits, Outcome, Result, Usage, UsagePage,
     Work, credentials, err,
 };
-use crate::library::Library;
+use crate::catalogue::Catalogue;
 use crate::models::Track;
 use crate::youtube_resolver::YoutubeResolver;
 use serde::Serialize;
@@ -71,7 +71,7 @@ impl MetadataAi {
         })
     }
 
-    pub(crate) fn start(&self, app: AppHandle, library: Library) {
+    pub(crate) fn start(&self, app: AppHandle, library: Catalogue) {
         let seeder = self.clone();
         let seed_app = app.clone();
         let seed_library = library.clone();
@@ -90,7 +90,7 @@ impl MetadataAi {
         Ok(())
     }
 
-    async fn seed_existing(self, app: AppHandle, library: Library) {
+    async fn seed_existing(self, app: AppHandle, library: Catalogue) {
         loop {
             let mut batches = 0;
             loop {
@@ -117,7 +117,7 @@ impl MetadataAi {
         }
     }
 
-    async fn work(self, app: AppHandle, library: Library) {
+    async fn work(self, app: AppHandle, library: Catalogue) {
         while library
             .run(|library| library.recover_metadata_jobs())
             .await
@@ -134,7 +134,7 @@ impl MetadataAi {
         }
     }
 
-    async fn process_one(&self, app: &AppHandle, library: &Library) {
+    async fn process_one(&self, app: &AppHandle, library: &Catalogue) {
         if self.pause.lock().is_ok_and(|pause| pause.is_some()) {
             return;
         }
@@ -198,7 +198,7 @@ impl MetadataAi {
 
     async fn run_step(
         &self,
-        library: &Library,
+        library: &Catalogue,
         work: &Arc<Work>,
         config: &Configuration,
         key: &str,
@@ -277,7 +277,7 @@ pub struct Settings {
 
 #[tauri::command]
 pub async fn metadata_settings(
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     ai: State<'_, MetadataAi>,
 ) -> Result<Settings> {
     let paused = ai.pause.lock().map_err(err)?.clone();
@@ -297,7 +297,7 @@ pub async fn metadata_settings(
 
 #[tauri::command]
 pub async fn metadata_set_key(
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     ai: State<'_, MetadataAi>,
     provider: ProviderKey,
     value: Option<String>,
@@ -312,7 +312,7 @@ pub async fn metadata_set_key(
 #[tauri::command]
 pub async fn metadata_set_auto(
     app: AppHandle,
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     ai: State<'_, MetadataAi>,
     enabled: Option<bool>,
     override_youtube_music: Option<bool>,
@@ -337,7 +337,7 @@ pub async fn metadata_set_auto(
 
 #[tauri::command]
 pub async fn metadata_set_model(
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     ai: State<'_, MetadataAi>,
     model: String,
     provider: String,
@@ -394,7 +394,7 @@ pub async fn metadata_resume(ai: State<'_, MetadataAi>) -> Result<()> {
 
 #[tauri::command]
 pub async fn metadata_jobs(
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     category: Category,
     search: String,
     offset: u32,
@@ -407,7 +407,7 @@ pub async fn metadata_jobs(
 #[tauri::command]
 pub async fn metadata_enqueue(
     app: AppHandle,
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     ai: State<'_, MetadataAi>,
     youtube_id: String,
     replace_edits: bool,
@@ -423,7 +423,7 @@ pub async fn metadata_enqueue(
 #[tauri::command]
 pub async fn metadata_remove_job(
     app: AppHandle,
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     youtube_id: String,
     token: String,
 ) -> Result<()> {
@@ -435,7 +435,7 @@ pub async fn metadata_remove_job(
 }
 
 #[tauri::command]
-pub async fn metadata_clear_queue(app: AppHandle, library: State<'_, Library>) -> Result<usize> {
+pub async fn metadata_clear_queue(app: AppHandle, library: State<'_, Catalogue>) -> Result<usize> {
     let removed = library
         .run(|library| library.clear_metadata_queue())
         .await?;
@@ -446,7 +446,7 @@ pub async fn metadata_clear_queue(app: AppHandle, library: State<'_, Library>) -
 #[tauri::command]
 pub async fn metadata_dismiss(
     app: AppHandle,
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     youtube_id: String,
     token: String,
 ) -> Result<()> {
@@ -460,7 +460,7 @@ pub async fn metadata_dismiss(
 #[tauri::command]
 pub async fn metadata_approve(
     app: AppHandle,
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     youtube_id: String,
     token: String,
     replace_edits: bool,
@@ -484,7 +484,7 @@ pub async fn metadata_approve(
 }
 
 #[tauri::command]
-pub async fn metadata_approve_all(app: AppHandle, library: State<'_, Library>) -> Result<usize> {
+pub async fn metadata_approve_all(app: AppHandle, library: State<'_, Catalogue>) -> Result<usize> {
     let approved = library
         .run(|library| library.approve_all_metadata())
         .await?;
@@ -495,7 +495,7 @@ pub async fn metadata_approve_all(app: AppHandle, library: State<'_, Library>) -
 #[tauri::command]
 pub async fn metadata_edit<R: tauri::Runtime>(
     app: AppHandle<R>,
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     youtube_id: String,
     edits: MetadataEdits,
 ) -> Result<Track> {
@@ -514,7 +514,7 @@ pub async fn metadata_edit<R: tauri::Runtime>(
 #[tauri::command]
 pub async fn metadata_reset(
     app: AppHandle,
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     ai: State<'_, MetadataAi>,
     youtube_id: String,
 ) -> Result<Track> {
@@ -546,7 +546,7 @@ pub async fn metadata_reset(
 
 #[tauri::command]
 pub async fn metadata_usage(
-    library: State<'_, Library>,
+    library: State<'_, Catalogue>,
     youtube_id: Option<String>,
     offset: u32,
 ) -> Result<UsagePage> {

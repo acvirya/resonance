@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use tauri_app_lib::{library::Library, models::Track};
+use tauri_app_lib::{catalogue::Catalogue, models::Track};
 
 fn track() -> Track {
     serde_json::from_value(json!({
@@ -25,7 +25,7 @@ fn stored(root: &std::path::Path) -> Value {
 #[test]
 fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track(), "favorite").unwrap();
     db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
         .unwrap();
@@ -34,13 +34,14 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     let audio = dir.path().join("staging/source");
     std::fs::write(&audio, b"immutable audio").unwrap();
     let asset = db
+        .storage()
         .publish(
             "abcdefghijk",
             &audio,
             "m4a",
             "audio/mp4",
             true,
-            db.generation("abcdefghijk").unwrap().unwrap(),
+            db.storage().generation("abcdefghijk").unwrap().unwrap(),
             Some(b"cover"),
         )
         .unwrap();
@@ -68,7 +69,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     drop(db);
 
     for _ in 0..2 {
-        let db = Library::new(dir.path()).unwrap();
+        let db = Catalogue::new(dir.path()).unwrap();
         assert_clean(&stored(dir.path()));
         assert_eq!(
             serde_json::to_value(db.undo_history().unwrap()).unwrap(),
@@ -83,11 +84,11 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
         assert_eq!(saved.raw_title.as_deref(), Some("Source title"));
         assert!(saved.downloaded && saved.in_library && saved.is_favorite == Some(true));
     }
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
     assert_eq!(stored(dir.path())["title"], "Original");
     assert_clean(&stored(dir.path()));
-    let active = db.asset_dir("abcdefghijk");
+    let active = db.storage().asset_dir("abcdefghijk");
     assert_eq!(
         std::fs::read(active.join(format!("{}.m4a", asset.sha256))).unwrap(),
         b"immutable audio"
@@ -116,7 +117,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
 #[test]
 fn legacy_backups_import_without_deprecated_fields_and_exports_remain_clean() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Library::new(dir.path()).unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track(), "favorite").unwrap();
     let files = tempfile::tempdir().unwrap();
     let path = files.path().join("backup.json");
@@ -129,7 +130,7 @@ fn legacy_backups_import_without_deprecated_fields_and_exports_remain_clean() {
     }
     std::fs::write(&path, serde_json::to_vec(&backup).unwrap()).unwrap();
     let destination = tempfile::tempdir().unwrap();
-    let restored = Library::new(destination.path()).unwrap();
+    let restored = Catalogue::new(destination.path()).unwrap();
     restored.import_catalogue(&path).unwrap();
     assert_clean(&stored(destination.path()));
     assert_eq!(stored(destination.path())["album"], "Album");
@@ -145,7 +146,7 @@ fn legacy_backups_import_without_deprecated_fields_and_exports_remain_clean() {
 #[test]
 fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(), "favorite").unwrap();
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     sql.execute_batch(r#"
@@ -163,7 +164,7 @@ fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
     drop(sql);
     drop(db);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let restored = db.get("abcdefghijk").unwrap().unwrap();
     assert_eq!(restored.title, "Original");
     assert_eq!(restored.artist.as_deref(), Some("Artist"));
@@ -179,7 +180,7 @@ fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
     }
     assert_eq!(db.metadata_usage(None, 0).unwrap().total, 0);
     assert_eq!(
-        db.query(tauri_app_lib::library::Query {
+        db.query(tauri_app_lib::catalogue::Query {
             search: Some("AI title".into()),
             ..Default::default()
         })
@@ -195,7 +196,7 @@ fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
     );
     db.enqueue_metadata("abcdefghijk", true).unwrap();
     drop(db);
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     assert_eq!(
         db.metadata_jobs(tauri_app_lib::metadata_ai::Category::Queue, "", 0)
             .unwrap()
@@ -207,7 +208,7 @@ fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
 #[test]
 fn batch_schema_upgrade_preserves_post_reset_metadata_jobs_and_usage() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(), "favorite").unwrap();
     drop(db);
 
@@ -230,7 +231,7 @@ fn batch_schema_upgrade_preserves_post_reset_metadata_jobs_and_usage() {
     "#).unwrap();
     drop(sql);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let jobs = db
         .metadata_jobs(tauri_app_lib::metadata_ai::Category::Confirmation, "", 0)
         .unwrap();
@@ -242,7 +243,7 @@ fn batch_schema_upgrade_preserves_post_reset_metadata_jobs_and_usage() {
 #[test]
 fn eligibility_index_upgrade_preserves_saved_route_and_jobs() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(), "add").unwrap();
     db.enqueue_metadata("abcdefghijk", true).unwrap();
     db.configure_metadata(|config| {
@@ -265,7 +266,7 @@ fn eligibility_index_upgrade_preserves_saved_route_and_jobs() {
     .unwrap();
     drop(sql);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let config = db.metadata_configuration().unwrap();
     assert_eq!(config.model, "example/text");
     assert_eq!(config.provider, "example");
@@ -277,7 +278,7 @@ fn eligibility_index_upgrade_preserves_saved_route_and_jobs() {
 #[test]
 fn old_auto_configuration_keeps_its_policy_and_manual_jobs_on_upgrade() {
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     db.remember(track(), "add").unwrap();
     db.enqueue_metadata("abcdefghijk", true).unwrap();
     db.configure_metadata(|config| config.auto_extract = true)
@@ -292,7 +293,7 @@ fn old_auto_configuration_keeps_its_policy_and_manual_jobs_on_upgrade() {
     ).unwrap();
     drop(sql);
 
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     let config = db.metadata_configuration().unwrap();
     assert!(config.auto_extract);
     assert!(!config.override_youtube_music);

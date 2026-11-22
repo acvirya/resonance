@@ -1,33 +1,22 @@
-//! Canonical YouTube catalogue and immutable, app-owned audio assets.
-//! All public async operations run disk/SQLite work on the blocking pool.
+//! Catalogue membership, playlists, favorites, recents and effective track metadata.
+pub mod backup;
+pub mod backups;
+pub mod batch;
 pub mod commands;
 
 use crate::models::{AudioSource, Track};
+use crate::{
+    media_storage::{MediaStorage, Publication, cache::AudioCache},
+    persistence::{Database, now},
+};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::{Read, Write},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{fs, path::Path, time::Duration};
 
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
-pub fn source_key(id: &str) -> String {
-    format!("{:x}", Sha256::digest(id.as_bytes()))
-}
-
 pub(crate) fn search_terms(query: &str) -> String {
     query
         .chars()
@@ -83,13 +72,9 @@ fn legacy_metadata(mut track: Track) -> Track {
 }
 
 #[derive(Clone)]
-pub struct Library {
-    root: Arc<PathBuf>,
-    download_group: Option<String>,
-    automatic_download: bool,
-    // Serializes asset publication, deletion and generation checks across cache/downloads.
-    pub(crate) assets: Arc<Mutex<()>>,
-    pub(crate) audit: Arc<Mutex<Option<crate::storage_audit::AuditJob>>>,
+pub struct Catalogue {
+    database: Database,
+    storage: MediaStorage,
 }
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,42 +109,6 @@ pub struct Page {
     pub total: u64,
     pub offset: u32,
 }
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Asset {
-    pub youtube_id: String,
-    pub sha256: String,
-    pub extension: String,
-    pub content_type: String,
-    pub bytes: u64,
-    pub pinned: bool,
-    pub cover: Option<String>,
-}
-impl Asset {
-    pub(crate) fn valid(&self) -> bool {
-        crate::models::validate_youtube_id(&self.youtube_id).is_ok()
-            && self.sha256.len() == 64
-            && self
-                .sha256
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            && ["m4a", "webm", "opus", "ogg", "mp3", "flac", "wav"]
-                .contains(&self.extension.as_str())
-            && self.bytes > 0
-            && self
-                .cover
-                .as_deref()
-                .is_none_or(|s| ["cover.jpg", "cover.png"].contains(&s))
-    }
-}
-pub(crate) fn write_manifest(directory: &Path, asset: &Asset) -> Result<()> {
-    let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(err)?;
-    temp.write_all(serde_json::to_string_pretty(asset).map_err(err)?.as_bytes())
-        .map_err(err)?;
-    temp.as_file().sync_all().map_err(err)?;
-    temp.persist(directory.join("manifest.json")).map_err(err)?;
-    Ok(())
-}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportTrack {
@@ -169,20 +118,14 @@ pub struct ImportTrack {
     pub recent: Option<i64>,
 }
 
-impl Library {
+impl Catalogue {
     pub fn new(root: &Path) -> Result<Self> {
         fs::create_dir_all(root.join("data")).map_err(err)?;
-        fs::create_dir_all(root.join("downloads/youtube")).map_err(err)?;
-        fs::create_dir_all(root.join("staging")).map_err(err)?;
-        crate::catalogue_backups::before_migration(root, crate::metadata_ai::SCHEMA_VERSION)?;
-        let library = Self {
-            root: Arc::new(root.to_path_buf()),
-            download_group: None,
-            automatic_download: false,
-            assets: Arc::default(),
-            audit: Arc::default(),
-        };
-        let mut db = library.connect()?;
+        backups::before_migration(root, crate::metadata_ai::SCHEMA_VERSION)?;
+        let database = Database::new(root);
+        let storage = MediaStorage::new(database.clone())?;
+        let catalogue = Self { database, storage };
+        let mut db = catalogue.connect()?;
         db.execute_batch("PRAGMA journal_mode=WAL;
           CREATE TABLE IF NOT EXISTS tracks (
             youtube_id TEXT PRIMARY KEY COLLATE BINARY, json TEXT NOT NULL,
@@ -205,8 +148,6 @@ impl Library {
           CREATE TRIGGER IF NOT EXISTS tracks_update AFTER UPDATE OF title,artist,album ON tracks BEGIN
             DELETE FROM search WHERE rowid=old.rowid;
             INSERT INTO search(rowid,youtube_id,title,artist,album) VALUES(new.rowid,new.youtube_id,new.title,new.artist,new.album); END;
-          CREATE TABLE IF NOT EXISTS assets(youtube_id TEXT PRIMARY KEY COLLATE BINARY, json TEXT NOT NULL, accessed INTEGER NOT NULL, pinned INTEGER NOT NULL);
-          CREATE TABLE IF NOT EXISTS cleanup(path TEXT PRIMARY KEY, retain_for_undo INTEGER NOT NULL DEFAULT 1);
           CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,name TEXT NOT NULL,pinned INTEGER NOT NULL,cover TEXT);
           CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -214,6 +155,7 @@ impl Library {
             PRIMARY KEY(playlist_id,youtube_id));
           CREATE INDEX IF NOT EXISTS playlist_order ON playlist_tracks(playlist_id,position);
           CREATE INDEX IF NOT EXISTS playlist_source ON playlist_tracks(youtube_id);").map_err(err)?;
+        MediaStorage::install(&db)?;
         // Membership is enforced here for both normal mutations and legacy import paths.
         // Upgrade once; restarting must never resurrect tracks explicitly removed later.
         let version: i64 = db
@@ -254,38 +196,10 @@ impl Library {
               PRAGMA user_version=3;
               COMMIT;").map_err(err)?;
         }
-        let cleanup_supports_retention: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('cleanup') WHERE name='retain_for_undo')",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(err)?;
-        if !cleanup_supports_retention {
-            db.execute(
-                "ALTER TABLE cleanup ADD COLUMN retain_for_undo INTEGER NOT NULL DEFAULT 1",
-                [],
-            )
-            .map_err(err)?;
-        }
         crate::history::install(&mut db)?;
         crate::metadata_ai::install(&mut db)?;
-        library.recover_pending_undo()?;
-        library.retry_cleanup()?;
-        // Abandoned incomplete transfers are never library assets.
-        for entry in fs::read_dir(root.join("staging")).map_err(err)?.flatten() {
-            if entry.metadata().is_ok_and(|m| {
-                m.is_file()
-                    && m.modified()
-                        .ok()
-                        .and_then(|t| SystemTime::now().duration_since(t).ok())
-                        .is_some_and(|age| age > Duration::from_secs(7200))
-            }) {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-        library.prune_undo_files()?;
-        Ok(library)
+        catalogue.storage.recover_on_startup()?;
+        Ok(catalogue)
     }
     pub fn start_maintenance(&self) {
         let library = self.clone();
@@ -295,13 +209,7 @@ impl Library {
             let mut next_backup_check = std::time::Instant::now();
             loop {
                 tokio::time::sleep(Duration::from_secs(15)).await;
-                let _ = library
-                    .run(|db| {
-                        let _guard = db.assets.lock().map_err(err)?;
-                        db.prune_undo_files()?;
-                        db.retry_cleanup()
-                    })
-                    .await;
+                let _ = library.storage().run(|storage| storage.maintain()).await;
                 if next_backup_check.elapsed() >= Duration::from_secs(3600) {
                     let _ = library.run(|db| db.automatic_backup("daily", false)).await;
                     next_backup_check = std::time::Instant::now();
@@ -343,11 +251,9 @@ impl Library {
             {
                 continue;
             }
-            if self.get(&id)?.is_none() {
-                self.remember(serde_json::from_value(serde_json::json!({"id":format!("youtube:{id}"),"youtubeId":id,"source":"youtube","title":id,"duration":0})).map_err(err)?,"remember")?;
-            }
-            if let Some(generation) = self.generation(&id)? {
-                self.publish(
+            self.remember_cache_source(&id)?;
+            if let Some(generation) = self.storage.generation(&id)? {
+                self.storage.publish(
                     &id,
                     &path,
                     &entry.extension,
@@ -361,10 +267,7 @@ impl Library {
             fs::remove_file(&path).map_err(err)?;
         }
         fs::remove_file(index_path).map_err(err)?;
-        crate::audio_cache::AudioCache::evict(
-            self,
-            crate::audio_cache::AudioCache::options(&self.connect()?)?,
-        )
+        AudioCache::evict(self.storage(), AudioCache::options(&self.connect()?)?)
     }
     pub fn migrate_playlist(&self, playlist: Playlist, offset: usize) -> Result<()> {
         if playlist.tracks.len() > 200 {
@@ -396,13 +299,19 @@ impl Library {
         tx.commit().map_err(err)
     }
     pub fn root(&self) -> &Path {
-        &self.root
+        self.database.root()
+    }
+    pub fn storage(&self) -> &MediaStorage {
+        &self.storage
+    }
+    pub fn audio_cache(&self) -> AudioCache {
+        let catalogue = self.clone();
+        AudioCache::new(self.storage.clone(), move |id| {
+            catalogue.remember_cache_source(id)
+        })
     }
     pub(crate) fn connect(&self) -> Result<Connection> {
-        let db = Connection::open(self.root.join("data/local.db")).map_err(err)?;
-        db.busy_timeout(Duration::from_secs(10)).map_err(err)?;
-        db.execute_batch("PRAGMA foreign_keys=ON;").map_err(err)?;
-        Ok(db)
+        self.database.connect()
     }
     pub async fn run<T: Send + 'static>(
         &self,
@@ -458,53 +367,45 @@ impl Library {
           params![track.youtube_id,serde_json::to_string(&track).map_err(err)?,track.title,track.artist.as_deref().unwrap_or(""),track.album.as_deref().unwrap_or(""),track.duration]).map_err(err)?;
         Ok(track)
     }
-    pub fn remember(&self, track: Track, action: &str) -> Result<Track> {
-        self.remember_checked(track, action, None)
-    }
-    pub fn with_download_group(mut self, group: Option<String>) -> Result<Self> {
-        if group
-            .as_ref()
-            .is_some_and(|id| uuid::Uuid::parse_str(id).is_err())
-        {
-            return Err("Invalid download group".into());
-        }
-        self.download_group = group;
-        Ok(self)
-    }
-    pub fn for_automatic_download(mut self) -> Self {
-        self.automatic_download = true;
-        self
-    }
-    fn check_download_group(&self, db: &Connection) -> Result<()> {
-        if let Some(id) = &self.download_group
-            && !db
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM undo_events WHERE id=?1 AND created>=?2)",
-                    params![id, now() - 86_400_000],
-                    |r| r.get::<_, bool>(0),
-                )
-                .map_err(err)?
-        {
-            return Err("Download cancelled because the action was undone or expired".into());
+    fn remember_cache_source(&self, id: &str) -> Result<()> {
+        if self.get(id)?.is_none() {
+            let track = serde_json::from_value(serde_json::json!({
+                "id": format!("youtube:{id}"),
+                "youtubeId": id,
+                "source": "youtube",
+                "title": id,
+                "duration": 0
+            }))
+            .map_err(err)?;
+            self.remember(track, "remember")?;
         }
         Ok(())
+    }
+    pub fn remember(&self, track: Track, action: &str) -> Result<Track> {
+        self.remember_checked(track, action, None)
     }
     pub fn prepare_download(
         &self,
         track: Track,
+        publication: &Publication,
         cancel: &tokio::sync::watch::Receiver<bool>,
     ) -> Result<i64> {
         let id = track.youtube_id.clone().ok_or("Missing YouTube ID")?;
-        if self.download_group.is_some() {
-            let _guard = self.assets.lock().map_err(err)?;
-            self.check_download_group(&self.connect()?)?;
+        if publication.is_grouped() {
+            let _guard = self.storage.lock_assets()?;
+            publication.check(&self.connect()?)?;
             if *cancel.borrow() {
                 return Err("Download cancelled".into());
             }
-            return self.generation(&id)?.ok_or("The track was removed".into());
+            return self
+                .storage
+                .generation(&id)?
+                .ok_or("The track was removed".into());
         }
         self.remember_checked(track, "add", Some(cancel))?;
-        self.generation(&id)?.ok_or("The track was removed".into())
+        self.storage
+            .generation(&id)?
+            .ok_or("The track was removed".into())
     }
     fn remember_checked(
         &self,
@@ -512,7 +413,7 @@ impl Library {
         action: &str,
         cancel: Option<&tokio::sync::watch::Receiver<bool>>,
     ) -> Result<Track> {
-        let _guard = self.assets.lock().map_err(err)?;
+        let _guard = self.storage.lock_assets()?;
         if cancel.is_some_and(|c| *c.borrow()) {
             return Err("Download cancelled".into());
         }
@@ -647,35 +548,16 @@ impl Library {
         track.in_library = member;
         track.is_favorite = Some(favorite);
         track.date_added = Some(added);
-        if let Some(asset) = Self::asset_on(db, track.youtube_id.as_deref().unwrap_or(""))? {
-            let path = self
-                .asset_dir(&asset.youtube_id)
-                .join(format!("{}.{}", asset.sha256, asset.extension));
-            if fs::metadata(&path).is_ok_and(|m| m.len() == asset.bytes) {
-                track.file_path = Some(path.to_string_lossy().into());
-                track.format = Some(asset.extension);
-                track.file_size = Some(asset.bytes);
-                track.downloaded = asset.pinned;
-            }
+        if let Some((asset, path)) = self
+            .storage
+            .available_on(db, track.youtube_id.as_deref().unwrap_or(""))?
+        {
+            track.file_path = Some(path.to_string_lossy().into());
+            track.format = Some(asset.extension);
+            track.file_size = Some(asset.bytes);
+            track.downloaded = asset.pinned;
         }
         Ok(track)
-    }
-    pub fn available_audio_ids(&self, ids: &[String]) -> Result<Vec<String>> {
-        let db = self.connect()?;
-        let mut available = Vec::new();
-        for id in ids {
-            let Some(asset) = Self::asset_on(&db, id)? else {
-                continue;
-            };
-            let path = self
-                .asset_dir(&asset.youtube_id)
-                .join(format!("{}.{}", asset.sha256, asset.extension));
-            if std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() == asset.bytes)
-            {
-                available.push(asset.youtube_id);
-            }
-        }
-        Ok(available)
     }
     pub fn query(&self, q: Query) -> Result<Page> {
         let mut bindings = Vec::<String>::new();
@@ -817,65 +699,13 @@ impl Library {
                     .into()
             })
     }
-    pub fn asset_dir(&self, id: &str) -> PathBuf {
-        let key = source_key(id);
-        self.root
-            .join("downloads/youtube")
-            .join(&key[..2])
-            .join(key)
-    }
-    pub fn asset(&self, id: &str) -> Result<Option<Asset>> {
-        Self::asset_on(&self.connect()?, id)
-    }
-    fn asset_on(db: &Connection, id: &str) -> Result<Option<Asset>> {
-        let json = db
-            .prepare_cached("SELECT json FROM assets WHERE youtube_id=?1")
-            .map_err(err)?
-            .query_row([id], |r| r.get::<_, String>(0))
-            .optional()
-            .map_err(err)?;
-        Ok(json
-            .and_then(|s| serde_json::from_str::<Asset>(&s).ok())
-            .filter(|asset| asset.youtube_id == id && asset.valid()))
-    }
-    pub fn generation(&self, id: &str) -> Result<Option<i64>> {
-        self.connect()?
-            .query_row(
-                "SELECT generation FROM tracks WHERE youtube_id=?1 AND removed=0",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(err)
-    }
     pub fn remove_download(&self, id: &str) -> Result<Track> {
-        crate::models::validate_youtube_id(id)?;
-        {
-            let _guard = self.assets.lock().map_err(err)?;
-            let mut db = self.connect()?;
-            let tx = db.transaction().map_err(err)?;
-            crate::history::begin(&tx, "Delete download")?;
-            tx.execute(
-                "UPDATE tracks SET generation=generation+1 WHERE youtube_id=?1",
-                [id],
-            )
-            .map_err(err)?;
-            tx.execute("DELETE FROM assets WHERE youtube_id=?1", [id])
-                .map_err(err)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO cleanup(path) VALUES(?1)",
-                [self.asset_dir(id).to_string_lossy().as_ref()],
-            )
-            .map_err(err)?;
-            crate::history::finish(&tx)?;
-            tx.commit().map_err(err)?;
-            self.retry_cleanup()?;
-        }
+        self.storage.remove_download(id)?;
         self.get(id)?.ok_or("Track not found".into())
     }
     pub fn remove(&self, id: &str) -> Result<()> {
         crate::models::validate_youtube_id(id)?;
-        let _guard = self.assets.lock().map_err(err)?;
+        let _guard = self.storage.lock_assets()?;
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
         crate::history::begin(&tx, "Remove from Collections")?;
@@ -886,236 +716,10 @@ impl Library {
         .map_err(err)?;
         tx.execute("DELETE FROM playlist_tracks WHERE youtube_id=?1", [id])
             .map_err(err)?;
-        tx.execute("DELETE FROM assets WHERE youtube_id=?1", [id])
-            .map_err(err)?;
-        tx.execute(
-            "INSERT OR IGNORE INTO cleanup(path) VALUES(?1)",
-            [self.asset_dir(id).to_string_lossy().as_ref()],
-        )
-        .map_err(err)?;
+        self.storage.schedule_removal(&tx, id, true)?;
         crate::history::finish(&tx)?;
         tx.commit().map_err(err)?;
-        self.retry_cleanup()
-    }
-    pub fn retry_cleanup(&self) -> Result<()> {
-        self.recover_pending_undo()?;
-        let db = self.connect()?;
-        let paths = db
-            .prepare("SELECT path,retain_for_undo FROM cleanup")
-            .map_err(err)?
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
-            .map_err(err)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(err)?;
-        if paths.is_empty() {
-            return Ok(());
-        }
-        let mut quarantine = paths
-            .iter()
-            .any(|(_, retain)| *retain)
-            .then(|| crate::storage_usage::Quarantine::load(self))
-            .transpose()?;
-        for (path, retain) in paths {
-            let path = PathBuf::from(path);
-            // Only previously generated app-owned source directories may be removed.
-            if !path.starts_with(self.root.join("downloads/youtube"))
-                || path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .is_none_or(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()))
-            {
-                continue;
-            }
-            let moved = if retain {
-                quarantine
-                    .as_mut()
-                    .expect("retention requested")
-                    .move_asset(&path)
-            } else {
-                Ok(false)
-            };
-            let removed = match moved {
-                Ok(true) => true,
-                Ok(false) => fs::remove_dir_all(&path).is_ok() || !path.exists(),
-                Err(_) => false,
-            };
-            if removed {
-                db.execute(
-                    "DELETE FROM cleanup WHERE path=?1",
-                    [path.to_string_lossy().as_ref()],
-                )
-                .map_err(err)?;
-            }
-        }
-        Ok(())
-    }
-    // Keep the publication transaction explicit: source, encoding, retention and
-    // generation must be decided together before any durable asset is written.
-    #[allow(clippy::too_many_arguments)]
-    pub fn publish(
-        &self,
-        id: &str,
-        path: &Path,
-        extension: &str,
-        content_type: &str,
-        pinned: bool,
-        generation: i64,
-        cover: Option<&[u8]>,
-    ) -> Result<Asset> {
-        crate::models::validate_youtube_id(id)?;
-        if !["m4a", "webm", "opus", "ogg", "mp3", "flac", "wav"].contains(&extension) {
-            return Err("Unsupported audio format".into());
-        }
-        let mut input = fs::File::open(path).map_err(err)?;
-        let mut hash = Sha256::new();
-        let mut bytes = 0u64;
-        let mut buffer = [0; 65536];
-        loop {
-            let n = input.read(&mut buffer).map_err(err)?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&buffer[..n]);
-            bytes += n as u64;
-        }
-        if bytes == 0 {
-            return Err("The audio file is empty".into());
-        }
-        let digest = format!("{:x}", hash.finalize());
-        let _guard = self.assets.lock().map_err(err)?;
-        self.check_download_group(&self.connect()?)?;
-        if self.generation(id)? != Some(generation) {
-            return Err("Download cancelled because the track was removed".into());
-        }
-        let db = self.connect()?;
-        // A queued cleanup must finish before reusing a directory, or it could delete a new asset.
-        self.retry_cleanup()?;
-        let pending: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM cleanup WHERE path=?1)",
-                [self.asset_dir(id).to_string_lossy().as_ref()],
-                |r| r.get(0),
-            )
-            .map_err(err)?;
-        if pending {
-            return Err(
-                "The existing audio file is in use. Try again after playback stops.".into(),
-            );
-        }
-        let directory = self.asset_dir(id);
-        fs::create_dir_all(&directory).map_err(err)?;
-        let existing = self.asset(id)?.or_else(|| {
-            let recovered: Asset =
-                serde_json::from_slice(&fs::read(directory.join("manifest.json")).ok()?).ok()?;
-            if recovered.youtube_id != id
-                || recovered.sha256.len() != 64
-                || !recovered.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-                || !["m4a", "webm", "opus", "ogg", "mp3", "flac", "wav"]
-                    .contains(&recovered.extension.as_str())
-            {
-                return None;
-            }
-            fs::metadata(directory.join(format!("{}.{}", recovered.sha256, recovered.extension)))
-                .ok()
-                .filter(|m| m.len() == recovered.bytes)
-                .map(|_| recovered)
-        });
-        let fresh_digest = digest.clone();
-        let mut asset = existing
-            .clone()
-            .filter(|a| {
-                fs::metadata(directory.join(format!("{}.{}", a.sha256, a.extension)))
-                    .is_ok_and(|m| m.is_file() && m.len() == a.bytes)
-            })
-            .unwrap_or(Asset {
-                youtube_id: id.into(),
-                sha256: digest,
-                extension: extension.into(),
-                content_type: content_type.into(),
-                bytes,
-                pinned,
-                cover: None,
-            });
-        asset.pinned |= pinned;
-        let target = directory.join(format!("{}.{}", asset.sha256, asset.extension));
-        if fs::metadata(&target).is_ok_and(|m| m.len() != asset.bytes) {
-            fs::remove_file(&target).map_err(err)?;
-        }
-        if path == target && fresh_digest != asset.sha256 {
-            return Err(
-                "The saved audio is corrupt. Run Repair storage, then download it again.".into(),
-            );
-        }
-        // A newly verified transfer may replace stale bytes under the same hash filename.
-        let copy_audio = !target.exists() || (path != target && fresh_digest == asset.sha256);
-        crate::storage_usage::ensure_space(
-            self.root(),
-            if !copy_audio {
-                65536
-            } else {
-                bytes.saturating_add(65536)
-            }
-            .saturating_add(cover.map_or(0, |c| c.len() as u64)),
-        )?;
-        if copy_audio {
-            let mut temp = tempfile::NamedTempFile::new_in(&directory).map_err(err)?;
-            crate::recovery_test::disk_failure("publish-write")?;
-            std::io::copy(&mut fs::File::open(path).map_err(err)?, &mut temp).map_err(err)?;
-            temp.as_file().sync_all().map_err(err)?;
-            temp.persist(&target).map_err(err)?;
-        }
-        crate::recovery_test::checkpoint("publish-audio");
-        if let Some(cover) = cover {
-            let ext = if cover.starts_with(b"\x89PNG") {
-                "png"
-            } else {
-                "jpg"
-            };
-            let name = format!("cover.{ext}");
-            let mut temp = tempfile::NamedTempFile::new_in(&directory).map_err(err)?;
-            std::io::Write::write_all(&mut temp, cover).map_err(err)?;
-            temp.as_file().sync_all().map_err(err)?;
-            temp.persist(directory.join(&name)).map_err(err)?;
-            asset.cover = Some(name);
-        }
-        let json = serde_json::to_string_pretty(&asset).map_err(err)?;
-        let mut manifest = tempfile::NamedTempFile::new_in(&directory).map_err(err)?;
-        std::io::Write::write_all(&mut manifest, json.as_bytes()).map_err(err)?;
-        manifest.as_file().sync_all().map_err(err)?;
-        manifest
-            .persist(directory.join("manifest.json"))
-            .map_err(err)?;
-        crate::recovery_test::checkpoint("publish-manifest");
-        let mut writer = self.connect()?;
-        let tx = writer
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(err)?;
-        if pinned && existing.as_ref().is_none_or(|a| !a.pinned) {
-            if let Some(group) = &self.download_group {
-                self.check_download_group(&tx)?;
-                tx.execute(
-                    "UPDATE undo_context SET event_id=?1 WHERE singleton=1",
-                    [group],
-                )
-                .map_err(err)?;
-            } else if !self.automatic_download {
-                crate::history::begin(&tx, "Download track")?;
-            }
-        }
-        tx.execute("INSERT INTO assets(youtube_id,json,accessed,pinned) VALUES(?1,?2,?3,?4) ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,accessed=excluded.accessed,pinned=excluded.pinned",params![id,json,now(),asset.pinned]).map_err(err)?;
-        crate::history::finish(&tx)?;
-        tx.commit().map_err(err)?;
-        for entry in fs::read_dir(&directory).map_err(err)?.flatten() {
-            let name = entry.file_name();
-            if name != target.file_name().unwrap()
-                && name != "manifest.json"
-                && asset.cover.as_deref() != name.to_str()
-                && entry.file_type().is_ok_and(|t| t.is_file())
-            {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-        Ok(asset)
+        self.storage.retry_cleanup()
     }
 }
 
@@ -1131,7 +735,7 @@ pub struct PlaylistSummary {
     total_duration: f64,
     artwork: Option<Track>,
 }
-impl Library {
+impl Catalogue {
     pub fn playlist_catalogue(&self) -> Result<Vec<PlaylistSummary>> {
         let db = self.connect()?;
         let mut statement=db.prepare("SELECT p.id,p.name,p.pinned,p.cover,count(t.youtube_id),COALESCE(sum(t.duration),0),
@@ -1253,7 +857,7 @@ pub struct Playlist {
     pub cover: Option<serde_json::Value>,
     pub tracks: Vec<Track>,
 }
-impl Library {
+impl Catalogue {
     pub fn import_playlists(&self, items: Vec<Playlist>) -> Result<()> {
         let mut db = self.connect()?;
         {

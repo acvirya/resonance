@@ -5,14 +5,14 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri_app_lib::{
-    library::{Library, Query},
+    catalogue::{Catalogue, Query},
     models::Track,
 };
 fn track() -> Track {
     serde_json::from_value(serde_json::json!({"id":"youtube:abcdefghijk","youtubeId":"abcdefghijk","source":"youtube","title":"Original","duration":60})).unwrap()
 }
-fn seed(root: &Path) -> Library {
-    let db = Library::new(root).unwrap();
+fn seed(root: &Path) -> Catalogue {
+    let db = Catalogue::new(root).unwrap();
     db.remember(track(), "favorite").unwrap();
     std::fs::write(root.join("staging/source"), b"complete audio bytes").unwrap();
     db
@@ -57,10 +57,10 @@ fn killed_publication_never_claims_incomplete_audio_and_valid_manifest_can_be_re
         let db = seed(root.path());
         drop(db);
         kill_at(command(root.path(), "publish"), root.path(), checkpoint);
-        let db = Library::new(root.path()).unwrap();
-        assert!(db.asset("abcdefghijk").unwrap().is_none());
+        let db = Catalogue::new(root.path()).unwrap();
+        assert!(db.storage().asset("abcdefghijk").unwrap().is_none());
         assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
-        let report = db.audit_catalogue(true).unwrap();
+        let report = db.storage().audit_catalogue(true).unwrap();
         assert_eq!(
             report.recovered,
             if checkpoint == "publish-manifest" {
@@ -69,18 +69,19 @@ fn killed_publication_never_claims_incomplete_audio_and_valid_manifest_can_be_re
                 0
             }
         );
-        db.publish(
-            "abcdefghijk",
-            &root.path().join("staging/source"),
-            "m4a",
-            "audio/mp4",
-            true,
-            db.generation("abcdefghijk").unwrap().unwrap(),
-            None,
-        )
-        .unwrap();
+        db.storage()
+            .publish(
+                "abcdefghijk",
+                &root.path().join("staging/source"),
+                "m4a",
+                "audio/mp4",
+                true,
+                db.storage().generation("abcdefghijk").unwrap().unwrap(),
+                None,
+            )
+            .unwrap();
         assert!(db.get("abcdefghijk").unwrap().unwrap().downloaded);
-        assert_eq!(db.audit_catalogue(false).unwrap().corrupt, 0);
+        assert_eq!(db.storage().audit_catalogue(false).unwrap().corrupt, 0);
     }
 }
 #[test]
@@ -91,12 +92,12 @@ fn killed_import_rolls_back_tracks_and_inverse_journal_as_one_unit() {
     let backup = files.path().join("backup.json");
     source.export_catalogue(&backup).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     drop(db);
     let mut cmd = command(root.path(), "import");
     cmd.arg(&backup);
     kill_at(cmd, root.path(), "import-written");
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     assert_eq!(db.query(Query::default()).unwrap().total, 0);
     assert!(db.undo_history().unwrap().is_empty());
     db.import_catalogue(&backup).unwrap();
@@ -107,27 +108,28 @@ fn killed_undo_recovers_its_durable_file_plan_and_can_be_repeated() {
     for checkpoint in ["undo-files", "undo-committed"] {
         let root = tempfile::tempdir().unwrap();
         let db = seed(root.path());
-        db.publish(
-            "abcdefghijk",
-            &root.path().join("staging/source"),
-            "m4a",
-            "audio/mp4",
-            true,
-            db.generation("abcdefghijk").unwrap().unwrap(),
-            Some(b"artwork"),
-        )
-        .unwrap();
+        db.storage()
+            .publish(
+                "abcdefghijk",
+                &root.path().join("staging/source"),
+                "m4a",
+                "audio/mp4",
+                true,
+                db.storage().generation("abcdefghijk").unwrap().unwrap(),
+                Some(b"artwork"),
+            )
+            .unwrap();
         db.remove("abcdefghijk").unwrap();
         drop(db);
         kill_at(command(root.path(), "undo"), root.path(), checkpoint);
-        let db = Library::new(root.path()).unwrap();
+        let db = Catalogue::new(root.path()).unwrap();
         if checkpoint == "undo-files" {
             assert!(!db.get("abcdefghijk").unwrap().unwrap().in_library);
             db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
         }
         let restored = db.get("abcdefghijk").unwrap().unwrap();
         assert!(restored.in_library && restored.downloaded && restored.is_favorite == Some(true));
-        let report = db.audit_catalogue(false).unwrap();
+        let report = db.storage().audit_catalogue(false).unwrap();
         assert_eq!(
             (
                 report.missing,
@@ -154,8 +156,8 @@ fn disk_full_and_low_headroom_do_not_publish_assets_or_remove_collections() {
             .output()
             .unwrap();
         assert!(!output.status.success());
-        let db = Library::new(root.path()).unwrap();
-        assert!(db.asset("abcdefghijk").unwrap().is_none());
+        let db = Catalogue::new(root.path()).unwrap();
+        assert!(db.storage().asset("abcdefghijk").unwrap().is_none());
         assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
         assert_eq!(db.undo_history().unwrap().len(), changes);
     }
@@ -185,7 +187,7 @@ fn sqlite_full_and_filesystem_full_imports_preserve_previous_catalogue_and_undo(
             .output()
             .unwrap();
         assert!(!output.status.success(), "expected full disk rejection");
-        let db = Library::new(root.path()).unwrap();
+        let db = Catalogue::new(root.path()).unwrap();
         assert_eq!(db.get("abcdefghijk").unwrap().unwrap().title, "Original");
         assert_eq!(db.undo_history().unwrap().len(), changes);
     }
@@ -194,24 +196,25 @@ fn sqlite_full_and_filesystem_full_imports_preserve_previous_catalogue_and_undo(
 fn usage_accounts_for_audio_quarantine_staging_and_database_after_deletion() {
     let root = tempfile::tempdir().unwrap();
     let db = seed(root.path());
-    db.publish(
-        "abcdefghijk",
-        &root.path().join("staging/source"),
-        "m4a",
-        "audio/mp4",
-        true,
-        db.generation("abcdefghijk").unwrap().unwrap(),
-        Some(b"artwork"),
-    )
-    .unwrap();
-    let before = db.storage_usage().unwrap();
+    db.storage()
+        .publish(
+            "abcdefghijk",
+            &root.path().join("staging/source"),
+            "m4a",
+            "audio/mp4",
+            true,
+            db.storage().generation("abcdefghijk").unwrap().unwrap(),
+            Some(b"artwork"),
+        )
+        .unwrap();
+    let before = db.storage().storage_usage().unwrap();
     assert!(before.asset_bytes > 0 && before.database_bytes > 0 && before.staging_bytes > 0);
     assert!(before.consistent);
     assert_eq!(before.download_tracks, 1);
     assert!(before.download_bytes > 0 && before.download_bytes < before.asset_bytes);
     assert_eq!(before.cache_bytes, 0);
     db.remove_download("abcdefghijk").unwrap();
-    let after = db.storage_usage().unwrap();
+    let after = db.storage().storage_usage().unwrap();
     assert_eq!(after.asset_bytes, 0);
     assert_eq!(after.download_bytes, 0);
     assert_eq!(after.download_tracks, 0);
@@ -223,16 +226,17 @@ fn usage_accounts_for_audio_quarantine_staging_and_database_after_deletion() {
 fn failed_undo_manifest_write_returns_media_to_quarantine_before_retry() {
     let root = tempfile::tempdir().unwrap();
     let db = seed(root.path());
-    db.publish(
-        "abcdefghijk",
-        &root.path().join("staging/source"),
-        "m4a",
-        "audio/mp4",
-        true,
-        db.generation("abcdefghijk").unwrap().unwrap(),
-        Some(b"artwork"),
-    )
-    .unwrap();
+    db.storage()
+        .publish(
+            "abcdefghijk",
+            &root.path().join("staging/source"),
+            "m4a",
+            "audio/mp4",
+            true,
+            db.storage().generation("abcdefghijk").unwrap().unwrap(),
+            Some(b"artwork"),
+        )
+        .unwrap();
     db.remove("abcdefghijk").unwrap();
     drop(db);
     let output = command(root.path(), "undo")
@@ -240,7 +244,7 @@ fn failed_undo_manifest_write_returns_media_to_quarantine_before_retry() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    let db = Library::new(root.path()).unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
     assert!(!db.get("abcdefghijk").unwrap().unwrap().in_library);
     db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
     assert!(db.get("abcdefghijk").unwrap().unwrap().downloaded);

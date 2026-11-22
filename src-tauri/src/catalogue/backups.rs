@@ -1,5 +1,5 @@
 //! Bounded local backups: daily portable catalogue and an untouched database before migration.
-use crate::library::Library;
+use crate::catalogue::Catalogue;
 use serde::Serialize;
 use std::{
     fs,
@@ -102,7 +102,7 @@ pub fn before_migration(root: &Path, target_version: i64) -> Result<()> {
             |r| r.get(0),
         )
         .map_err(err)?;
-    crate::storage_usage::ensure_space(root, estimate.max(0) as u64)?;
+    crate::media_storage::usage::ensure_space(root, estimate.max(0) as u64)?;
     // VACUUM INTO sees committed WAL data and never modifies the original schema.
     db.execute("VACUUM INTO ?1", [temp.path().to_string_lossy().as_ref()])
         .map_err(err)?;
@@ -115,7 +115,7 @@ pub fn before_migration(root: &Path, target_version: i64) -> Result<()> {
     .map_err(err)?;
     retain(root, "pre-migration", 3)
 }
-impl Library {
+impl Catalogue {
     pub fn local_backups(&self) -> Result<Vec<LocalBackup>> {
         list(self.root())
     }
@@ -140,7 +140,7 @@ impl Library {
         {
             return Ok(false);
         }
-        crate::storage_usage::ensure_space(self.root(), 8 * 1024 * 1024)?;
+        crate::media_storage::usage::ensure_space(self.root(), 8 * 1024 * 1024)?;
         let path = dir.join(format!("{kind}-{}-{}.json", now(), uuid::Uuid::new_v4()));
         self.export_catalogue_to(&path, true)?;
         retain(self.root(), kind, if kind == "daily" { 7 } else { 3 })?;
@@ -148,6 +148,6 @@ impl Library {
     }
 }
 #[tauri::command]
-pub async fn catalogue_backups(state: tauri::State<'_, Library>) -> Result<Vec<LocalBackup>> {
+pub async fn catalogue_backups(state: tauri::State<'_, Catalogue>) -> Result<Vec<LocalBackup>> {
     state.run(|db| db.local_backups()).await
 }

@@ -1,17 +1,19 @@
 use super::{
-    AutomaticDownloadScope, ImportTrack, Library, Page, Playlist, PlaylistSummary, Query, Result,
+    AutomaticDownloadScope, Catalogue, ImportTrack, Page, Playlist, PlaylistSummary, Query, Result,
     err,
 };
 use crate::models::Track;
-use std::{fs, path::Path};
+use std::path::Path;
 
 #[tauri::command]
-pub async fn playlist_catalogue(state: tauri::State<'_, Library>) -> Result<Vec<PlaylistSummary>> {
+pub async fn playlist_catalogue(
+    state: tauri::State<'_, Catalogue>,
+) -> Result<Vec<PlaylistSummary>> {
     state.run(|db| db.playlist_catalogue()).await
 }
 #[tauri::command]
 pub async fn playlist_mutate(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     id: String,
     action: String,
     name: Option<String>,
@@ -27,7 +29,7 @@ pub async fn playlist_mutate(
 }
 #[tauri::command]
 pub async fn playlist_memberships(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     youtube_id: String,
 ) -> Result<Vec<String>> {
     state
@@ -46,12 +48,12 @@ pub async fn playlist_memberships(
 }
 
 #[tauri::command]
-pub async fn library_query(state: tauri::State<'_, Library>, query: Query) -> Result<Page> {
+pub async fn library_query(state: tauri::State<'_, Catalogue>, query: Query) -> Result<Page> {
     state.run(move |db| db.query(query)).await
 }
 #[tauri::command]
 pub async fn automatic_download_candidates(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     scope: AutomaticDownloadScope,
     after: Option<String>,
 ) -> Result<Vec<Track>> {
@@ -60,18 +62,8 @@ pub async fn automatic_download_candidates(
         .await
 }
 #[tauri::command]
-pub async fn available_audio_ids(
-    state: tauri::State<'_, Library>,
-    ids: Vec<String>,
-) -> Result<Vec<String>> {
-    if ids.len() > 200 {
-        return Err("Too many IDs".into());
-    }
-    state.run(move |db| db.available_audio_ids(&ids)).await
-}
-#[tauri::command]
 pub async fn library_action(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     track: Track,
     action: String,
 ) -> Result<Track> {
@@ -79,14 +71,14 @@ pub async fn library_action(
 }
 #[tauri::command]
 pub async fn library_import(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     tracks: Vec<ImportTrack>,
 ) -> Result<()> {
     state.run(move |db| db.import(tracks)).await
 }
 #[tauri::command]
 pub async fn library_tracks(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     ids: Vec<String>,
 ) -> Result<Vec<Track>> {
     if ids.len() > 200 {
@@ -104,7 +96,7 @@ pub async fn library_tracks(
 }
 #[tauri::command]
 pub async fn delete_download(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     online: tauri::State<'_, crate::online::OnlineState>,
     youtube_id: String,
 ) -> Result<Track> {
@@ -113,7 +105,7 @@ pub async fn delete_download(
 }
 #[tauri::command]
 pub async fn library_remove(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     online: tauri::State<'_, crate::online::OnlineState>,
     youtube_id: String,
 ) -> Result<()> {
@@ -122,7 +114,7 @@ pub async fn library_remove(
 }
 
 #[tauri::command]
-pub async fn library_migrate_asset(state: tauri::State<'_, Library>, track: Track) -> Result<()> {
+pub async fn library_migrate_asset(state: tauri::State<'_, Catalogue>, track: Track) -> Result<()> {
     let path = track
         .file_path
         .clone()
@@ -149,7 +141,10 @@ pub async fn library_migrate_asset(state: tauri::State<'_, Library>, track: Trac
             };
             db.remember(track, "add")?;
             // Copy only. Migration never modifies or deletes external originals.
-            let generation = db.generation(&id)?.ok_or("The track was removed")?;
+            let generation = db
+                .storage()
+                .generation(&id)?
+                .ok_or("The track was removed")?;
             // Read an old embedded cover once into a sidecar, preserving all source bytes.
             use lofty::file::TaggedFileExt;
             let cover = lofty::read_from_path(&path)
@@ -169,7 +164,7 @@ pub async fn library_migrate_asset(state: tauri::State<'_, Library>, track: Trac
                         .map(|p| p.data().to_vec())
                 })
                 .filter(|b| b.len() <= 5 * 1024 * 1024);
-            db.publish(
+            db.storage().publish(
                 &id,
                 Path::new(&path),
                 &ext,
@@ -183,39 +178,9 @@ pub async fn library_migrate_asset(state: tauri::State<'_, Library>, track: Trac
         .await
 }
 #[tauri::command]
-pub async fn library_cover(
-    state: tauri::State<'_, Library>,
-    youtube_id: String,
-) -> Result<Option<String>> {
-    state
-        .run(move |db| {
-            crate::models::validate_youtube_id(&youtube_id)?;
-            let Some(asset) = db.asset(&youtube_id)? else {
-                return Ok(None);
-            };
-            let Some(name) = asset
-                .cover
-                .filter(|name| name == "cover.jpg" || name == "cover.png")
-            else {
-                return Ok(None);
-            };
-            let bytes = fs::read(db.asset_dir(&youtube_id).join(&name)).map_err(err)?;
-            if bytes.len() > 5 * 1024 * 1024 {
-                return Err("Cover art is too large".into());
-            }
-            use base64::Engine;
-            Ok(Some(format!(
-                "data:image/{};base64,{}",
-                if name.ends_with("png") { "png" } else { "jpeg" },
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            )))
-        })
-        .await
-}
-#[tauri::command]
 pub async fn library_migration(
     app: tauri::AppHandle,
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     complete: Option<bool>,
 ) -> Result<bool> {
     use tauri::Manager;
@@ -248,7 +213,7 @@ pub async fn library_migration(
 }
 #[tauri::command]
 pub async fn library_migrate_playlist(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     playlist: Playlist,
     offset: usize,
 ) -> Result<()> {

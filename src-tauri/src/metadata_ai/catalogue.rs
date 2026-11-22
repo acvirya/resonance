@@ -3,9 +3,10 @@ use super::{
     migration, restore_source, write_track,
 };
 use crate::{
+    catalogue::Catalogue,
     history,
-    library::{Library, now},
     models::{Track, validate_youtube_id},
+    persistence::now,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -297,7 +298,7 @@ pub struct UsagePage {
     pub totals: Usage,
 }
 
-impl Library {
+impl Catalogue {
     pub fn metadata_configuration(&self) -> Result<Configuration> {
         configuration(&self.connect()?)
     }
@@ -868,7 +869,7 @@ impl Library {
             Category::Confirmation => READY_CONDITION,
             Category::Extracted => "json_extract(t.json,'$.metadata.extractionId') IS NOT NULL",
         };
-        let terms = crate::library::search_terms(search);
+        let terms = crate::catalogue::search_terms(search);
         let join = if matches!(category, Category::Extracted) {
             "tracks t LEFT JOIN metadata_jobs m USING(youtube_id)"
         } else {
@@ -1017,7 +1018,7 @@ const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_
          ORDER BY job.manual DESC,job.due,job.created,job.youtube_id LIMIT 1)
     )";
 
-impl Library {
+impl Catalogue {
     pub fn has_due_metadata(&self) -> Result<bool> {
         let db = self.connect()?;
         let priority = if has_setting(&db, "metadata_auto")? {

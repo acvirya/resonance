@@ -1,8 +1,6 @@
 //! Optimistic asset audit: no SQLite transaction or asset mutex is held while hashing.
-use crate::{
-    history,
-    library::{Asset, Library, now, write_manifest},
-};
+use super::{Asset, MediaStorage, now, write_manifest};
+use crate::history;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -121,7 +119,7 @@ fn valid_audio(
     }
     Ok(stamp(&path).as_ref() == Some(&before) && format!("{:x}", hash.finalize()) == asset.sha256)
 }
-impl Library {
+impl MediaStorage {
     fn audit_snapshot(&self, id: &str, json: Option<String>) -> Result<Snapshot> {
         let track: Option<(i64, bool, bool)> = self
             .connect()?
@@ -498,9 +496,9 @@ impl Library {
     }
 }
 #[tauri::command]
-pub async fn catalogue_audit(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Library>,
+pub async fn catalogue_audit<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, MediaStorage>,
     repair: bool,
     job_id: String,
 ) -> Result<Audit> {
@@ -540,7 +538,7 @@ pub async fn catalogue_audit(
     result
 }
 #[tauri::command]
-pub fn cancel_catalogue_audit(state: tauri::State<'_, Library>, job_id: String) -> Result<()> {
+pub fn cancel_catalogue_audit(state: tauri::State<'_, MediaStorage>, job_id: String) -> Result<()> {
     let library = state.inner();
     let active = library.audit.lock().map_err(err)?;
     if let Some(job) = active.as_ref().filter(|j| j.id == job_id) {

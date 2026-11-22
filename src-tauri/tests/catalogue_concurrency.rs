@@ -1,11 +1,11 @@
 use rusqlite::{Connection, TransactionBehavior};
 use std::sync::Barrier;
-use tauri_app_lib::library::{Library, Query};
+use tauri_app_lib::catalogue::{Catalogue, Query};
 
 #[test]
 fn page_count_and_rows_agree_while_another_connection_changes_membership() {
     let dir = tempfile::tempdir().unwrap();
-    let library = Library::new(dir.path()).unwrap();
+    let library = Catalogue::new(dir.path()).unwrap();
     for id in ["abcdefghijk", "12345678901"] {
         let track = serde_json::from_value(serde_json::json!({
             "id": format!("youtube:{id}"), "youtubeId": id, "source": "youtube",
@@ -40,7 +40,7 @@ fn page_count_and_rows_agree_while_another_connection_changes_membership() {
 #[test]
 fn metadata_membership_check_waits_for_a_concurrent_writer() {
     let dir = tempfile::tempdir().unwrap();
-    let library = Library::new(dir.path()).unwrap();
+    let library = Catalogue::new(dir.path()).unwrap();
     let track = serde_json::from_value(serde_json::json!({
         "id": "youtube:abcdefghijk", "youtubeId": "abcdefghijk", "source": "youtube",
         "title": "Before", "duration": 120,

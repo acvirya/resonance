@@ -1,8 +1,9 @@
 //! A selection is one writer transaction and one inverse journal event.
 use crate::{
+    catalogue::{Catalogue, canonical},
     history,
-    library::{Library, canonical, now},
     models::Track,
+    persistence::now,
 };
 use rusqlite::params;
 
@@ -13,7 +14,7 @@ pub struct TrackBatchResult {
     pub tracks: Vec<Track>,
 }
 
-impl Library {
+impl Catalogue {
     pub fn playlist_memberships_many(
         &self,
         ids: Vec<String>,
@@ -83,7 +84,7 @@ impl Library {
             .into_iter()
             .map(canonical)
             .collect::<Result<Vec<_>, _>>()?;
-        let _guard = self.assets.lock().map_err(|e| e.to_string())?;
+        let _guard = self.storage().lock_assets()?;
         let mut db = self.connect()?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -176,13 +177,7 @@ impl Library {
                         )
                         .map_err(|e| e.to_string())?;
                     }
-                    tx.execute("DELETE FROM assets WHERE youtube_id=?1", [&id])
-                        .map_err(|e| e.to_string())?;
-                    tx.execute(
-                        "INSERT OR IGNORE INTO cleanup(path) VALUES(?1)",
-                        [self.asset_dir(&id).to_string_lossy().as_ref()],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    self.storage().schedule_removal(&tx, &id, true)?;
                 }
                 _ => unreachable!(),
             }
@@ -194,7 +189,7 @@ impl Library {
         history::finish(&tx)?;
         tx.commit().map_err(|e| e.to_string())?;
         if ["remove", "delete-download"].contains(&action) {
-            self.retry_cleanup()?;
+            self.storage().retry_cleanup()?;
         }
         Ok(TrackBatchResult {
             change_id: event,
@@ -204,7 +199,7 @@ impl Library {
 }
 #[tauri::command]
 pub async fn playlist_memberships_many(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     youtube_ids: Vec<String>,
 ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
     state
@@ -213,7 +208,7 @@ pub async fn playlist_memberships_many(
 }
 #[tauri::command]
 pub async fn track_batch(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     online: tauri::State<'_, crate::online::OnlineState>,
     tracks: Vec<Track>,
     action: String,

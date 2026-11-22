@@ -1,7 +1,7 @@
 //! Portable catalogue snapshots and conservative repair of application-owned assets.
 use crate::{
+    catalogue::{Catalogue, canonical},
     history,
-    library::{Library, canonical},
     models::Track,
 };
 use rusqlite::{OptionalExtension, params};
@@ -90,7 +90,7 @@ fn valid_cover(cover: &Option<serde_json::Value>) -> bool {
         })
     })
 }
-impl Library {
+impl Catalogue {
     pub fn export_catalogue(&self, path: &Path) -> Result<Summary> {
         self.export_catalogue_to(path, false)
     }
@@ -193,7 +193,7 @@ impl Library {
         self.apply_backup(backup)
     }
     fn apply_backup(&self, backup: Backup) -> Result<Summary> {
-        let _guard = self.assets.lock().map_err(err)?;
+        let _guard = self.storage().lock_assets()?;
         let mut db = self.connect()?;
         crate::recovery_test::limit_database(&db)?;
         let tx = db
@@ -312,14 +312,14 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
 }
 
 #[tauri::command]
-pub async fn catalogue_export(state: tauri::State<'_, Library>, path: String) -> Result<Summary> {
+pub async fn catalogue_export(state: tauri::State<'_, Catalogue>, path: String) -> Result<Summary> {
     state
         .run(move |db| db.export_catalogue(Path::new(&path)))
         .await
 }
 #[tauri::command]
 pub async fn catalogue_import(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     path: String,
     expected_digest: String,
 ) -> Result<Summary> {
@@ -330,7 +330,7 @@ pub async fn catalogue_import(
 
 #[tauri::command]
 pub async fn catalogue_preview(
-    state: tauri::State<'_, Library>,
+    state: tauri::State<'_, Catalogue>,
     path: String,
 ) -> Result<RestorePreview> {
     state
