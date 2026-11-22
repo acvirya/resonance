@@ -1,6 +1,7 @@
 //! YouTube and YouTube Music discovery, metadata, and stream resolution.
 pub mod artists;
 mod music_metadata;
+pub mod radio;
 mod search;
 
 pub use search::TrackSearchPage;

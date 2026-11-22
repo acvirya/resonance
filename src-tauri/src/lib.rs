@@ -159,6 +159,7 @@ pub fn run() {
             online::search_online,
             online::search_online_artists,
             online::online_artist_tracks,
+            online::online_radio,
             playback::resolve_stream,
             playback::prepare_stream,
             playback::cancel_prepared_stream,

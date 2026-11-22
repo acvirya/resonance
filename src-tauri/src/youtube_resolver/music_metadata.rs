@@ -73,26 +73,38 @@ impl MusicMetadata {
     }
     async fn fetch_music(&self, id: &str) -> Result<Track, String> {
         let body = json!({"videoId":id,"isAudioOnly":true});
-        parse_music_next(&self.request("next", body).await?, id)
+        parse_music_next(&self.request("next", body, None).await?, id)
     }
 
     pub(crate) async fn browse(&self, body: Value) -> Result<Value, String> {
-        serde_json::from_str(&self.request("browse", body).await?).map_err(|e| e.to_string())
+        serde_json::from_str(&self.request("browse", body, None).await?).map_err(|e| e.to_string())
     }
 
-    async fn request(&self, action: &str, mut body: Value) -> Result<String, String> {
+    pub(super) async fn request(
+        &self,
+        action: &str,
+        mut body: Value,
+        continuation: Option<&str>,
+    ) -> Result<String, String> {
         body["context"] = json!({"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261109.01.00","hl":"en","gl":"US"}});
+        let mut url = reqwest::Url::parse(&format!("{}{action}?prettyPrint=false", self.endpoint))
+            .map_err(|e| e.to_string())?;
+        if let Some(token) = continuation {
+            url.query_pairs_mut()
+                .append_pair("ctoken", token)
+                .append_pair("continuation", token);
+        }
         let mut response = self
             .client
-            .post(format!("{}{action}?prettyPrint=false", self.endpoint))
+            .post(url)
             .header("Content-Type", "application/json")
             .header("User-Agent", "Mozilla/5.0")
             .body(body.to_string())
             .send()
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.without_url().to_string())?
             .error_for_status()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.without_url().to_string())?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
             if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
@@ -130,6 +142,12 @@ fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
     video_url(id)?;
     let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let item = selected(&value, id).ok_or("The track is unavailable on YouTube Music")?;
+    parse_youtube_results(&json!({"entries":[music_track_entry(item)]}).to_string(), true)?
+        .pop()
+        .ok_or_else(|| "YouTube Music metadata is incomplete".into())
+}
+
+pub(super) fn music_track_entry(item: &Value) -> Value {
     let mut artists = Vec::new();
     let mut album = None;
     for byline in ["longBylineText", "shortBylineText"] {
@@ -162,12 +180,8 @@ fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
         })
         .unwrap_or(0.);
     let artist = artists.join(", ");
-    let entry = json!({"id":id,"title":text(&item["title"]),"artist":artist,"album":album,"duration":duration,"thumbnails":item["thumbnail"]["thumbnails"]});
-    let mut track = parse_youtube_results(&json!({"entries":[entry]}).to_string(), true)?
-        .pop()
-        .ok_or("YouTube Music metadata is incomplete")?;
-    track.music_title_available = Some(true);
-    Ok(track)
+    let title = text(&item["title"]);
+    json!({"id":item["videoId"],"title":title,"track":title,"artist":artist,"album":album,"duration":duration,"thumbnails":item["thumbnail"]["thumbnails"]})
 }
 
 #[cfg(test)]

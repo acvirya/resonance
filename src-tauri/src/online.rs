@@ -5,6 +5,7 @@ use crate::{
     youtube_resolver::{
         ToolStatus, TrackSearchPage, YoutubeResolver,
         artists::{Artist, ArtistSearchMode, ArtistSource, ArtistTracks},
+        radio::RadioPage,
     },
 };
 
@@ -48,6 +49,18 @@ pub async fn online_artist_tracks(
     } else {
         resolver.artist_tracks(&channel_id, offset, source).await?
     };
+    page.tracks = with_saved_tracks(&catalogue, page.tracks).await?;
+    Ok(page)
+}
+
+#[tauri::command]
+pub async fn online_radio(
+    resolver: tauri::State<'_, YoutubeResolver>,
+    catalogue: tauri::State<'_, Catalogue>,
+    youtube_id: String,
+    continuation: Option<String>,
+) -> Result<RadioPage, String> {
+    let mut page = resolver.radio_page(&youtube_id, continuation.as_deref()).await?;
     page.tracks = with_saved_tracks(&catalogue, page.tracks).await?;
     Ok(page)
 }
