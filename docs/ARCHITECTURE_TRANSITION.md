@@ -40,6 +40,7 @@ Resonance akan memperjelas batas modul di dalam aplikasi Tauri dan SvelteKit yan
 - `src-tauri/src/downloads/` memiliki transfer native, progress, pembatalan per job atau sumber, dan batas dua transfer bersamaan. Catalogue menyiapkan izin dan keanggotaan. Media Storage menerbitkan aset dan bisa mempromosikan cache menjadi download. `src/lib/downloads/` memiliki antrean persisten, retry, pemulihan, kebijakan auto-download, UI, dan tes unit.
 - `src-tauri/src/catalogue_actions.rs` mengoordinasikan pembatalan download sebelum penghapusan di Catalogue. `online.rs` menggabungkan hasil pencarian dan metadata sumber dari YouTube Resolver dengan Catalogue. Tauri merakit state setiap modul pada profil yang sama.
 - Nama command IPC, event progress, serta format SQLite dan IndexedDB tetap sama. Tes IPC mencakup prebuffer dari cache, promosi aset yang sama lewat Downloads, resolusi offline, serta Delete Download dan Undo.
+- Validasi di Windows host mencakup pencarian, playback, download YouTube, dan pemulihan sesi. Dalam benchmark IndexedDB dengan 5.000 entri, satu edit metadata sekarang hanya menulis 200 entri. Chunk yang berubah, revisi metadata, dan checkpoint dipublikasikan dalam satu transaksi. [Hasil benchmark dan verifikasi installer](PROJECT_SPEC.md#5-benchmark-dan-pengujian-ketahanan).
 
 ## Kontrak yang dipertahankan
 

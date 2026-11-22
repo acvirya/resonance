@@ -114,16 +114,26 @@ Untuk debug installer: `npm run tauri build -- --debug --bundles nsis --target x
 Benchmark Windows terpasang menggunakan build khusus `test-tools`, profil SQLite/WebView2 temporer dan IPC native nyata. Skrip menolak executable produksi yang tidak memiliki isolasi profil; seluruh proses turunan WebView2 ikut diukur. Hasil lima sampel dan batas cakupan ada pada [spesifikasi](docs/PROJECT_SPEC.md#5-benchmark-dan-pengujian-ketahanan).
 
 ```powershell
-npm run tauri build -- --features test-tools --target x86_64-pc-windows-msvc --bundles nsis
+$validationConfig = Join-Path (Get-Location) '.svelte-kit/windows-validation.json'
+New-Item -ItemType Directory -Force (Split-Path $validationConfig) | Out-Null
+@{ productName = 'Resonance Validation'; identifier = 'com.virya.resonance-validation' } |
+  ConvertTo-Json | Set-Content -LiteralPath $validationConfig -Encoding ascii
+npm run tauri build -- --features test-tools --target x86_64-pc-windows-msvc --bundles nsis --config $validationConfig
+cargo build --locked --manifest-path src-tauri/Cargo.toml --features test-tools --target x86_64-pc-windows-msvc --release --bin resonance-benchmark-fixture
 # Pasang installer hasil build ke lokasi pengujian, lalu berikan path executable itu:
+node tools/windows/installed-online-smoke.mjs 'C:\path-to-test-install\tauri-app.exe'
 node tools/windows/native-benchmark.mjs 'C:\path-to-test-install\tauri-app.exe'
 node tools/windows/native-soak.mjs 'C:\path-to-test-install\tauri-app.exe'
+$env:RESONANCE_SOAK_MODE = 'memory'
+$env:RESONANCE_REPORT = Join-Path (Get-Location) '.svelte-kit/native-soak-detached.json'
+node tools/windows/native-soak.mjs 'C:\path-to-test-install\tauri-app.exe'
+Remove-Item Env:RESONANCE_SOAK_MODE, Env:RESONANCE_REPORT
 $env:RESONANCE_BENCHMARK = '1'
-npx playwright test tests/browser/performance.spec.ts tests/browser/performance-downloads.spec.ts --workers=1
+npx playwright test tests/browser/performance.spec.ts tests/browser/performance-downloads.spec.ts tests/browser/performance-playback-session.spec.ts --workers=1
 Remove-Item Env:RESONANCE_BENCHMARK
 ```
 
-Soak default berjalan 120 menit, memakai tiga audio WAV immutable melalui server HTTP native, navigasi halaman, sinyal offline/online terkontrol dan pemulihan setelah proses dihentikan paksa. Ini tidak menggantikan tes koneksi OS, sleep dan perangkat audio pada Windows terpisah. Benchmark menulis JSON dan CPU profile ke `.svelte-kit/`.
+Smoke test online memakai satu klip YouTube untuk memeriksa Explore, playback, download, dan playback offline setelah restart. Soak default berjalan 120 menit dan memakai tiga audio WAV immutable melalui server HTTP native, navigasi halaman, serta sinyal offline/online terkontrol. Mode default menguji pemulihan setelah proses dihentikan paksa. Mode `memory` mempertahankan satu proses aplikasi, melepas koneksi CDP selama pengukuran, dan mencatat private working set serta private commit Tauri dan seluruh proses WebView2 dari Windows. `RESONANCE_SOAK_MINUTES` mengatur durasi, `RESONANCE_SOAK_SAMPLE_SECONDS` mengatur interval mode `memory`, dan `RESONANCE_SOAK_FIXTURE` memilih executable fixture dari target build khusus. Pengujian koneksi OS, sleep, dan perpindahan perangkat audio memerlukan pengujian Windows tersendiri. Benchmark menulis laporan ke `.svelte-kit/`.
 
 Backup katalog otomatis: setiap 24 jam selama aplikasi berjalan (7 salinan), sebelum restore (3), sebelum update (3), dan snapshot database sebelum migrasi (3). Settings menyediakan pilihan backup portable dan pratinjau sebelum konfirmasi restore. Lokasi: `music-library/data/backups` dalam app data; tidak menyertakan audio. Ekspor manual untuk salinan di tempat lain. Snapshot `.sqlite` pra-migrasi untuk pemulihan administratif ketika aplikasi ditutup, bukan impor JSON.
 

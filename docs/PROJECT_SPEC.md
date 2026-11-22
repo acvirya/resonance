@@ -142,6 +142,17 @@ Laporan: `.svelte-kit/browser-benchmark.json`, `.svelte-kit/downloads-benchmark.
 
 Pengulangan saat audit arsitektur pada 19 November 2026 mencatat median 909 ms hingga Collections siap, 197 ms dari input pencarian hingga hasil tampil, dan 33 ms dari klik favorit hingga perubahan tampil. Long task terpanjang 68 ms pada lima sampel katalog 100.000 track. Pada lima sampel Downloads dengan 10.000 job, median siap 848 ms, median Retry hingga perubahan tampil 7 ms, dan tidak ada long task. Pengukuran menggunakan fixture IPC yang sama dan IndexedDB nyata untuk Downloads. Laporan dan profil CPU audit berada di `.svelte-kit/architecture-audit-20261119/`.
 
+#### Penulisan antrean Playback saat metadata berubah
+
+Benchmark Chromium memakai IndexedDB nyata, 5.000 entri antrean, dan lima sampel per skenario. Delapan perubahan beruntun menyentuh delapan chunk berselang sekitar 10 ms. Pengukuran selesai ketika checkpoint perubahan terakhir tersimpan. IPC native disimulasikan.
+
+| Skenario | Entri ditulis sebelum | Entri ditulis sesudah | Median dari edit terakhir hingga commit |
+| --- | ---: | ---: | ---: |
+| Satu edit metadata | 5.000 | 200 | 25,7 → 5,6 ms |
+| Delapan edit metadata | 20.000–25.000 | 1.600 | 27,2 → 5,4 ms |
+
+Perubahan metadata sekarang hanya menulis chunk yang berubah. Tes integrasi membatalkan transaksi setelah penulisan chunk dijadwalkan dan memverifikasi pemulihan snapshot sebelumnya. Benchmark tidak merekam long task di kedua versi. Laporan sebelum dan sesudah tersimpan di `.svelte-kit/stage4-verification/playback-queue-before.json` dan `playback-queue-after.json`.
+
 ### Baseline backend terpisah
 
 Baseline debug build, cache OS hangat, 20 sampel; tidak dijumlahkan dengan angka browser atau aplikasi terpasang:
@@ -168,7 +179,21 @@ Remove-Item Env:RESONANCE_BENCHMARK
 
 Perintah benchmark aplikasi terpasang dan soak tersedia di [README](../README.md). Pengujian disk penuh memakai SQLITE_FULL asli melalui `max_page_count` dan injeksi ENOSPC/ruang tersedia; disk pengguna tidak sengaja dipenuhi.
 
-### Ketahanan dan Windows bersih
+### Verifikasi installer Tahap 4 di Windows host
+
+Pada 22 November 2026, installer NSIS x64 0.1.1 untuk verifikasi Tahap 4 terpasang dengan exit code 0. Paket memakai `test-tools`, identitas installer terpisah, dan profil SQLite/WebView2 temporer. SHA-256 paket `927595207569E61C13787AED01C2EC0D37FBA10FCA41B4E846EEAD9829D95A0B`.
+
+Smoke test memverifikasi diagnostik yt-dlp, NewPipe, dan FFmpeg, 15 baris hasil Explore langsung, playback YouTube dengan cache nonaktif, serta download yang selesai dalam 16,58 detik termasuk pemeriksaan daftar Downloaded. Setelah tutup dan buka lagi, antrean pulih paused, riwayat download tetap tersedia, dan audio offline dapat diputar dengan sinyal konektivitas WebView dikendalikan oleh pengujian. Fixture YouTube yang digunakan adalah `jNQXAC9IVRw`.
+
+Dalam run terpisah, proses aplikasi dihentikan paksa saat playback. Sesi dipulihkan pada proses baru dalam keadaan paused, tombol Play melanjutkan audio, dan run 1,59 menit selesai tanpa error.
+
+Tombol media global Windows Play/Pause berhasil memutar dan menjeda audio. Tombol Close dengan perilaku Hide to Tray berhasil menyembunyikan window sambil mempertahankan proses yang sama. Pembukaan ulang dari tray belum terverifikasi karena otomasi tidak menemukan kontrol untuk menampilkan ikon tersembunyi Windows.
+
+Pilot soak memutus koneksi CDP selama 2,02 menit dan mengambil 12 sampel pohon proses Windows. Playback menyelesaikan empat track dengan 12 perpindahan rute dan tanpa error. Private working set berkisar 125,89–141,87 MiB dan private commit 224,02–313,79 MiB, mencakup aplikasi dan proses turunannya termasuk WebView2. Durasi ini memverifikasi metode pengambilan sampel. Soak dua jam, perubahan perangkat audio, sleep–resume, dan upgrade versi belum dijalankan ulang pada build Tahap 4 ini.
+
+Laporan lokal berada di `.svelte-kit/stage4-verification/` dengan nama `windows-installation.json`, `windows-installed-smoke.json`, `windows-forced-restart.json`, `windows-desktop-smoke.json`, dan `windows-detached-soak.json`.
+
+### Ketahanan dan Windows bersih pada build sebelumnya
 
 Soak aplikasi terpasang selesai selama 120,37 menit: 239 perpindahan halaman melalui delapan halaman, 723 event audio dan tanpa error. Pengujian memakai tiga audio WAV immutable melalui proxy native, sinyal offline–online, pengambilan RAM berkala dan penghentian paksa di menit ke-60; antrean pulih dalam keadaan paused dan dapat dilanjutkan melalui Play. Satu download YouTube nyata selesai dalam 21,16 detik ketika playback tetap berjalan. WAV dan sinyal konektivitas terkontrol tidak mewakili streaming CDN dua jam atau pemutusan jaringan OS. Laporan: `.svelte-kit/native-soak.json` dan `.svelte-kit/native-soak-download.json`.
 
