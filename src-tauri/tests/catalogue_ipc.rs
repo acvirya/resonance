@@ -33,65 +33,6 @@ fn invoke(webview: &tauri::WebviewWindow<test::MockRuntime>, cmd: &str, body: Va
     .unwrap()
 }
 
-#[cfg(feature = "test-tools")]
-#[test]
-fn bilibili_link_looks_up_one_video_and_resolves_to_the_playback_proxy() {
-    use std::path::PathBuf;
-    use tauri_app_lib::{bilibili_resolver::BilibiliResolver, online};
-
-    let profile = tempfile::tempdir().unwrap();
-    let catalogue = Catalogue::new(profile.path()).unwrap();
-    let tool = PathBuf::from(env!("CARGO_BIN_EXE_resonance-test-tool"));
-    let youtube = YoutubeResolver::new(Tools::external(tool.clone(), tool.clone()));
-    let playback = Playback::new(youtube.clone(), catalogue.audio_cache()).unwrap();
-    let app = test::mock_builder()
-        .manage(catalogue)
-        .manage(youtube)
-        .manage(BilibiliResolver::new(tool))
-        .manage(playback)
-        .invoke_handler(tauri::generate_handler![
-            online::search_online,
-            playback::resolve_bilibili_stream,
-            commands::library_query,
-        ])
-        .build(test::mock_context(test::noop_assets()))
-        .unwrap();
-    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
-        .build()
-        .unwrap();
-    let result = invoke(
-        &webview,
-        "search_online",
-        json!({"query":"https://www.bilibili.com/en/video/BV1b4KPeYE5J/"}),
-    );
-    let tracks = result["tracks"].as_array().unwrap();
-    assert_eq!(tracks.len(), 1);
-    assert_eq!(tracks[0]["source"], "bilibili");
-    assert_eq!(tracks[0]["id"], "bilibili:BV1b4KPeYE5J");
-    assert_eq!(tracks[0]["title"], "Bilibili fixture");
-    assert_eq!(tracks[0]["artist"], Value::Null);
-    assert_eq!(tracks[0]["youtubeId"], Value::Null);
-    assert_eq!(result["nextOffset"], Value::Null);
-    assert_eq!(result["previousOffset"], Value::Null);
-    let stream = invoke(
-        &webview,
-        "resolve_bilibili_stream",
-        json!({"videoId":"BV1b4KPeYE5J"}),
-    );
-    assert_eq!(stream["provider"], "yt-dlp");
-    let url = reqwest::Url::parse(stream["url"].as_str().unwrap()).unwrap();
-    assert_eq!(url.host_str(), Some("127.0.0.1"));
-    assert!(url.path().starts_with("/stream/"));
-    assert_eq!(
-        invoke(
-            &webview,
-            "library_query",
-            json!({"query":{"scope":"library"}})
-        )["total"],
-        0
-    );
-}
-
 #[test]
 fn catalogue_and_undo_work_through_ipc_without_extractors() {
     let profile = tempfile::tempdir().unwrap();
@@ -177,15 +118,14 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
 #[test]
 fn online_search_overlays_saved_metadata_and_uses_shared_resolver_for_status() {
     use std::path::PathBuf;
-    use tauri_app_lib::{bilibili_resolver::BilibiliResolver, online};
+    use tauri_app_lib::online;
 
     let profile = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::new(profile.path()).unwrap();
     let tool = PathBuf::from(env!("CARGO_BIN_EXE_resonance-test-tool"));
-    let resolver = YoutubeResolver::new(Tools::external(tool.clone(), tool.clone()));
+    let resolver = YoutubeResolver::new(Tools::external(tool.clone(), tool));
     let app = test::mock_builder()
         .manage(catalogue.clone())
-        .manage(BilibiliResolver::new(tool))
         .manage(resolver)
         .invoke_handler(tauri::generate_handler![
             commands::library_action,

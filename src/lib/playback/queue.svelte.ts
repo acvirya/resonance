@@ -50,8 +50,6 @@ export class QueueStore {
   }
   set queue(tracks: Track[]) {
     this.items = entries(tracks);
-    if (this.previewSession && tracks.some((track) => track.source === 'youtube'))
-      this.previewSession = false;
   }
   get currentTrack(): Track | null {
     return this.current;
@@ -88,16 +86,7 @@ export class QueueStore {
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
   private generation = 0;
-  private loadingEntry = $state.raw<Track | null>(null);
-  private previewSession = $state(false);
-
-  get isPreviewSession(): boolean {
-    return (
-      this.previewSession ||
-      this.loadingEntry?.source === 'bilibili' ||
-      this.currentTrack?.source === 'bilibili'
-    );
-  }
+  private loadingEntry: Track | null = null;
   private offlineSources = new Set<string>();
   private failedEntries = new Set<string>();
   private unavailableSources = new Set<string>();
@@ -151,8 +140,7 @@ export class QueueStore {
         run: async () => {
           this.failedEntries.delete(track.queueEntryId!);
           this.unavailableSources.delete(trackIdentity(track));
-          if (track.source === 'bilibili') await this.playPreview(track);
-          else await this.playTrack(track);
+          await this.playTrack(track);
         },
       },
       {
@@ -169,9 +157,7 @@ export class QueueStore {
   private async refreshOffline(extra: (Track | null)[] = []): Promise<boolean> {
     if (connectivity.online) return true;
     const generation = this.generation;
-    const ids = [...this.queue, ...extra]
-      .filter((track): track is Track => track?.source === 'youtube' && isPlayable(track))
-      .map((track) => track.youtubeId!);
+    const ids = [...this.queue, ...extra].filter(isPlayable).map((track) => track.youtubeId!);
     const available = await lookupAvailableAudio(ids);
     if (generation !== this.generation) return false;
     this.offlineSources = available;
@@ -304,21 +290,6 @@ export class QueueStore {
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
     return this.playTrack(track);
-  }
-
-  playPreview(track: Track): Promise<boolean> {
-    return this.serialize(async () => {
-      const entry = newEntry(track);
-      if (!(await this.loadAndCommit(entry, false))) return false;
-      this.previewSession = true;
-      this.queue = [entry];
-      this.failedEntries.clear();
-      this.unavailableSources.clear();
-      this.history = [];
-      this.shufflePool = [];
-      this.shuffleCycleStarted = false;
-      return true;
-    });
   }
 
   /** Menyisipkan lagu tepat setelah lagu yang sedang aktif diputar */
@@ -489,10 +460,6 @@ export class QueueStore {
     if (!isPlayable(track)) return false;
     const generation = this.generation;
     if (!connectivity.online) {
-      if (track.source === 'bilibili') {
-        toasts.show('Connect to the internet to play this Bilibili video.', 'info');
-        return false;
-      }
       const snapshot = this.queue;
       const available = await lookupAvailableAudio([track.youtubeId!]);
       if (
@@ -528,7 +495,7 @@ export class QueueStore {
       this.history = [...this.history, previous].slice(-HISTORY_LIMIT);
     }
     this.currentTrack = track;
-    if (track.source === 'youtube') library.recordPlay(track);
+    library.recordPlay(track);
     void metadata.then((updated) => {
       if (
         !updated ||

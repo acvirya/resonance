@@ -112,37 +112,6 @@ test('a new app document restores paused', async ({ page, context }) => {
   ).toBeVisible();
 });
 
-test('Bilibili preview leaves the saved YouTube queue and position intact', async ({ page }) => {
-  await installTauriFixture(page);
-  await page.goto('/collections');
-  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
-  const footer = page.locator('footer');
-  await footer.getByRole('button', { name: 'Pause', exact: true }).click();
-  await expect(footer.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-  const progress = footer.getByRole('slider', { name: 'Track progress' });
-  await progress.fill('10');
-  await progress.dispatchEvent('change');
-  await queueSaved(page, 1);
-  const readCheckpoint = () =>
-    page.evaluate(() => JSON.parse(localStorage.getItem('resonance.v1.playback') ?? '{}'));
-  await expect.poll(readCheckpoint).toMatchObject({ currentTime: 10, wasPlaying: false });
-  await page.getByRole('link', { name: 'Explore', exact: true }).click();
-  await page
-    .getByRole('searchbox', { name: 'Search online' })
-    .fill('https://www.bilibili.com/en/video/BV1b4KPeYE5J/');
-  await page.getByRole('searchbox', { name: 'Search online' }).press('Enter');
-  await page.getByRole('button', { name: 'Play Bilibili fixture' }).click();
-  await expect(footer.getByRole('heading', { name: 'Bilibili fixture' })).toBeVisible();
-  expect(await readCheckpoint()).toMatchObject({ currentTime: 10, wasPlaying: false });
-  await footer.getByRole('button', { name: 'Toggle Queue', exact: true }).click();
-  await page.getByTitle('Clear Queue', { exact: true }).click();
-  await expect(footer.getByRole('heading', { name: 'No Track Selected' })).toBeVisible();
-  await page.reload();
-  await expect(footer.getByRole('heading', { name: 'YouTube Fixture' })).toBeVisible();
-  await expect(footer.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-  await expect(progress).toHaveValue('10');
-});
-
 test('corrupt playback settings do not prevent startup or playback', async ({ page }) => {
   await installTauriFixture(page);
   await page.addInitScript(() => localStorage.setItem('resonance.v1.playback', '{broken'));

@@ -2,62 +2,6 @@ import { navigate } from './navigation';
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
-test('plays, seeks, and pauses a direct Bilibili video from Explore without saving it', async ({
-  page,
-}) => {
-  await installTauriFixture(page);
-  await page.goto('/explore?tab=artists');
-  const query = 'https://www.bilibili.com/en/video/BV1b4KPeYE5J/';
-  const search = page.getByRole('searchbox', { name: 'Search online' });
-  await search.fill(query);
-  await search.press('Enter');
-  const preview = page.getByRole('region', { name: 'Bilibili preview' });
-  const play = preview.getByRole('button', { name: 'Play Bilibili fixture' });
-  await expect(play).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Track search pages' })).toHaveCount(0);
-  await play.click();
-  const pause = preview.getByRole('button', { name: 'Pause Bilibili fixture' });
-  await expect(pause).toBeVisible();
-  const footer = page.locator('footer');
-  await expect(footer.getByText('Bilibili fixture')).toBeVisible();
-  await expect(footer.getByRole('button', { name: 'Add to favorites' })).toHaveCount(0);
-  await expect(footer.getByRole('button', { name: 'Track actions' })).toHaveCount(0);
-  const progress = footer.getByRole('slider', { name: 'Track progress' });
-  await progress.fill('12');
-  await progress.dispatchEvent('change');
-  await expect.poll(async () => Number(await progress.inputValue())).toBeGreaterThanOrEqual(12);
-  await pause.click();
-  await expect(play).toBeVisible();
-  const calls = await page.evaluate(
-    () => (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls,
-  );
-  expect(calls).toContainEqual({ command: 'search_online', args: { query } });
-  expect(calls).toContainEqual({
-    command: 'resolve_bilibili_stream',
-    args: { videoId: 'BV1b4KPeYE5J' },
-  });
-  expect(calls.map(({ command }) => command)).not.toContain('resolve_stream');
-  expect(calls.map(({ command }) => command)).not.toContain('search_online_artists');
-  expect(calls.map(({ command }) => command)).not.toContain('online_metadata');
-  expect(calls.map(({ command }) => command)).not.toContain('library_action');
-});
-
-test('shows the Bilibili response and offers to retry a refused preview lookup', async ({
-  page,
-}) => {
-  await installTauriFixture(page);
-  await page.goto('/explore');
-  const search = page.getByRole('searchbox', { name: 'Search online' });
-  await search.fill('https://www.bilibili.com/video/BV13x41117TL/');
-  await search.press('Enter');
-  await expect(
-    page
-      .getByRole('region', { name: 'Bilibili preview' })
-      .getByText('Bilibili refused the request (HTTP 412)', { exact: false }),
-  ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
-});
-
 test('switches Explore results, opens an artist catalogue, and returns to the same search', async ({
   page,
 }) => {

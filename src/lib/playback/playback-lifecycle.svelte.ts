@@ -40,7 +40,7 @@ export function connectPlaybackSession(): () => void {
         try {
           published = await savePlaybackQueue(
             next.tracks,
-            () => (next.tracks === queue.queue && !queue.isPreviewSession ? capture() : next.state),
+            () => (next.tracks === queue.queue ? capture() : next.state),
             published,
           );
           checkpoint();
@@ -65,7 +65,7 @@ export function connectPlaybackSession(): () => void {
     };
   }
   function checkpoint() {
-    if (!ready || disposed || queue.isPreviewSession || published?.tracks !== queue.queue) return;
+    if (!ready || disposed || published?.tracks !== queue.queue) return;
     try {
       savePlaybackCheckpoint({
         ...capture(),
@@ -79,8 +79,7 @@ export function connectPlaybackSession(): () => void {
   const release = $effect.root(() => {
     const timeBucket = $derived(Math.floor(player.currentTime / 5));
     $effect(() => {
-      // Preview playback should leave the last saved catalogue session available on restart.
-      if (!ready || queue.isPreviewSession) return;
+      if (!ready) return;
       const tracks = queue.queue;
       if (tracks !== published?.tracks && tracks !== skipInitialWrite)
         untrack(() => void writeQueue(tracks));
@@ -97,7 +96,6 @@ export function connectPlaybackSession(): () => void {
         player.volume,
         player.isPlaying,
         timeBucket,
-        queue.isPreviewSession,
       ];
       void state;
       untrack(checkpoint);

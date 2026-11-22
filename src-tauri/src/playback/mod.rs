@@ -2,7 +2,6 @@
 pub mod proxy;
 
 use crate::{
-    bilibili_resolver::BilibiliResolver,
     media_storage::cache::AudioCache,
     youtube_resolver::{Provider, YoutubeResolver, video_url},
 };
@@ -32,19 +31,6 @@ impl Playback {
             preparations: Mutex::default(),
         })
     }
-}
-
-#[tauri::command]
-pub async fn resolve_bilibili_stream(
-    state: tauri::State<'_, Playback>,
-    resolver: tauri::State<'_, BilibiliResolver>,
-    video_id: String,
-) -> Result<ResolvedStream, String> {
-    let stream = resolver.resolve(&video_id).await?;
-    Ok(ResolvedStream {
-        url: state.proxy.register_bilibili(stream)?,
-        provider: Some(Provider::YtDlp),
-    })
 }
 
 #[tauri::command]

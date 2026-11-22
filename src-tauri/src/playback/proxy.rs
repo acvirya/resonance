@@ -1,6 +1,6 @@
 //! Loopback-only streaming bridge: forwards ranges and extractor headers without buffering a file.
 use crate::media_storage::cache::{AudioCache, CachedAudio};
-use crate::media_stream::{StreamInfo, StreamOrigin};
+use crate::youtube_resolver::{StreamInfo, stream_redirect_policy};
 use axum::{
     Router,
     body::Body,
@@ -18,7 +18,6 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 #[derive(Clone)]
 struct Target {
-    origin: StreamOrigin,
     url: String,
     headers: HashMap<String, String>,
     added: Instant,
@@ -37,26 +36,21 @@ const PREPARE_BYTES: usize = 256 * 1024;
 pub struct StreamProxy {
     port: u16,
     targets: Arc<Mutex<HashMap<String, Target>>>,
-    youtube_client: reqwest::Client,
-    bilibili_client: reqwest::Client,
+    client: reqwest::Client,
 }
 impl StreamProxy {
     pub fn start() -> Result<Self, String> {
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let client = |origin: StreamOrigin| {
-            reqwest::Client::builder()
-                .redirect(origin.redirect_policy())
-                .connect_timeout(Duration::from_secs(20))
-                .build()
-                .map_err(|e| e.to_string())
-        };
         let proxy = Self {
             port: listener.local_addr().map_err(|e| e.to_string())?.port(),
             targets: Arc::default(),
-            youtube_client: client(StreamOrigin::Youtube)?,
-            bilibili_client: client(StreamOrigin::Bilibili)?,
+            client: reqwest::Client::builder()
+                .redirect(stream_redirect_policy())
+                .connect_timeout(Duration::from_secs(20))
+                .build()
+                .map_err(|e| e.to_string())?,
         };
         let router = Router::new()
             .route("/stream/{token}", get(stream))
@@ -73,19 +67,8 @@ impl StreamProxy {
         });
         Ok(proxy)
     }
-    fn client(&self, origin: StreamOrigin) -> &reqwest::Client {
-        match origin {
-            StreamOrigin::Youtube => &self.youtube_client,
-            StreamOrigin::Bilibili => &self.bilibili_client,
-        }
-    }
-
     pub fn register(&self, info: StreamInfo) -> Result<String, String> {
-        self.register_target(info, StreamOrigin::Youtube, None, None)
-    }
-    pub(crate) fn register_bilibili(&self, info: StreamInfo) -> Result<String, String> {
-        StreamOrigin::Bilibili.validate_url(&info.url)?;
-        self.register_target(info, StreamOrigin::Bilibili, None, None)
+        self.register_target(info, None, None)
     }
     pub fn register_caching(
         &self,
@@ -93,7 +76,7 @@ impl StreamProxy {
         id: String,
         cache: AudioCache,
     ) -> Result<String, String> {
-        self.register_target(info, StreamOrigin::Youtube, None, Some((cache, id)))
+        self.register_target(info, None, Some((cache, id)))
     }
     pub fn register_cached(&self, audio: CachedAudio) -> Result<String, String> {
         self.register_target(
@@ -101,7 +84,6 @@ impl StreamProxy {
                 url: String::new(),
                 headers: HashMap::new(),
             },
-            StreamOrigin::Youtube,
             Some(audio),
             None,
         )
@@ -109,7 +91,6 @@ impl StreamProxy {
     fn register_target(
         &self,
         info: StreamInfo,
-        origin: StreamOrigin,
         local: Option<CachedAudio>,
         cache: Option<(AudioCache, String)>,
     ) -> Result<String, String> {
@@ -127,7 +108,6 @@ impl StreamProxy {
         targets.insert(
             token.clone(),
             Target {
-                origin,
                 url: info.url,
                 headers: info.headers,
                 added: Instant::now(),
@@ -159,7 +139,7 @@ impl StreamProxy {
             return Ok(());
         }
         let mut request = self
-            .client(target.origin)
+            .client
             .get(&target.url)
             .timeout(Duration::from_secs(12));
         for (key, value) in &target.headers {
@@ -247,7 +227,7 @@ async fn stream(
     if let Some(response) = prepared_response(&proxy, &target, &headers).await {
         return response;
     }
-    let mut request = proxy.client(target.origin).get(&target.url);
+    let mut request = proxy.client.get(&target.url);
     for (name, value) in &target.headers {
         request = request.header(name, value);
     }
@@ -269,10 +249,7 @@ async fn stream(
         "content-range",
         "accept-ranges",
     ] {
-        if name == "content-type" && target.origin == StreamOrigin::Bilibili && status.is_success()
-        {
-            builder = builder.header(name, "audio/mp4");
-        } else if let Some(value) = response.headers().get(name) {
+        if let Some(value) = response.headers().get(name) {
             builder = builder.header(name, value);
         }
     }
@@ -362,7 +339,7 @@ async fn prepared_response(
     let split = (prefix.bytes.len() as u64).min(end + 1);
     let head = prefix.bytes.slice(start as usize..split as usize);
     let mut upstream = if split <= end {
-        let mut request = proxy.client(target.origin).get(&target.url);
+        let mut request = proxy.client.get(&target.url);
         for (key, value) in &target.headers {
             request = request.header(key, value);
         }
@@ -531,76 +508,6 @@ fn byte_range(range: Option<&str>, length: u64) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn bilibili_proxy_forwards_referer_and_ranges_and_rejects_cross_origin_redirects() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let app = Router::new()
-                .route(
-                    "/audio",
-                    get(|headers: HeaderMap| async move {
-                        assert_eq!(
-                            headers["referer"],
-                            "https://www.bilibili.com/video/BV1b4KPeYE5J/"
-                        );
-                        assert_eq!(headers["range"], "bytes=2-4");
-                        (
-                            StatusCode::PARTIAL_CONTENT,
-                            [
-                                ("content-range", "bytes 2-4/6"),
-                                ("content-type", "application/octet-stream"),
-                            ],
-                            "cde",
-                        )
-                    }),
-                )
-                .route(
-                    "/redirect",
-                    get(move || async move {
-                        (
-                            StatusCode::TEMPORARY_REDIRECT,
-                            [("location", format!("http://{address}/audio"))],
-                        )
-                    }),
-                );
-            axum::serve(listener, app).await.unwrap();
-        });
-        let proxy = StreamProxy::start().unwrap();
-        let register = |path| {
-            proxy
-                .register_target(
-                    StreamInfo {
-                        url: format!("http://{address}/{path}"),
-                        headers: [(
-                            "Referer".into(),
-                            "https://www.bilibili.com/video/BV1b4KPeYE5J/".into(),
-                        )]
-                        .into(),
-                    },
-                    StreamOrigin::Bilibili,
-                    None,
-                    None,
-                )
-                .unwrap()
-        };
-        let client = reqwest::Client::new();
-        let response = client
-            .get(register("audio"))
-            .header("range", "bytes=2-4")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
-        assert_eq!(response.headers()["content-range"], "bytes 2-4/6");
-        assert_eq!(response.headers()["content-type"], "audio/mp4");
-        assert_eq!(response.text().await.unwrap(), "cde");
-        let response = client.get(register("redirect")).send().await.unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-        server.abort();
-    }
-
     #[tokio::test]
     async fn prepares_only_a_prefix_reuses_it_and_cancels_without_a_background_download() {
         let dir = tempfile::tempdir().unwrap();

@@ -804,22 +804,6 @@ export async function installTauriFixture(
                 return null;
               case 'search_online':
                 if (args.query === 'offline') throw 'Network unavailable';
-                if (args.query === 'https://www.bilibili.com/en/video/BV1b4KPeYE5J/') {
-                  return {
-                    tracks: [
-                      {
-                        id: 'bilibili:BV1b4KPeYE5J',
-                        source: 'bilibili',
-                        title: 'Bilibili fixture',
-                        duration: 30,
-                      },
-                    ],
-                    nextOffset: null,
-                    previousOffset: null,
-                  };
-                }
-                if (args.query === 'https://www.bilibili.com/video/BV13x41117TL/')
-                  throw 'Bilibili refused the request (HTTP 412). Try again later or try another public video.';
                 if (args.query === 'paginated tracks') {
                   const first = { ...remote, title: 'First search page', musicMetadata: true };
                   const next = {
@@ -906,9 +890,6 @@ export async function installTauriFixture(
               case 'cancel_prepared_stream':
               case 'consume_prepared_stream':
                 return;
-              case 'resolve_bilibili_stream':
-                if (args.videoId !== 'BV1b4KPeYE5J') throw new Error('Unexpected Bilibili ID');
-                return { url: `${location.origin}/fixture.wav`, provider: 'yt-dlp' };
               case 'prepare_stream':
               case 'resolve_stream':
                 if (playbackDelay)

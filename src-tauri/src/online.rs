@@ -1,6 +1,5 @@
 //! Online browsing and catalogue enrichment commands.
 use crate::{
-    bilibili_resolver::{BilibiliResolver, link_video_id},
     catalogue::Catalogue,
     models::Track,
     youtube_resolver::{
@@ -12,18 +11,10 @@ use crate::{
 #[tauri::command]
 pub async fn search_online(
     resolver: tauri::State<'_, YoutubeResolver>,
-    bilibili: tauri::State<'_, BilibiliResolver>,
     catalogue: tauri::State<'_, Catalogue>,
     query: String,
     offset: Option<usize>,
 ) -> Result<TrackSearchPage, String> {
-    if let Some(id) = link_video_id(&query)? {
-        return Ok(TrackSearchPage {
-            tracks: vec![bilibili.inspect(&id).await?],
-            previous_offset: None,
-            next_offset: None,
-        });
-    }
     let mut page = resolver
         .search_all(&query, offset.unwrap_or_default())
         .await?;
