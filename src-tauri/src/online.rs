@@ -536,7 +536,7 @@ mod preparation_tests {
 
     #[tokio::test]
     async fn exact_source_and_applied_ai_metadata_are_reused_before_requesting_youtube_music() {
-        use crate::metadata_ai::{Outcome, Usage};
+        use crate::llm_metadata::{MetadataStore, Outcome, Usage};
         use axum::{Router, routing::post};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -591,23 +591,24 @@ mod preparation_tests {
         )
         .unwrap();
         drop(sql);
-        library.enqueue_metadata(id, true).unwrap();
-        let job = library.claim_metadata().unwrap().unwrap();
+        let store = MetadataStore::new(library);
+        store.enqueue_metadata(id, true).unwrap();
+        let job = store.claim_metadata().unwrap().unwrap();
         let proposal = serde_json::from_value(serde_json::json!({
             "fields": {"titles": [{"name": "AI title", "textLanguage": "English"}]}
         }))
         .unwrap();
-        library
+        store
             .finish_metadata(
                 &job,
-                &library.metadata_configuration().unwrap(),
+                &store.metadata_configuration().unwrap(),
                 &Outcome {
                     usage: Usage::default(),
                     result: Ok(proposal),
                 },
             )
             .unwrap();
-        library
+        store
             .approve_metadata_with_edits(id, &job.token, true, Default::default())
             .unwrap();
         state.resolver = state.resolver.clone().with_music_endpoint(url);

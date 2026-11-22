@@ -1,10 +1,10 @@
-use super::{
-    Configuration, Failure, Fields, LocalizedTitle, Outcome, Proposal, Result, Usage, Work, clean,
-    normalize_artists, normalize_titles,
-};
+use super::{Configuration, Failure, Outcome, Proposal, Result, Usage, Work};
 use super::{
     openrouter_catalogue::{Catalogue, Model, RequestSettings, ResponseFormat, Route},
     provider_http,
+};
+use crate::catalogue::metadata::{
+    Fields, LocalizedTitle, clean, normalize_artists, normalize_titles,
 };
 use crate::youtube_resolver::{VideoText, YoutubeResolver};
 use reqwest::{Client, RequestBuilder};

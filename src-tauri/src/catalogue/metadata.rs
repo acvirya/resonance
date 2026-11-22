@@ -1,24 +1,16 @@
-//! Video-derived metadata and manual edits retain a source snapshot for refreshes.
-mod catalogue;
-mod commands;
-mod credentials;
+//! Catalogue metadata, source snapshots, and undoable application of accepted fields.
 mod migration;
-mod openrouter_catalogue;
-mod provider_http;
-mod providers;
-pub use catalogue::*;
-pub use commands::*;
 pub(crate) use migration::old_track;
+pub(crate) use migration::{install_eligibility_index, rebuild_search, reset_legacy_metadata};
 
-use crate::models::Track;
-use rusqlite::{Connection, params};
+use super::{Catalogue, Result, err};
+use crate::{
+    history,
+    models::{Track, validate_youtube_id},
+};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-
-type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +106,7 @@ impl Track {
             .is_some_and(|metadata| metadata.manual.album)
     }
 
-    fn needs_source_album(&self) -> bool {
+    pub(crate) fn needs_source_album(&self) -> bool {
         self.music_metadata
             && self
                 .metadata
@@ -151,12 +143,6 @@ pub struct Fields {
     pub artists: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_description: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Proposal {
-    pub fields: Fields,
 }
 
 fn metadata_for(track: &mut Track) -> TrackMetadata {
@@ -324,13 +310,13 @@ fn restore_source(track: &mut Track, recovered_album: Option<Option<String>>) ->
     Ok(())
 }
 
-fn apply_proposal(track: &mut Track, extraction_id: String, proposal: Proposal) {
+fn apply_extraction(track: &mut Track, extraction_id: String, fields: Fields) {
     let mut metadata = metadata_for(track);
     let Fields {
         titles,
         artists,
         context_description,
-    } = proposal.fields;
+    } = fields;
     if !titles.is_empty() {
         metadata.fields.titles = titles;
         metadata.manual.titles = false;
@@ -347,12 +333,12 @@ fn apply_proposal(track: &mut Track, extraction_id: String, proposal: Proposal) 
     project(track, metadata);
 }
 
-fn clean(value: &str, max: usize) -> Option<String> {
+pub(crate) fn clean(value: &str, max: usize) -> Option<String> {
     let value: String = value.trim().chars().take(max).collect();
     (!value.is_empty()).then_some(value)
 }
 
-fn normalize_titles(titles: Vec<LocalizedTitle>) -> Vec<LocalizedTitle> {
+pub(crate) fn normalize_titles(titles: Vec<LocalizedTitle>) -> Vec<LocalizedTitle> {
     let mut seen = HashSet::new();
     titles
         .into_iter()
@@ -370,7 +356,7 @@ fn normalize_titles(titles: Vec<LocalizedTitle>) -> Vec<LocalizedTitle> {
         .collect()
 }
 
-fn normalize_artists(artists: Vec<String>) -> Vec<String> {
+pub(crate) fn normalize_artists(artists: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
     artists
         .into_iter()
@@ -397,4 +383,141 @@ pub(crate) fn write_track(db: &Connection, track: &Track) -> Result<()> {
     )
     .map_err(err)?;
     Ok(())
+}
+
+impl Catalogue {
+    pub fn edit_metadata(&self, id: &str, edits: MetadataEdits) -> Result<()> {
+        validate_youtube_id(id)?;
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let json: String = tx
+            .query_row(
+                "SELECT json FROM tracks WHERE youtube_id=?1 AND in_library=1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(err)?
+            .ok_or("Add the track to Collections before editing its metadata")?;
+        if !edits.is_empty() {
+            let mut track = serde_json::from_str(&json).map_err(err)?;
+            apply_edits(&mut track, edits)?;
+            journal_change(&tx, "Edit metadata", || write_track(&tx, &track))?;
+        }
+        tx.commit().map_err(err)
+    }
+}
+
+/// Apply accepted fields to a track inside the review transaction.
+pub(crate) fn write_extraction(
+    tx: &Transaction<'_>,
+    mut track: Track,
+    token: String,
+    fields: Fields,
+    edits: MetadataEdits,
+) -> Result<()> {
+    apply_extraction(&mut track, token, fields);
+    apply_edits(&mut track, edits)?;
+    write_track(tx, &track)
+}
+
+/// Restore source fields in the same transaction that invalidates extraction work.
+pub(crate) fn reset_on(
+    tx: &Transaction<'_>,
+    id: &str,
+    recovered_album: Option<Option<String>>,
+    invalidate_work: impl FnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    let json: String = tx
+        .query_row(
+            "SELECT json FROM tracks WHERE youtube_id=?1 AND in_library=1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(err)?
+        .ok_or("Add the track to Collections before resetting its metadata")?;
+    let mut track: Track = serde_json::from_str(&json).map_err(err)?;
+    if track.metadata.is_some() {
+        let previously_extracted = track.has_extracted_metadata();
+        restore_source(&mut track, recovered_album)?;
+        journal_change(tx, "Reset metadata", || {
+            // Invalidate before writing so the membership trigger cannot start new work.
+            invalidate_work(previously_extracted)?;
+            write_track(tx, &track)
+        })?;
+    }
+    Ok(())
+}
+
+pub(crate) fn journal_change<T>(
+    tx: &Transaction<'_>,
+    label: &str,
+    write: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    history::begin(tx, label)?;
+    let result = write()?;
+    history::finish(tx)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn accepted_fields_replace_values_and_empty_fields_keep_manual_values() {
+        let mut track: Track = serde_json::from_value(json!({
+            "id": "youtube:abcdefghijk", "youtubeId": "abcdefghijk", "source": "youtube",
+            "title": "Source title", "artist": "Source performer", "album": "Source album",
+            "musicMetadata": true, "duration": 120
+        }))
+        .unwrap();
+        apply_edits(
+            &mut track,
+            [
+                (
+                    "titles".into(),
+                    json!([{"name": "My title", "textLanguage": "English"}]),
+                ),
+                ("artists".into(), json!(["My performer"])),
+                ("contextDescription".into(), json!("My notes")),
+            ]
+            .into(),
+        )
+        .unwrap();
+        apply_extraction(
+            &mut track,
+            "accepted-proposal".into(),
+            Fields {
+                titles: vec![LocalizedTitle {
+                    name: "Extracted title".into(),
+                    text_language: "English".into(),
+                }],
+                artists: vec![],
+                context_description: Some("   ".into()),
+            },
+        );
+
+        assert_eq!(track.title, "Extracted title");
+        assert_eq!(track.artist.as_deref(), Some("My performer"));
+        assert_eq!(track.album.as_deref(), Some("Source album"));
+        assert_eq!(track.metadata_edit_state(), MetadataEditState::User);
+        let metadata = track.metadata.as_ref().unwrap();
+        assert_eq!(metadata.fields.titles.len(), 1);
+        assert!(!metadata.manual.titles);
+        assert!(metadata.manual.artists);
+        assert_eq!(
+            metadata.fields.context_description.as_deref(),
+            Some("My notes")
+        );
+
+        restore_source(&mut track, None).unwrap();
+        assert_eq!(track.title, "Source title");
+        assert_eq!(track.artist.as_deref(), Some("Source performer"));
+        assert_eq!(track.metadata_edit_state(), MetadataEditState::Youtube);
+    }
 }

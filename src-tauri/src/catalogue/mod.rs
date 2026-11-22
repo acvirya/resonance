@@ -3,6 +3,7 @@ pub mod backup;
 pub mod backups;
 pub mod batch;
 pub mod commands;
+pub mod metadata;
 
 use crate::models::{AudioSource, Track};
 use crate::{
@@ -121,7 +122,7 @@ pub struct ImportTrack {
 impl Catalogue {
     pub fn new(root: &Path) -> Result<Self> {
         fs::create_dir_all(root.join("data")).map_err(err)?;
-        backups::before_migration(root, crate::metadata_ai::SCHEMA_VERSION)?;
+        backups::before_migration(root, crate::persistence::SCHEMA_VERSION)?;
         let database = Database::new(root);
         let storage = MediaStorage::new(database.clone())?;
         let catalogue = Self { database, storage };
@@ -197,7 +198,7 @@ impl Catalogue {
               COMMIT;").map_err(err)?;
         }
         crate::history::install(&mut db)?;
-        crate::metadata_ai::install(&mut db)?;
+        crate::persistence::migrate_metadata(&mut db)?;
         catalogue.storage.recover_on_startup()?;
         Ok(catalogue)
     }
@@ -298,6 +299,10 @@ impl Catalogue {
         }
         tx.commit().map_err(err)
     }
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
+
     pub fn root(&self) -> &Path {
         self.database.root()
     }
@@ -340,7 +345,7 @@ impl Catalogue {
                 && !saved.has_extracted_metadata()
                 && ((!saved.music_metadata_resolved && refresh) || !saved.music_metadata);
             if upgrade {
-                crate::metadata_ai::refresh_source(&mut track, &mut saved);
+                metadata::refresh_source(&mut track, &mut saved);
             } else {
                 track.title = saved.title;
                 track.artist = saved.artist;
@@ -453,7 +458,7 @@ impl Catalogue {
                 )
                 .map_err(err)?;
             let mut current = serde_json::from_str(&json).map_err(err)?;
-            crate::metadata_ai::manual_edit(&mut current, requested)?;
+            metadata::manual_edit(&mut current, requested)?;
             current
         } else {
             Self::upsert(&tx, track, action == "remember")?
@@ -478,7 +483,7 @@ impl Catalogue {
                 .map_err(err)?;
             }
             "metadata" => {
-                crate::metadata_ai::write_track(&tx, &track)?;
+                metadata::write_track(&tx, &track)?;
             }
             "remember" => {}
             _ => return Err("Unknown collection action".into()),

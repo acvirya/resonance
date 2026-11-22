@@ -1,7 +1,7 @@
 //! One-time rewrite of stored tracks and their generated Undo snapshots.
 use super::{LocalizedTitle, ManualFields, Result, SourceMetadata, TrackMetadata, err, project};
 use crate::models::Track;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, params};
 use serde_json::Value;
 use std::fmt::Write;
 
@@ -230,4 +230,50 @@ fn rewrite_undo(sql: &str) -> Result<String> {
         "UPDATE tracks SET {} WHERE {predicate}",
         columns.join(",")
     ))
+}
+
+pub(crate) fn install_eligibility_index(tx: &Transaction<'_>) -> Result<()> {
+    // New and YouTube tracks use source metadata. A manual field or an applied extraction excludes the whole track.
+    let source =
+        "in_library=1 AND edited=0 AND json_extract(json,'$.metadata.extractionId') IS NULL";
+    let incomplete = format!("{source} AND (
+        NOT coalesce(json_extract(json,'$.musicTitleAvailable'),json_extract(json,'$.musicMetadata'),0)
+        OR trim(artist)='')");
+    tx.execute_batch(&format!(
+        "DROP INDEX IF EXISTS metadata_track_members;
+         DROP INDEX IF EXISTS metadata_incomplete_members;
+         DROP INDEX IF EXISTS metadata_source_members;
+         DROP VIEW IF EXISTS metadata_source_tracks;
+         CREATE INDEX metadata_source_members ON tracks(youtube_id) WHERE {source};
+         CREATE VIEW metadata_source_tracks AS
+         SELECT youtube_id FROM tracks INDEXED BY metadata_source_members WHERE {source};
+         CREATE INDEX metadata_incomplete_members ON tracks(youtube_id) WHERE {incomplete};
+         DROP VIEW IF EXISTS metadata_incomplete_tracks;
+         CREATE VIEW metadata_incomplete_tracks AS
+         SELECT youtube_id FROM tracks INDEXED BY metadata_incomplete_members WHERE {incomplete};"
+    ))
+    .map_err(err)
+}
+
+pub(crate) fn reset_legacy_metadata(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "DROP TRIGGER IF EXISTS tracks_insert;
+         DROP TRIGGER IF EXISTS tracks_update;
+         DROP TRIGGER IF EXISTS tracks_metadata_insert;
+         DROP TRIGGER IF EXISTS tracks_metadata_update;
+         DROP VIEW IF EXISTS searchable_tracks;
+         DROP VIEW IF EXISTS metadata_incomplete_tracks;",
+    )
+    .map_err(err)?;
+    catalogue(tx)
+}
+
+pub(crate) fn rebuild_search(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("search.sql")).map_err(err)?;
+    tx.execute_batch(
+        "DELETE FROM search;
+         INSERT INTO search(rowid,youtube_id,title,artist,album)
+         SELECT rowid,youtube_id,title,artist,album FROM searchable_tracks;",
+    )
+    .map_err(err)
 }

@@ -1,6 +1,7 @@
 use super::Result;
-use crate::{catalogue::Catalogue, persistence::source_key};
+use crate::persistence::source_key;
 use serde::Deserialize;
+use std::path::Path;
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -10,8 +11,8 @@ pub enum ProviderKey {
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-fn entry(library: &Catalogue, provider: ProviderKey) -> Result<keyring::Entry> {
-    let profile = source_key(&library.root().to_string_lossy());
+fn entry(root: &Path, provider: ProviderKey) -> Result<keyring::Entry> {
+    let profile = source_key(&root.to_string_lossy());
     let account = match provider {
         ProviderKey::OpenRouter => "openrouter",
     };
@@ -20,8 +21,8 @@ fn entry(library: &Catalogue, provider: ProviderKey) -> Result<keyring::Entry> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn get(library: &Catalogue, provider: ProviderKey) -> Result<Option<Zeroizing<String>>> {
-    match entry(library, provider)?.get_password() {
+pub(super) fn get(root: &Path, provider: ProviderKey) -> Result<Option<Zeroizing<String>>> {
+    match entry(root, provider)?.get_password() {
         Ok(password) => Ok(Some(Zeroizing::new(password))),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(_) => Err("Could not read the API key from the system credential store".into()),
@@ -30,11 +31,11 @@ pub(super) fn get(library: &Catalogue, provider: ProviderKey) -> Result<Option<Z
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn set(
-    library: &Catalogue,
+    root: &Path,
     provider: ProviderKey,
     value: Option<Zeroizing<String>>,
 ) -> Result<()> {
-    let entry = entry(library, provider)?;
+    let entry = entry(root, provider)?;
     match value {
         Some(value) => {
             let value = value.trim();
@@ -54,12 +55,12 @@ pub(super) fn set(
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-pub(super) fn get(_: &Catalogue, _: ProviderKey) -> Result<Option<Zeroizing<String>>> {
+pub(super) fn get(_: &Path, _: ProviderKey) -> Result<Option<Zeroizing<String>>> {
     Err("API key storage is unavailable on this platform".into())
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-pub(super) fn set(_: &Catalogue, _: ProviderKey, _: Option<Zeroizing<String>>) -> Result<()> {
+pub(super) fn set(_: &Path, _: ProviderKey, _: Option<Zeroizing<String>>) -> Result<()> {
     Err("API key storage is unavailable on this platform".into())
 }
 
@@ -70,8 +71,8 @@ mod tests {
     #[test]
     fn credential_manager_round_trip_is_profile_scoped() {
         let temp = tempfile::tempdir().unwrap();
-        let library = Catalogue::new(&temp.path().join("one")).unwrap();
-        let other = Catalogue::new(&temp.path().join("two")).unwrap();
+        let library = temp.path().join("one");
+        let other = temp.path().join("two");
         let key = "fake-metadata-key-used-only-in-tests";
         assert!(
             set(

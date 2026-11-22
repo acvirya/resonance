@@ -1,7 +1,7 @@
 use serde_json::json;
 use tauri_app_lib::{
-    catalogue::{Catalogue, Query},
-    metadata_ai::{Category, Failure, MetadataEditState, Outcome, Proposal, Usage},
+    catalogue::{Catalogue, Query, metadata::MetadataEditState},
+    llm_metadata::{Category, Failure, MetadataStore, Outcome, Proposal, Usage},
     models::Track,
 };
 
@@ -13,12 +13,14 @@ const PLAYBACK: &str = "zyxwvutsrqp";
 fn video_metadata_approval_indexes_language_variants_and_keeps_youtube_music_album() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     let mut incomplete = missing_title(SONG);
     incomplete.artist = None;
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
     db.remember(incomplete, "add").unwrap();
-    let work = db.claim_metadata().unwrap().unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
     let mut outcome = success();
     let proposal = outcome.result.as_mut().ok().unwrap();
     proposal.fields = serde_json::from_value(json!({
@@ -30,25 +32,29 @@ fn video_metadata_approval_indexes_language_variants_and_keeps_youtube_music_alb
         "contextDescription": "An original song about growth."
     }))
     .unwrap();
-    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &outcome)
+    store
+        .finish_metadata(&work, &store.metadata_configuration().unwrap(), &outcome)
         .unwrap();
-    db.approve_metadata_with_edits(
-        SONG,
-        &work.token,
-        false,
-        serde_json::from_value(json!({
-            "titles": [
-                {"textLanguage": "Chinese", "name": "致川流的无名诗"},
-                {"textLanguage": "Latin", "name": "Carmen Anonymum"}
-            ],
-            "contextDescription": "Reviewed context."
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    store
+        .approve_metadata_with_edits(
+            SONG,
+            &work.token,
+            false,
+            serde_json::from_value(json!({
+                "titles": [
+                    {"textLanguage": "Chinese", "name": "致川流的无名诗"},
+                    {"textLanguage": "Latin", "name": "Carmen Anonymum"}
+                ],
+                "contextDescription": "Reviewed context."
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    drop(store);
     drop(db);
 
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     let saved = db.get(SONG).unwrap().unwrap();
     assert_eq!(saved.title, "致川流的无名诗");
     assert_eq!(saved.artist.as_deref(), Some("Akie 秋绘"));
@@ -70,7 +76,7 @@ fn video_metadata_approval_indexes_language_variants_and_keeps_youtube_music_alb
     assert_eq!(search("Flumen"), 0);
     db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
     assert_eq!(search("Carmen Anonymum"), 0);
-    let review = db.metadata_jobs(Category::Confirmation, "", 0).unwrap();
+    let review = store.metadata_jobs(Category::Confirmation, "", 0).unwrap();
     assert_eq!(review.total, 1);
     assert_eq!(
         review.items[0].proposal.as_ref().unwrap().fields.titles[1].text_language,
@@ -121,49 +127,62 @@ fn success() -> Outcome {
 fn missing_music_metadata_queues_with_opt_in_and_recovers_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(missing_title(SONG), "add").unwrap();
     db.remember(track("completed__"), "add").unwrap();
     db.remember(missing_title(OTHER), "recent").unwrap();
-    assert!(db.enqueue_metadata(OTHER, true).is_err());
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    assert!(db.claim_metadata().unwrap().is_none());
+    assert!(store.enqueue_metadata(OTHER, true).is_err());
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    assert!(store.claim_metadata().unwrap().is_none());
 
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(1));
     assert_eq!(
-        db.metadata_jobs(Category::Queue, "lookup", 0)
+        store
+            .metadata_jobs(Category::Queue, "lookup", 0)
             .unwrap()
             .total,
         0
     );
     assert_eq!(
-        db.metadata_jobs(Category::Queue, "Music", 0).unwrap().total,
+        store
+            .metadata_jobs(Category::Queue, "Music", 0)
+            .unwrap()
+            .total,
         1
     );
     db.remember(missing_title(OTHER), "add").unwrap();
-    assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 2);
+    assert_eq!(
+        store.metadata_jobs(Category::Queue, "", 0).unwrap().total,
+        2
+    );
 
-    let claimed = db.claim_metadata().unwrap().unwrap();
+    let claimed = store.claim_metadata().unwrap().unwrap();
     assert_eq!(claimed.input_title, "Official lookup title");
+    drop(store);
     drop(db);
 
     let db = Catalogue::new(root.path()).unwrap();
-    db.recover_metadata_jobs().unwrap();
-    db.configure_metadata(|config| config.auto_extract = false)
+    let store = MetadataStore::new(&db);
+    store.recover_metadata_jobs().unwrap();
+    store
+        .configure_metadata(|config| config.auto_extract = false)
         .unwrap();
-    assert!(db.claim_metadata().unwrap().is_none());
-    db.enqueue_metadata(SONG, true).unwrap();
-    let manual = db.claim_metadata().unwrap().unwrap();
+    assert!(store.claim_metadata().unwrap().is_none());
+    store.enqueue_metadata(SONG, true).unwrap();
+    let manual = store.claim_metadata().unwrap().unwrap();
     assert_eq!(manual.track.youtube_id.as_deref(), Some(SONG));
     assert_eq!(manual.attempt, 1);
-    assert!(db.claim_metadata().unwrap().is_none());
+    assert!(store.claim_metadata().unwrap().is_none());
 }
 
 #[test]
 fn seeds_only_indexed_gaps_and_queues_new_collection_tracks_in_the_same_write() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     sql.execute(
         "WITH RECURSIVE fixture(n) AS (
@@ -185,19 +204,23 @@ fn seeds_only_indexed_gaps_and_queues_new_collection_tracks_in_the_same_write() 
     assert!(plan.contains("metadata_incomplete_members"), "{plan}");
 
     db.remember(missing_title(SONG), "add").unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(1));
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
 
     let mut lacking_artist = track(OTHER);
     lacking_artist.artist = None;
     db.remember(lacking_artist.clone(), "recent").unwrap();
-    assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 1);
+    assert_eq!(
+        store.metadata_jobs(Category::Queue, "", 0).unwrap().total,
+        1
+    );
     db.remember(lacking_artist, "add").unwrap();
     db.remember(track(PLAYBACK), "add").unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    let queue = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    let queue = store.metadata_jobs(Category::Queue, "", 0).unwrap();
     assert_eq!(queue.total, 2);
     assert!(
         queue
@@ -211,6 +234,7 @@ fn seeds_only_indexed_gaps_and_queues_new_collection_tracks_in_the_same_write() 
 fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_edits() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(SONG), "add").unwrap();
     let mut protected = missing_title(OTHER);
     protected.artist = None;
@@ -222,18 +246,21 @@ fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_ed
         MetadataEditState::User
     );
 
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    db.configure_metadata(|config| config.override_youtube_music = true)
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    store
+        .configure_metadata(|config| config.override_youtube_music = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
-    let job = db.claim_metadata().unwrap().unwrap();
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(1));
+    let job = store.claim_metadata().unwrap().unwrap();
     assert_eq!(job.track.youtube_id.as_deref(), Some(SONG));
     assert_eq!(job.track.metadata_edit_state(), MetadataEditState::Youtube);
-    db.finish_metadata(&job, &db.metadata_configuration().unwrap(), &success())
+    store
+        .finish_metadata(&job, &store.metadata_configuration().unwrap(), &success())
         .unwrap();
-    db.approve_metadata(SONG, &job.token, false).unwrap();
+    store.approve_metadata(SONG, &job.token, false).unwrap();
     let updated = db.get(SONG).unwrap().unwrap();
     assert_eq!(updated.metadata_edit_state(), MetadataEditState::Ai);
     assert_eq!(updated.title, "AI title");
@@ -243,15 +270,23 @@ fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_ed
     let mut incoming = track(SONG);
     incoming.title = "Late YouTube lookup".into();
     assert_eq!(db.remember(incoming, "remember").unwrap().title, "AI title");
+    drop(store);
     drop(db);
 
     let db = Catalogue::new(root.path()).unwrap();
-    assert!(db.metadata_configuration().unwrap().override_youtube_music);
+    let store = MetadataStore::new(&db);
+    assert!(
+        store
+            .metadata_configuration()
+            .unwrap()
+            .override_youtube_music
+    );
     for override_youtube_music in [false, true] {
-        db.configure_metadata(|config| config.override_youtube_music = override_youtube_music)
+        store
+            .configure_metadata(|config| config.override_youtube_music = override_youtube_music)
             .unwrap();
-        assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-        assert!(db.claim_metadata().unwrap().is_none());
+        assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+        assert!(store.claim_metadata().unwrap().is_none());
     }
     let mut shallow = track(PLAYBACK);
     shallow.music_metadata = false;
@@ -261,7 +296,7 @@ fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_ed
         MetadataEditState::New
     );
     assert_eq!(
-        db.metadata_jobs(Category::Queue, "", 0).unwrap().items[0].edit_state,
+        store.metadata_jobs(Category::Queue, "", 0).unwrap().items[0].edit_state,
         MetadataEditState::New
     );
     assert_eq!(
@@ -270,7 +305,7 @@ fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_ed
             .metadata_edit_state(),
         MetadataEditState::Youtube
     );
-    let pending = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    let pending = store.metadata_jobs(Category::Queue, "", 0).unwrap();
     assert_eq!(pending.total, 1);
     assert_eq!(pending.items[0].edit_state, MetadataEditState::Youtube);
 }
@@ -279,14 +314,16 @@ fn override_seeds_source_tracks_and_never_requeues_applied_metadata_or_manual_ed
 fn enabling_both_scan_settings_reuses_existing_jobs_across_policy_changes() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(SONG), "add").unwrap();
-    db.configure_metadata(|config| {
-        config.auto_extract = true;
-        config.override_youtube_music = true;
-    })
-    .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
-    let work = db.claim_metadata().unwrap().unwrap();
+    store
+        .configure_metadata(|config| {
+            config.auto_extract = true;
+            config.override_youtube_music = true;
+        })
+        .unwrap();
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(1));
+    let work = store.claim_metadata().unwrap().unwrap();
     let outcome = Outcome {
         usage: Usage::default(),
         result: Err(Failure {
@@ -296,30 +333,39 @@ fn enabling_both_scan_settings_reuses_existing_jobs_across_policy_changes() {
             retry_after: None,
         }),
     };
-    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &outcome)
+    store
+        .finish_metadata(&work, &store.metadata_configuration().unwrap(), &outcome)
         .unwrap();
 
-    db.configure_metadata(|config| config.override_youtube_music = false)
+    store
+        .configure_metadata(|config| config.override_youtube_music = false)
         .unwrap();
     db.remember(track(SONG), "remember").unwrap();
-    assert!(db.claim_metadata().unwrap().is_none());
-    db.configure_metadata(|config| config.auto_extract = false)
+    assert!(store.claim_metadata().unwrap().is_none());
+    store
+        .configure_metadata(|config| config.auto_extract = false)
         .unwrap();
-    db.configure_metadata(|config| config.override_youtube_music = true)
+    store
+        .configure_metadata(|config| config.override_youtube_music = true)
         .unwrap();
     db.remember(track(OTHER), "add").unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    db.configure_metadata(|config| config.auto_extract = true)
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(1));
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
     for enabled in [false, true, false, true] {
-        db.configure_metadata(|config| config.auto_extract = enabled)
+        store
+            .configure_metadata(|config| config.auto_extract = enabled)
             .unwrap();
     }
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 2);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(0));
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(
+        store.metadata_jobs(Category::Queue, "", 0).unwrap().total,
+        2
+    );
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     let (token, attempt, due): (String, u32, i64) = sql
         .query_row(
@@ -337,28 +383,36 @@ fn enabling_both_scan_settings_reuses_existing_jobs_across_policy_changes() {
 fn removed_jobs_leave_no_record_and_rescan_only_queues_one_job_per_track() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(missing_title(OTHER), "add").unwrap();
-    db.enqueue_metadata(OTHER, true).unwrap();
-    let reviewed = db.claim_metadata().unwrap().unwrap();
-    db.finish_metadata(&reviewed, &db.metadata_configuration().unwrap(), &success())
+    store.enqueue_metadata(OTHER, true).unwrap();
+    let reviewed = store.claim_metadata().unwrap().unwrap();
+    store
+        .finish_metadata(
+            &reviewed,
+            &store.metadata_configuration().unwrap(),
+            &success(),
+        )
         .unwrap();
-    db.remove_metadata_job(OTHER, &reviewed.token).unwrap();
+    store.remove_metadata_job(OTHER, &reviewed.token).unwrap();
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         1
     );
-    db.dismiss_metadata(OTHER, &reviewed.token).unwrap();
+    store.dismiss_metadata(OTHER, &reviewed.token).unwrap();
 
     db.remember(missing_title(SONG), "add").unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    let queue = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(1));
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    let queue = store.metadata_jobs(Category::Queue, "", 0).unwrap();
     let old_token = queue.items[0].token.as_deref().unwrap();
-    db.remove_metadata_job(SONG, old_token).unwrap();
+    store.remove_metadata_job(SONG, old_token).unwrap();
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     let has_job = || {
         sql.query_row(
@@ -369,30 +423,34 @@ fn removed_jobs_leave_no_record_and_rescan_only_queues_one_job_per_track() {
         .unwrap()
     };
     assert!(!has_job());
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    assert!(db.claim_metadata().unwrap().is_none());
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    assert!(store.claim_metadata().unwrap().is_none());
 
     let db = Catalogue::new(root.path()).unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    assert!(db.claim_metadata().unwrap().is_none());
-    db.configure_metadata(|config| config.override_youtube_music = true)
+    let store = MetadataStore::new(&db);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    assert!(store.claim_metadata().unwrap().is_none());
+    store
+        .configure_metadata(|config| config.override_youtube_music = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
-    db.remove_metadata_job(SONG, old_token).unwrap();
-    let resumed = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(1));
+    store.remove_metadata_job(SONG, old_token).unwrap();
+    let resumed = store.metadata_jobs(Category::Queue, "", 0).unwrap();
     assert_eq!(resumed.total, 1);
     assert_ne!(resumed.items[0].token.as_deref(), Some(old_token));
     assert_eq!(resumed.items[0].track.youtube_id.as_deref(), Some(SONG));
 
-    db.configure_metadata(|config| config.auto_extract = false)
+    store
+        .configure_metadata(|config| config.auto_extract = false)
         .unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
-    let work = db.claim_metadata().unwrap().unwrap();
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(0));
+    let work = store.claim_metadata().unwrap().unwrap();
     assert_eq!(Some(&work.token), resumed.items[0].token.as_ref());
     assert_eq!(work.attempt, 1);
-    db.remove_metadata_job(SONG, &work.token).unwrap();
+    store.remove_metadata_job(SONG, &work.token).unwrap();
     assert!(has_job());
     let failure = Outcome {
         usage: Usage::default(),
@@ -403,25 +461,29 @@ fn removed_jobs_leave_no_record_and_rescan_only_queues_one_job_per_track() {
             retry_after: None,
         }),
     };
-    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &failure)
+    store
+        .finish_metadata(&work, &store.metadata_configuration().unwrap(), &failure)
         .unwrap();
-    db.remove_metadata_job(SONG, &work.token).unwrap();
+    store.remove_metadata_job(SONG, &work.token).unwrap();
     assert!(!has_job());
-    assert!(db.claim_metadata().unwrap().is_none());
-    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 2);
+    assert!(store.claim_metadata().unwrap().is_none());
+    assert_eq!(store.metadata_usage(None, 0).unwrap().total, 2);
 }
 
 #[test]
 fn older_queue_migration_recovers_removed_jobs_without_reopening_rejected_results() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(missing_title(SONG), "add").unwrap();
     db.remember(missing_title(OTHER), "add").unwrap();
     db.remember(missing_title(PLAYBACK), "add").unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(3));
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(3));
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    drop(store);
     drop(db);
 
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
@@ -439,21 +501,23 @@ fn older_queue_migration_recovers_removed_jobs_without_reopening_rejected_result
     drop(sql);
 
     let db = Catalogue::new(root.path()).unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(2));
+    let store = MetadataStore::new(&db);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(2));
     for id in [SONG, OTHER] {
-        let work = db.claim_metadata().unwrap().unwrap();
+        let work = store.claim_metadata().unwrap().unwrap();
         assert_eq!(work.track.youtube_id.as_deref(), Some(id));
         assert_eq!(work.attempt, 1);
     }
-    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 2);
-    assert!(db.claim_metadata().unwrap().is_none());
+    assert_eq!(store.metadata_usage(None, 0).unwrap().total, 2);
+    assert!(store.claim_metadata().unwrap().is_none());
 }
 
 #[test]
 fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_missing_jobs() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
-    let config = db.metadata_configuration().unwrap();
+    let store = MetadataStore::new(&db);
+    let config = store.metadata_configuration().unwrap();
     let queued = "queue______";
     let retry = "retry______";
     let unscanned = "unscanned__";
@@ -487,10 +551,10 @@ fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_mi
         (SONG, None),
     ] {
         db.remember(missing_title(id), "add").unwrap();
-        db.enqueue_metadata(id, false).unwrap();
-        let work = db.claim_metadata().unwrap().unwrap();
+        store.enqueue_metadata(id, false).unwrap();
+        let work = store.claim_metadata().unwrap().unwrap();
         if let Some(outcome) = outcome {
-            db.finish_metadata(&work, &config, &outcome).unwrap();
+            store.finish_metadata(&work, &config, &outcome).unwrap();
             if id == retry {
                 let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
                 sql.execute(
@@ -505,28 +569,32 @@ fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_mi
     }
     let batch = "batch______";
     db.remember(missing_title(batch), "add").unwrap();
-    db.enqueue_metadata(batch, false).unwrap();
-    let work = db.claim_metadata().unwrap().unwrap();
-    assert!(db.begin_metadata_batch(&work, &config).unwrap());
-    db.defer_metadata_batch(
-        &work,
-        "remote-batch",
-        std::time::Duration::from_secs(60),
-        None,
-    )
-    .unwrap();
+    store.enqueue_metadata(batch, false).unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
+    assert!(store.begin_metadata_batch(&work, &config).unwrap());
+    store
+        .defer_metadata_batch(
+            &work,
+            "remote-batch",
+            std::time::Duration::from_secs(60),
+            None,
+        )
+        .unwrap();
     for id in [queued, unscanned] {
         db.remember(missing_title(id), "add").unwrap();
     }
-    db.enqueue_metadata(queued, false).unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store.enqueue_metadata(queued, false).unwrap();
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    let page = db.metadata_jobs(Category::Queue, "no matches", 0).unwrap();
+    let page = store
+        .metadata_jobs(Category::Queue, "no matches", 0)
+        .unwrap();
     assert_eq!((page.total, page.actionable), (0, 2));
-    assert_eq!(db.clear_metadata_queue().unwrap(), 2);
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
-    assert_eq!(db.clear_metadata_queue().unwrap(), 0);
-    let queue = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(store.clear_metadata_queue().unwrap(), 2);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(store.clear_metadata_queue().unwrap(), 0);
+    let queue = store.metadata_jobs(Category::Queue, "", 0).unwrap();
     let mut statuses = queue
         .items
         .iter()
@@ -535,25 +603,28 @@ fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_mi
     statuses.sort_unstable();
     assert_eq!(statuses, ["failed", "running", "submitted"]);
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         1
     );
-    db.finish_metadata(&active.unwrap(), &config, &success())
+    store
+        .finish_metadata(&active.unwrap(), &config, &success())
         .unwrap();
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         2
     );
 
-    db.enqueue_metadata(queued, true).unwrap();
+    store.enqueue_metadata(queued, true).unwrap();
     let change = &db.undo_history().unwrap()[0];
     assert_eq!(change.label, "Clear metadata queue");
     db.undo_change(&change.id).unwrap();
-    let queue = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    let queue = store.metadata_jobs(Category::Queue, "", 0).unwrap();
     assert_eq!(queue.actionable, 2);
     let newer = queue
         .items
@@ -576,6 +647,7 @@ fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_mi
 fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(missing_title(SONG), "add").unwrap();
     db.edit_metadata(
         SONG,
@@ -586,10 +658,11 @@ fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
         .into(),
     )
     .unwrap();
-    db.enqueue_metadata(SONG, true).unwrap();
-    let work = db.claim_metadata().unwrap().unwrap();
+    store.enqueue_metadata(SONG, true).unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
     let outcome = success();
-    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &outcome)
+    store
+        .finish_metadata(&work, &store.metadata_configuration().unwrap(), &outcome)
         .unwrap();
     let mut sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     let tx = sql.transaction().unwrap();
@@ -610,7 +683,7 @@ fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
         .unwrap();
     }
     tx.commit().unwrap();
-    let ready = db
+    let ready = store
         .metadata_jobs(Category::Confirmation, "No matches", 0)
         .unwrap();
     assert_eq!((ready.total, ready.actionable), (0, 252));
@@ -620,10 +693,13 @@ fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
     )
     .unwrap();
     let before = db.undo_history().unwrap().len();
-    assert!(db.approve_all_metadata().is_err());
+    assert!(store.approve_all_metadata().is_err());
     assert_eq!(db.undo_history().unwrap().len(), before);
     assert_eq!(
-        db.metadata_jobs(Category::Extracted, "", 0).unwrap().total,
+        store
+            .metadata_jobs(Category::Extracted, "", 0)
+            .unwrap()
+            .total,
         0
     );
     sql.execute(
@@ -631,13 +707,14 @@ fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
         rusqlite::params![proposal, SONG],
     )
     .unwrap();
-    assert_eq!(db.approve_all_metadata().unwrap(), 252);
-    assert_eq!(db.approve_all_metadata().unwrap(), 0);
+    assert_eq!(store.approve_all_metadata().unwrap(), 252);
+    assert_eq!(store.approve_all_metadata().unwrap(), 0);
     let updated = db.get(SONG).unwrap().unwrap();
     assert_eq!(updated.album.as_deref(), Some("Kept album"));
     assert_eq!(updated.artist.as_deref(), Some("Performer"));
     assert_eq!(
-        db.metadata_jobs(Category::Extracted, "AI title", 0)
+        store
+            .metadata_jobs(Category::Extracted, "AI title", 0)
             .unwrap()
             .total,
         252
@@ -651,7 +728,8 @@ fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
         Some("Manual")
     );
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         252
@@ -662,14 +740,16 @@ fn confirm_all_applies_every_ready_proposal_atomically_with_one_undo() {
 fn album_only_edit_invalidates_in_flight_auto_result_and_explicit_extraction_still_works() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     let mut shallow = missing_title(SONG);
     shallow.music_metadata = false;
     shallow.artist = None;
     db.remember(shallow, "add").unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    db.seed_metadata_jobs().unwrap();
-    let auto = db.claim_metadata().unwrap().unwrap();
+    store.seed_metadata_jobs().unwrap();
+    let auto = store.claim_metadata().unwrap().unwrap();
     db.edit_metadata(SONG, [("album".into(), json!(" User album "))].into())
         .unwrap();
     assert_eq!(
@@ -679,23 +759,26 @@ fn album_only_edit_invalidates_in_flight_auto_result_and_explicit_extraction_sti
             .as_deref(),
         Some("User album")
     );
-    let config = db.metadata_configuration().unwrap();
-    db.finish_metadata(&auto, &config, &success()).unwrap();
+    let config = store.metadata_configuration().unwrap();
+    store.finish_metadata(&auto, &config, &success()).unwrap();
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         0
     );
     assert_eq!(
-        serde_json::to_value(db.metadata_usage(None, 0).unwrap()).unwrap()["items"][0]["status"],
+        serde_json::to_value(store.metadata_usage(None, 0).unwrap()).unwrap()["items"][0]["status"],
         "discarded"
     );
-    assert!(db.claim_metadata().unwrap().is_none());
-    db.enqueue_metadata(SONG, true).unwrap();
-    let explicit = db.claim_metadata().unwrap().unwrap();
-    db.finish_metadata(&explicit, &config, &success()).unwrap();
-    db.approve_metadata(SONG, &explicit.token, true).unwrap();
+    assert!(store.claim_metadata().unwrap().is_none());
+    store.enqueue_metadata(SONG, true).unwrap();
+    let explicit = store.claim_metadata().unwrap().unwrap();
+    store
+        .finish_metadata(&explicit, &config, &success())
+        .unwrap();
+    store.approve_metadata(SONG, &explicit.token, true).unwrap();
     let track = db.get(SONG).unwrap().unwrap();
     assert_eq!(track.title, "AI title");
     assert_eq!(track.album.as_deref(), Some("User album"));
@@ -725,7 +808,8 @@ fn reset_recovers_the_source_snapshot_after_playback_upgrade_and_restart() {
     drop(db);
 
     let db = Catalogue::new(root.path()).unwrap();
-    db.reset_metadata(SONG, None).unwrap();
+    let store = MetadataStore::new(&db);
+    store.reset_metadata(SONG, None).unwrap();
     let reset = db.get(SONG).unwrap().unwrap();
     assert_eq!(reset.title, "Music title");
     assert_eq!(reset.raw_title.as_deref(), Some("Official lookup title"));
@@ -755,6 +839,7 @@ fn reset_recovers_the_source_snapshot_after_playback_upgrade_and_restart() {
 fn reset_discards_pending_ai_and_can_restore_a_legacy_album_without_guessing() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(SONG), "add").unwrap();
     db.edit_metadata(SONG, [("album".into(), json!("Manual album"))].into())
         .unwrap();
@@ -764,79 +849,88 @@ fn reset_discards_pending_ai_and_can_restore_a_legacy_album_without_guessing() {
         [SONG],
     )
     .unwrap();
-    assert!(db.reset_metadata(SONG, None).is_err());
+    assert!(store.reset_metadata(SONG, None).is_err());
     assert_eq!(
         db.get(SONG).unwrap().unwrap().album.as_deref(),
         Some("Manual album")
     );
 
-    db.enqueue_metadata(SONG, true).unwrap();
-    let work = db.claim_metadata().unwrap().unwrap();
-    db.reset_metadata(SONG, Some(Some("Recovered album".into())))
+    store.enqueue_metadata(SONG, true).unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
+    store
+        .reset_metadata(SONG, Some(Some("Recovered album".into())))
         .unwrap();
-    assert!(db.enqueue_metadata(SONG, true).is_err());
-    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &success())
+    assert!(store.enqueue_metadata(SONG, true).is_err());
+    store
+        .finish_metadata(&work, &store.metadata_configuration().unwrap(), &success())
         .unwrap();
     assert_eq!(
         db.get(SONG).unwrap().unwrap().album.as_deref(),
         Some("Recovered album")
     );
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         0
     );
-    assert!(db.approve_metadata(SONG, &work.token, true).is_err());
+    assert!(store.approve_metadata(SONG, &work.token, true).is_err());
     assert_eq!(
-        serde_json::to_value(db.metadata_usage(None, 0).unwrap()).unwrap()["items"][0]["status"],
+        serde_json::to_value(store.metadata_usage(None, 0).unwrap()).unwrap()["items"][0]["status"],
         "discarded"
     );
-    db.enqueue_metadata(SONG, true).unwrap();
-    let next = db.claim_metadata().unwrap().unwrap();
+    store.enqueue_metadata(SONG, true).unwrap();
+    let next = store.claim_metadata().unwrap().unwrap();
     assert_ne!(next.token, work.token);
-    db.finish_metadata(&next, &db.metadata_configuration().unwrap(), &success())
+    store
+        .finish_metadata(&next, &store.metadata_configuration().unwrap(), &success())
         .unwrap();
-    db.approve_metadata(SONG, &next.token, true).unwrap();
-    db.reset_metadata(SONG, None).unwrap();
+    store.approve_metadata(SONG, &next.token, true).unwrap();
+    store.reset_metadata(SONG, None).unwrap();
     assert_eq!(
         db.get(SONG).unwrap().unwrap().metadata_edit_state(),
         MetadataEditState::Youtube
     );
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         0
     );
-    db.configure_metadata(|config| {
-        config.auto_extract = true;
-        config.override_youtube_music = true;
-    })
-    .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
-    assert!(db.claim_metadata().unwrap().is_none());
+    store
+        .configure_metadata(|config| {
+            config.auto_extract = true;
+            config.override_youtube_music = true;
+        })
+        .unwrap();
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(0));
+    assert!(store.claim_metadata().unwrap().is_none());
 }
 
 #[test]
 fn reset_keeps_extracted_tracks_without_a_local_job_out_of_future_automatic_scans() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(missing_title(SONG), "add").unwrap();
-    db.enqueue_metadata(SONG, false).unwrap();
-    let job = db.claim_metadata().unwrap().unwrap();
-    db.finish_metadata(&job, &db.metadata_configuration().unwrap(), &success())
+    store.enqueue_metadata(SONG, false).unwrap();
+    let job = store.claim_metadata().unwrap().unwrap();
+    store
+        .finish_metadata(&job, &store.metadata_configuration().unwrap(), &success())
         .unwrap();
-    db.approve_metadata(SONG, &job.token, false).unwrap();
+    store.approve_metadata(SONG, &job.token, false).unwrap();
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     sql.execute("DELETE FROM metadata_jobs WHERE youtube_id=?1", [SONG])
         .unwrap();
-    db.reset_metadata(SONG, None).unwrap();
+    store.reset_metadata(SONG, None).unwrap();
 
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(0));
-    assert!(db.claim_metadata().unwrap().is_none());
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(0));
+    assert!(store.claim_metadata().unwrap().is_none());
     let discarded: bool = sql
         .query_row(
             "SELECT discard_result FROM metadata_jobs WHERE youtube_id=?1",
@@ -851,12 +945,15 @@ fn reset_keeps_extracted_tracks_without_a_local_job_out_of_future_automatic_scan
 fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(SONG), "add").unwrap();
     db.remember(track(OTHER), "add").unwrap();
     db.remember(missing_title(PLAYBACK), "add").unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    db.enqueue_metadata(OTHER, true).unwrap();
+    store.enqueue_metadata(OTHER, true).unwrap();
+    drop(store);
     drop(db);
     let path = root.path().join("data/local.db");
     let sql = rusqlite::Connection::open(&path).unwrap();
@@ -872,8 +969,9 @@ fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
     drop(sql);
 
     let db = Catalogue::new(root.path()).unwrap();
-    assert_eq!(db.seed_metadata_jobs().unwrap(), Some(1));
-    let pending = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    let store = MetadataStore::new(&db);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), Some(1));
+    let pending = store.metadata_jobs(Category::Queue, "", 0).unwrap();
     assert_eq!(pending.total, 2);
     assert!(
         pending
@@ -893,42 +991,49 @@ fn migration_prunes_old_automatic_jobs_and_preserves_manual_queue_entries() {
 fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(&root.path().join("profile")).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(SONG), "add").unwrap();
     let mut personal = db.get(SONG).unwrap().unwrap();
     personal.title = "User title".into();
     personal.album = Some("Personal album".into());
     db.remember(personal, "metadata").unwrap();
-    let configuration = db.metadata_configuration().unwrap();
+    let configuration = store.metadata_configuration().unwrap();
 
-    db.enqueue_metadata(SONG, false).unwrap();
-    let request = db.claim_metadata().unwrap().unwrap();
-    db.finish_metadata(&request, &configuration, &success())
+    store.enqueue_metadata(SONG, false).unwrap();
+    let request = store.claim_metadata().unwrap().unwrap();
+    store
+        .finish_metadata(&request, &configuration, &success())
         .unwrap();
     assert_eq!(db.get(SONG).unwrap().unwrap().title, "User title");
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         1
     );
     assert!(
-        db.approve_metadata_with_edits(SONG, &request.token, true, Default::default())
+        store
+            .approve_metadata_with_edits(SONG, &request.token, true, Default::default())
             .is_err()
     );
-    db.approve_metadata_with_edits(SONG, &request.token, false, Default::default())
+    store
+        .approve_metadata_with_edits(SONG, &request.token, false, Default::default())
         .unwrap();
     let applied = db.get(SONG).unwrap().unwrap();
     assert_eq!(applied.title, "AI title");
     assert_eq!(applied.artist.as_deref(), Some("Performer"));
     assert_eq!(applied.album.as_deref(), Some("Personal album"));
     assert_eq!(
-        db.metadata_jobs(Category::Extracted, "Performer", 0)
+        store
+            .metadata_jobs(Category::Extracted, "Performer", 0)
             .unwrap()
             .total,
         1
     );
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         0
@@ -946,26 +1051,31 @@ fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
     db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
     assert_eq!(query_alias(&db), 0);
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         1
     );
 
-    db.enqueue_metadata(SONG, true).unwrap();
-    let replace = db.claim_metadata().unwrap().unwrap();
+    store.enqueue_metadata(SONG, true).unwrap();
+    let replace = store.claim_metadata().unwrap().unwrap();
     assert_ne!(replace.token, request.token);
-    db.finish_metadata(&replace, &configuration, &success())
+    store
+        .finish_metadata(&replace, &configuration, &success())
         .unwrap();
     assert!(
-        db.approve_metadata_with_edits(SONG, &request.token, true, Default::default())
+        store
+            .approve_metadata_with_edits(SONG, &request.token, true, Default::default())
             .is_err()
     );
     assert!(
-        db.approve_metadata_with_edits(SONG, &replace.token, false, Default::default())
+        store
+            .approve_metadata_with_edits(SONG, &replace.token, false, Default::default())
             .is_err()
     );
-    db.approve_metadata_with_edits(SONG, &replace.token, true, Default::default())
+    store
+        .approve_metadata_with_edits(SONG, &replace.token, true, Default::default())
         .unwrap();
     let applied = db.get(SONG).unwrap().unwrap();
     assert_eq!(applied.title, "AI title");
@@ -978,13 +1088,14 @@ fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
         json!({"titles": false, "artists": false, "contextDescription": false, "album": true})
     );
     assert_eq!(metadata["contextDescription"], "Context about the song.");
-    let usage = db.metadata_usage(Some(SONG), 0).unwrap();
+    let usage = store.metadata_usage(Some(SONG), 0).unwrap();
     assert_eq!(usage.total, 2);
     assert_eq!(usage.totals.prompt_tokens, 200);
 
     let backup = root.path().join("catalogue.json");
     db.export_catalogue(&backup).unwrap();
     let restored = Catalogue::new(&root.path().join("restored")).unwrap();
+    let restored_store = MetadataStore::new(&restored);
     restored.import_catalogue(&backup).unwrap();
     assert_eq!(query_alias(&restored), 1);
     let restored_track = restored.get(SONG).unwrap().unwrap();
@@ -994,13 +1105,13 @@ fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
         MetadataEditState::User
     );
     assert_eq!(
-        restored
+        restored_store
             .metadata_jobs(Category::Extracted, "", 0)
             .unwrap()
             .total,
         1
     );
-    assert_eq!(restored.metadata_usage(None, 0).unwrap().total, 0);
+    assert_eq!(restored_store.metadata_usage(None, 0).unwrap().total, 0);
     db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
     let previous = db.get(SONG).unwrap().unwrap();
     assert_eq!(previous.title, "User title");
@@ -1011,17 +1122,19 @@ fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
 fn automatic_approval_replaces_the_source_title_and_partial_extraction_preserves_other_fields() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     let mut lacking_artist = track(SONG);
     lacking_artist.artist = None;
     db.remember(lacking_artist, "add").unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
-    db.seed_metadata_jobs().unwrap();
-    let work = db.claim_metadata().unwrap().unwrap();
-    let config = db.metadata_configuration().unwrap();
+    store.seed_metadata_jobs().unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
+    let config = store.metadata_configuration().unwrap();
     assert!(!config.override_youtube_music);
-    db.finish_metadata(&work, &config, &success()).unwrap();
-    db.approve_metadata(SONG, &work.token, false).unwrap();
+    store.finish_metadata(&work, &config, &success()).unwrap();
+    store.approve_metadata(SONG, &work.token, false).unwrap();
     let applied = db.get(SONG).unwrap().unwrap();
     let metadata = serde_json::to_value(applied.metadata).unwrap();
     assert_eq!(applied.title, "AI title");
@@ -1030,22 +1143,23 @@ fn automatic_approval_replaces_the_source_title_and_partial_extraction_preserves
 
     db.edit_metadata(SONG, [("artists".into(), json!(["My performer"]))].into())
         .unwrap();
-    db.enqueue_metadata(SONG, true).unwrap();
-    let work = db.claim_metadata().unwrap().unwrap();
+    store.enqueue_metadata(SONG, true).unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
     let proposal = serde_json::from_value(json!({
         "fields": {"titles": [{"name": "Replacement", "textLanguage": "English"}], "artists": []}
     }))
     .unwrap();
-    db.finish_metadata(
-        &work,
-        &config,
-        &Outcome {
-            usage: Usage::default(),
-            result: Ok(proposal),
-        },
-    )
-    .unwrap();
-    db.approve_metadata(SONG, &work.token, true).unwrap();
+    store
+        .finish_metadata(
+            &work,
+            &config,
+            &Outcome {
+                usage: Usage::default(),
+                result: Ok(proposal),
+            },
+        )
+        .unwrap();
+    store.approve_metadata(SONG, &work.token, true).unwrap();
     let updated = db.get(SONG).unwrap().unwrap();
     let metadata = serde_json::to_value(&updated.metadata).unwrap();
     assert_eq!(updated.title, "Replacement");
@@ -1060,9 +1174,10 @@ fn automatic_approval_replaces_the_source_title_and_partial_extraction_preserves
 fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(SONG), "add").unwrap();
-    db.enqueue_metadata(SONG, false).unwrap();
-    let configuration = db.metadata_configuration().unwrap();
+    store.enqueue_metadata(SONG, false).unwrap();
+    let configuration = store.metadata_configuration().unwrap();
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     let failure = Outcome {
         usage: Usage::default(),
@@ -1074,32 +1189,39 @@ fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
         }),
     };
     for attempt in 1..=3 {
-        let work = db.claim_metadata().unwrap().unwrap();
+        let work = store.claim_metadata().unwrap().unwrap();
         assert_eq!(work.attempt, attempt);
-        db.finish_metadata(&work, &configuration, &failure).unwrap();
-        assert!(db.claim_metadata().unwrap().is_none());
+        store
+            .finish_metadata(&work, &configuration, &failure)
+            .unwrap();
+        assert!(store.claim_metadata().unwrap().is_none());
         sql.execute("UPDATE metadata_jobs SET due=0", []).unwrap();
     }
     assert_eq!(
-        db.metadata_jobs(Category::Queue, "", 0).unwrap().items[0].status,
+        store.metadata_jobs(Category::Queue, "", 0).unwrap().items[0].status,
         "failed"
     );
-    assert!(db.claim_metadata().unwrap().is_none());
-    db.enqueue_metadata(SONG, false).unwrap();
-    let old = db.claim_metadata().unwrap().unwrap();
+    assert!(store.claim_metadata().unwrap().is_none());
+    store.enqueue_metadata(SONG, false).unwrap();
+    let old = store.claim_metadata().unwrap().unwrap();
     db.remove(SONG).unwrap();
     db.remember(track(SONG), "add").unwrap();
-    db.enqueue_metadata(SONG, false).unwrap();
-    db.finish_metadata(&old, &configuration, &success())
+    store.enqueue_metadata(SONG, false).unwrap();
+    store
+        .finish_metadata(&old, &configuration, &success())
         .unwrap();
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         0
     );
-    assert_eq!(db.metadata_jobs(Category::Queue, "", 0).unwrap().total, 1);
-    let usage = serde_json::to_value(db.metadata_usage(None, 0).unwrap()).unwrap();
+    assert_eq!(
+        store.metadata_jobs(Category::Queue, "", 0).unwrap().total,
+        1
+    );
+    let usage = serde_json::to_value(store.metadata_usage(None, 0).unwrap()).unwrap();
     assert_eq!(usage["total"], 4);
     assert_eq!(usage["items"][0]["status"], "discarded");
 }
@@ -1109,11 +1231,12 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
     use std::time::Duration;
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(SONG), "add").unwrap();
     db.remember(track("12345678901"), "add").unwrap();
-    db.enqueue_metadata(SONG, false).unwrap();
-    let work = db.claim_metadata().unwrap().unwrap();
-    db.enqueue_metadata("12345678901", false).unwrap();
+    store.enqueue_metadata(SONG, false).unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
+    store.enqueue_metadata("12345678901", false).unwrap();
     let failure = Outcome {
         usage: Usage::default(),
         result: Err(Failure {
@@ -1123,17 +1246,20 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
             retry_after: Some(Duration::from_secs(120)),
         }),
     };
-    db.finish_metadata(&work, &db.metadata_configuration().unwrap(), &failure)
+    store
+        .finish_metadata(&work, &store.metadata_configuration().unwrap(), &failure)
         .unwrap();
-    let retry_at = db.metadata_retry_at().unwrap().unwrap();
-    assert!(!db.has_due_metadata().unwrap());
-    assert!(db.claim_metadata().unwrap().is_none());
+    let retry_at = store.metadata_retry_at().unwrap().unwrap();
+    assert!(!store.has_due_metadata().unwrap());
+    assert!(store.claim_metadata().unwrap().is_none());
+    drop(store);
     drop(db);
 
     let db = Catalogue::new(root.path()).unwrap();
-    db.recover_metadata_jobs().unwrap();
-    assert_eq!(db.metadata_retry_at().unwrap(), Some(retry_at));
-    let jobs = db.metadata_jobs(Category::Queue, "", 0).unwrap();
+    let store = MetadataStore::new(&db);
+    store.recover_metadata_jobs().unwrap();
+    assert_eq!(store.metadata_retry_at().unwrap(), Some(retry_at));
+    let jobs = store.metadata_jobs(Category::Queue, "", 0).unwrap();
     assert_eq!(jobs.total, 2);
     let deferred = jobs
         .items
@@ -1142,7 +1268,7 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
         .unwrap();
     assert_eq!(deferred.status, "queued");
     assert_eq!(deferred.error.as_deref(), Some("OpenRouter rate limit"));
-    assert!(!db.has_due_metadata().unwrap());
+    assert!(!store.has_due_metadata().unwrap());
 
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     sql.execute(
@@ -1154,8 +1280,8 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
         .unwrap();
     sql.execute("UPDATE metadata_jobs SET due=0 WHERE youtube_id=?1", [SONG])
         .unwrap();
-    assert!(db.metadata_retry_at().unwrap().is_none());
-    let retried = db.claim_metadata().unwrap().unwrap();
+    assert!(store.metadata_retry_at().unwrap().is_none());
+    let retried = store.claim_metadata().unwrap().unwrap();
     assert_eq!(retried.token, work.token);
     assert_eq!(retried.attempt, 2);
 }
@@ -1164,35 +1290,39 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
 fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
-    db.configure_metadata(|config| {
-        config.model = "provider/model:batch".into();
-        config.provider = "fixture/provider".into();
-    })
-    .unwrap();
-    let original = db.metadata_configuration().unwrap();
+    let store = MetadataStore::new(&db);
+    store
+        .configure_metadata(|config| {
+            config.model = "provider/model:batch".into();
+            config.provider = "fixture/provider".into();
+        })
+        .unwrap();
+    let original = store.metadata_configuration().unwrap();
     for index in 0..5 {
         let id = format!("batch{index:06}");
         db.remember(track(&id), "add").unwrap();
-        db.enqueue_metadata(&id, false).unwrap();
+        store.enqueue_metadata(&id, false).unwrap();
     }
     for index in 0..4 {
-        let claimed = db.claim_metadata().unwrap().unwrap();
-        assert!(db.begin_metadata_batch(&claimed, &original).unwrap());
-        assert!(!db.begin_metadata_batch(&claimed, &original).unwrap());
-        db.defer_metadata_batch(
-            &claimed,
-            &format!("batch-{index}"),
-            std::time::Duration::from_secs(60),
-            None,
-        )
-        .unwrap();
+        let claimed = store.claim_metadata().unwrap().unwrap();
+        assert!(store.begin_metadata_batch(&claimed, &original).unwrap());
+        assert!(!store.begin_metadata_batch(&claimed, &original).unwrap());
+        store
+            .defer_metadata_batch(
+                &claimed,
+                &format!("batch-{index}"),
+                std::time::Duration::from_secs(60),
+                None,
+            )
+            .unwrap();
         assert!(
-            db.enqueue_metadata(claimed.track.youtube_id.as_deref().unwrap(), true)
+            store
+                .enqueue_metadata(claimed.track.youtube_id.as_deref().unwrap(), true)
                 .is_err()
         );
     }
-    assert!(db.claim_metadata().unwrap().is_none());
-    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 0);
+    assert!(store.claim_metadata().unwrap().is_none());
+    assert_eq!(store.metadata_usage(None, 0).unwrap().total, 0);
 
     let path = root.path().join("data/local.db");
     let sql = rusqlite::Connection::open(&path).unwrap();
@@ -1201,29 +1331,34 @@ fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
         [],
     )
     .unwrap();
-    let interrupted_poll = db.claim_metadata().unwrap().unwrap();
+    let interrupted_poll = store.claim_metadata().unwrap().unwrap();
     assert!(interrupted_poll.batch.is_some());
+    drop(store);
     drop(db);
     let db = Catalogue::new(root.path()).unwrap();
-    db.recover_metadata_jobs().unwrap();
-    db.configure_metadata(|config| config.model = "provider/replacement".into())
+    let store = MetadataStore::new(&db);
+    store.recover_metadata_jobs().unwrap();
+    store
+        .configure_metadata(|config| config.model = "provider/replacement".into())
         .unwrap();
-    let resumed = db.claim_metadata().unwrap().unwrap();
+    let resumed = store.claim_metadata().unwrap().unwrap();
     let batch = resumed.batch.as_ref().unwrap();
     assert_eq!(resumed.token, interrupted_poll.token);
     assert_eq!(resumed.attempt, 1);
     assert_eq!(batch.id, "batch-0");
     assert_eq!(batch.configuration.model, original.model);
     assert_eq!(batch.configuration.provider, original.provider);
-    db.finish_metadata(&resumed, &batch.configuration, &success())
+    store
+        .finish_metadata(&resumed, &batch.configuration, &success())
         .unwrap();
     assert_eq!(
-        db.metadata_jobs(Category::Confirmation, "", 0)
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
             .unwrap()
             .total,
         1
     );
-    let usage = db.metadata_usage(None, 0).unwrap();
+    let usage = store.metadata_usage(None, 0).unwrap();
     assert_eq!(usage.total, 1);
     assert_eq!(
         serde_json::to_value(&usage.items[0]).unwrap()["model"],
@@ -1235,18 +1370,23 @@ fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
 fn interrupted_batch_submission_requires_explicit_retry() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(SONG), "add").unwrap();
-    db.enqueue_metadata(SONG, true).unwrap();
-    let work = db.claim_metadata().unwrap().unwrap();
-    let mut config = db.metadata_configuration().unwrap();
+    store.enqueue_metadata(SONG, true).unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
+    let mut config = store.metadata_configuration().unwrap();
     config.model = "provider/model:batch".into();
-    assert!(db.begin_metadata_batch(&work, &config).unwrap());
+    assert!(store.begin_metadata_batch(&work, &config).unwrap());
+    drop(store);
     drop(db);
 
     let reopened = Catalogue::new(root.path()).unwrap();
-    reopened.recover_metadata_jobs().unwrap();
-    assert!(reopened.claim_metadata().unwrap().is_none());
-    let jobs = reopened.metadata_jobs(Category::Queue, "", 0).unwrap();
+    let reopened_store = MetadataStore::new(&reopened);
+    reopened_store.recover_metadata_jobs().unwrap();
+    assert!(reopened_store.claim_metadata().unwrap().is_none());
+    let jobs = reopened_store
+        .metadata_jobs(Category::Queue, "", 0)
+        .unwrap();
     assert_eq!(jobs.items[0].status, "failed");
     assert!(
         jobs.items[0]
@@ -1255,9 +1395,9 @@ fn interrupted_batch_submission_requires_explicit_retry() {
             .unwrap()
             .contains("Check the batch in OpenRouter before retrying")
     );
-    reopened.enqueue_metadata(SONG, true).unwrap();
+    reopened_store.enqueue_metadata(SONG, true).unwrap();
     assert_ne!(
-        reopened.claim_metadata().unwrap().unwrap().token,
+        reopened_store.claim_metadata().unwrap().unwrap().token,
         work.token
     );
 }

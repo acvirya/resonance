@@ -263,7 +263,7 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
         && let Some(rows) = document["tracks"].as_array_mut()
     {
         for row in rows {
-            let (track, edited) = crate::metadata_ai::old_track(
+            let (track, edited) = super::metadata::old_track(
                 row["track"].clone(),
                 row["edited"].as_bool().unwrap_or(false),
             )?;
@@ -283,8 +283,7 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
             return Err("Invalid metadata in the backup".into());
         }
         item.track = portable(item.track.clone())?;
-        item.edited =
-            item.track.metadata_edit_state() == crate::metadata_ai::MetadataEditState::User;
+        item.edited = item.track.metadata_edit_state() == super::metadata::MetadataEditState::User;
         if !ids.insert(item.track.youtube_id.clone().unwrap()) {
             return Err("The backup contains a duplicate track ID".into());
         }

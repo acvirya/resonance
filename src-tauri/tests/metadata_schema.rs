@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use tauri_app_lib::llm_metadata::{Category, MetadataStore};
 use tauri_app_lib::{catalogue::Catalogue, models::Track};
 
 fn track() -> Track {
@@ -165,6 +166,7 @@ fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
     drop(db);
 
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     let restored = db.get("abcdefghijk").unwrap().unwrap();
     assert_eq!(restored.title, "Original");
     assert_eq!(restored.artist.as_deref(), Some("Artist"));
@@ -172,13 +174,10 @@ fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
     assert_eq!(restored.is_favorite, Some(true));
     assert!(restored.in_library);
     assert!(restored.metadata.is_none());
-    for category in [
-        tauri_app_lib::metadata_ai::Category::Confirmation,
-        tauri_app_lib::metadata_ai::Category::Extracted,
-    ] {
-        assert_eq!(db.metadata_jobs(category, "", 0).unwrap().total, 0);
+    for category in [Category::Confirmation, Category::Extracted] {
+        assert_eq!(store.metadata_jobs(category, "", 0).unwrap().total, 0);
     }
-    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 0);
+    assert_eq!(store.metadata_usage(None, 0).unwrap().total, 0);
     assert_eq!(
         db.query(tauri_app_lib::catalogue::Query {
             search: Some("AI title".into()),
@@ -194,13 +193,13 @@ fn v9_upgrade_restores_extracted_tracks_and_clears_jobs_and_usage_once() {
             .iter()
             .any(|b| b.kind == "pre-migration")
     );
-    db.enqueue_metadata("abcdefghijk", true).unwrap();
+    store.enqueue_metadata("abcdefghijk", true).unwrap();
+    drop(store);
     drop(db);
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     assert_eq!(
-        db.metadata_jobs(tauri_app_lib::metadata_ai::Category::Queue, "", 0)
-            .unwrap()
-            .total,
+        store.metadata_jobs(Category::Queue, "", 0).unwrap().total,
         1
     );
 }
@@ -232,26 +231,28 @@ fn batch_schema_upgrade_preserves_post_reset_metadata_jobs_and_usage() {
     drop(sql);
 
     let db = Catalogue::new(root.path()).unwrap();
-    let jobs = db
-        .metadata_jobs(tauri_app_lib::metadata_ai::Category::Confirmation, "", 0)
-        .unwrap();
+    let store = MetadataStore::new(&db);
+    let jobs = store.metadata_jobs(Category::Confirmation, "", 0).unwrap();
     assert_eq!(jobs.total, 1);
     assert_eq!(jobs.items[0].token.as_deref(), Some("fresh"));
-    assert_eq!(db.metadata_usage(None, 0).unwrap().total, 1);
+    assert_eq!(store.metadata_usage(None, 0).unwrap().total, 1);
 }
 
 #[test]
 fn eligibility_index_upgrade_preserves_saved_route_and_jobs() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(), "add").unwrap();
-    db.enqueue_metadata("abcdefghijk", true).unwrap();
-    db.configure_metadata(|config| {
-        config.model = "example/text".into();
-        config.provider = "example".into();
-        config.reasoning = "high".into();
-    })
-    .unwrap();
+    store.enqueue_metadata("abcdefghijk", true).unwrap();
+    store
+        .configure_metadata(|config| {
+            config.model = "example/text".into();
+            config.provider = "example".into();
+            config.reasoning = "high".into();
+        })
+        .unwrap();
+    drop(store);
     drop(db);
 
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
@@ -267,11 +268,12 @@ fn eligibility_index_upgrade_preserves_saved_route_and_jobs() {
     drop(sql);
 
     let db = Catalogue::new(root.path()).unwrap();
-    let config = db.metadata_configuration().unwrap();
+    let store = MetadataStore::new(&db);
+    let config = store.metadata_configuration().unwrap();
     assert_eq!(config.model, "example/text");
     assert_eq!(config.provider, "example");
     assert_eq!(config.reasoning, "high");
-    let work = db.claim_metadata().unwrap().unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
     assert_eq!(work.track.youtube_id.as_deref(), Some("abcdefghijk"));
 }
 
@@ -279,10 +281,13 @@ fn eligibility_index_upgrade_preserves_saved_route_and_jobs() {
 fn old_auto_configuration_keeps_its_policy_and_manual_jobs_on_upgrade() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
     db.remember(track(), "add").unwrap();
-    db.enqueue_metadata("abcdefghijk", true).unwrap();
-    db.configure_metadata(|config| config.auto_extract = true)
+    store.enqueue_metadata("abcdefghijk", true).unwrap();
+    store
+        .configure_metadata(|config| config.auto_extract = true)
         .unwrap();
+    drop(store);
     drop(db);
 
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
@@ -294,12 +299,14 @@ fn old_auto_configuration_keeps_its_policy_and_manual_jobs_on_upgrade() {
     drop(sql);
 
     let db = Catalogue::new(root.path()).unwrap();
-    let config = db.metadata_configuration().unwrap();
+    let store = MetadataStore::new(&db);
+    let config = store.metadata_configuration().unwrap();
     assert!(config.auto_extract);
     assert!(!config.override_youtube_music);
-    assert_eq!(db.seed_metadata_jobs().unwrap(), None);
+    assert_eq!(store.seed_metadata_jobs().unwrap(), None);
     assert_eq!(
-        db.claim_metadata()
+        store
+            .claim_metadata()
             .unwrap()
             .unwrap()
             .track

@@ -3,9 +3,8 @@ use tauri::{WebviewWindowBuilder, ipc, test, webview::InvokeRequest};
 use tauri_app_lib::{
     catalogue::batch as track_batch,
     catalogue::{Catalogue, commands},
-    history,
+    history, llm_metadata,
     media_storage::commands as storage_commands,
-    metadata_ai,
     online::OnlineState,
     youtube_resolver::{Tools, YoutubeResolver},
 };
@@ -48,7 +47,7 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
             storage_commands::available_audio_ids,
             history::undo_history,
             history::undo_change,
-            metadata_ai::metadata_edit,
+            llm_metadata::metadata_edit,
             track_batch::track_batch,
         ])
         .build(test::mock_context(test::noop_assets()))
@@ -250,4 +249,97 @@ fn media_storage_ipc_and_catalogue_share_download_state_and_undo() {
     assert_eq!(availability(), json!([id]));
     let page = invoke("library_query", json!({"query": {"scope": "library"}}));
     assert_eq!(page["tracks"][0]["downloaded"], true);
+}
+
+#[test]
+fn metadata_review_indexes_only_approved_titles_and_undo_reopens_the_proposal() {
+    use llm_metadata::{MetadataStore, Outcome, Usage};
+
+    let profile = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(profile.path()).unwrap();
+    let store = MetadataStore::new(&catalogue);
+    let id = "abcdefghijk";
+    let track = serde_json::from_value(json!({
+        "id": format!("youtube:{id}"), "youtubeId": id, "source": "youtube",
+        "title": "Source title", "artist": "Source performer", "duration": 120
+    }))
+    .unwrap();
+    catalogue.remember(track, "add").unwrap();
+    store.enqueue_metadata(id, false).unwrap();
+    let work = store.claim_metadata().unwrap().unwrap();
+    let proposal = serde_json::from_value(json!({
+        "fields": {
+            "titles": [
+                {"name": "????????", "textLanguage": "Japanese"},
+                {"name": "Natsuiro Camera Roll", "textLanguage": "Japanese"}
+            ],
+            "artists": ["Performer"]
+        }
+    }))
+    .unwrap();
+    store
+        .finish_metadata(
+            &work,
+            &store.metadata_configuration().unwrap(),
+            &Outcome {
+                usage: Usage::default(),
+                result: Ok(proposal),
+            },
+        )
+        .unwrap();
+
+    let app = test::mock_builder()
+        .manage(catalogue)
+        .manage(store)
+        .invoke_handler(tauri::generate_handler![
+            llm_metadata::metadata_jobs,
+            llm_metadata::metadata_approve,
+            commands::library_query,
+            history::undo_history,
+            history::undo_change,
+        ])
+        .build(test::mock_context(test::noop_assets()))
+        .unwrap();
+    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let invoke = |cmd, body| invoke(&webview, cmd, body);
+    let jobs = |category| {
+        invoke(
+            "metadata_jobs",
+            json!({"category": category, "search": "", "offset": 0}),
+        )
+    };
+    let lookup = || {
+        invoke(
+            "library_query",
+            json!({"query": {"scope": "library", "search": "Natsuiro Camera Roll"}}),
+        )
+    };
+    assert_eq!(lookup()["total"], 0);
+    let ready = jobs("confirmation");
+    assert_eq!(ready["items"][0]["track"]["title"], "Source title");
+    assert_eq!(ready["items"][0]["token"], work.token);
+
+    let accepted = invoke(
+        "metadata_approve",
+        json!({
+            "youtubeId": id, "token": work.token, "replaceEdits": false,
+            "edits": {"contextDescription": "Reviewed via IPC"}
+        }),
+    );
+    assert_eq!(accepted["title"], "????????");
+    assert_eq!(accepted["artist"], "Performer");
+    assert_eq!(
+        accepted["metadata"]["contextDescription"],
+        "Reviewed via IPC"
+    );
+    assert_eq!(lookup()["total"], 1);
+    assert_eq!(jobs("confirmation")["total"], 0);
+
+    let history = invoke("undo_history", json!({}));
+    assert_eq!(history[0]["label"], "Apply AI metadata");
+    invoke("undo_change", json!({"id": history[0]["id"]}));
+    assert_eq!(lookup()["total"], 0);
+    assert_eq!(jobs("confirmation"), ready);
 }

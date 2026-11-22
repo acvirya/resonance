@@ -31,7 +31,7 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music_title_available: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<crate::metadata_ai::TrackMetadata>,
+    pub metadata: Option<crate::catalogue::metadata::TrackMetadata>,
     pub artist: Option<String>,
     pub album: Option<String>,
     pub duration: f64,

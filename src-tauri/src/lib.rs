@@ -3,8 +3,8 @@ pub mod desktop;
 pub mod diagnostics;
 pub mod downloads;
 pub mod history;
+pub mod llm_metadata;
 pub mod media_storage;
-pub mod metadata_ai;
 pub mod models;
 pub mod online;
 mod persistence;
@@ -63,9 +63,11 @@ pub fn run() {
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
             app.manage(catalogue.audio_cache());
             catalogue.start_maintenance();
-            let metadata =
-                metadata_ai::MetadataAi::new(resolver.clone()).map_err(std::io::Error::other)?;
-            metadata.start(app.handle().clone(), catalogue.clone());
+            let metadata_store = llm_metadata::MetadataStore::new(&catalogue);
+            let metadata = llm_metadata::MetadataExtractor::new(resolver.clone())
+                .map_err(std::io::Error::other)?;
+            metadata.start(app.handle().clone(), metadata_store.clone());
+            app.manage(metadata_store);
             app.manage(metadata);
             app.manage(catalogue.storage().clone());
             app.manage(catalogue.clone());
@@ -99,23 +101,23 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            metadata_ai::metadata_settings,
-            metadata_ai::metadata_set_key,
-            metadata_ai::metadata_set_auto,
-            metadata_ai::metadata_set_model,
-            metadata_ai::metadata_models,
-            metadata_ai::metadata_model_routes,
-            metadata_ai::metadata_resume,
-            metadata_ai::metadata_jobs,
-            metadata_ai::metadata_enqueue,
-            metadata_ai::metadata_remove_job,
-            metadata_ai::metadata_clear_queue,
-            metadata_ai::metadata_dismiss,
-            metadata_ai::metadata_approve,
-            metadata_ai::metadata_approve_all,
-            metadata_ai::metadata_edit,
-            metadata_ai::metadata_reset,
-            metadata_ai::metadata_usage,
+            llm_metadata::metadata_settings,
+            llm_metadata::metadata_set_key,
+            llm_metadata::metadata_set_auto,
+            llm_metadata::metadata_set_model,
+            llm_metadata::metadata_models,
+            llm_metadata::metadata_model_routes,
+            llm_metadata::metadata_resume,
+            llm_metadata::metadata_jobs,
+            llm_metadata::metadata_enqueue,
+            llm_metadata::metadata_remove_job,
+            llm_metadata::metadata_clear_queue,
+            llm_metadata::metadata_dismiss,
+            llm_metadata::metadata_approve,
+            llm_metadata::metadata_approve_all,
+            llm_metadata::metadata_edit,
+            llm_metadata::metadata_reset,
+            llm_metadata::metadata_usage,
             online::diagnostics_export,
             updates::update_status,
             updates::update_check,
