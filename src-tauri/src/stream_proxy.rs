@@ -1,6 +1,6 @@
 //! Loopback-only streaming bridge: forwards ranges and extractor headers without buffering a file.
 use crate::audio_cache::{AudioCache, CachedAudio};
-use crate::online::StreamInfo;
+use crate::youtube_resolver::{StreamInfo, stream_redirect_policy};
 use axum::{
     Router,
     body::Body,
@@ -47,7 +47,7 @@ impl StreamProxy {
             port: listener.local_addr().map_err(|e| e.to_string())?.port(),
             targets: Arc::default(),
             client: reqwest::Client::builder()
-                .redirect(crate::online::stream_redirect_policy())
+                .redirect(stream_redirect_policy())
                 .connect_timeout(Duration::from_secs(20))
                 .build()
                 .map_err(|e| e.to_string())?,

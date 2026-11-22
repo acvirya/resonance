@@ -1,8 +1,6 @@
 //! Anonymous YouTube Music metadata. Exact video identity is required; never guess another recording.
-use crate::{
-    models::Track,
-    online::{Tools, parse_youtube_results, video_url},
-};
+use super::{YoutubeResolver, parse_youtube_results, video_url};
+use crate::models::Track;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -36,12 +34,11 @@ impl MusicMetadata {
         }
     }
 
-    pub fn cached(&self, id: &str) -> Option<Track> {
-        let cache = self.cache.lock().ok()?;
-        let (added, track) = cache.get(id)?;
-        (added.elapsed() < Duration::from_secs(900)).then(|| track.clone())
-    }
-    pub async fn fetch(&self, id: &str, tools: &Tools) -> Result<Track, String> {
+    pub(super) async fn fetch(
+        &self,
+        id: &str,
+        resolver: &YoutubeResolver,
+    ) -> Result<Track, String> {
         video_url(id)?;
         if let Some((added, track)) = self.cache.lock().map_err(|e| e.to_string())?.get(id)
             && added.elapsed() < Duration::from_secs(900)
@@ -51,10 +48,10 @@ impl MusicMetadata {
         let result = self.fetch_music(id).await;
         let track = match result {
             Ok(track) => track,
-            Err(first) => match tools.music_details(id).await {
+            Err(first) => match resolver.music_details(id).await {
                 Ok(track) => track,
                 Err(second) => parse_music_next(
-                    &tools.bridge("metadata", &[id]).await.map_err(|third| {
+                    &resolver.bridge("metadata", &[id]).await.map_err(|third| {
                         format!("Metadata YouTube Music: {first}; {second}; {third}")
                     })?,
                     id,
@@ -129,7 +126,7 @@ fn selected<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
         _ => None,
     }
 }
-pub fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
+fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
     video_url(id)?;
     let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let item = selected(&value, id).ok_or("The track is unavailable on YouTube Music")?;
@@ -191,13 +188,14 @@ mod tests {
         assert!(track.music_metadata);
     }
     #[tokio::test]
-    async fn reads_exact_music_identity_album_artists_and_caches_http_requests() {
+    async fn reads_exact_music_identity_and_shares_the_cache_across_resolver_clones() {
+        use crate::youtube_resolver::Tools;
         use axum::{Router, routing::post};
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
         };
-        let fixture = include_str!("../tests/fixtures/music-next.json");
+        let fixture = include_str!("../../tests/fixtures/music-next.json");
         let track = parse_music_next(fixture, "abcdefghijk").unwrap();
         assert_eq!(track.title, "Music Title");
         assert_eq!(track.album.as_deref(), Some("Music Album"));
@@ -222,16 +220,21 @@ mod tests {
             .await
             .unwrap();
         });
-        let client = MusicMetadata {
-            endpoint,
-            ..MusicMetadata::default()
-        };
-        let tools = Tools::external("missing".into(), "missing".into());
+        let resolver = YoutubeResolver::new(Tools::external("missing".into(), "missing".into()))
+            .with_music_endpoint(endpoint);
         assert_eq!(
-            client.fetch("abcdefghijk", &tools).await.unwrap().id,
+            resolver.music_metadata("abcdefghijk").await.unwrap().id,
             track.id
         );
-        client.fetch("abcdefghijk", &tools).await.unwrap();
+        assert_eq!(
+            resolver
+                .clone()
+                .music_metadata("abcdefghijk")
+                .await
+                .unwrap()
+                .id,
+            track.id
+        );
         assert_eq!(count.load(Ordering::SeqCst), 1);
         server.abort();
     }

@@ -1,10 +1,13 @@
 //! Opt-in network smoke tests using only the application's bundled components.
-use tauri_app_lib::{online::Tools, stream_proxy::StreamProxy};
+use tauri_app_lib::{
+    stream_proxy::StreamProxy,
+    youtube_resolver::{Tools, YoutubeResolver},
+};
 
 #[tokio::test]
 #[ignore = "requires prepared bundle and access to YouTube"]
 async fn newpipe_artist_search_preserves_unicode_in_queries_and_results() {
-    let tools = Tools::default();
+    let tools = YoutubeResolver::new(Tools::default());
     for query in ["Minato Aqua", "湊あくあ"] {
         let artists = tools.search_artists(query).await.unwrap();
         assert!(
@@ -19,9 +22,9 @@ async fn newpipe_artist_search_preserves_unicode_in_queries_and_results() {
 #[tokio::test]
 #[ignore = "requires prepared bundle and access to YouTube"]
 async fn searches_artists_and_opens_real_channel_and_music_topic_catalogues() {
-    use tauri_app_lib::{music_metadata::MusicMetadata, online::artists::ArtistSource};
-    let tools = Tools::default();
-    let music = MusicMetadata::default();
+    use tauri_app_lib::youtube_resolver::artists::ArtistSource;
+    let tools = YoutubeResolver::new(Tools::default());
+
     let artists = tools.search_artists("Ado").await.unwrap();
     for (id, source) in [
         ("UC5DHwv9N4OQ9AWtKr8YSefw", ArtistSource::YoutubeMusic),
@@ -29,11 +32,11 @@ async fn searches_artists_and_opens_real_channel_and_music_topic_catalogues() {
     ] {
         let artist = artists.iter().find(|artist| artist.id == id).unwrap();
         assert_eq!(artist.source, source);
-        let first = tools.artist_tracks(id, 0, source, &music).await.unwrap();
+        let first = tools.artist_tracks(id, 0, source).await.unwrap();
         assert_eq!(first.source, source);
         assert_eq!(first.tracks.len(), 30);
         let next = tools
-            .artist_tracks(id, first.next_offset.unwrap(), source, &music)
+            .artist_tracks(id, first.next_offset.unwrap(), source)
             .await
             .unwrap();
         assert!(
@@ -47,7 +50,7 @@ async fn searches_artists_and_opens_real_channel_and_music_topic_catalogues() {
 #[tokio::test]
 #[ignore = "requires prepared bundle and access to YouTube"]
 async fn searches_youtube_and_music_and_streams_real_audio_bytes() {
-    let tools = Tools::default();
+    let tools = YoutubeResolver::new(Tools::default());
     let query = std::env::var("RESONANCE_LIVE_QUERY").unwrap_or("yt-dlp test video".into());
     let tracks = tools
         .search_all(&query)
@@ -87,7 +90,7 @@ async fn searches_youtube_and_music_and_streams_real_audio_bytes() {
 #[ignore = "requires prepared bundle and access to YouTube"]
 async fn caches_a_complete_live_stream_and_serves_it_after_cache_restart() {
     use tauri_app_lib::audio_cache::AudioCache;
-    let tools = Tools::default();
+    let tools = YoutubeResolver::new(Tools::default());
     let id = std::env::var("RESONANCE_LIVE_VIDEO").unwrap_or("jNQXAC9IVRw".into());
     let (_, stream) = tools.resolve_with_provider(&id, None, true).await.unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -141,7 +144,8 @@ async fn downloads_native_audio_and_sidecar_then_reuses_the_same_asset_without_e
     let id = std::env::var("RESONANCE_LIVE_VIDEO").unwrap_or("jNQXAC9IVRw".into());
     let directory = tempfile::tempdir().unwrap();
     let cache = AudioCache::new(directory.path()).unwrap();
-    let state = OnlineState::with_cache(Tools::default(), cache.clone()).unwrap();
+    let state =
+        OnlineState::with_cache(YoutubeResolver::new(Tools::default()), cache.clone()).unwrap();
     let track=serde_json::from_value(serde_json::json!({"id":format!("youtube:{id}"),"youtubeId":id,"source":"youtube","title":"Live fixture","duration":0})).unwrap();
     let downloaded = tokio::time::timeout(
         std::time::Duration::from_secs(90),
@@ -160,7 +164,10 @@ async fn downloads_native_audio_and_sidecar_then_reuses_the_same_asset_without_e
     );
     let restored = AudioCache::new(directory.path()).unwrap();
     let offline = OnlineState::with_cache(
-        Tools::external("missing-extractor".into(), "missing-ffmpeg".into()),
+        YoutubeResolver::new(Tools::external(
+            "missing-extractor".into(),
+            "missing-ffmpeg".into(),
+        )),
         restored,
     )
     .unwrap();

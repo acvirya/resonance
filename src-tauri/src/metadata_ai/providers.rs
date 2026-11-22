@@ -6,7 +6,7 @@ use super::{
     openrouter_catalogue::{Catalogue, Model, RequestSettings, ResponseFormat, Route},
     provider_http,
 };
-use crate::online::{Tools, VideoText};
+use crate::youtube_resolver::{VideoText, YoutubeResolver};
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -69,7 +69,7 @@ impl Providers {
     #[cfg(test)]
     pub(super) async fn extract(
         &self,
-        tools: &Tools,
+        resolver: &YoutubeResolver,
         work: &Work,
         config: &Configuration,
         key: &str,
@@ -77,7 +77,7 @@ impl Providers {
         let mut usage = Usage::default();
         let result = async {
             let settings = self.settings(config).await?;
-            let text = self.video_text(tools, work).await?;
+            let text = self.video_text(resolver, work).await?;
             self.extract_text_with_settings(&text, config, key, &mut usage, settings)
                 .await
         }
@@ -85,13 +85,17 @@ impl Providers {
         Outcome { usage, result }
     }
 
-    pub(super) async fn video_text(&self, tools: &Tools, work: &Work) -> ProviderResult<VideoText> {
+    pub(super) async fn video_text(
+        &self,
+        resolver: &YoutubeResolver,
+        work: &Work,
+    ) -> ProviderResult<VideoText> {
         let id = work
             .track
             .youtube_id
             .as_deref()
             .ok_or_else(|| failure("Missing YouTube ID"))?;
-        let mut text = tools.video_text(id).await.map_err(|error| {
+        let mut text = resolver.video_text(id).await.map_err(|error| {
             Failure::transient(
                 format!("Could not retrieve the YouTube description: {error}"),
                 None,
@@ -631,7 +635,7 @@ mod tests {
             config.reasoning = reasoning;
         }
         let providers = Providers::new().unwrap();
-        let tools = Tools::default();
+        let resolver = YoutubeResolver::new(crate::youtube_resolver::Tools::default());
         let mut results = Vec::with_capacity(cases.len());
         for case in cases {
             let id = case["youtubeId"].as_str().unwrap();
@@ -649,7 +653,7 @@ mod tests {
             };
             let started = std::time::Instant::now();
             let outcome = providers
-                .extract(&tools, &work, &config, &openrouter_key)
+                .extract(&resolver, &work, &config, &openrouter_key)
                 .await;
             let mut row = json!({"youtubeId":id, "usage":outcome.usage, "elapsedMs":started.elapsed().as_millis(), "videoOnly":true,
                                  "model":config.model, "provider":config.provider, "reasoning":config.reasoning});

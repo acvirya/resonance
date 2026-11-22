@@ -709,7 +709,10 @@ fn cancelled_download_preparation_cannot_restore_removed_membership() {
 }
 #[tokio::test]
 async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes() {
-    use tauri_app_lib::online::{OnlineState, Tools, download_managed};
+    use tauri_app_lib::{
+        online::{OnlineState, download_managed},
+        youtube_resolver::{Tools, YoutubeResolver},
+    };
     let dir = tempfile::tempdir().unwrap();
     let cache = AudioCache::new(dir.path()).unwrap();
     let mut writer = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
@@ -717,7 +720,10 @@ async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes()
     writer.finish().await.unwrap();
     let original = cache.lookup("abcdefghijk", None).await.unwrap();
     let state = OnlineState::with_cache(
-        Tools::external("missing-yt-dlp".into(), "missing-ffmpeg".into()),
+        YoutubeResolver::new(Tools::external(
+            "missing-yt-dlp".into(),
+            "missing-ffmpeg".into(),
+        )),
         cache,
     )
     .unwrap();

@@ -4,7 +4,7 @@
 #[ignore = "requires npm run tools:prepare; no network required"]
 async fn newpipe_loads_from_verbatim_paths_and_install_folders_with_spaces() {
     use std::path::Path;
-    use tauri_app_lib::online::Tools;
+    use tauri_app_lib::youtube_resolver::{Tools, YoutubeResolver};
 
     fn copy_tree(source: &Path, destination: &Path) {
         std::fs::create_dir_all(destination).unwrap();
@@ -30,10 +30,10 @@ async fn newpipe_loads_from_verbatim_paths_and_install_folders_with_spaces() {
         installed.canonicalize().unwrap(),
     ] {
         assert!(root.to_string_lossy().starts_with(r"\\?\"));
-        let status = Tools {
+        let status = YoutubeResolver::new(Tools {
             newpipe_root: Some(root.clone()),
             ..tools.clone()
-        }
+        })
         .diagnostics()
         .await;
         let status = serde_json::to_value(status).unwrap();

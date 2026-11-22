@@ -1,7 +1,7 @@
 use super::{
-    OnlineState, Provider, Tools, base_args, fallback, parse_youtube_entries, search_query, strings,
+    Provider, YoutubeResolver, base_args, fallback, parse_youtube_entries, search_query, strings,
 };
-use crate::{diagnostics, models::Track, music_metadata::MusicMetadata};
+use crate::{diagnostics, models::Track};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -39,7 +39,7 @@ pub struct ArtistTracks {
     pub previous_offset: Option<usize>,
 }
 
-impl Tools {
+impl YoutubeResolver {
     pub async fn search_artists(&self, query: &str) -> Result<Vec<Artist>, String> {
         let query = search_query(query)?;
         let (music, channels) = tokio::join!(
@@ -83,7 +83,6 @@ impl Tools {
         id: &str,
         offset: usize,
         source: ArtistSource,
-        music: &MusicMetadata,
     ) -> Result<ArtistTracks, String> {
         if !valid_channel_id(id) {
             return Err("Invalid YouTube channel ID".into());
@@ -98,7 +97,7 @@ impl Tools {
                     diagnostics::measured(
                         "youtube-music",
                         "artist-catalogue",
-                        music.artist_catalogue(id, offset),
+                        self.metadata.artist_catalogue(id, offset),
                     )
                     .await
                 }
@@ -135,7 +134,7 @@ impl Tools {
                             "--",
                             &url,
                         ]));
-                        self.capture(&self.yt_dlp, &args).await?
+                        self.capture(&self.tools.yt_dlp, &args).await?
                     }
                     Provider::Newpipe => {
                         self.bridge(
@@ -248,32 +247,4 @@ fn parse_artist_tracks(json: &str, id: &str, offset: usize) -> Result<ArtistTrac
             .then_some(offset + PAGE_SIZE),
         previous_offset: offset.checked_sub(PAGE_SIZE),
     })
-}
-
-#[tauri::command]
-pub async fn search_online_artists(
-    state: tauri::State<'_, OnlineState>,
-    query: String,
-) -> Result<Vec<Artist>, String> {
-    state.tools.search_artists(&query).await
-}
-
-#[tauri::command]
-pub async fn online_artist_tracks(
-    state: tauri::State<'_, OnlineState>,
-    channel_id: String,
-    offset: usize,
-    source: Option<ArtistSource>,
-) -> Result<ArtistTracks, String> {
-    let mut page = state
-        .tools
-        .artist_tracks(
-            &channel_id,
-            offset,
-            source.unwrap_or_default(),
-            &state.metadata,
-        )
-        .await?;
-    page.tracks = state.with_saved_tracks(page.tracks).await?;
-    Ok(page)
 }

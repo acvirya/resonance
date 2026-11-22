@@ -1,13 +1,13 @@
 #![cfg(feature = "test-tools")]
 use std::{path::PathBuf, sync::Mutex};
-use tauri_app_lib::online::{
-    Provider, Tools, artists::ArtistSource, fallback, merge_search, parse_search,
+use tauri_app_lib::youtube_resolver::{
+    Provider, Tools, YoutubeResolver, artists::ArtistSource, fallback, merge_search, parse_search,
     validate_stream_url, video_url,
 };
 
-fn tools() -> Tools {
+fn resolver() -> YoutubeResolver {
     let path = PathBuf::from(env!("CARGO_BIN_EXE_resonance-test-tool"));
-    Tools::external(path.clone(), path)
+    YoutubeResolver::new(Tools::external(path.clone(), path))
 }
 
 #[test]
@@ -38,8 +38,8 @@ fn combined_search_prefers_music_deduplicates_and_keeps_partial_results() {
 
 #[tokio::test]
 async fn combined_search_uses_extractor_processes_and_automatic_backup() {
-    assert_eq!(tools().search_all("fixture").await.unwrap().len(), 1);
-    let (_bundle, tools) = bundled_tools();
+    assert_eq!(resolver().search_all("fixture").await.unwrap().len(), 1);
+    let (_bundle, tools) = bundled_resolver();
     assert_eq!(
         tools.search_all("explode").await.unwrap()[0].title,
         "NewPipe Song"
@@ -56,7 +56,7 @@ async fn combined_search_uses_extractor_processes_and_automatic_backup() {
     assert!(!report.contains("bothfail") && !report.contains("fixture"));
 }
 
-fn bundled_tools() -> (tempfile::TempDir, Tools) {
+fn bundled_resolver() -> (tempfile::TempDir, YoutubeResolver) {
     let directory = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(directory.path().join("jre/bin")).unwrap();
     for path in ["yt-dlp.exe", "ffmpeg.exe", "deno.exe", "jre/bin/java.exe"] {
@@ -67,12 +67,12 @@ fn bundled_tools() -> (tempfile::TempDir, Tools) {
         .unwrap();
     }
     let tools = Tools::bundled(directory.path());
-    (directory, tools)
+    (directory, YoutubeResolver::new(tools))
 }
 
 #[tokio::test]
 async fn artist_search_uses_both_filters_and_keeps_available_results() {
-    let (_bundle, tools) = bundled_tools();
+    let (_bundle, tools) = bundled_resolver();
     let artists = tools.search_artists("fixture").await.unwrap();
     assert_eq!(artists.len(), 2);
     assert_eq!(artists[0].name, "Fixture Artist");
@@ -95,11 +95,11 @@ async fn artist_search_uses_both_filters_and_keeps_available_results() {
 
 #[tokio::test]
 async fn channel_catalogue_paginates_and_uses_backup_if_identity_does_not_match() {
-    let (_bundle, tools) = bundled_tools();
-    let music = tauri_app_lib::music_metadata::MusicMetadata::default();
+    let (_bundle, tools) = bundled_resolver();
+
     let id = "UC0000000000000000000000";
     let page = tools
-        .artist_tracks(id, 0, ArtistSource::Youtube, &music)
+        .artist_tracks(id, 0, ArtistSource::Youtube)
         .await
         .unwrap();
     assert_eq!(page.name, "Fixture Channel");
@@ -107,27 +107,24 @@ async fn channel_catalogue_paginates_and_uses_backup_if_identity_does_not_match(
     assert_eq!(page.next_offset, Some(30));
     assert_eq!(page.previous_offset, None);
     assert!(page.tracks[0].artist.is_none());
-    let next = tools
-        .artist_tracks(id, 30, page.source, &music)
-        .await
-        .unwrap();
+    let next = tools.artist_tracks(id, 30, page.source).await.unwrap();
     assert_eq!(next.previous_offset, Some(0));
     assert_eq!(next.next_offset, None);
     assert_eq!(next.tracks[0].title, "Video 31");
     let backup = tools
-        .artist_tracks("UC1111111111111111111111", 0, ArtistSource::Youtube, &music)
+        .artist_tracks("UC1111111111111111111111", 0, ArtistSource::Youtube)
         .await
         .unwrap();
     assert_eq!(backup.tracks[0].title, "Backup catalogue video");
     assert!(
         tools
-            .artist_tracks(id, 1, ArtistSource::Youtube, &music)
+            .artist_tracks(id, 1, ArtistSource::Youtube)
             .await
             .is_err()
     );
     assert!(
         tools
-            .artist_tracks("--unsafearguments", 0, ArtistSource::Youtube, &music)
+            .artist_tracks("--unsafearguments", 0, ArtistSource::Youtube)
             .await
             .is_err()
     );
@@ -143,6 +140,7 @@ async fn bundled_adapters_fall_back_without_path_and_validate_backup_output() {
     }
     let tools = Tools::bundled(root);
     assert!(tools.yt_dlp.is_absolute());
+    let tools = YoutubeResolver::new(tools);
     assert_eq!(
         tools.search("explode", true).await.unwrap()[0].title,
         "NewPipe Song"
@@ -214,7 +212,7 @@ fn validates_identifiers_hosts_and_command_arguments() {
 
 #[tokio::test]
 async fn executes_real_search_and_stream_subprocesses_and_surfaces_errors() {
-    let tools = tools();
+    let tools = resolver();
     let tracks = tools.search("fixture", false).await.unwrap();
     assert_eq!(tracks.len(), 1);
     assert_eq!(tracks[0].title, "Fixture Song");
@@ -257,7 +255,7 @@ fn source_titles_prefer_music_and_never_infer_artist_from_uploader() {
 
 #[tokio::test]
 async fn music_extractor_metadata_persists_separately_from_video_and_personal_titles() {
-    let tools = tools();
+    let tools = resolver();
     let music = tools.music_details("abcdefghijk").await.unwrap();
     assert!(music.music_metadata);
     assert_eq!(music.title, "Fixture Music Title");

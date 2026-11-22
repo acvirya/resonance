@@ -8,7 +8,6 @@ pub mod history;
 pub mod library;
 pub mod metadata_ai;
 pub mod models;
-pub mod music_metadata;
 pub mod online;
 mod profile;
 mod recovery_test;
@@ -17,6 +16,7 @@ pub mod storage_usage;
 pub mod stream_proxy;
 pub mod track_batch;
 pub mod updates;
+pub mod youtube_resolver;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -59,19 +59,21 @@ pub fn run() {
             app.manage(lease);
             let installed = app.path().resource_dir()?.join("online");
             let tools = if cfg!(debug_assertions) && !installed.join("ready").is_file() {
-                online::Tools::default()
+                youtube_resolver::Tools::default()
             } else {
-                online::Tools::bundled(&installed)
+                youtube_resolver::Tools::bundled(&installed)
             };
+            let resolver = youtube_resolver::YoutubeResolver::new(tools);
             let cache = audio_cache::AudioCache::new(&root).map_err(std::io::Error::other)?;
             cache.library.start_maintenance();
             let metadata =
-                metadata_ai::MetadataAi::new(tools.clone()).map_err(std::io::Error::other)?;
+                metadata_ai::MetadataAi::new(resolver.clone()).map_err(std::io::Error::other)?;
             metadata.start(app.handle().clone(), cache.library.clone());
             app.manage(metadata);
             app.manage(cache.library.clone());
+            app.manage(resolver.clone());
             app.manage(
-                online::OnlineState::with_cache(tools, cache).map_err(std::io::Error::other)?,
+                online::OnlineState::with_cache(resolver, cache).map_err(std::io::Error::other)?,
             );
             desktop::setup(app)?;
             // Open the WebView only after native state and the profile are ready.
@@ -115,7 +117,7 @@ pub fn run() {
             metadata_ai::metadata_edit,
             metadata_ai::metadata_reset,
             metadata_ai::metadata_usage,
-            diagnostics::diagnostics_export,
+            online::diagnostics_export,
             updates::update_status,
             updates::update_check,
             updates::update_install,
@@ -151,8 +153,8 @@ pub fn run() {
             desktop::hide_to_tray,
             desktop::notify_track,
             online::search_online,
-            online::artists::search_online_artists,
-            online::artists::online_artist_tracks,
+            online::search_online_artists,
+            online::online_artist_tracks,
             online::resolve_stream,
             online::prepare_stream,
             online::cancel_prepared_stream,

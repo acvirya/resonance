@@ -7,7 +7,7 @@ use super::{
 };
 use crate::library::Library;
 use crate::models::Track;
-use crate::online::{OnlineState, Tools};
+use crate::youtube_resolver::YoutubeResolver;
 use serde::Serialize;
 use std::{
     sync::{
@@ -52,7 +52,7 @@ impl Step {
 #[derive(Clone)]
 pub struct MetadataAi {
     providers: Providers,
-    tools: Tools,
+    resolver: YoutubeResolver,
     pause: Arc<Mutex<Option<String>>>,
     revision: Arc<AtomicU64>,
     wake: Arc<Notify>,
@@ -60,10 +60,10 @@ pub struct MetadataAi {
 }
 
 impl MetadataAi {
-    pub(crate) fn new(tools: Tools) -> Result<Self> {
+    pub(crate) fn new(resolver: YoutubeResolver) -> Result<Self> {
         Ok(Self {
             providers: Providers::new()?,
-            tools,
+            resolver,
             pause: Arc::default(),
             revision: Arc::default(),
             wake: Arc::default(),
@@ -224,7 +224,7 @@ impl MetadataAi {
             Ok(settings) => settings,
             Err(failure) => return Step::failed(failure),
         };
-        let text = match self.providers.video_text(&self.tools, work).await {
+        let text = match self.providers.video_text(&self.resolver, work).await {
             Ok(text) => text,
             Err(failure) => return Step::failed(failure),
         };
@@ -515,7 +515,6 @@ pub async fn metadata_edit<R: tauri::Runtime>(
 pub async fn metadata_reset(
     app: AppHandle,
     library: State<'_, Library>,
-    online: State<'_, OnlineState>,
     ai: State<'_, MetadataAi>,
     youtube_id: String,
 ) -> Result<Track> {
@@ -528,13 +527,7 @@ pub async fn metadata_reset(
         })
         .await?;
     let recovered_album = if needs_album {
-        Some(
-            online
-                .metadata
-                .fetch(&youtube_id, &online.tools)
-                .await?
-                .album,
-        )
+        Some(ai.resolver.music_metadata(&youtube_id).await?.album)
     } else {
         None
     };

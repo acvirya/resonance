@@ -1,0 +1,694 @@
+//! YouTube and YouTube Music discovery, metadata, and stream resolution.
+pub mod artists;
+mod music_metadata;
+
+use crate::models::{AudioSource, Track};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::process::Command;
+
+use self::music_metadata::MusicMetadata;
+
+#[derive(Clone)]
+pub struct Tools {
+    pub yt_dlp: PathBuf,
+    pub ffmpeg: PathBuf,
+    pub runtime: Option<PathBuf>,
+    pub newpipe_root: Option<PathBuf>,
+}
+impl Default for Tools {
+    fn default() -> Self {
+        Self::bundled(&Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/online"))
+    }
+}
+
+fn command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.stdin(Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    command
+}
+
+// Java also derives java.dll's location from its executable path. Keep Windows
+// extended-length syntax out of both the launcher path and its classpath.
+fn java_root(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        let prefix: Vec<u16> = r"\\?\".encode_utf16().collect();
+        let unc: Vec<u16> = r"\\?\UNC\".encode_utf16().collect();
+        let normalized = if wide.starts_with(&unc) {
+            [vec![92, 92], wide[unc.len()..].to_vec()].concat()
+        } else if wide.starts_with(&prefix) {
+            wide[prefix.len()..].to_vec()
+        } else {
+            wide
+        };
+        PathBuf::from(std::ffi::OsString::from_wide(&normalized))
+    }
+    #[cfg(not(windows))]
+    path.to_owned()
+}
+
+impl Tools {
+    /// All paths are anchored to application resources, never the user's working directory/PATH.
+    pub fn bundled(root: &Path) -> Self {
+        Self {
+            yt_dlp: root.join("yt-dlp.exe"),
+            ffmpeg: root.join("ffmpeg.exe"),
+            runtime: Some(root.join("deno.exe")),
+            newpipe_root: Some(root.to_owned()),
+        }
+    }
+    pub fn external(yt_dlp: PathBuf, ffmpeg: PathBuf) -> Self {
+        Self {
+            yt_dlp,
+            ffmpeg,
+            runtime: None,
+            newpipe_root: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct YoutubeResolver {
+    tools: Tools,
+    metadata: Arc<MusicMetadata>,
+}
+
+impl YoutubeResolver {
+    pub fn new(tools: Tools) -> Self {
+        Self {
+            tools,
+            metadata: Arc::new(MusicMetadata::default()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_music_endpoint(mut self, endpoint: String) -> Self {
+        self.metadata = Arc::new(MusicMetadata::for_test(endpoint));
+        self
+    }
+
+    pub async fn music_metadata(&self, id: &str) -> Result<Track, String> {
+        self.metadata.fetch(id, self).await
+    }
+
+    fn runtime_args(&self) -> Vec<String> {
+        strings(&[
+            "--js-runtimes",
+            &self
+                .tools
+                .runtime
+                .as_ref()
+                .map(|p| format!("deno:{}", p.display()))
+                .unwrap_or("node".into()),
+        ])
+    }
+    async fn capture(&self, program: &Path, args: &[String]) -> Result<String, String> {
+        self.capture_in(program, args, None).await
+    }
+    async fn capture_in(
+        &self,
+        program: &Path,
+        args: &[String],
+        directory: Option<&Path>,
+    ) -> Result<String, String> {
+        let runtime = if program == self.tools.yt_dlp {
+            self.runtime_args()
+        } else {
+            Vec::new()
+        };
+        let mut child = command(program);
+        child.args(runtime).args(args);
+        if let Some(directory) = directory {
+            child.current_dir(directory);
+        }
+        let output = tokio::time::timeout(Duration::from_secs(90), child.output())
+            .await
+            .map_err(|_| "The process timed out after 90 seconds".to_owned())?
+            .map_err(|e| {
+                format!(
+                    "Could not start the bundled tool {}: {e}.",
+                    program.display()
+                )
+            })?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .take(2000)
+                .collect());
+        }
+        if output.stdout.len() > 8 * 1024 * 1024 {
+            return Err("The metadata response is too large".into());
+        }
+        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    }
+
+    pub async fn search(&self, query: &str, music: bool) -> Result<Vec<Track>, String> {
+        let query = search_query(query)?;
+        fallback(None, |provider| async move {
+            crate::diagnostics::measured(
+                provider.name(),
+                if music {
+                    "search-music"
+                } else {
+                    "search-video"
+                },
+                async {
+                    match provider {
+                        Provider::YtDlp => self.search_primary(query, music).await,
+                        Provider::Newpipe => parse_search(
+                            &self
+                                .bridge("search", &[query, if music { "music" } else { "videos" }])
+                                .await?,
+                        ),
+                    }
+                },
+            )
+            .await
+        })
+        .await
+        .map(|(_, tracks)| tracks)
+    }
+
+    /// Search both catalogs concurrently; one unavailable catalog must not hide
+    /// the other's results. Prefer Music's song titles when video IDs overlap.
+    pub async fn search_all(&self, query: &str) -> Result<Vec<Track>, String> {
+        let (music, videos) = tokio::join!(self.search(query, true), self.search(query, false));
+        merge_search(music, videos)
+    }
+
+    async fn search_primary(&self, query: &str, music: bool) -> Result<Vec<Track>, String> {
+        let target = if music {
+            let mut url = reqwest::Url::parse("https://music.youtube.com/search").unwrap();
+            url.query_pairs_mut().append_pair("q", query);
+            url.to_string()
+        } else {
+            format!("ytsearch20:{query}")
+        };
+        let mut args = base_args();
+        args.extend(strings(&[
+            "--flat-playlist",
+            "--playlist-end",
+            "20",
+            "--dump-single-json",
+            "--",
+            &target,
+        ]));
+        parse_search(&self.capture(&self.tools.yt_dlp, &args).await?)
+    }
+
+    pub async fn resolve(&self, id: &str) -> Result<StreamInfo, String> {
+        self.resolve_with_provider(id, None, false)
+            .await
+            .map(|(_, stream)| stream)
+    }
+    pub async fn resolve_with_provider(
+        &self,
+        id: &str,
+        excluded: Option<Provider>,
+        probe: bool,
+    ) -> Result<(Provider, StreamInfo), String> {
+        video_url(id)?;
+        race_providers(excluded, |provider| async move {
+            crate::diagnostics::measured(provider.name(), "resolve", async {
+                let mut stream = match provider {
+                    Provider::YtDlp => self.resolve_primary(id).await?,
+                    Provider::Newpipe => parse_stream(&self.bridge("resolve", &[id]).await?)?,
+                };
+                if probe {
+                    probe_stream(&mut stream).await?;
+                }
+                Ok(stream)
+            })
+            .await
+        })
+        .await
+    }
+    async fn bridge(&self, operation: &str, arguments: &[&str]) -> Result<String, String> {
+        let root = java_root(
+            self.tools
+                .newpipe_root
+                .as_ref()
+                .ok_or("NewPipe is not bundled with this adapter")?,
+        );
+        // Tauri can return Windows verbatim paths (\\?\). Java's class loader
+        // cannot resolve those paths, even though Windows can launch java.exe.
+        // Anchor the process to the bundle and use a relative Java classpath.
+        let classpath = std::env::join_paths([Path::new("newpipe"), Path::new("newpipe/lib/*")])
+            .map_err(|e| e.to_string())?;
+        let mut args = strings(&[
+            "-Xmx128m",
+            "-cp",
+            &classpath.to_string_lossy(),
+            "ResonanceBridge",
+            operation,
+        ]);
+        // The Windows Java 17 launcher decodes arguments using the system code page.
+        let search = matches!(operation, "search" | "search-artists");
+        args.extend(arguments.iter().enumerate().map(|(index, argument)| {
+            if search && index == 0 {
+                STANDARD.encode(argument)
+            } else {
+                argument.to_string()
+            }
+        }));
+        self.capture_in(&root.join("jre/bin/java.exe"), &args, Some(&root))
+            .await
+    }
+    async fn resolve_primary(&self, id: &str) -> Result<StreamInfo, String> {
+        let url = video_url(id)?;
+        let mut args = base_args();
+        args.extend(strings(&[
+            "--no-playlist",
+            "--format",
+            "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]",
+            "--skip-download",
+            "--print",
+            r#"{"url":%(url)j,"http_headers":%(http_headers)j}"#,
+            "--",
+            &url,
+        ]));
+        parse_stream(&self.capture(&self.tools.yt_dlp, &args).await?)
+    }
+
+    pub(crate) async fn video_text(&self, id: &str) -> Result<VideoText, String> {
+        let url = video_url(id)?;
+        let mut args = base_args();
+        args.extend(self.runtime_args());
+        args.extend(strings(&[
+            "--no-playlist",
+            "--skip-download",
+            "--ignore-no-formats-error",
+            "--output-na-placeholder",
+            "null",
+            "--print",
+            r#"{"id":%(id)j,"title":%(title)j,"description":%(description)j}"#,
+            "--",
+            &url,
+        ]));
+        let first = match self.capture(&self.tools.yt_dlp, &args).await {
+            Ok(value) => parse_video_text(&value, id),
+            Err(error) => Err(error),
+        };
+        match first {
+            Ok(text) => Ok(text),
+            Err(first) => {
+                let second = self.bridge("video-text", &[id]).await;
+                second
+                    .and_then(|value| parse_video_text(&value, id))
+                    .map_err(|second| format!("yt-dlp: {first}; NewPipe: {second}"))
+            }
+        }
+    }
+
+    pub async fn music_details(&self, id: &str) -> Result<Track, String> {
+        crate::diagnostics::measured("yt-dlp", "metadata-music", async {
+            video_url(id)?;
+            let mut args = base_args();
+            args.extend(strings(&[
+                "--no-playlist",
+                "--skip-download",
+                "--dump-single-json",
+                "--",
+                &format!("https://music.youtube.com/watch?v={id}"),
+            ]));
+            let value: Value =
+                serde_json::from_str(&self.capture(&self.tools.yt_dlp, &args).await?)
+                    .map_err(|e| e.to_string())?;
+            if value["id"] != id {
+                return Err("YouTube Music metadata belongs to a different video".into());
+            }
+            parse_youtube_results(&serde_json::json!({"entries":[value]}).to_string(), true)?
+                .pop()
+                .ok_or_else(|| "YouTube Music metadata is incomplete".into())
+        })
+        .await
+    }
+
+    pub async fn diagnostics(&self) -> ToolStatus {
+        let version = strings(&["--version"]);
+        let ffmpeg_version = strings(&["-version"]);
+        let (yt_dlp, ffmpeg, newpipe) = tokio::join!(
+            self.capture(&self.tools.yt_dlp, &version),
+            self.capture(&self.tools.ffmpeg, &ffmpeg_version),
+            self.bridge("version", &[]),
+        );
+        ToolStatus {
+            yt_dlp: yt_dlp.map(|s| s.lines().next().unwrap_or("").to_owned()),
+            ffmpeg: ffmpeg.map(|s| s.lines().next().unwrap_or("").to_owned()),
+            newpipe: newpipe.map(|s| s.trim().into()),
+        }
+    }
+}
+
+pub fn merge_search(
+    music: Result<Vec<Track>, String>,
+    videos: Result<Vec<Track>, String>,
+) -> Result<Vec<Track>, String> {
+    match (music, videos) {
+        (Err(music), Err(videos)) => Err(format!("YouTube Music: {music}\nYouTube: {videos}")),
+        (music, videos) => {
+            let mut seen = HashSet::new();
+            Ok(music
+                .unwrap_or_default()
+                .into_iter()
+                .chain(videos.unwrap_or_default())
+                .filter(|track| seen.insert(track.id.clone()))
+                .collect())
+        }
+    }
+}
+
+pub fn parse_stream(json: &str) -> Result<StreamInfo, String> {
+    let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let url = value["url"]
+        .as_str()
+        .ok_or("No audio stream is available")?
+        .to_owned();
+    validate_stream_url(&url)?;
+    let mut headers = HashMap::new();
+    for name in ["User-Agent", "Referer", "Origin", "Accept-Language"] {
+        if let Some(value) = value["http_headers"][name].as_str() {
+            headers.insert(name.into(), value.into());
+        }
+    }
+    if headers.values().any(|v: &String| v.contains(['\r', '\n'])) {
+        return Err("Invalid audio stream header".into());
+    }
+    Ok(StreamInfo { url, headers })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Provider {
+    YtDlp,
+    Newpipe,
+}
+impl Provider {
+    fn name(self) -> &'static str {
+        match self {
+            Self::YtDlp => "yt-dlp",
+            Self::Newpipe => "newpipe",
+        }
+    }
+}
+
+/// Each operation tries both independent extractors; cancellation is handled by the caller.
+pub async fn fallback<T, F, Fut>(
+    excluded: Option<Provider>,
+    mut operation: F,
+) -> Result<(Provider, T), String>
+where
+    F: FnMut(Provider) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut errors = Vec::new();
+    for provider in [Provider::YtDlp, Provider::Newpipe] {
+        if excluded == Some(provider) {
+            continue;
+        }
+        match operation(provider).await {
+            Ok(value) => return Ok((provider, value)),
+            Err(error) => errors.push(format!(
+                "{provider:?}: {}",
+                error.chars().take(1000).collect::<String>()
+            )),
+        }
+    }
+    Err(format!(
+        "The audio source is unavailable. {}",
+        errors.join("; ")
+    ))
+}
+
+/// Start both extractors together. An early error cannot beat a later success;
+/// dropping the losing future also kills its subprocess (kill_on_drop).
+pub async fn race_providers<T, F, Fut>(
+    excluded: Option<Provider>,
+    mut operation: F,
+) -> Result<(Provider, T), String>
+where
+    F: FnMut(Provider) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    if let Some(excluded) = excluded {
+        let provider = if excluded == Provider::YtDlp {
+            Provider::Newpipe
+        } else {
+            Provider::YtDlp
+        };
+        return operation(provider).await.map(|value| (provider, value));
+    }
+    let primary = operation(Provider::YtDlp);
+    let backup = operation(Provider::Newpipe);
+    tokio::pin!(primary, backup);
+    let (first_provider, first, second) = tokio::select! {
+        result = &mut primary => (Provider::YtDlp, result, &mut backup),
+        result = &mut backup => (Provider::Newpipe, result, &mut primary),
+    };
+    match first {
+        Ok(value) => Ok((first_provider, value)),
+        Err(first) => {
+            let other = if first_provider == Provider::YtDlp {
+                Provider::Newpipe
+            } else {
+                Provider::YtDlp
+            };
+            second.await.map(|value| (other, value)).map_err(|second| {
+                format!(
+                    "The audio source is unavailable. {first_provider:?}: {}; {other:?}: {}",
+                    first.chars().take(1000).collect::<String>(),
+                    second.chars().take(1000).collect::<String>()
+                )
+            })
+        }
+    }
+}
+
+pub(crate) fn stream_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > 3 {
+            attempt.error("Too many audio redirects")
+        } else if validate_stream_url(attempt.url().as_str()).is_err() {
+            attempt.error("The audio redirect points outside YouTube's CDN")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .redirect(stream_redirect_policy())
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut request = client.get(&stream.url).header("Range", "bytes=0-1");
+    for (name, value) in &stream.headers {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "The server rejected the audio stream (HTTP {})",
+            response.status()
+        ));
+    }
+    stream.url = response.url().to_string();
+    // Drop the body immediately: validation never downloads a complete track.
+    Ok(())
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|v| (*v).to_owned()).collect()
+}
+fn search_query(query: &str) -> Result<&str, String> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 500 || query.contains('\0') {
+        return Err("Enter a search query between 1 and 500 characters".into());
+    }
+    Ok(query)
+}
+
+fn base_args() -> Vec<String> {
+    strings(&[
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-colors",
+        "--socket-timeout",
+        "20",
+        "--retries",
+        "2",
+    ])
+}
+pub fn video_url(id: &str) -> Result<String, String> {
+    crate::models::validate_youtube_id(id)?;
+    Ok(format!("https://www.youtube.com/watch?v={id}"))
+}
+pub fn validate_stream_url(url: &str) -> Result<(), String> {
+    let url = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
+    if url.scheme() != "https"
+        || !url
+            .host_str()
+            .is_some_and(|h| h.ends_with(".googlevideo.com"))
+        || url.port().is_some_and(|p| p != 443)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Invalid YouTube stream host".into());
+    }
+    Ok(())
+}
+
+pub(crate) struct VideoText {
+    pub title: String,
+    pub description: String,
+}
+
+fn parse_video_text(json: &str, id: &str) -> Result<VideoText, String> {
+    let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    if value["id"] != id {
+        return Err("The video ID does not match".into());
+    }
+    let text = |key: &str| value[key].as_str().unwrap_or_default().trim().to_owned();
+    Ok(VideoText {
+        title: text("title"),
+        description: text("description"),
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn video_text_validates_identity_and_supports_missing_description() {
+    let text = parse_video_text(
+        r#"{"id":"abcdefghijk","title":" Original  ","description":null}"#,
+        "abcdefghijk",
+    )
+    .unwrap();
+    assert_eq!(text.title, "Original");
+    assert!(text.description.is_empty());
+    assert!(
+        parse_video_text(
+            r#"{"id":"lmnopqrstuv","title":"Another video"}"#,
+            "abcdefghijk"
+        )
+        .is_err()
+    );
+}
+
+pub fn parse_search(json: &str) -> Result<Vec<Track>, String> {
+    parse_youtube_results(json, false)
+}
+
+pub(crate) fn parse_youtube_results(
+    json: &str,
+    music_metadata: bool,
+) -> Result<Vec<Track>, String> {
+    let value: Value = serde_json::from_str(json).map_err(|e| format!("Invalid metadata: {e}"))?;
+    let entries = value["entries"]
+        .as_array()
+        .ok_or("The search response contains no entries")?;
+    Ok(parse_youtube_entries(entries, music_metadata, 20))
+}
+
+fn parse_youtube_entries(entries: &[Value], music_metadata: bool, limit: usize) -> Vec<Track> {
+    let mut tracks = Vec::new();
+    for entry in entries.iter().take(limit) {
+        let Some(id) = entry["id"].as_str().filter(|id| video_url(id).is_ok()) else {
+            continue;
+        };
+        let Some(title) = entry
+            .get("track")
+            .and_then(Value::as_str)
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| entry["title"].as_str())
+            .filter(|v| !v.trim().is_empty() && *v != "[Deleted video]" && *v != "[Private video]")
+        else {
+            continue;
+        };
+        if tracks
+            .iter()
+            .any(|t: &Track| t.youtube_id.as_deref() == Some(id))
+        {
+            continue;
+        }
+        let text = |key: &str| entry[key].as_str().map(String::from);
+        let cover_url = entry["thumbnail"].as_str().map(String::from).or_else(|| {
+            entry["thumbnails"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|t| t["url"].as_str())
+                .map(String::from)
+        });
+        tracks.push(Track {
+            metadata: None,
+            in_library: false,
+            downloaded: false,
+            id: format!("youtube:{id}"),
+            source: AudioSource::Youtube,
+            title: title.trim().into(),
+            raw_title: Some(title.trim().into()),
+            music_metadata,
+            music_metadata_resolved: false,
+            music_title_available: Some(
+                entry["track"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty()),
+            ),
+            artist: text("artist")
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_owned())
+                .or_else(|| {
+                    entry["artists"]
+                        .as_array()
+                        .map(|artists| {
+                            artists
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .filter(|s| !s.is_empty())
+                }),
+            album: music_metadata.then(|| text("album")).flatten(),
+            duration: entry["duration"].as_f64().unwrap_or(0.).max(0.),
+            file_path: None,
+            youtube_id: Some(id.into()),
+            format: None,
+            bitrate: None,
+            file_size: None,
+            cover_url,
+            has_embedded_cover: Some(false),
+            is_favorite: Some(false),
+            play_count: Some(0),
+            date_added: None,
+        });
+    }
+    tracks
+}
+
+pub struct StreamInfo {
+    pub url: String,
+    pub headers: HashMap<String, String>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolStatus {
+    yt_dlp: Result<String, String>,
+    ffmpeg: Result<String, String>,
+    newpipe: Result<String, String>,
+}

@@ -2,7 +2,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use tauri_app_lib::online::{Provider, race_providers};
+use tauri_app_lib::youtube_resolver::{Provider, race_providers};
 #[tokio::test]
 async fn starts_both_returns_first_success_and_drops_loser() {
     struct Dropped(Arc<AtomicBool>);

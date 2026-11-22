@@ -1,5 +1,5 @@
+use super::super::music_metadata::{MusicMetadata, text};
 use super::{ArtistSource, ArtistTracks, MAX_OFFSET, PAGE_SIZE, parse_youtube_entries};
-use crate::music_metadata::{MusicMetadata, text};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 

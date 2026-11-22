@@ -2,6 +2,8 @@
 
 Implementasi desktop sampai Phase 3 berfokus pada YouTube dan YouTube Music. [PROJECT_SPEC.md](PROJECT_SPEC.md) menjadi sumber cakupan/verifikasi; [README](../README.md) menjelaskan penggunaan dan build.
 
+Urutan pemisahan modul dan progresnya dicatat di [ARCHITECTURE_TRANSITION.md](ARCHITECTURE_TRANSITION.md).
+
 ## Komponen
 
 Resonance adalah monolit modular desktop. SvelteKit menangani UI dan interaksi sesi, sementara Tauri menggabungkan katalog, pengelolaan aset, integrasi sumber, dan fitur desktop dalam satu proses native. Struktur ini memungkinkan katalog dan aset diakses tanpa layanan eksternal serta menjaga transaksi katalog lokal di SQLite.
@@ -12,9 +14,13 @@ flowchart LR
   Stores --> IPC[Tauri commands]
   IPC --> Library[Library]
   Library --> DB[SQLite WAL + FTS5]
-  IPC --> Online[Online providers]
-  Online --> Music[YouTube Music metadata]
-  Online --> Extractors[yt-dlp / NewPipe]
+  IPC --> Online[Online coordination]
+  IPC --> AI[LLM Metadata Extractor]
+  Online --> Resolver[YouTube Resolver]
+  AI --> Resolver
+  AI --> Library
+  Resolver --> Music[YouTube Music metadata]
+  Resolver --> Extractors[yt-dlp / NewPipe]
   Online --> Library
   Online --> Proxy[Loopback proxy]
   Proxy --> CDN[YouTube audio CDN]
@@ -92,6 +98,10 @@ Download lama disalin ke aset internal, termasuk cover tertanam yang dapat dibac
 Frontend membuka query katalog setelah percobaan migrasi selesai. Recents dan playlist dimuat secara independen, sehingga kegagalan salah satu pembacaan tidak menahan Collections. Rekonsiliasi otomatis Downloads menunggu migrasi agar state aset lama sudah tersedia untuk verifikasi. Sinkronisasi konfigurasi cache dan close behavior ke native menunggu preferensi tersimpan dibaca.
 
 ## Integrasi online
+
+Modul native `src-tauri/src/youtube_resolver/` menangani pencarian track dan artist, katalog channel, pengambilan metadata dan deskripsi video, resolusi URL audio, serta diagnostik extractor. Tauri membuat satu resolver di `lib.rs` dan berbagi handle beserta cache metadata YouTube Music dengan koordinasi online dan ekstraksi AI.
+
+`online.rs` menangani command IPC, menggabungkan hasil dengan data katalog, dan mengoordinasikan proxy, prebuffer, cache audio, serta unduhan. Resolver bisa diuji langsung dengan fixture subprocess dan HTTP tanpa database atau WebView.
 
 Pencarian selalu mencakup YouTube Music dan YouTube, Music lebih dahulu, exact-ID dedup dan hasil parsial ketika satu katalog gagal. Adapter search memiliki fallback yt-dlp ke NewPipe. Resolusi playback/download berlomba melalui kedua extractor termasuk probe stream; hasil valid pertama dipakai dan future/proses lain dibatalkan. Tidak ada API resmi, API key atau konfigurasi provider.
 

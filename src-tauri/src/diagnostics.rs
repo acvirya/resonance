@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::{
     collections::VecDeque,
     sync::{Mutex, OnceLock},
-    time::Instant,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -123,7 +123,10 @@ impl Drop for Operation {
     fn drop(&mut self) {
         if let Ok(mut journal) = journal().lock() {
             journal.push(Event {
-                at: crate::library::now(),
+                at: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as i64,
                 provider: self.provider,
                 operation: self.operation,
                 duration_ms: self.start.elapsed().as_millis().min(u64::MAX as u128) as u64,
@@ -144,48 +147,6 @@ pub async fn measured<T>(
 }
 pub fn events() -> Vec<Event> {
     journal().lock().map(|j| j.snapshot()).unwrap_or_default()
-}
-
-#[tauri::command]
-pub async fn diagnostics_export(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, crate::online::OnlineState>,
-    library: tauri::State<'_, crate::library::Library>,
-    path: String,
-) -> Result<(), String> {
-    let tools = serde_json::to_value(state.tools.diagnostics().await).map_err(|e| e.to_string())?;
-    let versions = ["ytDlp", "newpipe", "ffmpeg"].map(|name| {
-        let status = &tools[name];
-        (name.to_owned(), match status["Ok"].as_str() {
-            Some(version) => serde_json::json!({"version":version.chars().take(256).collect::<String>()}),
-            None => serde_json::json!({"error":category(status["Err"].as_str().unwrap_or("unknown"))}),
-        })
-    }).into_iter().collect::<serde_json::Map<String, serde_json::Value>>();
-    let report = serde_json::json!({"format":"resonance-diagnostics","version":1,"appVersion":app.package_info().version.to_string(),
-        "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"created":crate::library::now(),
-        "tools":versions,"bundledTools":serde_json::from_str::<serde_json::Value>(include_str!("../../tools/online/artifacts.lock.json")).map_err(|e|e.to_string())?["versions"],
-        "operations":events(),"limit":256});
-    library
-        .run(move |library| {
-            let path = std::path::Path::new(&path);
-            let parent = path
-                .parent()
-                .filter(|p| p.is_dir())
-                .ok_or("The diagnostics folder is unavailable")?;
-            if parent
-                .canonicalize()
-                .map_err(|e| e.to_string())?
-                .starts_with(library.root().canonicalize().map_err(|e| e.to_string())?)
-            {
-                return Err("Save diagnostics outside the music storage folder".into());
-            }
-            let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-            serde_json::to_writer_pretty(&mut temp, &report).map_err(|e| e.to_string())?;
-            temp.as_file().sync_all().map_err(|e| e.to_string())?;
-            temp.persist(path).map_err(|e| e.to_string())?;
-            Ok(())
-        })
-        .await
 }
 
 #[cfg(test)]
