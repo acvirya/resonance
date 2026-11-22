@@ -9,6 +9,9 @@ use reqwest::Url;
 use serde_json::Value;
 use std::{path::PathBuf, time::Duration};
 
+#[cfg(all(windows, feature = "test-tools"))]
+pub mod login_probe;
+
 pub struct BilibiliResolver {
     yt_dlp: PathBuf,
 }
@@ -71,6 +74,10 @@ impl BilibiliResolver {
     }
 
     async fn extract(&self, id: &str) -> Result<Value, String> {
+        self.extract_with_args(id, &[]).await
+    }
+
+    async fn extract_with_args(&self, id: &str, session_args: &[String]) -> Result<Value, String> {
         validate_id(id)?;
         let url = format!("https://www.bilibili.com/video/{id}/");
         let args = [
@@ -79,9 +86,10 @@ impl BilibiliResolver {
             "--format", "bestaudio[ext=m4a][protocol=https]", "--skip-download",
             "--output-na-placeholder", "null", "--print",
             "{\"extractor\":%(extractor_key)j,\"id\":%(id)j,\"title\":%(title)j,\"artist\":%(artist)j,\"duration\":%(duration)j,\"thumbnail\":%(thumbnail)j,\"url\":%(url)j,\"http_headers\":%(http_headers)j}",
-            "--", &url,
         ].map(str::to_owned);
-        let output = capture(&self.yt_dlp, &args, None, Duration::from_secs(25))
+        let target = ["--".to_owned(), url];
+        let args = args.iter().chain(session_args).chain(&target);
+        let output = capture(&self.yt_dlp, args, None, Duration::from_secs(25))
             .await
             .map_err(|error| message(&error))?;
         parse_output(&output, id)

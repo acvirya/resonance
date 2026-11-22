@@ -74,3 +74,8 @@ required-features = ["test-tools"]
 name = "resonance-recovery-fixture"
 path = "tests/support/recovery.rs"
 required-features = ["test-tools"]
+
+[[example]]
+name = "bilibili-login-probe"
+path = "examples/bilibili-login-probe.rs"
+required-features = ["test-tools"]
