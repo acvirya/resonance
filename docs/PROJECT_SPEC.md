@@ -38,6 +38,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 ### Phase 3: Integrasi online dan aset offline
 
 - [x] Search selalu YouTube Music dan YouTube tanpa API resmi/API key, fallback otomatis, deduplikasi dan hasil parsial jika satu katalog gagal. Explore tidak menampilkan tombol pintasan Downloads; antrean tersedia dari navigasi aplikasi.
+- [x] Explore Tracks memuat hasil per halaman, melanjutkan selama salah satu sumber masih memiliki hasil, dan menyaring video yang telah tampil pada halaman sebelumnya.
 - [x] Explore Artist dapat mencari trek dengan kata kunci di kanal yang sedang dibuka. yt-dlp memakai pencarian kanal YouTube. NewPipe dan katalog YouTube Music menjadi cadangan dengan pencocokan judul per halaman. Pencarian berlanjut selama sumber menyediakan halaman berikutnya. Kata kunci dan halaman dipertahankan saat Back.
 - [x] yt-dlp dan NewPipe berlomba untuk resolusi stream valid pertama; pembatalan provider lain dan retry playback melalui provider alternatif.
 - [x] Seluruh tool/runtime dibundel, tanpa konfigurasi provider atau PATH pengguna.

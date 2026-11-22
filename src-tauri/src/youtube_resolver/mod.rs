@@ -1,6 +1,9 @@
 //! YouTube and YouTube Music discovery, metadata, and stream resolution.
 pub mod artists;
 mod music_metadata;
+mod search;
+
+pub use search::TrackSearchPage;
 
 use crate::models::{AudioSource, Track};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -153,60 +156,6 @@ impl YoutubeResolver {
             return Err("The metadata response is too large".into());
         }
         String::from_utf8(output.stdout).map_err(|e| e.to_string())
-    }
-
-    pub async fn search(&self, query: &str, music: bool) -> Result<Vec<Track>, String> {
-        let query = search_query(query)?;
-        fallback(None, |provider| async move {
-            crate::diagnostics::measured(
-                provider.name(),
-                if music {
-                    "search-music"
-                } else {
-                    "search-video"
-                },
-                async {
-                    match provider {
-                        Provider::YtDlp => self.search_primary(query, music).await,
-                        Provider::Newpipe => parse_search(
-                            &self
-                                .bridge("search", &[query, if music { "music" } else { "videos" }])
-                                .await?,
-                        ),
-                    }
-                },
-            )
-            .await
-        })
-        .await
-        .map(|(_, tracks)| tracks)
-    }
-
-    /// Search both catalogs concurrently; one unavailable catalog must not hide
-    /// the other's results. Prefer Music's song titles when video IDs overlap.
-    pub async fn search_all(&self, query: &str) -> Result<Vec<Track>, String> {
-        let (music, videos) = tokio::join!(self.search(query, true), self.search(query, false));
-        merge_search(music, videos)
-    }
-
-    async fn search_primary(&self, query: &str, music: bool) -> Result<Vec<Track>, String> {
-        let target = if music {
-            let mut url = reqwest::Url::parse("https://music.youtube.com/search").unwrap();
-            url.query_pairs_mut().append_pair("q", query);
-            url.to_string()
-        } else {
-            format!("ytsearch20:{query}")
-        };
-        let mut args = base_args();
-        args.extend(strings(&[
-            "--flat-playlist",
-            "--playlist-end",
-            "20",
-            "--dump-single-json",
-            "--",
-            &target,
-        ]));
-        parse_search(&self.capture(&self.tools.yt_dlp, &args).await?)
     }
 
     pub async fn resolve(&self, id: &str) -> Result<StreamInfo, String> {

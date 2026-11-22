@@ -3,7 +3,7 @@ use crate::{
     catalogue::Catalogue,
     models::Track,
     youtube_resolver::{
-        ToolStatus, YoutubeResolver,
+        ToolStatus, TrackSearchPage, YoutubeResolver,
         artists::{Artist, ArtistSearchMode, ArtistSource, ArtistTracks},
     },
 };
@@ -13,8 +13,13 @@ pub async fn search_online(
     resolver: tauri::State<'_, YoutubeResolver>,
     catalogue: tauri::State<'_, Catalogue>,
     query: String,
-) -> Result<Vec<Track>, String> {
-    with_saved_tracks(&catalogue, resolver.search_all(&query).await?).await
+    offset: Option<usize>,
+) -> Result<TrackSearchPage, String> {
+    let mut page = resolver
+        .search_all(&query, offset.unwrap_or_default())
+        .await?;
+    page.tracks = with_saved_tracks(&catalogue, page.tracks).await?;
+    Ok(page)
 }
 
 #[tauri::command]

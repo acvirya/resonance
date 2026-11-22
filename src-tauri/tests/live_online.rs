@@ -130,9 +130,10 @@ async fn searches_youtube_and_music_and_streams_real_audio_bytes() {
     let tools = YoutubeResolver::new(Tools::default());
     let query = std::env::var("RESONANCE_LIVE_QUERY").unwrap_or("yt-dlp test video".into());
     let tracks = tools
-        .search_all(&query)
+        .search_all(&query, 0)
         .await
-        .expect("combined YouTube/Music search");
+        .expect("combined YouTube/Music search")
+        .tracks;
     assert!(!tracks.is_empty());
     let unique: std::collections::HashSet<_> = tracks.iter().map(|track| &track.id).collect();
     assert_eq!(unique.len(), tracks.len());
@@ -161,6 +162,24 @@ async fn searches_youtube_and_music_and_streams_real_audio_bytes() {
         response.status()
     );
     assert!(!response.bytes().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires prepared bundle and access to YouTube"]
+async fn combined_track_search_loads_more_real_results() {
+    let resolver = YoutubeResolver::new(Tools::default());
+    let first = resolver.search_all("Ado", 0).await.unwrap();
+    let second = resolver
+        .search_all("Ado", first.next_offset.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(second.previous_offset, Some(0));
+    assert!(
+        second
+            .tracks
+            .iter()
+            .any(|track| first.tracks.iter().all(|seen| seen.id != track.id))
+    );
 }
 
 #[tokio::test]

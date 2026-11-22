@@ -138,7 +138,8 @@ fn online_search_overlays_saved_metadata_and_uses_shared_resolver_for_status() {
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
-    let search = || invoke(&webview, "search_online", json!({"query": "fixture"}));
+    let search =
+        || invoke(&webview, "search_online", json!({"query": "fixture"}))["tracks"].clone();
     let remote = search();
     assert_eq!(remote[0]["title"], "Fixture Song");
     assert_eq!(remote[0]["inLibrary"], false);
@@ -155,6 +156,14 @@ fn online_search_overlays_saved_metadata_and_uses_shared_resolver_for_status() {
     assert_eq!(results[0]["title"], "Saved catalogue title");
     assert_eq!(results[0]["inLibrary"], true);
     assert_eq!(results[0]["isFavorite"], true);
+    let next = invoke(
+        &webview,
+        "search_online",
+        json!({"query": "pagination", "offset": 20}),
+    );
+    assert_eq!(next["previousOffset"], 0);
+    assert_eq!(next["nextOffset"], serde_json::Value::Null);
+    assert_eq!(next["tracks"][0]["title"], "Video 25");
     let page = invoke(
         &webview,
         "online_artist_tracks",

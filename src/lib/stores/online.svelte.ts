@@ -2,6 +2,12 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 import { connectivity } from './connectivity.svelte';
 
+interface TrackSearchPage {
+  tracks: Track[];
+  nextOffset: number | null;
+  previousOffset: number | null;
+}
+
 export class OnlineStore {
   results = $state.raw<Track[]>([]);
   loading = $state(false);
@@ -9,7 +15,11 @@ export class OnlineStore {
   searched = $state(false);
   resultVersion = $state(0);
   query = $state('');
+  offset = $state(0);
+  nextOffset = $state<number | null>(null);
+  previousOffset = $state<number | null>(null);
   private revision = 0;
+  private firstSeenOffsets = new Map<string, number>();
   replaceTrack(track: Track): void {
     this.results = this.results.map((item) =>
       item.id === track.id && item.youtubeId === track.youtubeId ? { ...item, ...track } : item,
@@ -37,11 +47,16 @@ export class OnlineStore {
       }),
     );
   }
-  async search(query: string): Promise<void> {
+  async search(query: string, offset = 0): Promise<void> {
     const revision = ++this.revision;
-    this.query = query.trim();
+    query = query.trim();
+    if (query !== this.query) this.firstSeenOffsets.clear();
+    this.query = query;
+    this.offset = offset;
+    this.nextOffset = null;
+    this.previousOffset = null;
+    this.results = [];
     if (!this.query) {
-      this.results = [];
       this.error = '';
       this.loading = false;
       this.searched = false;
@@ -51,18 +66,28 @@ export class OnlineStore {
     this.error = '';
     this.searched = true;
     try {
-      const results = await invoke<Track[]>('search_online', { query: this.query });
-      connectivity.succeeded();
+      const page = await invoke<TrackSearchPage>('search_online', {
+        query,
+        ...(offset ? { offset } : {}),
+      });
       if (revision === this.revision) {
+        connectivity.succeeded();
+        const results = page.tracks.filter((track) => {
+          const earlier = this.firstSeenOffsets.get(track.id);
+          if (earlier !== undefined && earlier < offset) return false;
+          this.firstSeenOffsets.set(track.id, offset);
+          return true;
+        });
         this.resultVersion = revision;
         this.results = results;
+        this.nextOffset = page.nextOffset;
+        this.previousOffset = page.previousOffset;
         void this.enrich(results, revision);
       }
     } catch (e) {
-      connectivity.failed(e);
       if (revision === this.revision) {
+        connectivity.failed(e);
         this.error = String(e);
-        this.results = [];
       }
     } finally {
       if (revision === this.revision) this.loading = false;

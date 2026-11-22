@@ -39,13 +39,21 @@ fn combined_search_prefers_music_deduplicates_and_keeps_partial_results() {
 
 #[tokio::test]
 async fn combined_search_uses_extractor_processes_and_automatic_backup() {
-    assert_eq!(resolver().search_all("fixture").await.unwrap().len(), 1);
+    assert_eq!(
+        resolver()
+            .search_all("fixture", 0)
+            .await
+            .unwrap()
+            .tracks
+            .len(),
+        1
+    );
     let (_bundle, tools) = bundled_resolver();
     assert_eq!(
-        tools.search_all("explode").await.unwrap()[0].title,
+        tools.search_all("explode", 0).await.unwrap().tracks[0].title,
         "NewPipe Song"
     );
-    assert!(tools.search_all("bothfail").await.is_err());
+    assert!(tools.search_all("bothfail", 0).await.is_err());
     let evidence = tauri_app_lib::diagnostics::events();
     assert!(evidence.iter().any(|e| e.provider == "newpipe"
         && e.operation == "search-music"
@@ -55,6 +63,29 @@ async fn combined_search_uses_extractor_processes_and_automatic_backup() {
         && e.outcome != "success"));
     let report = serde_json::to_string(&evidence).unwrap();
     assert!(!report.contains("bothfail") && !report.contains("fixture"));
+}
+
+#[tokio::test]
+async fn track_search_paginates_both_catalogues_and_newpipe_backup() {
+    let (_bundle, resolver) = bundled_resolver();
+    for query in ["pagination", "explode pagination"] {
+        let first = resolver.search_all(query, 0).await.unwrap();
+        assert_eq!(first.previous_offset, None);
+        assert_eq!(first.next_offset, Some(20));
+        assert_eq!(first.tracks.len(), 24);
+        assert_eq!(first.tracks[4].title, "Music 5");
+        assert_eq!(first.tracks.last().unwrap().title, "Video 24");
+        let next = resolver
+            .search_all(query, first.next_offset.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(next.previous_offset, Some(0));
+        assert_eq!(next.next_offset, None);
+        assert_eq!(next.tracks.len(), 3);
+        assert_eq!(next.tracks[0].title, "Video 25");
+    }
+    assert!(resolver.search_all("pagination", 1).await.is_err());
+    assert!(resolver.search_all("pagination", usize::MAX).await.is_err());
 }
 
 fn bundled_resolver() -> (tempfile::TempDir, YoutubeResolver) {

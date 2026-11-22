@@ -11,9 +11,16 @@ fn main() {
         match args[index + 1].as_str() {
             "version" => println!("NewPipe fixture 1.0"),
             "search" => {
-                if search_query(&args[index + 2]).contains("bothfail") {
+                let query = search_query(&args[index + 2]);
+                if query.contains("bothfail") {
                     eprintln!("NewPipe failed");
                     std::process::exit(1);
+                }
+                assert_eq!(args[index + 5], "20");
+                let offset: usize = args[index + 4].parse().unwrap();
+                if query == "explode pagination" {
+                    print_search_page(offset, args[index + 3] == "music");
+                    return;
                 }
                 println!(
                     "{}",
@@ -158,6 +165,20 @@ fn main() {
             );
             return;
         }
+        if target == "ytsearchall:pagination"
+            || target.starts_with("https://music.youtube.com/search?q=pagination&sp=")
+        {
+            let range = &args[args
+                .iter()
+                .position(|arg| arg == "--playlist-items")
+                .unwrap()
+                + 1];
+            let (first, last) = range.split_once(':').unwrap();
+            let offset = first.parse::<usize>().unwrap() - 1;
+            assert_eq!(last.parse::<usize>().unwrap(), offset + 21);
+            print_search_page(offset, target.starts_with("https://music.youtube.com"));
+            return;
+        }
         println!(
             "{}",
             serde_json::json!({"entries": [
@@ -204,6 +225,25 @@ fn main() {
         "RESONANCE_FILE:{}",
         serde_json::to_string(&path.to_string_lossy()).unwrap()
     );
+}
+
+fn print_search_page(offset: usize, music: bool) {
+    let numbers = match (offset, music) {
+        (0, true) => 1..8,
+        (0, false) => 5..26,
+        (20, true) => 1..1,
+        (20, false) => 25..28,
+        _ => panic!("unexpected search page {offset}"),
+    };
+    let entries: Vec<_> = numbers
+        .map(|n| {
+            serde_json::json!({
+                "id": format!("{n:011}"),
+                "title": format!("{} {n}", if music { "Music" } else { "Video" }),
+            })
+        })
+        .collect();
+    println!("{}", serde_json::json!({"entries": entries}));
 }
 
 fn search_query(encoded: &str) -> String {

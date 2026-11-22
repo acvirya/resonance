@@ -3,6 +3,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { OnlineStore } from './online.svelte';
 import type { Track } from '$lib/types/music';
 
+function searchPage(
+  tracks: Track[],
+  nextOffset: number | null = null,
+  previousOffset: number | null = null,
+) {
+  return { tracks, nextOffset, previousOffset };
+}
+
 it('enriches search results before playback with bounded concurrency and ignores stale or wrong identities', async () => {
   const store = new OnlineStore();
   const tracks: Track[] = Array.from({ length: 8 }, (_, i) => ({
@@ -16,7 +24,7 @@ it('enriches search results before playback with bounded concurrency and ignores
     maximum = 0;
   const finish: (() => void)[] = [];
   vi.mocked(invoke).mockImplementation((command, args) => {
-    if (command === 'search_online') return Promise.resolve(tracks);
+    if (command === 'search_online') return Promise.resolve(searchPage(tracks));
     active++;
     maximum = Math.max(maximum, active);
     return new Promise((resolve) =>
@@ -53,17 +61,18 @@ it('discards stale search responses and keeps the newest query', async () => {
           first = resolve;
         }),
     )
-    .mockResolvedValueOnce([{ id: 'new' }]);
+    .mockResolvedValueOnce(searchPage([{ id: 'new' } as Track]));
   const old = store.search('old');
   await store.search('new');
-  first([{ id: 'old' }]);
+  first(searchPage([{ id: 'old' } as Track], 20));
   await old;
   expect(store.results[0].id).toBe('new');
   expect(store.loading).toBe(false);
+  expect(store.nextOffset).toBeNull();
 });
 it('clears loading after failure and permits retry', async () => {
   const store = new OnlineStore();
-  vi.mocked(invoke).mockRejectedValueOnce('offline').mockResolvedValueOnce([]);
+  vi.mocked(invoke).mockRejectedValueOnce('offline').mockResolvedValueOnce(searchPage([]));
   await store.search('test');
   expect(store.error).toBe('offline');
   expect(store.loading).toBe(false);
@@ -74,7 +83,7 @@ it('clears loading after failure and permits retry', async () => {
 
 it('submits both-catalog searches without a provider flag and clears empty queries', async () => {
   const store = new OnlineStore();
-  vi.mocked(invoke).mockResolvedValueOnce([{ id: 'song' }]);
+  vi.mocked(invoke).mockResolvedValueOnce(searchPage([{ id: 'song' } as Track]));
   await store.search('  artist  ');
   expect(invoke).toHaveBeenLastCalledWith('search_online', { query: 'artist' });
   await store.search(' ');
@@ -98,7 +107,7 @@ it('looks up Music even for complete video snapshots, and keeps missing artist e
   vi.mocked(invoke).mockImplementation((command) =>
     Promise.resolve(
       command === 'search_online'
-        ? [video]
+        ? searchPage([video])
         : {
             ...video,
             title: 'Music Title',
@@ -113,4 +122,27 @@ it('looks up Music even for complete video snapshots, and keeps missing artist e
   expect(invoke).toHaveBeenCalledWith('online_metadata', { youtubeId: video.youtubeId });
   expect(store.results[0].rawTitle).toBe('Music Title');
   expect(store.results[0].artist).toBeNull();
+});
+
+it('keeps navigation when a later page repeats every result and resets it for a fresh keyword', async () => {
+  const store = new OnlineStore();
+  const earlier = { id: 'earlier' } as Track;
+  const later = { id: 'later' } as Track;
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(searchPage([earlier], 20))
+    .mockResolvedValueOnce(searchPage([earlier], 40, 0))
+    .mockResolvedValueOnce(searchPage([later], null, 20))
+    .mockResolvedValueOnce(searchPage([earlier]));
+  await store.search('song');
+  await store.search('song', store.nextOffset!);
+  expect(invoke).toHaveBeenLastCalledWith('search_online', { query: 'song', offset: 20 });
+  expect(store.results).toEqual([]);
+  expect(store.previousOffset).toBe(0);
+  await store.search('song', store.nextOffset!);
+  expect(store.results).toEqual([later]);
+  expect(store.nextOffset).toBeNull();
+  await store.search('new');
+  expect(store.results).toEqual([earlier]);
+  expect(store.offset).toBe(0);
+  expect(store.previousOffset).toBeNull();
 });

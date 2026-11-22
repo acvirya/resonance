@@ -25,7 +25,7 @@ public final class ResonanceBridge {
     public static void main(String[] args) {
         try {
             if (args.length == 1 && args[0].equals("version")) {
-                OUTPUT.println("NewPipeExtractor 0.27.1 / Resonance bridge 4"); return;
+                OUTPUT.println("NewPipeExtractor 0.27.1 / Resonance bridge 5"); return;
             }
             if (args.length < 2) throw new IllegalArgumentException("Missing operation/input");
             NewPipe.init(new Downloader() {
@@ -45,7 +45,7 @@ public final class ResonanceBridge {
                 }
             });
             switch (args[0]) {
-                case "search": search(decodeQuery(args[1]), args.length < 3 || args[2].equals("music")); break;
+                case "search": search(decodeQuery(args[1]), args[2].equals("music"), Long.parseLong(args[3]), Integer.parseInt(args[4])); break;
                 case "search-artists": searchArtists(decodeQuery(args[1]), args[2].equals("music")); break;
                 case "channel-videos": channelVideos(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3])); break;
                 case "resolve": resolve(args[1]); break;
@@ -61,17 +61,11 @@ public final class ResonanceBridge {
     private static String decodeQuery(String encoded) {
         return new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
     }
-    private static void search(String query, boolean music) throws Exception {
+    private static void search(String query, boolean music, long offset, int limit) throws Exception {
+        if (offset < 0 || limit != 20) throw new IllegalArgumentException("Invalid search page");
         var extractor = ServiceList.YouTube.getSearchExtractor(query,
             List.of(music ? YoutubeSearchQueryHandlerFactory.MUSIC_SONGS : YoutubeSearchQueryHandlerFactory.VIDEOS), "");
-        extractor.fetchPage();
-        List<Map<String,Object>> entries = new ArrayList<>();
-        for (var item : extractor.getInitialPage().getItems()) {
-            if (!(item instanceof StreamInfoItem stream)) continue;
-            entries.add(videoEntry(stream));
-            if (entries.size() == 20) break;
-        }
-        OUTPUT.println(JsonWriter.string(Map.of("entries", entries)));
+        OUTPUT.println(JsonWriter.string(Map.of("entries", videoPage(extractor, offset, limit))));
     }
     private static Map<String,Object> videoEntry(StreamInfoItem stream) throws Exception {
         String id = YoutubeStreamLinkHandlerFactory.getInstance().getId(stream.getUrl());
@@ -107,29 +101,34 @@ public final class ResonanceBridge {
         var channel = ServiceList.YouTube.getChannelExtractor("https://www.youtube.com/channel/" + id);
         channel.fetchPage();
         if (!channel.getId().equals(id)) throw new IOException("Channel identity changed");
-        List<Map<String,Object>> entries = new ArrayList<>();
+        List<Map<String,Object>> entries = List.of();
         for (var tab : channel.getTabs()) {
             if (!tab.getContentFilters().contains(ChannelTabs.VIDEOS)) continue;
-            var extractor = ServiceList.YouTube.getChannelTabExtractor(tab);
-            extractor.fetchPage();
-            var page = extractor.getInitialPage();
-            long skipped = 0;
-            Set<String> continuations = new HashSet<>();
-            while (true) {
-                for (var item : page.getItems()) {
-                    if (!(item instanceof StreamInfoItem stream) || skipped++ < offset) continue;
-                    entries.add(videoEntry(stream));
-                    if (entries.size() > limit) break;
-                }
-                if (entries.size() > limit || !page.hasNextPage()) break;
-                var next = page.getNextPage();
-                if (!continuations.add(Base64.getEncoder().encodeToString(next.getBody())))
-                    throw new IOException("The YouTube channel page repeated");
-                page = extractor.getPage(next);
-            }
+            entries = videoPage(ServiceList.YouTube.getChannelTabExtractor(tab), offset, limit);
             break;
         }
         OUTPUT.println(JsonWriter.string(Map.of("channel_id", id, "channel", channel.getName(), "entries", entries)));
+    }
+    private static List<Map<String,Object>> videoPage(ListExtractor<? extends InfoItem> extractor, long offset, int limit) throws Exception {
+        extractor.fetchPage();
+        var page = extractor.getInitialPage();
+        List<Map<String,Object>> entries = new ArrayList<>();
+        long skipped = 0;
+        Set<String> continuations = new HashSet<>();
+        while (true) {
+            for (var item : page.getItems()) {
+                if (!(item instanceof StreamInfoItem stream) || skipped++ < offset) continue;
+                entries.add(videoEntry(stream));
+                if (entries.size() > limit) return entries;
+            }
+            if (!page.hasNextPage()) return entries;
+            var next = page.getNextPage();
+            byte[] body = next.getBody();
+            String continuation = next.getUrl() + "\n" + next.getId() + "\n"
+                + (body == null ? "" : Base64.getEncoder().encodeToString(body));
+            if (!continuations.add(continuation)) throw new IOException("The YouTube page repeated");
+            page = extractor.getPage(next);
+        }
     }
     private static void resolve(String id) throws Exception {
         if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IllegalArgumentException("Invalid video ID");

@@ -804,8 +804,24 @@ export async function installTauriFixture(
                 return null;
               case 'search_online':
                 if (args.query === 'offline') throw 'Network unavailable';
-                if (remoteCount > 1) return remoteTrackPage(remoteCount);
-                return [remote];
+                if (args.query === 'paginated tracks') {
+                  const first = { ...remote, title: 'First search page', musicMetadata: true };
+                  const next = {
+                    ...remote,
+                    id: 'youtube:00000000042',
+                    youtubeId: '00000000042',
+                    title: 'Last search page',
+                    musicMetadata: true,
+                  };
+                  return args.offset === 20
+                    ? { tracks: [first, next], nextOffset: null, previousOffset: 0 }
+                    : { tracks: [first], nextOffset: 20, previousOffset: null };
+                }
+                return {
+                  tracks: remoteCount > 1 ? remoteTrackPage(remoteCount) : [remote],
+                  nextOffset: null,
+                  previousOffset: null,
+                };
               case 'search_online_artists':
                 if (args.query === 'offline') throw 'Artist catalogue network unavailable';
                 return [

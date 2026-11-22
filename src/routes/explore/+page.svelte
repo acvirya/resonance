@@ -8,7 +8,7 @@
   import SearchField from '$lib/components/SearchField.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import ArtworkImage from '$lib/components/ArtworkImage.svelte';
-  import { ChevronRight, LoaderCircle, Search, UserRound } from 'lucide-svelte';
+  import { ChevronLeft, ChevronRight, LoaderCircle, Search, UserRound } from 'lucide-svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
@@ -78,6 +78,12 @@
       list.closest('main')?.scrollTo({ top: artistView.scroll });
     });
     return { destroy: () => cancelAnimationFrame(frame) };
+  }
+
+  function showTrackPage(offset: number, button: HTMLButtonElement) {
+    const main = button.closest('main');
+    main?.scrollTo({ top: 0 });
+    void online.search(submitted.search, offset);
   }
 </script>
 
@@ -172,14 +178,47 @@
           <button
             type="button"
             class="button-secondary"
-            onclick={() => void active.search(submitted.search)}>Retry</button
+            onclick={() =>
+              tab === 'tracks'
+                ? void online.search(submitted.search, online.offset)
+                : void artistSearch.search(submitted.search)}>Retry</button
           >
         </EmptyState>
       {:else if !active.loading}
         <EmptyState
-          title={tab === 'artists' ? 'No artists found' : 'No tracks found'}
-          description="Try a different search."
+          title={tab === 'artists'
+            ? 'No artists found'
+            : online.nextOffset != null || online.previousOffset != null
+              ? 'No new tracks on this page'
+              : 'No tracks found'}
+          description={tab === 'tracks' && online.nextOffset != null
+            ? 'More search results are available.'
+            : 'Try a different search.'}
         />
+      {/if}
+      {#if tab === 'tracks' && (online.previousOffset != null || online.nextOffset != null)}
+        <nav aria-label="Track search pages" class="mt-3 flex flex-wrap justify-end gap-2">
+          {#if online.previousOffset != null}
+            {@const offset = online.previousOffset}
+            <button
+              type="button"
+              class="button-secondary"
+              onclick={(event) => showTrackPage(offset, event.currentTarget)}
+            >
+              <ChevronLeft class="size-4" aria-hidden="true" /> Previous
+            </button>
+          {/if}
+          {#if online.nextOffset != null}
+            {@const offset = online.nextOffset}
+            <button
+              type="button"
+              class="button-secondary"
+              onclick={(event) => showTrackPage(offset, event.currentTarget)}
+            >
+              Next <ChevronRight class="size-4" aria-hidden="true" />
+            </button>
+          {/if}
+        </nav>
       {/if}
     {/if}
   </div>

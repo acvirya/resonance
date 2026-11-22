@@ -139,6 +139,31 @@ test('continues an empty backup search page and reports a completed empty search
   await expect(page.getByRole('navigation', { name: 'Artist search pages' })).toHaveCount(0);
 });
 
+test('paginates track search at 320px and keeps the current page across Explore tabs', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await installTauriFixture(page);
+  await page.goto('/explore');
+  const search = page.getByRole('searchbox', { name: 'Search online' });
+  await search.fill('paginated tracks');
+  await search.press('Enter');
+  await expect(page.getByRole('row', { name: 'Play First search page' })).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Track search pages' });
+  await expect(nav.getByRole('button', { name: 'Previous' })).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('row', { name: 'Play Last search page' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Play First search page' })).toHaveCount(0);
+  await expect(nav.getByRole('button', { name: 'Next' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Artists' }).click();
+  await expect(nav).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Tracks' }).click();
+  await expect(page.getByRole('row', { name: 'Play Last search page' })).toBeVisible();
+  await nav.getByRole('button', { name: 'Previous' }).click();
+  await expect(page.getByRole('row', { name: 'Play First search page' })).toBeVisible();
+  await expect(search).toHaveValue('paginated tracks');
+});
+
 test('searches Music, plays real browser audio, favorites and downloads into the library', async ({
   page,
 }) => {
