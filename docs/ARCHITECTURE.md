@@ -12,26 +12,35 @@ Resonance adalah monolit modular desktop. SvelteKit menangani UI dan interaksi s
 flowchart LR
   UI[SvelteKit pages] --> Stores[Feature stores]
   Stores --> IPC[Tauri commands]
-  IPC --> Library[Library]
-  Library --> DB[SQLite WAL + FTS5]
+  IPC --> Catalogue[Catalogue]
+  IPC --> Storage[Media Storage]
+  IPC --> Undo[Undo journal]
+  Catalogue --> DB[SQLite WAL + FTS5]
+  Storage --> DB
+  Catalogue --> Storage
+  Undo --> Catalogue
+  Undo --> Storage
   IPC --> Online[Online coordination]
   IPC --> AI[LLM Metadata Extractor]
   Online --> Resolver[YouTube Resolver]
   AI --> Resolver
-  AI --> Library
+  AI --> Catalogue
   Resolver --> Music[YouTube Music metadata]
   Resolver --> Extractors[yt-dlp / NewPipe]
-  Online --> Library
+  Online --> Catalogue
+  Online --> Storage
   Online --> Proxy[Loopback proxy]
   Proxy --> CDN[YouTube audio CDN]
-  Proxy --> Assets[Managed audio and covers]
-  Library --> Assets
+  Proxy --> Storage
+  Storage --> Assets[Managed audio and covers]
   UI --> Audio[HTMLAudioElement]
   Audio --> Proxy
   IPC --> Desktop[Window / Tray / Media keys]
 ```
 
-Setup Tauri di `src-tauri/src/lib.rs` merakit dependensi native. Command katalog, backup, audit, dan Undo menerima state `Library` secara langsung. Integrasi online memakai handle katalog yang sama. Command yang menghapus aset juga mengoordinasikan pembatalan transfer. Di frontend, `catalogue-query.ts` menyediakan kontrak baca bertipe untuk paging dan lookup, dan hasil halaman dimiliki store fitur yang menampilkannya. [Tauri State Management](https://v2.tauri.app/develop/state-management/)
+Setup Tauri di `src-tauri/src/lib.rs` merakit state Catalogue, Media Storage, dan cache untuk profil yang sama. `catalogue/` menangani query, FTS, keanggotaan, playlist, favorit, Recents, dan backup. `media_storage/` menangani audio offline, cover, cache, manifest, staging, audit, dan penggunaan disk. Integrasi online memakai keduanya dan mengoordinasikan pembatalan transfer saat aset dihapus. Di frontend, `catalogue-query.ts` menyediakan kontrak baca bertipe untuk paging dan lookup, dan hasil halaman dimiliki store fitur yang menampilkannya. [Tauri State Management](https://v2.tauri.app/develop/state-management/)
+
+`persistence.rs` membuka koneksi ke database profil yang sama untuk kedua modul. Catalogue memberikan koneksi baca yang sama ke Media Storage untuk mengisi status offline, dan memberikan transaksi yang sama saat menjadwalkan penghapusan aset. `history.rs` mengoordinasikan Undo lintas modul melalui jurnal perubahan. Cache mendaftarkan identitas sumber melalui Catalogue saat aset baru perlu dicatat.
 
 | Data | Sumber utama |
 | --- | --- |

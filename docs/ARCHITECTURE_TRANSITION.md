@@ -7,7 +7,7 @@ Resonance akan memperjelas batas modul di dalam aplikasi Tauri dan SvelteKit yan
 | Tahap | Status | Hasil yang dituju |
 | --- | --- | --- |
 | 1. YouTube Resolver | Selesai di backend | Pencarian track dan artist, metadata YouTube Music, deskripsi video, serta pemilihan dan resolusi extractor kini berada dalam satu modul native. Playback, Downloads, dan ekstraksi AI memakai resolver bersama. |
-| 2. Catalogue dan Media Storage | Direncanakan | Catalogue memiliki keanggotaan, playlist, favorit, Recents, dan metadata efektif. Media Storage memiliki cache, audio offline, manifest, staging, audit, batas disk, dan penampungan audio untuk Undo. |
+| 2. Catalogue dan Media Storage | Selesai di backend | Catalogue memiliki keanggotaan, playlist, favorit, Recents, metadata efektif, dan backup. Media Storage memiliki cache, audio offline, manifest, staging, audit, batas disk, dan penampungan audio untuk Undo. |
 | 3. Penerapan metadata AI | Direncanakan | LLM Metadata Extractor memiliki konfigurasi, antrean, proposal, review, dan usage. Catalogue menerapkan usulan serta mengelola edit pengguna, FTS, dan Undo. |
 | 4. Playback dan Downloads | Direncanakan | Playback memiliki queue, identitas entry, shuffle/repeat, sesi, prebuffer, dan UI player. Downloads memiliki antrean persisten, deduplikasi sumber, retry, progress, pembatalan, dan auto-download. Kelompokkan UI dan tes per fitur mengikuti batas ini. |
 
@@ -19,10 +19,18 @@ Resonance akan memperjelas batas modul di dalam aplikasi Tauri dan SvelteKit yan
 - Smoke test NewPipe bawaan lulus di Windows untuk path verbatim dan direktori dengan spasi. Tes native lainnya memakai fixture lokal.
 - Regresi browser lulus untuk Explore, prebuffer, playback offline, Downloads, dan Metadata Manager.
 
+## Hasil tahap 2
+
+- `src-tauri/src/catalogue/` memiliki query dan indeks pencarian, mutasi katalog, pemilihan kandidat auto-download, serta impor, ekspor, dan backup. `Track` tetap menjadi bentuk data yang dipertukarkan melalui IPC. Penerapan proposal AI masuk tahap 3.
+- `src-tauri/src/media_storage/` memiliki siklus hidup audio dan cover, referensi aset SQLite, cache dan eviction, pengukuran ruang, audit, staging, serta pemindahan file untuk Undo. Playback dan Downloads menggunakan handle penyimpanan untuk membaca atau menerbitkan aset.
+- Kedua modul memakai satu database lokal melalui `persistence.rs`. Penghapusan dari Collections mencatat mutasi katalog dan jadwal cleanup dalam satu transaksi. `history.rs` mengoordinasikan Undo katalog dan aset. Generation sumber dan invalidasi transfer cache dibagi oleh seluruh handle penyimpanan dalam satu profil.
+- Kontrak IPC, skema SQLite, dan layout file tetap sama. Tes IPC menggunakan state terpisah untuk memeriksa status offline, cover, audit, clear cache, Delete Download, dan pemulihan file melalui Undo.
+- Tes native memeriksa pembatalan audit saat hashing, validasi ulang sebelum repair, publikasi audio yang terputus, simulasi disk penuh, dan invalidasi transfer cache lintas handle.
+
 ## Kontrak yang dipertahankan
 
 - ID video YouTube tetap menjadi identitas sumber. Setiap kemunculan di queue punya `queueEntryId`. Aset memiliki hash dari byte audio. UI bisa menggabungkan data dari ketiganya untuk ditampilkan.
-- YouTube Resolver memakai `Track` sebagai tipe hasil bersama. Koordinasi online menggabungkan hasil resolver dengan data Catalogue sebelum mengirimkannya ke UI. Kepemilikan tipe sumber dan metadata efektif ditinjau saat pemisahan Catalogue.
+- YouTube Resolver memakai `Track` sebagai tipe hasil bersama. Koordinasi online menggabungkan hasil resolver dengan metadata efektif milik Catalogue sebelum mengirimkannya ke UI.
 - Aksi lintas modul memiliki alur koordinasi eksplisit. Penghapusan dari Collections mengoordinasikan pembatalan download, perubahan keanggotaan, jadwal cleanup, dan Undo. Pemeriksaan generasi aset tetap mencegah transfer lama memublikasikan ulang audio.
 - Selesaikan tiap tahap dalam commit atomik dengan tes regresi. Pertahankan kontrak IPC dan format data pada tahap pemisahan kode. Uji kegagalan sumber dengan fixture dan gunakan simulasi jika menyentuh skenario disk penuh.
 
