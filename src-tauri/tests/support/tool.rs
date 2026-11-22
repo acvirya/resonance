@@ -98,6 +98,22 @@ fn main() {
         return;
     }
     let target = args.last().unwrap();
+    if target == "https://www.bilibili.com/video/BV1b4KPeYE5J/" {
+        assert!(args.iter().any(|arg| arg == "--no-playlist"));
+        assert!(
+            args.iter()
+                .any(|arg| arg == "bestaudio[ext=m4a][protocol=https]")
+        );
+        println!(
+            "{}",
+            serde_json::json!({
+                "extractor":"BiliBili", "id":"BV1b4KPeYE5J_p1", "title":"Bilibili fixture",
+                "duration":30, "thumbnail":"https://i0.hdslb.com/cover.jpg",
+                "url":"https://cdn.bilivideo.com/audio.m4s", "http_headers":{"Referer":target}
+            })
+        );
+        return;
+    }
     if target.contains("explode")
         || target.contains("fail_______")
         || target.contains("bothfail")

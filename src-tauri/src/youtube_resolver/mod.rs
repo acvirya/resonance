@@ -5,18 +5,18 @@ mod search;
 
 pub use search::TrackSearchPage;
 
+pub use crate::media_stream::StreamInfo;
 use crate::models::{AudioSource, Track};
+use crate::{media_stream::StreamOrigin, online_tools::capture};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::Arc,
     time::Duration,
 };
-use tokio::process::Command;
 
 use self::music_metadata::MusicMetadata;
 
@@ -31,14 +31,6 @@ impl Default for Tools {
     fn default() -> Self {
         Self::bundled(&Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/online"))
     }
-}
-
-fn command(program: &Path) -> Command {
-    let mut command = Command::new(program);
-    command.stdin(Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(0x08000000);
-    command
 }
 
 // Java also derives java.dll's location from its executable path. Keep Windows
@@ -132,30 +124,13 @@ impl YoutubeResolver {
         } else {
             Vec::new()
         };
-        let mut child = command(program);
-        child.args(runtime).args(args);
-        if let Some(directory) = directory {
-            child.current_dir(directory);
-        }
-        let output = tokio::time::timeout(Duration::from_secs(90), child.output())
-            .await
-            .map_err(|_| "The process timed out after 90 seconds".to_owned())?
-            .map_err(|e| {
-                format!(
-                    "Could not start the bundled tool {}: {e}.",
-                    program.display()
-                )
-            })?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr)
-                .chars()
-                .take(2000)
-                .collect());
-        }
-        if output.stdout.len() > 8 * 1024 * 1024 {
-            return Err("The metadata response is too large".into());
-        }
-        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+        capture(
+            program,
+            runtime.iter().chain(args),
+            directory,
+            Duration::from_secs(90),
+        )
+        .await
     }
 
     pub async fn resolve(&self, id: &str) -> Result<StreamInfo, String> {
@@ -322,21 +297,7 @@ pub fn merge_search(
 
 pub fn parse_stream(json: &str) -> Result<StreamInfo, String> {
     let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    let url = value["url"]
-        .as_str()
-        .ok_or("No audio stream is available")?
-        .to_owned();
-    validate_stream_url(&url)?;
-    let mut headers = HashMap::new();
-    for name in ["User-Agent", "Referer", "Origin", "Accept-Language"] {
-        if let Some(value) = value["http_headers"][name].as_str() {
-            headers.insert(name.into(), value.into());
-        }
-    }
-    if headers.values().any(|v: &String| v.contains(['\r', '\n'])) {
-        return Err("Invalid audio stream header".into());
-    }
-    Ok(StreamInfo { url, headers })
+    StreamOrigin::Youtube.parse(&value)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -427,15 +388,7 @@ where
 }
 
 pub(crate) fn stream_redirect_policy() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() > 3 {
-            attempt.error("Too many audio redirects")
-        } else if validate_stream_url(attempt.url().as_str()).is_err() {
-            attempt.error("The audio redirect points outside YouTube's CDN")
-        } else {
-            attempt.follow()
-        }
-    })
+    StreamOrigin::Youtube.redirect_policy()
 }
 
 async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
@@ -487,18 +440,7 @@ pub fn video_url(id: &str) -> Result<String, String> {
     Ok(format!("https://www.youtube.com/watch?v={id}"))
 }
 pub fn validate_stream_url(url: &str) -> Result<(), String> {
-    let url = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
-    if url.scheme() != "https"
-        || !url
-            .host_str()
-            .is_some_and(|h| h.ends_with(".googlevideo.com"))
-        || url.port().is_some_and(|p| p != 443)
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("Invalid YouTube stream host".into());
-    }
-    Ok(())
+    StreamOrigin::Youtube.validate_url(url)
 }
 
 pub(crate) struct VideoText {
@@ -630,10 +572,6 @@ fn parse_youtube_entries(entries: &[Value], music_metadata: bool, limit: usize) 
     tracks
 }
 
-pub struct StreamInfo {
-    pub url: String,
-    pub headers: HashMap<String, String>,
-}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolStatus {

@@ -19,7 +19,7 @@ export function trackMenu(
   }: { onDownload?: (track: Track) => void; onRemove?: () => void; onSelect?: () => void } = {},
 ): void {
   const selection = onSelect ? [{ label: 'Select track', icon: ListChecks, action: onSelect }] : [];
-  if (!isPlayable(track)) {
+  if (track.source !== 'youtube' || !isPlayable(track)) {
     if (selection.length) contextMenu.open(event, selection);
     return;
   }

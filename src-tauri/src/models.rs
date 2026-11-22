@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum AudioSource {
     Local,
     Youtube,
+    Bilibili,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

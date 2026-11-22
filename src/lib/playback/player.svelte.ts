@@ -48,7 +48,7 @@ export class PlayerStore {
   private preparationExpiry: ReturnType<typeof setTimeout> | undefined;
 
   prepareNext(track: Track): void {
-    if (!connectivity.online || !isPlayable(track)) return;
+    if (!connectivity.online || track.source !== 'youtube' || !isPlayable(track)) return;
     const identity = trackIdentity(track);
     if (this.preparation?.identity === identity) return;
     this.cancelPreparation();
@@ -205,13 +205,15 @@ export class PlayerStore {
   ): Promise<boolean> {
     let next!: HTMLAudioElement;
     let provider!: Provider | null;
+    const bilibili = track.source === 'bilibili';
+    const recoveryError = bilibili ? 'Bilibili audio failed' : 'Both audio sources failed';
     // Prepare playback before stopping the previous engine, preserving it on errors.
     let excluded = excludedProvider;
     for (let attempt = 0; attempt < 2; attempt++) {
       const resolved =
         attempt === 0 && prepared
           ? prepared
-          : await this.resolveStream({
+          : await this.resolveStream(track, {
               youtubeId: track.youtubeId,
               ...(!connectivity.online ? { offlineOnly: true } : {}),
               ...(excluded ? { excludedProvider: excluded } : {}),
@@ -240,8 +242,8 @@ export class PlayerStore {
         next.removeAttribute('src');
         next.load();
         if (request !== this.loadRevision) return false;
-        if (attempt > 0 || excludedProvider) throw error;
-        excluded = provider ?? undefined;
+        if (attempt > 0 || excludedProvider || (bilibili && recoveryAttempted)) throw error;
+        if (!bilibili) excluded = provider ?? undefined;
         if (!provider) bypassCache = true;
       } finally {
         clearTimeout(deadline);
@@ -316,7 +318,7 @@ export class PlayerStore {
         this.isPlaying = false;
         this.isBuffering = false;
         this.reportError(
-          'Both audio sources failed',
+          recoveryError,
           'The audio connection was interrupted. Retry or skip the track.',
         );
         this.ended = true;
@@ -328,7 +330,7 @@ export class PlayerStore {
             await this.loadOnline(
               track,
               request,
-              provider ?? undefined,
+              bilibili ? undefined : (provider ?? undefined),
               next.currentTime,
               !provider,
               true,
@@ -337,7 +339,7 @@ export class PlayerStore {
           if (request === this.loadRevision) {
             this.wantsPlayback = false;
             next.pause();
-            this.reportError('Both audio sources failed', error);
+            this.reportError(recoveryError, error);
             this.isPlaying = false;
             this.ended = true;
           }
@@ -370,7 +372,16 @@ export class PlayerStore {
   }
 
   /** Returns actual engine playing state. A finished track needs loadTrack(). */
-  private async resolveStream(args: Record<string, unknown>): Promise<ResolvedStream> {
+  private async resolveStream(
+    track: Track,
+    args: Record<string, unknown>,
+  ): Promise<ResolvedStream> {
+    if (track.source === 'bilibili') {
+      if (!connectivity.online) throw new Error('Connect to the internet to play Bilibili audio.');
+      return invoke<ResolvedStream>('resolve_bilibili_stream', {
+        videoId: track.id.slice('bilibili:'.length),
+      });
+    }
     for (let attempt = 0; ; attempt++) {
       try {
         const stream = await invoke<ResolvedStream>('resolve_stream', args);

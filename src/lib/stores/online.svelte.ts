@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
+import { isBilibiliLink } from '$lib/services/tracks';
 import { connectivity } from './connectivity.svelte';
 
 interface TrackSearchPage {
@@ -50,6 +51,7 @@ export class OnlineStore {
   async search(query: string, offset = 0): Promise<void> {
     const revision = ++this.revision;
     query = query.trim();
+    const bilibili = isBilibiliLink(query);
     if (query !== this.query) this.firstSeenOffsets.clear();
     this.query = query;
     this.offset = offset;
@@ -71,7 +73,7 @@ export class OnlineStore {
         ...(offset ? { offset } : {}),
       });
       if (revision === this.revision) {
-        connectivity.succeeded();
+        if (!bilibili) connectivity.succeeded();
         const results = page.tracks.filter((track) => {
           const earlier = this.firstSeenOffsets.get(track.id);
           if (earlier !== undefined && earlier < offset) return false;
@@ -86,7 +88,7 @@ export class OnlineStore {
       }
     } catch (e) {
       if (revision === this.revision) {
-        connectivity.failed(e);
+        if (!bilibili) connectivity.failed(e);
         this.error = String(e);
       }
     } finally {

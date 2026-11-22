@@ -6,7 +6,8 @@ import { displayTitleVariants } from './track-titles';
 export function persistedTrack(value: unknown): Track | null {
   if (!value || typeof value !== 'object') return null;
   const track = value as Track;
-  if (!isPlayable(track) || typeof track.title !== 'string') return null;
+  if (track.source !== 'youtube' || !isPlayable(track) || typeof track.title !== 'string')
+    return null;
   const result: Track = {
     id: `youtube:${track.youtubeId}`,
     youtubeId: track.youtubeId,

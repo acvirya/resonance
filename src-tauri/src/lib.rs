@@ -1,3 +1,4 @@
+pub mod bilibili_resolver;
 pub mod catalogue;
 pub mod catalogue_actions;
 pub mod desktop;
@@ -6,8 +7,10 @@ pub mod downloads;
 pub mod history;
 pub mod llm_metadata;
 pub mod media_storage;
+mod media_stream;
 pub mod models;
 pub mod online;
+mod online_tools;
 mod persistence;
 pub mod playback;
 mod profile;
@@ -60,6 +63,9 @@ pub fn run() {
             } else {
                 youtube_resolver::Tools::bundled(&installed)
             };
+            app.manage(bilibili_resolver::BilibiliResolver::new(
+                tools.yt_dlp.clone(),
+            ));
             let resolver = youtube_resolver::YoutubeResolver::new(tools);
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
             let audio_cache = catalogue.audio_cache();
@@ -160,6 +166,7 @@ pub fn run() {
             online::search_online_artists,
             online::online_artist_tracks,
             playback::resolve_stream,
+            playback::resolve_bilibili_stream,
             playback::prepare_stream,
             playback::cancel_prepared_stream,
             playback::consume_prepared_stream,

@@ -224,17 +224,19 @@
   </div>
 {/snippet}
 {#snippet favoriteButton()}
-  <button
-    onclick={toggleFavorite}
-    disabled={!queue.currentTrack}
-    aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-    aria-pressed={isFavorite}
-    title="Favorite"
-    class="player-favorite icon-button"
-    class:text-emerald-400={isFavorite}
-  >
-    <Heart class="h-4.5 w-4.5" fill={isFavorite ? 'currentColor' : 'none'} />
-  </button>
+  {#if queue.currentTrack?.source !== 'bilibili'}
+    <button
+      onclick={toggleFavorite}
+      disabled={!queue.currentTrack}
+      aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+      aria-pressed={isFavorite}
+      title="Favorite"
+      class="player-favorite icon-button"
+      class:text-emerald-400={isFavorite}
+    >
+      <Heart class="h-4.5 w-4.5" fill={isFavorite ? 'currentColor' : 'none'} />
+    </button>
+  {/if}
 {/snippet}
 {#snippet queueButton()}
   <button
@@ -248,16 +250,20 @@
   >
 {/snippet}
 {#snippet actionsButton()}
-  <button
-    class="icon-button"
-    aria-label="Track actions"
-    title="Track actions"
-    aria-haspopup="menu"
-    disabled={!queue.currentTrack}
-    onclick={(event) => {
-      if (queue.currentTrack) trackMenu(event, queue.currentTrack);
-    }}><MoreHorizontal class="h-5 w-5" /></button
-  >
+  {#if queue.currentTrack?.source === 'bilibili'}
+    {#if expanded}<span class="size-10" aria-hidden="true"></span>{/if}
+  {:else}
+    <button
+      class="icon-button"
+      aria-label="Track actions"
+      title="Track actions"
+      aria-haspopup="menu"
+      disabled={!queue.currentTrack}
+      onclick={(event) => {
+        if (queue.currentTrack) trackMenu(event, queue.currentTrack);
+      }}><MoreHorizontal class="h-5 w-5" /></button
+    >
+  {/if}
 {/snippet}
 {#snippet playbackControls()}
   <div class="player-controls flex items-center justify-center gap-1">

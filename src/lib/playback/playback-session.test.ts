@@ -94,6 +94,7 @@ it('stores canonical display metadata without paths, proxy URLs or foreign audio
   });
   expect(sanitized).toEqual({ ...track, id: 'youtube:abcdefghijk' });
   expect(persistedTrack({ ...track, source: 'local' })).toBeNull();
+  expect(persistedTrack({ ...track, id: 'bilibili:BV1b4KPeYE5J', source: 'bilibili' })).toBeNull();
   expect(persistedTrack({ ...track, youtubeId: '../../x' })).toBeNull();
   expect(persistedTrack({ ...track, duration: Infinity })?.duration).toBe(0);
   expect(
