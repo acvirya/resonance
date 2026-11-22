@@ -29,6 +29,14 @@ pub enum ArtistSource {
     Youtube,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArtistSearchMode {
+    Youtube,
+    Newpipe,
+    YoutubeMusic,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtistTracks {
@@ -37,6 +45,8 @@ pub struct ArtistTracks {
     pub tracks: Vec<Track>,
     pub next_offset: Option<usize>,
     pub previous_offset: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_mode: Option<ArtistSearchMode>,
 }
 
 impl YoutubeResolver {
@@ -93,17 +103,15 @@ impl YoutubeResolver {
         let catalogue = |source| async move {
             match source {
                 ArtistSource::Youtube => self.channel_videos(id, offset).await,
-                ArtistSource::YoutubeMusic => {
-                    diagnostics::measured(
-                        "youtube-music",
-                        "artist-catalogue",
-                        self.metadata.artist_catalogue(id, offset),
-                    )
-                    .await
-                }
+                ArtistSource::YoutubeMusic => self.music_artist_tracks(id, offset, false).await,
             }
         };
-        let preferred = catalogue(source).await;
+        let mut preferred = catalogue(source).await;
+        if offset == MAX_OFFSET
+            && let Ok(page) = &mut preferred
+        {
+            page.next_offset = None;
+        }
         if offset > 0 || preferred.as_ref().is_ok_and(|page| !page.tracks.is_empty()) {
             return preferred;
         }
@@ -118,39 +126,152 @@ impl YoutubeResolver {
         }
     }
 
+    pub async fn search_artist_tracks(
+        &self,
+        id: &str,
+        query: &str,
+        offset: usize,
+        source: ArtistSource,
+        mode: Option<ArtistSearchMode>,
+    ) -> Result<ArtistTracks, String> {
+        if !valid_channel_id(id) {
+            return Err("Invalid YouTube channel ID".into());
+        }
+        if !offset.is_multiple_of(PAGE_SIZE) || offset.checked_add(PAGE_SIZE + 1).is_none() {
+            return Err("Invalid artist search page".into());
+        }
+        let query = search_query(query)?;
+        if let Some(mode) = mode {
+            return self.artist_search_page(id, query, offset, mode).await;
+        }
+        // The backup pages count catalogue rows while native search pages count
+        // YouTube's matches. Keep the selected mode when following page links.
+        let backups = match source {
+            ArtistSource::Youtube => [ArtistSearchMode::Newpipe, ArtistSearchMode::YoutubeMusic],
+            ArtistSource::YoutubeMusic => {
+                [ArtistSearchMode::YoutubeMusic, ArtistSearchMode::Newpipe]
+            }
+        };
+        let mut errors = Vec::new();
+        for mode in [ArtistSearchMode::Youtube, backups[0], backups[1]] {
+            match self.artist_search_page(id, query, offset, mode).await {
+                Ok(page) => return Ok(page),
+                Err(error) => errors.push(error),
+            }
+        }
+        Err(errors.join("\n"))
+    }
+
+    async fn artist_search_page(
+        &self,
+        id: &str,
+        query: &str,
+        offset: usize,
+        mode: ArtistSearchMode,
+    ) -> Result<ArtistTracks, String> {
+        let mut page = match mode {
+            ArtistSearchMode::Youtube => {
+                diagnostics::measured(Provider::YtDlp.name(), "channel-search", async {
+                    let mut url = channel_page_url(id, "search");
+                    url.query_pairs_mut().append_pair("query", query);
+                    let json = self.yt_dlp_channel_page(url, offset).await?;
+                    parse_artist_tracks(&json, id, offset, true)
+                })
+                .await?
+            }
+            ArtistSearchMode::Newpipe => {
+                self.newpipe_artist_tracks(id, offset, "channel-search")
+                    .await?
+            }
+            ArtistSearchMode::YoutubeMusic => self.music_artist_tracks(id, offset, true).await?,
+        };
+        if mode != ArtistSearchMode::Youtube {
+            let query = query.to_lowercase();
+            let terms: Vec<_> = query.split_whitespace().collect();
+            page.tracks.retain(|track| {
+                let title = track.title.to_lowercase();
+                terms.iter().all(|term| title.contains(term))
+            });
+        }
+        page.search_mode = Some(mode);
+        Ok(page)
+    }
+
+    async fn music_artist_tracks(
+        &self,
+        id: &str,
+        offset: usize,
+        search: bool,
+    ) -> Result<ArtistTracks, String> {
+        diagnostics::measured(
+            "youtube-music",
+            if search {
+                "channel-search"
+            } else {
+                "artist-catalogue"
+            },
+            self.metadata.artist_catalogue(id, offset, !search),
+        )
+        .await
+    }
+
     async fn channel_videos(&self, id: &str, offset: usize) -> Result<ArtistTracks, String> {
         fallback(None, |provider| async move {
-            diagnostics::measured(provider.name(), "channel-videos", async {
-                let json = match provider {
-                    Provider::YtDlp => {
-                        let url = format!("https://www.youtube.com/channel/{id}/videos");
-                        let range = format!("{}:{}", offset + 1, offset + PAGE_SIZE + 1);
-                        let mut args = base_args();
-                        args.extend(strings(&[
-                            "--flat-playlist",
-                            "--playlist-items",
-                            &range,
-                            "--dump-single-json",
-                            "--",
-                            &url,
-                        ]));
-                        self.capture(&self.tools.yt_dlp, &args).await?
-                    }
-                    Provider::Newpipe => {
-                        self.bridge(
-                            "channel-videos",
-                            &[id, &offset.to_string(), &PAGE_SIZE.to_string()],
-                        )
-                        .await?
-                    }
-                };
-                parse_artist_tracks(&json, id, offset)
-            })
-            .await
+            match provider {
+                Provider::YtDlp => {
+                    diagnostics::measured(provider.name(), "channel-videos", async {
+                        let json = self
+                            .yt_dlp_channel_page(channel_page_url(id, "videos"), offset)
+                            .await?;
+                        parse_artist_tracks(&json, id, offset, false)
+                    })
+                    .await
+                }
+                Provider::Newpipe => {
+                    self.newpipe_artist_tracks(id, offset, "channel-videos")
+                        .await
+                }
+            }
         })
         .await
         .map(|(_, page)| page)
     }
+
+    async fn newpipe_artist_tracks(
+        &self,
+        id: &str,
+        offset: usize,
+        operation: &'static str,
+    ) -> Result<ArtistTracks, String> {
+        diagnostics::measured(Provider::Newpipe.name(), operation, async {
+            let json = self
+                .bridge(
+                    "channel-videos",
+                    &[id, &offset.to_string(), &PAGE_SIZE.to_string()],
+                )
+                .await?;
+            parse_artist_tracks(&json, id, offset, false)
+        })
+        .await
+    }
+
+    async fn yt_dlp_channel_page(&self, url: Url, offset: usize) -> Result<String, String> {
+        let range = format!("{}:{}", offset + 1, offset + PAGE_SIZE + 1);
+        let mut args = base_args();
+        args.extend(strings(&[
+            "--flat-playlist",
+            "--playlist-items",
+            &range,
+            "--dump-single-json",
+            "--",
+            url.as_str(),
+        ]));
+        self.capture(&self.tools.yt_dlp, &args).await
+    }
+}
+
+fn channel_page_url(id: &str, tab: &str) -> Url {
+    Url::parse(&format!("https://www.youtube.com/channel/{id}/{tab}")).unwrap()
 }
 
 fn valid_channel_id(id: &str) -> bool {
@@ -222,7 +343,12 @@ fn parse_artists(json: &str, source: ArtistSource) -> Result<Vec<Artist>, String
         .collect())
 }
 
-fn parse_artist_tracks(json: &str, id: &str, offset: usize) -> Result<ArtistTracks, String> {
+fn parse_artist_tracks(
+    json: &str,
+    id: &str,
+    offset: usize,
+    check_owners: bool,
+) -> Result<ArtistTracks, String> {
     let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
     if value["channel_id"]
         .as_str()
@@ -239,12 +365,23 @@ fn parse_artist_tracks(json: &str, id: &str, offset: usize) -> Result<ArtistTrac
         .map(str::trim)
         .unwrap_or_default()
         .to_owned();
+    let limit = entries.len().min(PAGE_SIZE);
+    let tracks = if check_owners {
+        let owned: Vec<_> = entries[..limit]
+            .iter()
+            .filter(|entry| entry["channel_id"].as_str().is_none_or(|owner| owner == id))
+            .cloned()
+            .collect();
+        parse_youtube_entries(&owned, false, PAGE_SIZE)
+    } else {
+        parse_youtube_entries(entries, false, PAGE_SIZE)
+    };
     Ok(ArtistTracks {
         name,
         source: ArtistSource::Youtube,
-        tracks: parse_youtube_entries(entries, false, PAGE_SIZE),
-        next_offset: (entries.len() > PAGE_SIZE && offset < MAX_OFFSET)
-            .then_some(offset + PAGE_SIZE),
+        tracks,
+        next_offset: (entries.len() > PAGE_SIZE).then_some(offset + PAGE_SIZE),
         previous_offset: offset.checked_sub(PAGE_SIZE),
+        search_mode: None,
     })
 }

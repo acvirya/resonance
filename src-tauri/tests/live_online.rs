@@ -50,6 +50,82 @@ async fn searches_artists_and_opens_real_channel_and_music_topic_catalogues() {
 
 #[tokio::test]
 #[ignore = "requires prepared bundle and access to YouTube"]
+async fn artist_track_search_finds_real_channel_results_and_supports_backups() {
+    use tauri_app_lib::youtube_resolver::artists::{ArtistSearchMode, ArtistSource};
+    let tools = YoutubeResolver::new(Tools::default());
+    let channel = "UCln9P4Qm3-EAY4aiEPmRwEA";
+    let query = "\u{5531}";
+    let page = tools
+        .search_artist_tracks(channel, query, 0, ArtistSource::Youtube, None)
+        .await
+        .unwrap();
+    assert_eq!(page.search_mode, Some(ArtistSearchMode::Youtube));
+    assert!(
+        page.tracks
+            .iter()
+            .any(|track| track.youtube_id.as_deref() == Some("pgXpM4l_MwI"))
+    );
+
+    let first = tools
+        .search_artist_tracks(channel, "ado", 0, ArtistSource::Youtube, None)
+        .await
+        .unwrap();
+    let next = tools
+        .search_artist_tracks(
+            channel,
+            "ado",
+            first.next_offset.unwrap(),
+            ArtistSource::Youtube,
+            first.search_mode,
+        )
+        .await
+        .unwrap();
+    // YouTube may reorder results and repeat videos between separate requests.
+    assert!(
+        next.tracks
+            .iter()
+            .any(|track| first.tracks.iter().all(|first| first.id != track.id))
+    );
+
+    let backup = tools
+        .search_artist_tracks(
+            channel,
+            "ado",
+            0,
+            ArtistSource::Youtube,
+            Some(ArtistSearchMode::Newpipe),
+        )
+        .await
+        .unwrap();
+    assert!(!backup.tracks.is_empty());
+    assert!(
+        backup
+            .tracks
+            .iter()
+            .all(|track| track.title.to_lowercase().contains("ado"))
+    );
+
+    let topic = tools
+        .search_artist_tracks(
+            "UC5DHwv9N4OQ9AWtKr8YSefw",
+            "Show",
+            0,
+            ArtistSource::YoutubeMusic,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(topic.search_mode, Some(ArtistSearchMode::YoutubeMusic));
+    assert!(
+        topic
+            .tracks
+            .iter()
+            .any(|track| track.music_metadata && track.title.to_lowercase().contains("show"))
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires prepared bundle and access to YouTube"]
 async fn searches_youtube_and_music_and_streams_real_audio_bytes() {
     let tools = YoutubeResolver::new(Tools::default());
     let query = std::env::var("RESONANCE_LIVE_QUERY").unwrap_or("yt-dlp test video".into());

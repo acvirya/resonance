@@ -4,7 +4,7 @@ use crate::{
     models::Track,
     youtube_resolver::{
         ToolStatus, YoutubeResolver,
-        artists::{Artist, ArtistSource, ArtistTracks},
+        artists::{Artist, ArtistSearchMode, ArtistSource, ArtistTracks},
     },
 };
 
@@ -32,10 +32,17 @@ pub async fn online_artist_tracks(
     channel_id: String,
     offset: usize,
     source: Option<ArtistSource>,
+    query: Option<String>,
+    search_mode: Option<ArtistSearchMode>,
 ) -> Result<ArtistTracks, String> {
-    let mut page = resolver
-        .artist_tracks(&channel_id, offset, source.unwrap_or_default())
-        .await?;
+    let source = source.unwrap_or_default();
+    let mut page = if let Some(query) = query {
+        resolver
+            .search_artist_tracks(&channel_id, &query, offset, source, search_mode)
+            .await?
+    } else {
+        resolver.artist_tracks(&channel_id, offset, source).await?
+    };
     page.tracks = with_saved_tracks(&catalogue, page.tracks).await?;
     Ok(page)
 }

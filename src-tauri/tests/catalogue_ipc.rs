@@ -163,6 +163,27 @@ fn online_search_overlays_saved_metadata_and_uses_shared_resolver_for_status() {
     assert_eq!(page["name"], "Fixture Channel");
     assert_eq!(page["tracks"][0]["title"], "Video 1");
     assert_eq!(page["nextOffset"], 30);
+    let mut saved_upload = page["tracks"][0].clone();
+    saved_upload["title"] = json!("Saved upload title");
+    invoke(
+        &webview,
+        "library_action",
+        json!({"action": "favorite", "track": saved_upload}),
+    );
+    let matches = invoke(
+        &webview,
+        "online_artist_tracks",
+        json!({
+            "channelId": "UC0000000000000000000000",
+            "offset": 0,
+            "source": "youtube",
+            "query": "唱 & live?",
+            "searchMode": "youtube"
+        }),
+    );
+    assert_eq!(matches["searchMode"], "youtube");
+    assert_eq!(matches["tracks"][0]["title"], "Saved upload title");
+    assert_eq!(matches["tracks"][0]["isFavorite"], true);
     let status = invoke(&webview, "online_status", json!({}));
     assert!(status["ytDlp"]["Ok"].is_string());
 }

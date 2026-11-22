@@ -25,7 +25,7 @@ public final class ResonanceBridge {
     public static void main(String[] args) {
         try {
             if (args.length == 1 && args[0].equals("version")) {
-                OUTPUT.println("NewPipeExtractor 0.27.1 / Resonance bridge 3"); return;
+                OUTPUT.println("NewPipeExtractor 0.27.1 / Resonance bridge 4"); return;
             }
             if (args.length < 2) throw new IllegalArgumentException("Missing operation/input");
             NewPipe.init(new Downloader() {
@@ -47,7 +47,7 @@ public final class ResonanceBridge {
             switch (args[0]) {
                 case "search": search(decodeQuery(args[1]), args.length < 3 || args[2].equals("music")); break;
                 case "search-artists": searchArtists(decodeQuery(args[1]), args[2].equals("music")); break;
-                case "channel-videos": channelVideos(args[1], Integer.parseInt(args[2]), Integer.parseInt(args[3])); break;
+                case "channel-videos": channelVideos(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3])); break;
                 case "resolve": resolve(args[1]); break;
                 case "metadata": metadata(args[1]); break;
                 case "video-text": videoText(args[1]); break;
@@ -101,8 +101,8 @@ public final class ResonanceBridge {
         }
         OUTPUT.println(JsonWriter.string(Map.of("entries", entries)));
     }
-    private static void channelVideos(String id, int offset, int limit) throws Exception {
-        if (!id.matches("UC[a-zA-Z0-9_-]{22}") || offset < 0 || offset > 30000 || limit != 30)
+    private static void channelVideos(String id, long offset, int limit) throws Exception {
+        if (!id.matches("UC[a-zA-Z0-9_-]{22}") || offset < 0 || limit != 30)
             throw new IllegalArgumentException("Invalid YouTube channel or page");
         var channel = ServiceList.YouTube.getChannelExtractor("https://www.youtube.com/channel/" + id);
         channel.fetchPage();
@@ -113,7 +113,8 @@ public final class ResonanceBridge {
             var extractor = ServiceList.YouTube.getChannelTabExtractor(tab);
             extractor.fetchPage();
             var page = extractor.getInitialPage();
-            int skipped = 0;
+            long skipped = 0;
+            Set<String> continuations = new HashSet<>();
             while (true) {
                 for (var item : page.getItems()) {
                     if (!(item instanceof StreamInfoItem stream) || skipped++ < offset) continue;
@@ -121,7 +122,10 @@ public final class ResonanceBridge {
                     if (entries.size() > limit) break;
                 }
                 if (entries.size() > limit || !page.hasNextPage()) break;
-                page = extractor.getPage(page.getNextPage());
+                var next = page.getNextPage();
+                if (!continuations.add(Base64.getEncoder().encodeToString(next.getBody())))
+                    throw new IOException("The YouTube channel page repeated");
+                page = extractor.getPage(next);
             }
             break;
         }

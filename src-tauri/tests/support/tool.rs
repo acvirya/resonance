@@ -39,10 +39,23 @@ fn main() {
                 println!("{}", serde_json::json!({"entries":entries}));
             }
             "channel-videos" => {
-                assert_eq!(&args[index + 2..], [BACKUP_CHANNEL, "0", "30"]);
+                let args = &args[index + 2..];
+                assert_eq!(args[0], BACKUP_CHANNEL);
+                assert_eq!(args[2], "30");
+                let offset: usize = args[1].parse().unwrap();
+                let mut entries = vec![
+                    serde_json::json!({"id":format!("{:011}", offset+1), "title":"Backup catalogue video"}),
+                ];
+                if offset == 0 {
+                    entries.extend((2..=31).map(
+                        |n| serde_json::json!({"id":format!("{n:011}"),"title":"Another upload"}),
+                    ));
+                } else {
+                    entries.push(serde_json::json!({"id":format!("{:011}", offset+2),"title":"Backup 唱 Acoustic Version"}));
+                }
                 println!(
                     "{}",
-                    serde_json::json!({"channel_id":BACKUP_CHANNEL,"channel":"Backup Channel","entries":[{"id":"abcdefghijk","title":"Backup catalogue video"}]})
+                    serde_json::json!({"channel_id":BACKUP_CHANNEL,"channel":"Backup Channel","entries":entries})
                 );
             }
             "resolve" => {
@@ -88,6 +101,37 @@ fn main() {
         std::process::exit(1);
     }
     if args.iter().any(|v| v == "--flat-playlist") {
+        if let Ok(url) = reqwest::Url::parse(target)
+            && url.path().ends_with("/search")
+            && url.host_str() == Some("www.youtube.com")
+        {
+            let query = url.query_pairs().find(|(key, _)| key == "query").unwrap().1;
+            let range = &args[args
+                .iter()
+                .position(|arg| arg == "--playlist-items")
+                .unwrap()
+                + 1];
+            let entries: Vec<_> = match (query.as_ref(), range.as_str()) {
+                ("唱 & live?", "1:31") => (1..32)
+                    .map(|n| {
+                        serde_json::json!({
+                            "id":format!("{n:011}"), "title":format!("唱 live {n}"),
+                            "channel_id":if n == 2 { BACKUP_CHANNEL } else { CHANNEL }
+                        })
+                    })
+                    .collect(),
+                ("唱 & live?", "30031:30061") => {
+                    vec![serde_json::json!({"id":"00000030031","title":"A late result"})]
+                }
+                ("no hits", "1:31") => vec![],
+                _ => panic!("unexpected channel search request {query} {range}"),
+            };
+            println!(
+                "{}",
+                serde_json::json!({"channel_id":CHANNEL,"channel":"Fixture Channel","entries":entries})
+            );
+            return;
+        }
         if target == &format!("https://www.youtube.com/channel/{BACKUP_CHANNEL}/videos") {
             println!(
                 "{}",

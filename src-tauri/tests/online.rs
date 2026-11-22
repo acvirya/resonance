@@ -1,8 +1,9 @@
 #![cfg(feature = "test-tools")]
 use std::{path::PathBuf, sync::Mutex};
 use tauri_app_lib::youtube_resolver::{
-    Provider, Tools, YoutubeResolver, artists::ArtistSource, fallback, merge_search, parse_search,
-    validate_stream_url, video_url,
+    Provider, Tools, YoutubeResolver,
+    artists::{ArtistSearchMode, ArtistSource},
+    fallback, merge_search, parse_search, validate_stream_url, video_url,
 };
 
 fn resolver() -> YoutubeResolver {
@@ -128,6 +129,70 @@ async fn channel_catalogue_paginates_and_uses_backup_if_identity_does_not_match(
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn channel_search_scopes_unicode_keywords_and_can_page_beyond_the_browse_limit() {
+    let resolver = resolver();
+    let id = "UC0000000000000000000000";
+    let keyword = "唱 & live?";
+    let first = resolver
+        .search_artist_tracks(id, keyword, 0, ArtistSource::Youtube, None)
+        .await
+        .unwrap();
+    assert_eq!(first.search_mode, Some(ArtistSearchMode::Youtube));
+    assert_eq!(first.next_offset, Some(30));
+    assert_eq!(first.tracks.len(), 29); // Reject the foreign upload and the look-ahead entry.
+    assert_eq!(first.tracks[0].title, "唱 live 1");
+    assert_eq!(first.tracks[1].title, "唱 live 3");
+    let late = resolver
+        .search_artist_tracks(id, keyword, 30030, ArtistSource::Youtube, first.search_mode)
+        .await
+        .unwrap();
+    assert_eq!(late.previous_offset, Some(30000));
+    assert_eq!(late.next_offset, None);
+    assert_eq!(late.tracks[0].title, "A late result");
+    let no_hits = resolver
+        .search_artist_tracks(id, "no hits", 0, ArtistSource::Youtube, None)
+        .await
+        .unwrap();
+    assert!(no_hits.tracks.is_empty());
+    assert_eq!(no_hits.next_offset, None);
+    assert_eq!(no_hits.search_mode, Some(ArtistSearchMode::Youtube));
+    for (id, query, offset) in [(id, " ", 0), (id, keyword, 1), ("invalid", keyword, 0)] {
+        assert!(
+            resolver
+                .search_artist_tracks(id, query, offset, ArtistSource::Youtube, None)
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn channel_search_continues_the_newpipe_catalogue_after_an_empty_filtered_page() {
+    let (_bundle, resolver) = bundled_resolver();
+    let id = "UC1111111111111111111111";
+    let first = resolver
+        .search_artist_tracks(id, "唱 aCOUSTIC", 0, ArtistSource::Youtube, None)
+        .await
+        .unwrap();
+    assert_eq!(first.search_mode, Some(ArtistSearchMode::Newpipe));
+    assert!(first.tracks.is_empty());
+    let next = resolver
+        .search_artist_tracks(
+            id,
+            "唱 aCOUSTIC",
+            first.next_offset.unwrap(),
+            ArtistSource::Youtube,
+            first.search_mode,
+        )
+        .await
+        .unwrap();
+    assert_eq!(next.previous_offset, Some(0));
+    assert_eq!(next.next_offset, None);
+    assert_eq!(next.tracks.len(), 1);
+    assert_eq!(next.tracks[0].title, "Backup 唱 Acoustic Version");
 }
 
 #[tokio::test]

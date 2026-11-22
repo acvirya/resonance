@@ -1,5 +1,5 @@
 use super::super::music_metadata::{MusicMetadata, text};
-use super::{ArtistSource, ArtistTracks, MAX_OFFSET, PAGE_SIZE, parse_youtube_entries};
+use super::{ArtistSource, ArtistTracks, PAGE_SIZE, parse_youtube_entries};
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
@@ -8,6 +8,7 @@ impl MusicMetadata {
         &self,
         id: &str,
         offset: usize,
+        allow_preview_on_error: bool,
     ) -> Result<ArtistTracks, String> {
         let artist = self.browse(json!({"browseId": id})).await?;
         let (name, sections) = artist_sections(&artist)?;
@@ -27,7 +28,9 @@ impl MusicMetadata {
                         .and_then(|result| result);
                 match full {
                     Ok(entries) => entries,
-                    Err(_) if offset == 0 => preview_entries(sections, songs),
+                    Err(_) if allow_preview_on_error && offset == 0 => {
+                        preview_entries(sections, songs)
+                    }
                     Err(error) => return Err(error),
                 }
             }
@@ -41,9 +44,9 @@ impl MusicMetadata {
             name,
             source: ArtistSource::YoutubeMusic,
             tracks: parse_youtube_entries(&entries, true, PAGE_SIZE),
-            next_offset: (entries.len() > PAGE_SIZE && offset < MAX_OFFSET)
-                .then_some(offset + PAGE_SIZE),
+            next_offset: (entries.len() > PAGE_SIZE).then_some(offset + PAGE_SIZE),
             previous_offset: offset.checked_sub(PAGE_SIZE),
+            search_mode: None,
         })
     }
 
@@ -82,7 +85,7 @@ impl MusicMetadata {
                 return Ok(entries);
             };
             if !tokens.insert(token.to_owned()) {
-                return Err("Halaman YouTube Music terulang".into());
+                return Err("The YouTube Music page repeated".into());
             }
             continued = self.browse(json!({"continuation": token})).await?;
             rows = continued["onResponseReceivedActions"]
@@ -287,7 +290,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = MusicMetadata::for_test(format!("http://{}/", listener.local_addr().unwrap()));
         let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
-        let first = client.artist_catalogue(id, 0).await.unwrap();
+        let first = client.artist_catalogue(id, 0, true).await.unwrap();
         assert_eq!(first.name, "Artist");
         assert_eq!(first.next_offset, Some(30));
         assert_eq!(first.tracks.len(), 30);
@@ -296,7 +299,7 @@ mod tests {
         assert_eq!(first.tracks[0].artist.as_deref(), Some("Singer"));
         assert_eq!(first.tracks[0].album.as_deref(), Some("Release"));
         assert_eq!(first.tracks[0].duration, 195.);
-        let next = client.artist_catalogue(id, 30).await.unwrap();
+        let next = client.artist_catalogue(id, 30, true).await.unwrap();
         assert_eq!(
             next.tracks
                 .iter()
