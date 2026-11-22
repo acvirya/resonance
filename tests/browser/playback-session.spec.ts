@@ -189,3 +189,114 @@ test('saves and restores a 5000-track queue without serializing it to localStora
   await page.keyboard.press('End');
   await expect(queue.getByRole('button', { name: 'Play Session 4999', exact: true })).toBeFocused();
 });
+
+test('commits only affected chunks and recovers the old snapshot after an aborted metadata write', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 0 });
+  await page.goto('/');
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('resonance.v1.playback')))
+    .toContain('queueRevision');
+  const result = await page.evaluate(async () => {
+    const path = '/src/lib/playback/playback-session.ts';
+    const { savePlaybackQueue, readPlaybackSnapshot, selectPlaybackCheckpoint } = await import(
+      /* @vite-ignore */ path
+    );
+    const tracks = Array.from({ length: 401 }, (_, index) => ({
+      id: 'youtube:abcdefghijk',
+      source: 'youtube',
+      youtubeId: 'abcdefghijk',
+      title: 'Original',
+      duration: 60,
+      queueEntryId: `occurrence-${index}`,
+    }));
+    const checkpoint = {
+      currentTrack: tracks[0],
+      currentTime: 25,
+      history: [],
+      wasPlaying: false,
+      isShuffled: false,
+      repeatMode: 'off',
+      volume: 35,
+    };
+    const before = await savePlaybackQueue(tracks, () => checkpoint);
+    const edited = [...tracks];
+    edited[0] = { ...edited[0], title: 'First edit' };
+    edited[400] = { ...edited[400], title: 'Last edit' };
+    const editedCheckpoint = { ...checkpoint, currentTrack: edited[0], currentTime: 30 };
+    const put = IDBObjectStore.prototype.put;
+    const written: string[] = [];
+    let abort = true;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.transaction.db.name === 'resonance-playback') {
+        if (this.name === 'chunks') written.push(String(key));
+        if (abort && this.name === 'state') {
+          const request = put.call(this, value, key);
+          this.transaction.abort();
+          return request;
+        }
+      }
+      return put.call(this, value, key);
+    };
+    let failed = false;
+    let aborted;
+    let patched;
+    let metadataWrites;
+    try {
+      try {
+        await savePlaybackQueue(edited, () => editedCheckpoint, before);
+      } catch {
+        failed = true;
+      }
+      aborted = await readPlaybackSnapshot();
+      written.length = 0;
+      abort = false;
+      patched = await savePlaybackQueue(edited, () => editedCheckpoint, before);
+      await savePlaybackQueue(
+        edited.map((track) => ({ ...track, inLibrary: true })),
+        () => editedCheckpoint,
+        patched,
+      );
+      metadataWrites = [...written];
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+    const snapshot = await readPlaybackSnapshot();
+    const recovered = selectPlaybackCheckpoint(snapshot, {
+      ...checkpoint,
+      queueRevision: before.revision,
+    });
+    const reordered = await savePlaybackQueue(
+      [...edited].reverse(),
+      () => editedCheckpoint,
+      patched,
+    );
+    const afterReorder = await readPlaybackSnapshot();
+    return {
+      failed,
+      oldSnapshotIntact:
+        aborted.revision === before.revision &&
+        !aborted.metadataRevision &&
+        aborted.tracks.every((track: { title: string }) => track.title === 'Original'),
+      sameQueueRevision: snapshot.revision === before.revision,
+      metadataRevision: snapshot.metadataRevision,
+      metadataWrites: metadataWrites.map((key) => key.split(':')[1]),
+      titles: [snapshot.tracks[0].title, snapshot.tracks[200].title, snapshot.tracks[400].title],
+      recoveredTime: recovered.currentTime,
+      reordered:
+        reordered.revision !== before.revision &&
+        afterReorder.tracks[0].queueEntryId === 'occurrence-400',
+    };
+  });
+  expect(result).toEqual({
+    failed: true,
+    oldSnapshotIntact: true,
+    sameQueueRevision: true,
+    metadataRevision: expect.any(String),
+    metadataWrites: ['0', '2'],
+    titles: ['First edit', 'Original', 'Last edit'],
+    recoveredTime: 30,
+    reordered: true,
+  });
+});

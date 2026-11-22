@@ -1,5 +1,6 @@
 import { beforeEach, expect, it } from 'vitest';
 import {
+  changedPlaybackChunks,
   readPlaybackCheckpoint,
   savePlaybackCheckpoint,
   selectPlaybackCheckpoint,
@@ -7,6 +8,7 @@ import {
 } from './playback-session';
 import { persistedTrack } from '$lib/services/persisted-track';
 import { trackTitle } from '$lib/services/track-titles';
+import type { Track } from '$lib/types/music';
 
 const track = {
   id: 'old-id',
@@ -19,6 +21,54 @@ const track = {
   artist: 'Artist',
 };
 beforeEach(() => localStorage.clear());
+
+it('finds only changed durable chunks and treats duplicate tracks as separate occurrences', () => {
+  const before: Track[] = Array.from({ length: 410 }, (_, index) => ({
+    ...track,
+    queueEntryId: `entry-${index}`,
+  }));
+  const after = [...before];
+  after[0] = { ...before[0], title: 'Updated' };
+  after[120] = { ...before[120], title: 'Also updated' };
+  after[201] = { ...before[201], filePath: 'private.opus' };
+  after[409] = { ...before[409], title: 'Another changed chunk' };
+  expect(changedPlaybackChunks(before, after)).toEqual([0, 2]);
+  expect(
+    changedPlaybackChunks(
+      before,
+      before.map((entry) => ({ ...entry })),
+    ),
+  ).toEqual([]);
+  expect(changedPlaybackChunks(before, [...before].reverse())).toBeNull();
+  expect(changedPlaybackChunks(before, after.slice(1))).toBeNull();
+  after[300] = { ...before[300], youtubeId: 'lmnopqrstuv' };
+  expect(changedPlaybackChunks(before, after)).toBeNull();
+  expect(changedPlaybackChunks([track], [track])).toBeNull();
+});
+
+it('recovers the IndexedDB checkpoint when a metadata commit superseded localStorage', () => {
+  const old: PlaybackCheckpoint = {
+    currentTrack: track,
+    currentTime: 23,
+    volume: 35,
+    isShuffled: false,
+    repeatMode: 'off',
+    history: [],
+    wasPlaying: false,
+    queueRevision: 'queue',
+  };
+  const edited = { ...track, title: 'Edited' };
+  const committed = { ...old, currentTrack: edited, metadataRevision: 'new' };
+  const snapshot = {
+    tracks: [edited],
+    revision: 'queue',
+    metadataRevision: 'new',
+    checkpoint: committed,
+  };
+  expect(selectPlaybackCheckpoint(snapshot, old)).toBe(committed);
+  const latest = { ...committed, currentTime: 29 };
+  expect(selectPlaybackCheckpoint(snapshot, latest)).toBe(latest);
+});
 
 it('retains occurrence identity without turning it into the source identity', () => {
   expect(persistedTrack({ ...track, queueEntryId: 'entry-second' })).toMatchObject({

@@ -2,6 +2,8 @@ import type { Track } from '$lib/types/music';
 import { readSaved, save } from '$lib/services/storage';
 import { persistedTrack } from '$lib/services/persisted-track';
 
+const CHUNK_SIZE = 200;
+
 export interface PlaybackCheckpoint {
   currentTrack: Track | null;
   currentTime: number;
@@ -12,11 +14,19 @@ export interface PlaybackCheckpoint {
   wasPlaying: boolean;
   queueEmpty?: boolean;
   queueRevision?: string;
+  metadataRevision?: string;
 }
 
-export interface PlaybackSnapshot {
-  tracks: Track[];
+interface QueueRevision {
   revision: string;
+  metadataRevision?: string;
+}
+
+export interface SavedQueue extends QueueRevision {
+  tracks: Track[];
+}
+
+export interface PlaybackSnapshot extends SavedQueue {
   checkpoint: PlaybackCheckpoint | null;
 }
 
@@ -51,6 +61,8 @@ function parseCheckpoint(input: unknown): PlaybackCheckpoint | null {
     wasPlaying: value.wasPlaying === true,
     queueEmpty: value.queueEmpty === true,
     queueRevision: typeof value.queueRevision === 'string' ? value.queueRevision : undefined,
+    metadataRevision:
+      typeof value.metadataRevision === 'string' ? value.metadataRevision : undefined,
   };
 }
 
@@ -73,7 +85,12 @@ export function selectPlaybackCheckpoint(
   snapshot: PlaybackSnapshot | null,
   latest: PlaybackCheckpoint | null,
 ): PlaybackCheckpoint | null {
-  if (!snapshot || latest?.queueRevision === snapshot.revision) return latest;
+  if (!snapshot) return latest;
+  if (
+    latest?.queueRevision === snapshot.revision &&
+    latest?.metadataRevision === snapshot.metadataRevision
+  )
+    return latest;
   if (snapshot.checkpoint) return snapshot.checkpoint;
   // Older IndexedDB snapshots only contain queue chunks and their ID.
   return latest?.queueRevision ? null : latest;
@@ -98,28 +115,101 @@ function complete(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+/** Return null when occurrence identities or their order have changed. */
+export function changedPlaybackChunks(previous: Track[], next: Track[]): number[] | null {
+  if (previous.length !== next.length) return null;
+  const changed = new Set<number>();
+  for (let i = 0; i < next.length; i++) {
+    const before = previous[i];
+    const after = next[i];
+    if (
+      !before.queueEntryId ||
+      before.queueEntryId !== after.queueEntryId ||
+      before.youtubeId !== after.youtubeId
+    )
+      return null;
+    const chunk = Math.floor(i / CHUNK_SIZE);
+    if (
+      before !== after &&
+      !changed.has(chunk) &&
+      JSON.stringify(persistedTrack(before)) !== JSON.stringify(persistedTrack(after))
+    )
+      changed.add(chunk);
+  }
+  return [...changed];
+}
+
+function storedChunk(tracks: Track[], index: number) {
+  return tracks
+    .slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE)
+    .map(persistedTrack)
+    .filter(Boolean);
+}
+
+function checkpointFor(state: PlaybackCheckpoint, revision: QueueRevision) {
+  return sanitizeCheckpoint({
+    ...state,
+    queueRevision: revision.revision,
+    metadataRevision: revision.metadataRevision,
+  });
+}
+
+async function patchPlaybackQueue(
+  db: IDBDatabase,
+  tracks: Track[],
+  changed: number[],
+  previous: QueueRevision,
+  latestCheckpoint: () => PlaybackCheckpoint,
+): Promise<QueueRevision | null> {
+  const transaction = db.transaction(['state', 'chunks'], 'readwrite');
+  const state = transaction.objectStore('state');
+  const request = state.get('queue');
+  let revision: QueueRevision | null = null;
+  request.onsuccess = () => {
+    const header = request.result;
+    if (
+      header?.revision !== previous.revision ||
+      header.metadataRevision !== previous.metadataRevision ||
+      header.chunks !== Math.ceil(tracks.length / CHUNK_SIZE)
+    )
+      return;
+    revision = { revision: previous.revision, metadataRevision: crypto.randomUUID() };
+    const chunks = transaction.objectStore('chunks');
+    for (const index of changed) {
+      chunks.put(storedChunk(tracks, index), `${revision.revision}:${index}`);
+    }
+    state.put(
+      { ...header, ...revision, checkpoint: checkpointFor(latestCheckpoint(), revision) },
+      'queue',
+    );
+  };
+  await complete(transaction);
+  return revision;
+}
+
 /** Chunked asynchronous snapshots keep large queues off synchronous localStorage. */
 export async function savePlaybackQueue(
   tracks: Track[],
   latestCheckpoint: () => PlaybackCheckpoint,
-): Promise<string> {
+  previous?: SavedQueue | null,
+): Promise<SavedQueue> {
+  const changed = previous ? changedPlaybackChunks(previous.tracks, tracks) : null;
+  if (previous && changed?.length === 0) return { ...previous, tracks };
   const db = await open();
   const revision = crypto.randomUUID();
-  const chunks = Math.ceil(tracks.length / 200);
+  const chunks = Math.ceil(tracks.length / CHUNK_SIZE);
   try {
+    if (previous && changed) {
+      const patched = await patchPlaybackQueue(db, tracks, changed, previous, latestCheckpoint);
+      if (patched) return { ...patched, tracks };
+    }
     for (let i = 0; i < chunks; i++) {
       const transaction = db.transaction('chunks', 'readwrite');
-      transaction.objectStore('chunks').put(
-        tracks
-          .slice(i * 200, (i + 1) * 200)
-          .map(persistedTrack)
-          .filter(Boolean),
-        `${revision}:${i}`,
-      );
+      transaction.objectStore('chunks').put(storedChunk(tracks, i), `${revision}:${i}`);
       await complete(transaction);
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    const checkpoint = sanitizeCheckpoint({ ...latestCheckpoint(), queueRevision: revision });
+    const checkpoint = checkpointFor(latestCheckpoint(), { revision });
     // Publish queue and checkpoint together once all chunks are durable.
     const transaction = db.transaction(['state', 'chunks'], 'readwrite');
     transaction.objectStore('state').put({ revision, chunks, checkpoint }, 'queue');
@@ -131,7 +221,7 @@ export async function savePlaybackQueue(
       cursor.continue();
     };
     await complete(transaction);
-    return revision;
+    return { tracks, revision };
   } finally {
     db.close();
   }
@@ -143,6 +233,7 @@ export async function readPlaybackSnapshot(): Promise<PlaybackSnapshot | null> {
     // Read header and chunks in one transaction so a concurrent publication is atomic.
     const transaction = db.transaction(['state', 'chunks'], 'readonly');
     let revision: string | undefined;
+    let metadataRevision: string | undefined;
     let checkpoint: PlaybackCheckpoint | null = null;
     let chunkCount = 0;
     const result: (Track[] | null)[] = [];
@@ -158,6 +249,7 @@ export async function readPlaybackSnapshot(): Promise<PlaybackSnapshot | null> {
       )
         return;
       revision = header.revision;
+      if (typeof header.metadataRevision === 'string') metadataRevision = header.metadataRevision;
       checkpoint = parseCheckpoint(header.checkpoint);
       chunkCount = header.chunks;
       for (let i = 0; i < chunkCount; i++) {
@@ -178,7 +270,7 @@ export async function readPlaybackSnapshot(): Promise<PlaybackSnapshot | null> {
       }
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    return { tracks, revision, checkpoint };
+    return { tracks, revision, metadataRevision, checkpoint };
   } finally {
     db.close();
   }

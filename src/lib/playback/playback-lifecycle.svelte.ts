@@ -5,12 +5,14 @@ import { player } from './player.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import {
+  changedPlaybackChunks,
   readPlaybackCheckpoint,
   readPlaybackSnapshot,
   savePlaybackCheckpoint,
   savePlaybackQueue,
   selectPlaybackCheckpoint,
   type PlaybackCheckpoint,
+  type SavedQueue,
 } from './playback-session';
 import type { Track } from '$lib/types/music';
 
@@ -20,8 +22,8 @@ export function connectPlaybackSession(): () => void {
   let disposed = false;
   let reported = false;
   let pending: { tracks: Track[]; state: PlaybackCheckpoint } | null = null;
-  let publishedTracks: Track[] | null = null;
-  let publishedRevision: string | null = null;
+  let published: SavedQueue | null = null;
+  let skipInitialWrite: Track[] | null = null;
   let writing = false;
   function report(error: unknown) {
     if (!reported) toasts.show(`Could not save or restore the playback session: ${String(error)}`);
@@ -36,10 +38,11 @@ export function connectPlaybackSession(): () => void {
         const next = pending;
         pending = null;
         try {
-          publishedRevision = await savePlaybackQueue(next.tracks, () =>
-            next.tracks === queue.queue ? capture() : next.state,
+          published = await savePlaybackQueue(
+            next.tracks,
+            () => (next.tracks === queue.queue ? capture() : next.state),
+            published,
           );
-          publishedTracks = next.tracks;
           checkpoint();
         } catch (error) {
           report(error);
@@ -62,9 +65,13 @@ export function connectPlaybackSession(): () => void {
     };
   }
   function checkpoint() {
-    if (!ready || disposed || publishedTracks !== queue.queue || !publishedRevision) return;
+    if (!ready || disposed || published?.tracks !== queue.queue) return;
     try {
-      savePlaybackCheckpoint({ ...capture(), queueRevision: publishedRevision });
+      savePlaybackCheckpoint({
+        ...capture(),
+        queueRevision: published.revision,
+        metadataRevision: published.metadataRevision,
+      });
     } catch (error) {
       report(error);
     }
@@ -74,7 +81,8 @@ export function connectPlaybackSession(): () => void {
     $effect(() => {
       if (!ready) return;
       const tracks = queue.queue;
-      if (tracks !== publishedTracks) untrack(() => void writeQueue(tracks));
+      if (tracks !== published?.tracks && tracks !== skipInitialWrite)
+        untrack(() => void writeQueue(tracks));
     });
     $effect(() => {
       if (!ready) return;
@@ -112,12 +120,15 @@ export function connectPlaybackSession(): () => void {
       }
       if (disposed) return;
       const restored = saved && queue.restoreSession(snapshot?.tracks ?? [], saved);
-      if (restored && snapshot?.checkpoint) {
-        publishedRevision = snapshot.revision;
-        publishedTracks = queue.queue;
+      if (
+        restored &&
+        snapshot?.checkpoint &&
+        changedPlaybackChunks(snapshot.tracks, queue.queue)?.length === 0
+      ) {
+        published = { ...snapshot, tracks: queue.queue };
       } else if (readFailed && (restored || queue.queue === startingQueue)) {
         // Wait for a queue edit before writing after a failed read.
-        publishedTracks = queue.queue;
+        skipInitialWrite = queue.queue;
       }
       ready = true;
       const navigation = performance.getEntriesByType('navigation')[0] as
