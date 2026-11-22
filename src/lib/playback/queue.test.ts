@@ -16,6 +16,7 @@ vi.mock('./player.svelte', () => ({
   },
 }));
 import { QueueStore } from './queue.svelte';
+import { RadioQueue } from './radio-queue.svelte';
 import { player } from './player.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
@@ -289,7 +290,7 @@ it('starts playlist playback from the first track or a random track when shuffle
 });
 
 it('plays while Music metadata is pending and ignores stale metadata after navigation', async () => {
-  const queue = new QueueStore();
+  const queue = new QueueStore(new RadioQueue(async () => ({ tracks: [], continuation: null })));
   const remote: Track = {
     id: 'youtube:abcdefghijk',
     youtubeId: 'abcdefghijk',
@@ -352,6 +353,82 @@ it('commits navigation only after a successful load and supports history', async
   expect(queue.currentTrack?.id).toBe('b');
   await queue.playPrevious();
   expect(queue.currentTrack?.id).toBe('a');
+});
+
+it.each([false, true])('only promotes radio after the main queue finishes (shuffle %s)', async (shuffle) => {
+  const recommended = { ...tracks[2], queueEntryId: undefined };
+  const radio = new RadioQueue(async () => ({ tracks: [recommended], continuation: null }));
+  const queue = new QueueStore(radio);
+  queue.setQueue(tracks.slice(0, 2));
+  queue.isShuffled = shuffle;
+  await queue.playTrack(queue.queue[0]);
+  await vi.waitFor(() => expect(radio.suggestions).toEqual([recommended]));
+  const [first, second] = queue.queue;
+  Reflect.set(player, 'isFinished', true);
+
+  expect(queue.peekNext()?.queueEntryId).toBe(second.queueEntryId);
+  expect(await queue.playNext(true, `youtube:${first.youtubeId}`)).toBe(true);
+  expect(queue.currentTrack?.queueEntryId).toBe(second.queueEntryId);
+  expect(radio.suggestions).toEqual([recommended]);
+  expect(queue.peekNext()).toEqual(recommended);
+  expect(await queue.playNext(true, `youtube:${second.youtubeId}`)).toBe(true);
+  expect(queue.queue.slice(0, 2)).toEqual([first, second]);
+  expect(queue.currentTrack).toEqual(queue.queue[2]);
+  expect(queue.currentTrack?.youtubeId).toBe(recommended.youtubeId);
+  expect(queue.currentTrack?.queueEntryId).toBeTruthy();
+  expect(radio.suggestions).toEqual([]);
+  expect(undo.entries).toHaveLength(0);
+});
+
+it.each(['queue', 'one'] as const)('respects repeat %s but lets explicit radio selection play', async (repeat) => {
+  const radio = new RadioQueue(async () => ({ tracks: tracks.slice(1), continuation: null }));
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(tracks[0]);
+  await vi.waitFor(() => expect(radio.suggestions).toEqual(tracks.slice(1)));
+  queue.repeatMode = repeat;
+  Reflect.set(player, 'isFinished', true);
+  expect(await queue.playNext(true, `youtube:${tracks[0].youtubeId}`)).toBe(true);
+  expect(queue.queue).toHaveLength(1);
+  expect(radio.suggestions).toEqual(tracks.slice(1));
+
+  expect(await queue.playRadioTrack(tracks[2])).toBe(true);
+  expect(queue.currentTrack?.youtubeId).toBe(tracks[2].youtubeId);
+  expect(queue.queue.at(-1)?.queueEntryId).toBe(queue.currentTrack?.queueEntryId);
+  expect(radio.suggestions).toEqual([tracks[1]]);
+  expect(await queue.playRadioTrack(tracks[2])).toBe(false);
+  expect(queue.queue).toHaveLength(2);
+});
+
+it('clearing the queue invalidates a pending end-of-track radio promotion', async () => {
+  let finish!: (page: { tracks: Track[]; continuation: null }) => void;
+  const radio = new RadioQueue(() => new Promise((resolve) => { finish = resolve; }));
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(tracks[0]);
+  Reflect.set(player, 'isFinished', true);
+  const next = queue.playNext(true, `youtube:${tracks[0].youtubeId}`);
+  await Promise.resolve();
+  queue.clearQueue();
+  finish({ tracks: [tracks[1]], continuation: null });
+  expect(await next).toBe(false);
+  expect(queue.queue).toEqual([]);
+  expect(queue.currentTrack).toBeNull();
+  expect(radio.suggestions).toEqual([]);
+});
+
+it('only promotes suggestions with saved audio when continuing offline', async () => {
+  const fetchPage = vi.fn().mockResolvedValue({ tracks: tracks.slice(1), continuation: null });
+  const radio = new RadioQueue(fetchPage);
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(tracks[0]);
+  await vi.waitFor(() => expect(radio.suggestions).toHaveLength(2));
+  connectivity.online = false;
+  vi.mocked(invoke).mockResolvedValue([tracks[0].youtubeId, tracks[2].youtubeId]);
+  Reflect.set(player, 'isFinished', true);
+
+  expect(await queue.playNext(true, `youtube:${tracks[0].youtubeId}`)).toBe(true);
+  expect(queue.currentTrack?.youtubeId).toBe(tracks[2].youtubeId);
+  expect(radio.suggestions).toEqual([tracks[1]]);
+  expect(fetchPage).toHaveBeenCalledTimes(1);
 });
 it('stops automatic navigation at the end and honors repeat one', async () => {
   const queue = new QueueStore();

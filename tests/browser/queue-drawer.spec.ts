@@ -9,13 +9,15 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: width === 320 ? 480 : 800 });
-    await installTauriFixture(page);
+    await installTauriFixture(page, { radioPages: [['Radio suggestion']] });
     await page.goto('/collections');
     await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
     if (width < 768) await page.getByRole('button', { name: 'Open full player' }).click();
     await page.getByRole('button', { name: 'Toggle Queue' }).click();
     const dialog = page.getByRole('dialog', { name: 'Playing tracks', exact: true });
     await expect(page.getByRole('searchbox', { name: 'Search queue' })).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Play Radio suggestion from Up Next' }))
+      .toBeInViewport();
     await expect(page.getByRole('button', { name: 'Close Queue', exact: true })).toHaveCount(0);
     const trash = dialog.getByRole('button', { name: 'Clear Queue' });
     await expect(trash).toHaveText('');
@@ -61,6 +63,71 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     if (width < 768) await expect(page.getByRole('dialog', { name: 'Now playing' })).toBeVisible();
   });
 }
+
+test('prebuffers and promotes Up Next tracks, then refills without duplicating the queue', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await installTauriFixture(page, {
+    radioPages: [
+      ['Radio A', 'Radio B', 'Radio C'],
+      ['Radio B', 'Radio D', 'Radio E'],
+    ],
+  });
+  await page.addInitScript(() => {
+    const original = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+      Object.assign(window, { __radioAudio: this });
+      return original.call(this);
+    };
+  });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  await expect(page.getByRole('row', { name: 'Pause YouTube Fixture', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Toggle Queue' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Playing tracks' });
+  const playing = drawer.getByRole('list', { name: 'Playing queue' });
+  const upNext = drawer.getByRole('list', { name: 'Up Next' });
+  const suggested = (name: string) =>
+    upNext.getByRole('button', { name: `Play ${name} from Up Next`, exact: true });
+  const active = (name: string) =>
+    playing.getByRole('button', { name: `Play ${name}`, exact: true });
+  const calls = () => page.evaluate(() => (window as unknown as {
+    __calls: { command: string; args: Record<string, unknown> }[];
+  }).__calls);
+  await expect(playing.getByRole('listitem')).toHaveCount(1);
+  await expect(upNext.getByRole('listitem')).toHaveCount(3);
+  await page.evaluate(() => {
+    const audio = (window as unknown as { __radioAudio: HTMLAudioElement }).__radioAudio;
+    audio.currentTime = 15;
+    audio.dispatchEvent(new Event('timeupdate'));
+  });
+  await expect.poll(calls).toContainEqual({
+    command: 'prepare_stream',
+    args: { preparationId: expect.any(String), youtubeId: 'radio000000' },
+  });
+  await page.evaluate(() => {
+    const audio = (window as unknown as { __radioAudio: HTMLAudioElement }).__radioAudio;
+    audio.dispatchEvent(new Event('ended'));
+  });
+  await expect(active('Radio A')).toHaveAttribute('data-current', 'true');
+  await expect(suggested('Radio A')).toHaveCount(0);
+  await expect(suggested('Radio D')).toBeVisible();
+  await expect(suggested('Radio B')).toHaveCount(1);
+  expect(await calls()).toContainEqual({
+    command: 'online_radio',
+    args: { youtubeId: 'fixture0001', continuation: '1' },
+  });
+  expect(await calls()).toContainEqual({
+    command: 'consume_prepared_stream',
+    args: { preparationId: expect.any(String) },
+  });
+  await suggested('Radio D').press('Enter');
+  await expect(active('Radio D')).toHaveAttribute('data-current', 'true');
+  await expect(playing.getByRole('listitem').last()).toContainText('Radio D');
+  await expect(suggested('Radio D')).toHaveCount(0);
+  await expect(suggested('Radio C')).toBeVisible();
+  await drawer.getByRole('button', { name: 'Clear Queue' }).click();
+  await expect(drawer.getByRole('heading', { name: 'Up Next' })).toHaveCount(0);
+});
 
 test('queue search retains original indices for removal and playback in a large queue', async ({
   page,

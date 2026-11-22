@@ -33,6 +33,7 @@ export async function installTauriFixture(
     downloadFailureMessage?: string;
     updateConfigured?: boolean;
     updateInstallFailure?: boolean;
+    radioPages?: string[][];
   } = {},
 ) {
   const audio = Buffer.alloc(44 + 8000 * 2 * 30);
@@ -99,6 +100,7 @@ export async function installTauriFixture(
       downloadFailureMessage,
       updateConfigured,
       updateInstallFailure,
+      radioPages,
     }) => {
       let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
@@ -148,6 +150,11 @@ export async function installTauriFixture(
         album?: string;
         coverUrl?: string;
       };
+      const radioTitles = [...new Set(radioPages.flat())];
+      const radioTracks = radioTitles.map<Song>((title, index) => {
+        const youtubeId = `radio${String(index).padStart(6, '0')}`;
+        return { ...remote, id: `youtube:${youtubeId}`, youtubeId, title, rawTitle: title };
+      });
       const base: Song[] = Array.from({ length: trackCount }, (_, i) => ({
         id: `youtube:${trackCount === 1 ? 'fixture0001' : String(i).padStart(11, '0')}`,
         youtubeId: trackCount === 1 ? 'fixture0001' : String(i).padStart(11, '0'),
@@ -899,8 +906,17 @@ export async function installTauriFixture(
                   url: `${location.origin}/${failPrimaryStream && !args.excludedProvider ? 'broken-audio' : 'fixture.wav'}`,
                   provider: args.excludedProvider ? 'newpipe' : 'yt-dlp',
                 };
+              case 'online_radio': {
+                const index = Number(args.continuation ?? 0);
+                return {
+                  tracks: (radioPages[index] ?? []).map((title) => radioTracks[radioTitles.indexOf(title)]),
+                  continuation: index + 1 < radioPages.length ? String(index + 1) : null,
+                };
+              }
               case 'online_metadata': {
-                const known = all().find((t) => t.youtubeId === args.youtubeId);
+                const known =
+                  all().find((t) => t.youtubeId === args.youtubeId) ??
+                  radioTracks.find((t) => t.youtubeId === args.youtubeId);
                 const sourceTitle = metadataTitle ?? known?.rawTitle ?? remote.rawTitle;
                 const updated = {
                   ...(known ?? remote),
@@ -1012,6 +1028,7 @@ export async function installTauriFixture(
       downloadFailureMessage: options.downloadFailureMessage ?? 'Private video',
       updateConfigured: options.updateConfigured ?? false,
       updateInstallFailure: options.updateInstallFailure ?? false,
+      radioPages: options.radioPages ?? [],
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,
       auditDelay: options.auditDelay ?? 0,

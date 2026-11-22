@@ -99,6 +99,7 @@
       void downloads.updateAutomaticMembership(tracks).catch((error) => toasts.show(error));
     });
     const releasePlayback = connectPlaybackSession();
+    const releaseRadio = queue.radio.connect();
     const releasePreparation = connectPlaybackPreparation();
     preferences.restore();
     preferencesReady = true;
@@ -116,6 +117,7 @@
       });
     return () => {
       releasePlayback();
+      releaseRadio();
       releasePreparation();
       releaseConnectivity();
       releaseDownloadsConnectivity();

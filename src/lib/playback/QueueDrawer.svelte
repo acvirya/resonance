@@ -9,6 +9,7 @@
   import { onDestroy } from 'svelte';
   import Drawer from '$lib/components/Drawer.svelte';
   import { searchQueue, type QueueEntry } from './queue-search';
+  import QueueRadio from './QueueRadio.svelte';
   import type { Track } from '$lib/types/music';
 
   let search = $state('');
@@ -189,7 +190,8 @@
   <div
     inert={filtering}
     aria-busy={filtering}
-    class="min-h-0 flex-1 px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]"
+    class="min-h-0 shrink overflow-hidden px-3 pt-3 pb-3"
+    style:flex-basis={`${filtered.length ? filtered.length * 56 + 24 : 108}px`}
   >
     {#if queue.queue.length === 0}
       <div
@@ -300,4 +302,5 @@
       </VirtualList>
     {/if}
   </div>
+  {#if queue.queue.length}<QueueRadio />{/if}
 </Drawer>

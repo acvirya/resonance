@@ -22,6 +22,7 @@ export function connectPlaybackPreparation(): () => void {
     });
     $effect(() => {
       identity;
+      queue.radio.suggestions;
       const current = queue.currentTrack;
       const remaining = (current?.duration ?? 0) - player.currentTime;
       const nearEnd = current && current.duration > 0 && remaining > 0 && remaining <= 20;

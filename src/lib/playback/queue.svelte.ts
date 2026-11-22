@@ -11,6 +11,7 @@ import { toasts } from '$lib/stores/toasts.svelte';
 import type { PlaybackCheckpoint } from './playback-session';
 import { sourceFailure } from '$lib/services/source-failure';
 import { undo } from '$lib/stores/undo.svelte';
+import { RadioQueue } from './radio-queue.svelte';
 
 export type RepeatMode = 'off' | 'queue' | 'one';
 
@@ -50,6 +51,7 @@ export class QueueStore {
   }
   set queue(tracks: Track[]) {
     this.items = entries(tracks);
+    this.radio.updateQueue(this.items);
   }
   get currentTrack(): Track | null {
     return this.current;
@@ -74,6 +76,7 @@ export class QueueStore {
       const updated = next.find((item) => sameEntry(item, this.current)) ?? refresh(this.current);
       if (updated !== this.current) this.current = updated;
     }
+    this.radio.refreshTracks(project);
   }
   isShuffled = $state(false);
   repeatMode = $state<RepeatMode>('off');
@@ -93,7 +96,8 @@ export class QueueStore {
   private rememberChange(label: string): void {
     const items = this.queue,
       current = this.currentTrack,
-      history = this.history;
+      history = this.history,
+      radioSeed = this.radio.seedId;
     const position = player.currentTime;
     undo.record(label, async () => {
       this.generation++;
@@ -107,6 +111,7 @@ export class QueueStore {
         queueEntryId: track.queueEntryId,
       });
       this.queue = items.map(refresh);
+      if (this.radio.seedId !== radioSeed) this.radio.reset(radioSeed);
       this.history = history.map(refresh);
       this.shufflePool = [];
       this.shuffleCycleStarted = false;
@@ -147,9 +152,8 @@ export class QueueStore {
         label: 'Skip',
         run: () =>
           this.serialize(async () => {
-            if (!(await this.refreshOffline([track]))) return false;
-            const next = this.chooseNext(track, true);
-            return next ? this.loadAndCommit(next) : player.pause();
+            if (!(await this.refreshOffline([track, ...this.radio.suggestions]))) return false;
+            return this.advance(track, true);
           }),
       },
     ]);
@@ -167,7 +171,7 @@ export class QueueStore {
     return connectivity.online || this.offlineSources.has(track.youtubeId ?? '');
   }
 
-  constructor() {
+  constructor(readonly radio = new RadioQueue()) {
     player.setOnTrackEnd((filePath) => {
       void this.playNext(true, filePath);
     });
@@ -233,24 +237,28 @@ export class QueueStore {
 
   /** Memulai lagu dari Collections: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
+    const seed = isPlayable(startTrack) ? startTrack : tracks.find(isPlayable);
+    this.replaceQueue(tracks, seed?.youtubeId ?? null);
+    if (startTrack) void this.playTrack(startTrack);
+  }
+
+  private replaceQueue(tracks: Track[], seed: string | null = null): void {
     this.generation += 1;
     if (this.loadingEntry) void player.stop();
+    this.radio.reset(null);
     this.queue = tracks.map(newEntry);
     this.failedEntries.clear();
     this.unavailableSources.clear();
     this.history = [];
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
-
-    if (startTrack) {
-      void this.playTrack(startTrack);
-    }
+    if (seed) this.radio.reset(seed);
   }
 
   playAll(tracks: Track[]): void {
     const playable = tracks.filter(isPlayable);
     if (!playable.length) return;
-    this.setQueue(playable);
+    this.replaceQueue(playable);
     void this.serialize(async () => {
       if (!(await this.refreshOffline())) return false;
       const available = this.playableQueue();
@@ -261,6 +269,7 @@ export class QueueStore {
         return false;
       }
       const first = available[this.isShuffled ? Math.floor(Math.random() * available.length) : 0];
+      this.radio.reset(first.youtubeId!);
       return this.loadAndCommit(first);
     });
   }
@@ -283,12 +292,7 @@ export class QueueStore {
 
   /** Dipanggil saat user mengklik lagu di Collections: buat antrean baru dengan lagu ini */
   playTrackSolo(track: Track): Promise<boolean> {
-    this.generation += 1;
-    if (this.loadingEntry) void player.stop();
-    this.queue = [newEntry(track)];
-    this.history = [];
-    this.shufflePool = [];
-    this.shuffleCycleStarted = false;
+    this.replaceQueue([track], isPlayable(track) ? track.youtubeId! : null);
     return this.playTrack(track);
   }
 
@@ -299,8 +303,7 @@ export class QueueStore {
     track = newEntry(track);
 
     if (this.queue.length === 0 || !this.currentTrack) {
-      this.queue = [track];
-      void this.playTrack(track);
+      void this.playTrackSolo(track);
       return;
     }
 
@@ -321,8 +324,7 @@ export class QueueStore {
     track = newEntry(track);
 
     if (this.queue.length === 0 || !this.currentTrack) {
-      this.queue = [track];
-      void this.playTrack(track);
+      void this.playTrackSolo(track);
       return;
     }
 
@@ -348,6 +350,7 @@ export class QueueStore {
       if (this.loadingEntry) void player.stop();
     }
 
+    if (this.queue.length === 1) this.radio.reset(null);
     this.queue = this.queue.filter((_, i) => i !== index);
     this.shufflePool = this.shufflePool.filter((t) => !sameEntry(t, target));
 
@@ -365,6 +368,7 @@ export class QueueStore {
   clearQueue(): void {
     if (this.queue.length) this.rememberChange('Clear queue');
     this.generation += 1;
+    this.radio.reset(null);
     this.queue = [];
     this.currentTrack = null;
     this.history = [];
@@ -416,9 +420,21 @@ export class QueueStore {
   }
 
   peekNext(): Track | null {
-    if (this.repeatMode === 'one' && this.currentTrack && this.allowed(this.currentTrack))
-      return this.currentTrack;
-    return this.chooseNext(this.currentTrack, true, false);
+    return (
+      this.repeatTarget(this.currentTrack) ??
+      this.chooseNext(this.currentTrack, true, false) ??
+      this.nextRadioTrack() ??
+      null
+    );
+  }
+
+  private repeatTarget(track: Track | null): Track | null {
+    return this.repeatMode === 'one' && track && this.allowed(track) ? track : null;
+  }
+
+  private nextRadioTrack(): Track | undefined {
+    if (this.repeatMode === 'off')
+      return this.radio.suggestions.find((track) => this.allowed(track));
   }
   private chooseNext(current: Track | null, automatic: boolean, consume = true): Track | null {
     const playable = this.playableQueue();
@@ -474,6 +490,8 @@ export class QueueStore {
         return false;
       }
     }
+    if (!this.radio.seedId && this.queue.length)
+      this.radio.reset((this.queue.find(isPlayable) ?? track).youtubeId!);
     const previous = this.currentTrack;
     // Metadata never delays playback; only an exact identity can update the current session.
     const metadata =
@@ -495,6 +513,7 @@ export class QueueStore {
       this.history = [...this.history, previous].slice(-HISTORY_LIMIT);
     }
     this.currentTrack = track;
+    this.radio.recordPlayed(track);
     library.recordPlay(track);
     void metadata.then((updated) => {
       if (
@@ -544,25 +563,62 @@ export class QueueStore {
       }
 
       // Repeat One: Putar ulang lagu ini dari detik ke-0
-      if (!(await this.refreshOffline([current]))) return false;
+      const radioTracks = automatic && this.repeatMode === 'off' ? this.radio.suggestions : [];
+      if (!(await this.refreshOffline([current, ...radioTracks]))) return false;
       if (
         !connectivity.online &&
         this.queue.some((track) => isPlayable(track) && !this.available(track))
       )
         toasts.show('Offline mode skipped tracks without saved audio.', 'info');
-      if (automatic && this.repeatMode === 'one' && current && this.allowed(current)) {
-        return this.loadAndCommit(current, false);
-      }
-
-      const nextTrack = this.chooseNext(current, automatic);
-      if (!nextTrack) {
-        // Antrean habis dan repeat mode off -> stop
-        player.pause();
-        return false;
-      }
-
-      return this.loadAndCommit(nextTrack);
+      return this.advance(current, automatic);
     });
+  }
+
+  private async advance(current: Track | null, automatic: boolean): Promise<boolean> {
+    const repeated = automatic ? this.repeatTarget(current) : null;
+    if (repeated) return this.loadAndCommit(repeated, false);
+    const next = this.chooseNext(current, automatic);
+    if (next) return this.loadAndCommit(next);
+    if (automatic && this.repeatMode === 'off') {
+      const recommendation = this.nextRadioTrack();
+      if (recommendation) return this.promoteRadioTrack(recommendation);
+      if (connectivity.online) {
+        const generation = this.generation;
+        const wasFinished = player.isFinished;
+        await this.radio.waitForNext();
+        if (
+          generation !== this.generation ||
+          this.pendingActions > 1 ||
+          (wasFinished && !player.isFinished)
+        )
+          return false;
+        // The queue or repeat mode may have changed while waiting for a radio page.
+        const repeated = this.repeatTarget(current);
+        if (repeated) return this.loadAndCommit(repeated, false);
+        const upcoming = this.chooseNext(current, true);
+        if (upcoming) return this.loadAndCommit(upcoming);
+        const refreshed = this.nextRadioTrack();
+        if (refreshed) return this.promoteRadioTrack(refreshed);
+      }
+    }
+    await player.pause();
+    return false;
+  }
+
+  playRadioTrack(track: Track): Promise<boolean> {
+    return this.serialize(() => {
+      if (this.isShuffled && !this.shuffleCycleStarted && this.currentTrack)
+        this.chooseNext(this.currentTrack, true, false);
+      return this.promoteRadioTrack(track);
+    });
+  }
+
+  private promoteRadioTrack(track: Track): Promise<boolean> {
+    const picked = this.radio.take(track);
+    if (!picked) return Promise.resolve(false);
+    const entry = newEntry(picked);
+    this.items = [...this.items, entry];
+    return this.loadAndCommit(entry);
   }
 
   playPrevious(): Promise<boolean> {
