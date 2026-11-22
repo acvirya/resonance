@@ -10,8 +10,13 @@ Resonance adalah monolit modular desktop. SvelteKit menangani UI dan interaksi s
 
 ```mermaid
 flowchart LR
-  UI[SvelteKit pages] --> Stores[Feature stores]
-  Stores --> IPC[Tauri commands]
+  UI[SvelteKit pages] --> PlaybackUI[Playback queue and controls]
+  UI --> DownloadUI[Download queue and settings]
+  UI --> IPC[Tauri commands]
+  PlaybackUI --> IPC
+  DownloadUI --> IPC
+  PlaybackUI --> Sessions[IndexedDB and localStorage]
+  DownloadUI --> Sessions
   IPC --> Catalogue[Catalogue]
   IPC --> Storage[Media Storage]
   IPC --> Undo[Undo journal]
@@ -20,17 +25,25 @@ flowchart LR
   Catalogue --> Storage
   Undo --> Catalogue
   Undo --> Storage
-  IPC --> Online[Online coordination]
+  IPC --> Online[Online browsing]
+  IPC --> Playback[Playback]
+  IPC --> Downloads[Downloads]
+  IPC --> Actions[Catalogue actions]
   IPC --> AI[LLM Metadata Extractor]
   Online --> Resolver[YouTube Resolver]
+  Playback --> Resolver
+  Downloads --> Resolver
   AI --> Resolver
   AI --> Catalogue
   AI --> DB
   Resolver --> Music[YouTube Music metadata]
   Resolver --> Extractors[yt-dlp / NewPipe]
   Online --> Catalogue
-  Online --> Storage
-  Online --> Proxy[Loopback proxy]
+  Actions --> Catalogue
+  Actions --> Downloads
+  Downloads --> Catalogue
+  Downloads --> Storage
+  Playback --> Proxy[Loopback proxy]
   Proxy --> CDN[YouTube audio CDN]
   Proxy --> Storage
   Storage --> Assets[Managed audio and covers]
@@ -39,7 +52,7 @@ flowchart LR
   IPC --> Desktop[Window / Tray / Media keys]
 ```
 
-Setup Tauri di `src-tauri/src/lib.rs` merakit state Catalogue, Media Storage, dan cache untuk profil yang sama. `catalogue/` menangani query, FTS, keanggotaan, playlist, favorit, Recents, dan backup. `media_storage/` menangani audio offline, cover, cache, manifest, staging, audit, dan penggunaan disk. Integrasi online memakai keduanya dan mengoordinasikan pembatalan transfer saat aset dihapus. Di frontend, `catalogue-query.ts` menyediakan kontrak baca bertipe untuk paging dan lookup, dan hasil halaman dimiliki store fitur yang menampilkannya. [Tauri State Management](https://v2.tauri.app/develop/state-management/)
+Setup Tauri di `src-tauri/src/lib.rs` merakit Catalogue, Media Storage, YouTube Resolver, LLM Metadata Extractor, Playback, dan Downloads untuk profil yang sama. `catalogue/` menangani query, FTS, keanggotaan, playlist, favorit, Recents, dan backup. `media_storage/` menangani audio offline, cover, cache, manifest, staging, audit, dan penggunaan disk. `catalogue_actions.rs` mengoordinasikan pembatalan transfer saat aset atau anggota Collections dihapus. Di frontend, `catalogue-query.ts` menyediakan kontrak baca bertipe untuk paging dan lookup, dan hasil halaman dimiliki store fitur yang menampilkannya. [Tauri State Management](https://v2.tauri.app/develop/state-management/)
 
 `persistence.rs` membuka koneksi ke database profil yang sama untuk kedua modul. Catalogue memberikan koneksi baca yang sama ke Media Storage untuk mengisi status offline, dan memberikan transaksi yang sama saat menjadwalkan penghapusan aset. `history.rs` mengoordinasikan Undo lintas modul melalui jurnal perubahan. Cache mendaftarkan identitas sumber melalui Catalogue saat aset baru perlu dicatat.
 
@@ -109,9 +122,13 @@ Frontend membuka query katalog setelah percobaan migrasi selesai. Recents dan pl
 
 ## Integrasi online
 
-Modul native `src-tauri/src/youtube_resolver/` menangani pencarian track dan artist, katalog channel, pengambilan metadata dan deskripsi video, resolusi URL audio, serta diagnostik extractor. Tauri membuat satu resolver di `lib.rs` dan berbagi handle beserta cache metadata YouTube Music dengan koordinasi online dan ekstraksi AI.
+Modul native `src-tauri/src/youtube_resolver/` menangani pencarian track dan artist, katalog channel, pengambilan metadata dan deskripsi video, resolusi URL audio, serta diagnostik extractor. Tauri membuat satu resolver di `lib.rs` dan berbagi handle beserta cache metadata YouTube Music dengan Explore, Playback, Downloads, dan ekstraksi AI.
 
-`online.rs` menangani command IPC, menggabungkan hasil dengan data katalog, dan mengoordinasikan proxy, prebuffer, cache audio, serta unduhan. Resolver bisa diuji langsung dengan fixture subprocess dan HTTP tanpa database atau WebView.
+`online.rs` menggabungkan hasil resolver dengan data Catalogue untuk pencarian dan pengayaan metadata sumber. Resolver bisa diuji langsung dengan fixture subprocess dan HTTP tanpa database atau WebView.
+
+`src-tauri/src/playback/` menangani pemilihan antara audio tersimpan dan sumber YouTube, siklus prebuffer, serta proxy loopback. `src/lib/playback/` menangani pemutar, queue, shuffle/repeat, dan sesi. Catalogue memperbarui tampilan metadata melalui queue, yang mempertahankan identitas setiap kemunculan.
+
+`src-tauri/src/downloads/` memiliki registrasi job aktif, pembatalan, transfer audio dan cover, serta batas transfer per sumber dan global. Catalogue memvalidasi kelayakan dan mencatat keanggotaan. Media Storage memeriksa generasi sumber dan menerbitkan aset. `src/lib/downloads/` menangani penjadwalan persisten, kebijakan auto-download, retry dan UI. Persistensi Playback dan Downloads memakai fungsi bersama untuk menyimpan metadata tampilan trek tanpa path privat dan URL stream yang kedaluwarsa.
 
 Pencarian selalu mencakup YouTube Music dan YouTube, Music lebih dahulu, exact-ID dedup dan hasil parsial ketika satu katalog gagal. Adapter search memiliki fallback yt-dlp ke NewPipe. Resolusi playback/download berlomba melalui kedua extractor termasuk probe stream; hasil valid pertama dipakai dan future/proses lain dibatalkan. Tidak ada API resmi, API key atau konfigurasi provider.
 

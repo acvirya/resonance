@@ -9,12 +9,12 @@ Resonance akan memperjelas batas modul di dalam aplikasi Tauri dan SvelteKit yan
 | 1. YouTube Resolver | Selesai di backend | Pencarian track dan artist, metadata YouTube Music, deskripsi video, serta pemilihan dan resolusi extractor kini berada dalam satu modul native. Playback, Downloads, dan ekstraksi AI memakai resolver bersama. |
 | 2. Catalogue dan Media Storage | Selesai di backend | Catalogue memiliki keanggotaan, playlist, favorit, Recents, metadata efektif, dan backup. Media Storage memiliki cache, audio offline, manifest, staging, audit, batas disk, dan penampungan audio untuk Undo. |
 | 3. LLM Metadata Extractor | Selesai di backend | LLM Metadata Extractor memiliki konfigurasi, antrean, proposal, review, dan usage. Catalogue menerapkan usulan serta mengelola edit pengguna, FTS, dan Undo. |
-| 4. Playback dan Downloads | Direncanakan | Playback memiliki queue, identitas entry, shuffle/repeat, sesi, prebuffer, dan UI player. Downloads memiliki antrean persisten, deduplikasi sumber, retry, progress, pembatalan, dan auto-download. Kelompokkan UI dan tes per fitur mengikuti batas ini. |
+| 4. Playback dan Downloads | Selesai di backend dan frontend | Playback memiliki queue, identitas entry, shuffle/repeat, sesi, prebuffer, proxy, dan UI player. Downloads memiliki antrean persisten, deduplikasi sumber, retry, progress, pembatalan, dan auto-download. UI dan tes unit mengikuti batas kedua modul. |
 
 ## Hasil tahap 1
 
 - `src-tauri/src/youtube_resolver/` memiliki kebijakan fallback, race, validasi identitas dan URL audio, serta cache metadata sumber.
-- `src-tauri/src/online.rs` merakit data katalog dan hasil resolver di batas IPC. Transfer audio, prebuffer, dan proxy masih dikoordinasikan di lapisan ini sampai tahap pemisahan berikutnya.
+- `src-tauri/src/online.rs` merakit data katalog dan hasil resolver di batas IPC. Tahap 4 memindahkan transfer audio, prebuffer, dan proxy dari lapisan ini ke modul masing-masing.
 - Fixture native mencakup fallback dan race extractor, pagination artist, cache metadata di beberapa konsumen, penggabungan hasil dengan katalog melalui IPC, dan pemakaian audio cache dari alur pemutaran dan unduhan.
 - Smoke test NewPipe bawaan lulus di Windows untuk path verbatim dan direktori dengan spasi. Tes native lainnya memakai fixture lokal.
 - Regresi browser lulus untuk Explore, prebuffer, playback offline, Downloads, dan Metadata Manager.
@@ -33,6 +33,13 @@ Resonance akan memperjelas batas modul di dalam aplikasi Tauri dan SvelteKit yan
 - `src-tauri/src/catalogue/metadata.rs` memiliki snapshot metadata sumber, proyeksi metadata efektif, edit manual, penerapan field yang disetujui, dan reset. Catalogue memperbarui indeks judul multibahasa dan mencatat satu tindakan Undo untuk tiap konfirmasi, termasuk konfirmasi massal.
 - Extractor dan Catalogue memakai koneksi ke SQLite profil yang sama. Review memeriksa keanggotaan, kelayakan, dan token proposal di transaksi yang dipakai Catalogue untuk menulis. Reset membatalkan hasil ekstraksi lama di transaksi yang sama. Indeks kelayakan milik Catalogue mendukung antrean otomatis saat keanggotaan atau metadata berubah.
 - Versi skema, command IPC, payload, dan event Metadata Manager tetap sama. Tes IPC mencakup pencarian judul alternatif setelah konfirmasi dan munculnya kembali proposal setelah Undo. Tes migrasi mencakup pemulihan job, konfigurasi, dan usage lama sesuai versi asal.
+
+## Hasil tahap 4
+
+- `src-tauri/src/playback/` memiliki resolusi sumber playback, prebuffer dan proxy loopback. Playback membaca aset melalui cache Media Storage dan meminta URL sumber melalui YouTube Resolver. `src/lib/playback/` memiliki player, queue, shuffle/repeat, sesi IndexedDB, UI, dan tes unit. Saat Catalogue memperbarui metadata, queue mempertahankan identitas setiap kemunculan dan entri yang sedang aktif.
+- `src-tauri/src/downloads/` memiliki transfer native, progress, pembatalan per job atau sumber, dan batas dua transfer bersamaan. Catalogue menyiapkan izin dan keanggotaan. Media Storage menerbitkan aset dan bisa mempromosikan cache menjadi download. `src/lib/downloads/` memiliki antrean persisten, retry, pemulihan, kebijakan auto-download, UI, dan tes unit.
+- `src-tauri/src/catalogue_actions.rs` mengoordinasikan pembatalan download sebelum penghapusan di Catalogue. `online.rs` menggabungkan hasil pencarian dan metadata sumber dari YouTube Resolver dengan Catalogue. Tauri merakit state setiap modul pada profil yang sama.
+- Nama command IPC, event progress, serta format SQLite dan IndexedDB tetap sama. Tes IPC mencakup prebuffer dari cache, promosi aset yang sama lewat Downloads, resolusi offline, serta Delete Download dan Undo.
 
 ## Kontrak yang dipertahankan
 
