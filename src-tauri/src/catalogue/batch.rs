@@ -206,37 +206,3 @@ pub async fn playlist_memberships_many(
         .run(move |db| db.playlist_memberships_many(youtube_ids))
         .await
 }
-#[tauri::command]
-pub async fn track_batch(
-    state: tauri::State<'_, Catalogue>,
-    online: tauri::State<'_, crate::online::OnlineState>,
-    tracks: Vec<Track>,
-    action: String,
-    playlist_id: Option<String>,
-    new_playlist_name: Option<String>,
-) -> Result<TrackBatchResult, String> {
-    if action == "remove" || action == "delete-download" {
-        if tracks.is_empty() || tracks.len() > 10_000 || new_playlist_name.is_some() {
-            return Err("Invalid selection or action".into());
-        }
-        // Validate the complete request before cancelling any native transfer.
-        for track in &tracks {
-            canonical(track.clone())?;
-        }
-        for track in &tracks {
-            online.cancel_source(track.youtube_id.as_deref().ok_or("Missing YouTube ID")?)?;
-        }
-    }
-    state
-        .run(move |db| {
-            if let Some(name) = new_playlist_name {
-                if action != "playlist-add" {
-                    return Err("Invalid playlist action".into());
-                }
-                db.track_batch_new_playlist(tracks, &name)
-            } else {
-                db.track_batch(tracks, &action, playlist_id.as_deref())
-            }
-        })
-        .await
-}

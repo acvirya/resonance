@@ -95,25 +95,6 @@ pub async fn library_tracks(
         .await
 }
 #[tauri::command]
-pub async fn delete_download(
-    state: tauri::State<'_, Catalogue>,
-    online: tauri::State<'_, crate::online::OnlineState>,
-    youtube_id: String,
-) -> Result<Track> {
-    online.cancel_source(&youtube_id)?;
-    state.run(move |db| db.remove_download(&youtube_id)).await
-}
-#[tauri::command]
-pub async fn library_remove(
-    state: tauri::State<'_, Catalogue>,
-    online: tauri::State<'_, crate::online::OnlineState>,
-    youtube_id: String,
-) -> Result<()> {
-    online.cancel_source(&youtube_id)?;
-    state.run(move |db| db.remove(&youtube_id)).await
-}
-
-#[tauri::command]
 pub async fn library_migrate_asset(state: tauri::State<'_, Catalogue>, track: Track) -> Result<()> {
     let path = track
         .file_path

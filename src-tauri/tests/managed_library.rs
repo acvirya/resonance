@@ -743,7 +743,7 @@ fn cancelled_download_preparation_cannot_restore_removed_membership() {
 #[tokio::test]
 async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes() {
     use tauri_app_lib::{
-        online::{OnlineState, download_managed},
+        downloads::{Downloads, download_managed},
         youtube_resolver::{Tools, YoutubeResolver},
     };
     let dir = tempfile::tempdir().unwrap();
@@ -753,14 +753,13 @@ async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes()
     writer.write(b"data").await.unwrap();
     writer.finish().await.unwrap();
     let original = cache.lookup("abcdefghijk", None).await.unwrap();
-    let state = OnlineState::with_catalogue(
+    let state = Downloads::new(
         YoutubeResolver::new(Tools::external(
             "missing-yt-dlp".into(),
             "missing-ffmpeg".into(),
         )),
-        catalogue,
-    )
-    .unwrap();
+        catalogue.clone(),
+    );
     let mut song = track("abcdefghijk", "Title");
     song.cover_url = Some("invalid-cover".into());
     let (first, second) = tokio::join!(
@@ -783,15 +782,9 @@ async fn production_download_promotes_cached_bytes_without_tools_or_tag_writes()
     );
     assert_eq!(std::fs::read(&original.path).unwrap(), b"data");
     assert_eq!(
-        std::fs::read_dir(
-            state
-                .catalogue()
-                .unwrap()
-                .storage()
-                .asset_dir("abcdefghijk")
-        )
-        .unwrap()
-        .count(),
+        std::fs::read_dir(catalogue.storage().asset_dir("abcdefghijk"))
+            .unwrap()
+            .count(),
         2
     );
 }

@@ -1,4 +1,5 @@
 pub mod catalogue;
+pub mod catalogue_actions;
 pub mod desktop;
 pub mod diagnostics;
 pub mod downloads;
@@ -8,9 +9,9 @@ pub mod media_storage;
 pub mod models;
 pub mod online;
 mod persistence;
+pub mod playback;
 mod profile;
 mod recovery_test;
-pub mod stream_proxy;
 pub mod updates;
 pub mod youtube_resolver;
 
@@ -61,7 +62,8 @@ pub fn run() {
             };
             let resolver = youtube_resolver::YoutubeResolver::new(tools);
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
-            app.manage(catalogue.audio_cache());
+            let audio_cache = catalogue.audio_cache();
+            app.manage(audio_cache.clone());
             catalogue.start_maintenance();
             let metadata_store = llm_metadata::MetadataStore::new(&catalogue);
             let metadata = llm_metadata::MetadataExtractor::new(resolver.clone())
@@ -73,9 +75,10 @@ pub fn run() {
             app.manage(catalogue.clone());
             app.manage(resolver.clone());
             app.manage(
-                online::OnlineState::with_catalogue(resolver, catalogue)
+                playback::Playback::new(resolver.clone(), audio_cache)
                     .map_err(std::io::Error::other)?,
             );
+            app.manage(downloads::Downloads::new(resolver, catalogue));
             desktop::setup(app)?;
             // Open the WebView only after native state and the profile are ready.
             let window = app
@@ -122,7 +125,7 @@ pub fn run() {
             updates::update_status,
             updates::update_check,
             updates::update_install,
-            catalogue::batch::track_batch,
+            catalogue_actions::track_batch,
             catalogue::batch::playlist_memberships_many,
             catalogue::backup::catalogue_export,
             catalogue::backup::catalogue_import,
@@ -142,8 +145,8 @@ pub fn run() {
             catalogue::commands::library_action,
             catalogue::commands::library_import,
             catalogue::commands::library_tracks,
-            catalogue::commands::library_remove,
-            catalogue::commands::delete_download,
+            catalogue_actions::library_remove,
+            catalogue_actions::delete_download,
             catalogue::commands::library_migrate_asset,
             media_storage::commands::library_cover,
             catalogue::commands::library_migrate_playlist,
@@ -156,14 +159,14 @@ pub fn run() {
             online::search_online,
             online::search_online_artists,
             online::online_artist_tracks,
-            online::resolve_stream,
-            online::prepare_stream,
-            online::cancel_prepared_stream,
-            online::consume_prepared_stream,
+            playback::resolve_stream,
+            playback::prepare_stream,
+            playback::cancel_prepared_stream,
+            playback::consume_prepared_stream,
             online::online_metadata,
             online::online_status,
-            online::download_track,
-            online::cancel_download,
+            downloads::download_track,
+            downloads::cancel_download,
             media_storage::commands::configure_audio_cache,
             media_storage::commands::audio_cache_status,
             media_storage::commands::clear_audio_cache,

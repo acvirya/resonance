@@ -1,7 +1,7 @@
 //! Opt-in network smoke tests using only the application's bundled components.
 use tauri_app_lib::catalogue::Catalogue;
 use tauri_app_lib::{
-    stream_proxy::StreamProxy,
+    playback::proxy::StreamProxy,
     youtube_resolver::{Tools, YoutubeResolver},
 };
 
@@ -137,13 +137,11 @@ async fn caches_a_complete_live_stream_and_serves_it_after_cache_restart() {
 #[ignore = "requires prepared bundle and access to YouTube"]
 async fn downloads_native_audio_and_sidecar_then_reuses_the_same_asset_without_extractors() {
     use sha2::{Digest, Sha256};
-    use tauri_app_lib::online::{OnlineState, download_managed};
+    use tauri_app_lib::downloads::{Downloads, download_managed};
     let id = std::env::var("RESONANCE_LIVE_VIDEO").unwrap_or("jNQXAC9IVRw".into());
     let directory = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::new(directory.path()).unwrap();
-    let state =
-        OnlineState::with_catalogue(YoutubeResolver::new(Tools::default()), catalogue.clone())
-            .unwrap();
+    let state = Downloads::new(YoutubeResolver::new(Tools::default()), catalogue.clone());
     let track=serde_json::from_value(serde_json::json!({"id":format!("youtube:{id}"),"youtubeId":id,"source":"youtube","title":"Live fixture","duration":0})).unwrap();
     let downloaded = tokio::time::timeout(
         std::time::Duration::from_secs(90),
@@ -161,14 +159,13 @@ async fn downloads_native_audio_and_sidecar_then_reuses_the_same_asset_without_e
         "YouTube thumbnail should be stored alongside the audio"
     );
     let restored = Catalogue::new(directory.path()).unwrap();
-    let offline = OnlineState::with_catalogue(
+    let offline = Downloads::new(
         YoutubeResolver::new(Tools::external(
             "missing-extractor".into(),
             "missing-ffmpeg".into(),
         )),
         restored,
-    )
-    .unwrap();
+    );
     let reused = download_managed(&offline, "reuse".into(), id, downloaded.clone(), |_| {})
         .await
         .unwrap();

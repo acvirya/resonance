@@ -1,11 +1,12 @@
 use serde_json::{Value, json};
 use tauri::{WebviewWindowBuilder, ipc, test, webview::InvokeRequest};
 use tauri_app_lib::{
-    catalogue::batch as track_batch,
     catalogue::{Catalogue, commands},
+    catalogue_actions,
+    downloads::{self, Downloads},
     history, llm_metadata,
     media_storage::commands as storage_commands,
-    online::OnlineState,
+    playback::{self, Playback},
     youtube_resolver::{Tools, YoutubeResolver},
 };
 
@@ -38,8 +39,11 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
     let catalogue = Catalogue::new(profile.path()).unwrap();
     let app = test::mock_builder()
         .manage(catalogue.storage().clone())
+        .manage(Downloads::new(
+            YoutubeResolver::new(Tools::default()),
+            catalogue.clone(),
+        ))
         .manage(catalogue)
-        .manage(OnlineState::new(YoutubeResolver::new(Tools::default())).unwrap())
         .invoke_handler(tauri::generate_handler![
             commands::library_action,
             commands::library_query,
@@ -48,7 +52,7 @@ fn catalogue_and_undo_work_through_ipc_without_extractors() {
             history::undo_history,
             history::undo_change,
             llm_metadata::metadata_edit,
-            track_batch::track_batch,
+            catalogue_actions::track_batch,
         ])
         .build(test::mock_context(test::noop_assets()))
         .unwrap();
@@ -122,8 +126,7 @@ fn online_search_overlays_saved_metadata_and_uses_shared_resolver_for_status() {
     let resolver = YoutubeResolver::new(Tools::external(tool.clone(), tool));
     let app = test::mock_builder()
         .manage(catalogue.clone())
-        .manage(resolver.clone())
-        .manage(OnlineState::with_catalogue(resolver, catalogue).unwrap())
+        .manage(resolver)
         .invoke_handler(tauri::generate_handler![
             commands::library_action,
             online::search_online,
@@ -165,19 +168,20 @@ fn online_search_overlays_saved_metadata_and_uses_shared_resolver_for_status() {
 }
 
 #[test]
-fn media_storage_ipc_and_catalogue_share_download_state_and_undo() {
+fn playback_and_downloads_share_audio_and_catalogue_undo_through_ipc() {
     use tauri_app_lib::media_storage::{audit, usage};
 
     let profile = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::new(profile.path()).unwrap();
     let storage = catalogue.storage().clone();
     let id = "abcdefghijk";
-    let track = serde_json::from_value(json!({
+    let track = json!({
         "id": format!("youtube:{id}"), "youtubeId": id, "source": "youtube",
-        "title": "Pinned fixture", "duration": 10
-    }))
-    .unwrap();
-    catalogue.remember(track, "favorite").unwrap();
+        "title": "Pinned fixture", "duration": 10, "coverUrl": "invalid-cover"
+    });
+    catalogue
+        .remember(serde_json::from_value(track.clone()).unwrap(), "favorite")
+        .unwrap();
     let source = profile.path().join("fixture.m4a");
     let audio = b"small fixture";
     std::fs::write(&source, audio).unwrap();
@@ -187,23 +191,30 @@ fn media_storage_ipc_and_catalogue_share_download_state_and_undo() {
             &source,
             "m4a",
             "audio/mp4",
-            true,
+            false,
             storage.generation(id).unwrap().unwrap(),
             Some(b"test cover"),
         )
         .unwrap();
 
+    let cache = catalogue.audio_cache();
+    let resolver = YoutubeResolver::new(Tools::external(
+        "missing-tool".into(),
+        "missing-ffmpeg".into(),
+    ));
     let app = test::mock_builder()
-        .manage(
-            OnlineState::with_catalogue(YoutubeResolver::new(Tools::default()), catalogue.clone())
-                .unwrap(),
-        )
-        .manage(catalogue.audio_cache())
+        .manage(Playback::new(resolver.clone(), cache.clone()).unwrap())
+        .manage(Downloads::new(resolver, catalogue.clone()))
+        .manage(cache)
         .manage(catalogue)
         .manage(storage)
         .invoke_handler(tauri::generate_handler![
             commands::library_query,
-            commands::delete_download,
+            catalogue_actions::delete_download,
+            playback::prepare_stream,
+            playback::consume_prepared_stream,
+            playback::resolve_stream,
+            downloads::download_track,
             storage_commands::available_audio_ids,
             storage_commands::library_cover,
             storage_commands::clear_audio_cache,
@@ -221,8 +232,45 @@ fn media_storage_ipc_and_catalogue_share_download_state_and_undo() {
     let invoke = |cmd, body| invoke(&webview, cmd, body);
     let availability = || invoke("available_audio_ids", json!({"ids": [id]}));
     let usage = || invoke("storage_usage", json!({}));
+    let prepared = invoke(
+        "prepare_stream",
+        json!({"preparationId": "queued-next", "youtubeId": id}),
+    );
+    assert!(prepared["provider"].is_null());
+    invoke(
+        "consume_prepared_stream",
+        json!({"preparationId": "queued-next"}),
+    );
+    let stream_bytes = |url: &Value| {
+        tauri::async_runtime::block_on(async {
+            reqwest::get(url.as_str().unwrap())
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+        })
+    };
+    assert_eq!(stream_bytes(&prepared["url"]).as_ref(), audio);
+    assert_eq!(usage()["cacheBytes"], audio.len());
+    assert_eq!(usage()["downloadBytes"], 0);
+
+    let pinned = invoke(
+        "download_track",
+        json!({"jobId": "keep-offline", "youtubeId": id, "metadataSnapshot": track}),
+    );
+    assert_eq!(pinned["downloaded"], true);
+    assert_eq!(usage()["cacheBytes"], 0);
     assert_eq!(availability(), json!([id]));
     assert_eq!(usage()["downloadBytes"], audio.len());
+    let offline = invoke(
+        "resolve_stream",
+        json!({"youtubeId": id, "offlineOnly": true}),
+    );
+    assert!(offline["provider"].is_null());
+    assert_eq!(stream_bytes(&offline["url"]).as_ref(), audio);
     assert_eq!(invoke("audio_cache_status", json!({}))["downloadTracks"], 1);
     assert_eq!(
         invoke("library_cover", json!({"youtubeId": id})),
