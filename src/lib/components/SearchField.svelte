@@ -5,11 +5,13 @@
     label,
     placeholder = 'Title, artist, or album',
     maxlength,
+    onclear,
   }: {
     value?: string;
     label: string;
     placeholder?: string;
     maxlength?: number;
+    onclear?: () => void;
   } = $props();
   let input: HTMLInputElement;
 </script>
@@ -37,6 +39,7 @@
       title="Clear search"
       onclick={() => {
         value = '';
+        onclear?.();
         input.focus();
       }}
       class="icon-button absolute top-0.5 right-0.5"

@@ -3,6 +3,8 @@ import type { Track } from '$lib/types/music';
 import { connectivity } from './connectivity.svelte';
 
 export type ArtistSource = 'youtubeMusic' | 'youtube';
+export const artistSearchModes = ['youtube', 'newpipe', 'youtubeMusic'] as const;
+export type ArtistSearchMode = (typeof artistSearchModes)[number];
 
 export interface OnlineArtist {
   id: string;
@@ -17,6 +19,7 @@ export interface ArtistTracks {
   tracks: Track[];
   nextOffset: number | null;
   previousOffset: number | null;
+  searchMode?: ArtistSearchMode;
 }
 
 export class ArtistSearch {

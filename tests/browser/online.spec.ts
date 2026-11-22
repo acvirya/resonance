@@ -76,6 +76,69 @@ test('opens Artists directly and keeps the search and catalogue within a 320px v
   await expect(channel).toBeVisible();
 });
 
+test('searches the open artist and preserves the keyword across pages and Back', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await installTauriFixture(page);
+  await page.goto('/explore/artist/UC1234567890123456789012?source=music');
+  const search = page.getByRole('searchbox', { name: 'Search artist tracks' });
+  const submit = page.getByRole('button', { name: 'Search', exact: true });
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+  await expect(submit.getByText('Search', { exact: true })).toBeHidden();
+  await search.fill('唱 & Live?');
+  await submit.click();
+  await expect(page.getByRole('row', { name: 'Play First matching upload' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toHaveCount(0);
+  const next = page
+    .getByRole('navigation', { name: 'Artist search pages' })
+    .getByRole('link', { name: 'Next' });
+  await next.click();
+  await expect(page.getByRole('row', { name: 'Play Older matching upload' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Play First matching upload' })).toHaveCount(0);
+  await expect(search).toHaveValue('唱 & Live?');
+  const calls = await page.evaluate(
+    () => (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls,
+  );
+  expect(calls).toContainEqual({
+    command: 'online_artist_tracks',
+    args: {
+      channelId: 'UC1234567890123456789012',
+      offset: 30,
+      source: 'youtubeMusic',
+      query: '唱 & Live?',
+      searchMode: 'youtube',
+    },
+  });
+  await page.goBack();
+  await expect(page.getByRole('row', { name: 'Play First matching upload' })).toBeVisible();
+  expect(await page.locator('main').evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(
+    0,
+  );
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(search).toHaveValue('');
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+  await expect(page).toHaveURL(/\?source=music$/);
+});
+
+test('continues an empty backup search page and reports a completed empty search', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.goto('/explore/artist/UC0000000000000000000000');
+  const search = page.getByRole('searchbox', { name: 'Search artist tracks' });
+  await search.fill('rare cover');
+  await search.press('Enter');
+  await expect(page.getByText('No matches on this page', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Continue searching' }).click();
+  await expect(page.getByRole('row', { name: 'Play Older matching upload' })).toBeVisible();
+  await expect(page).toHaveURL(/mode=newpipe&offset=30$/);
+  await search.fill('no tracks');
+  await search.press('Enter');
+  await expect(page.getByText('No matching tracks', { exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Artist search pages' })).toHaveCount(0);
+});
+
 test('searches Music, plays real browser audio, favorites and downloads into the library', async ({
   page,
 }) => {
