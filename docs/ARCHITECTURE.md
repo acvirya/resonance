@@ -25,6 +25,7 @@ flowchart LR
   Online --> Resolver[YouTube Resolver]
   AI --> Resolver
   AI --> Catalogue
+  AI --> DB
   Resolver --> Music[YouTube Music metadata]
   Resolver --> Extractors[yt-dlp / NewPipe]
   Online --> Catalogue
@@ -127,6 +128,10 @@ Proxy bind 127.0.0.1 dengan port acak dan token UUID. Upstream harus HTTPS googl
 ### Pengayaan metadata dengan AI
 
 Konfigurasi, antrean, dan jurnal pemakaian disimpan di SQLite. Pengisian antrean otomatis mencakup trek Collections yang kekurangan judul musik atau artis. Versi katalog 10 memulihkan trek hasil AI dari snapshot YouTube, menyederhanakan edit manual yang tersisa, membersihkan usulan dan jurnal pemakaian, serta membangun ulang indeks pencarian dalam transaksi. Permintaan manual yang masih menunggu dipertahankan. Versi 11 menambah state Batch. Snapshot SQLite sebelum migrasi tetap memakai retensi yang sama.
+
+`llm_metadata/` mengelola konfigurasi, job, proposal, review, dan usage melalui `MetadataStore`. Worker menyimpan respons provider untuk direview. Saat konfirmasi, modul memvalidasi token, status proposal, dan keanggotaan Collections dalam transaksi yang sama dengan penulisan metadata efektif oleh Catalogue. `catalogue/metadata.rs` menyimpan snapshot sumber, menerapkan edit pengguna dan field proposal yang terisi, lalu mencatat Undo. Trigger FTS menyelaraskan judul multibahasa dengan isi katalog. Undo atas konfirmasi mengembalikan metadata lama sehingga proposal kembali tersedia untuk direview.
+
+Migrasi di `persistence/metadata_migration.rs` mengoordinasikan skema antrean, indeks kelayakan, dan indeks pencarian dalam satu transaksi profil.
 
 Worker mengambil judul dan deskripsi video berdasarkan ID YouTube dengan yt-dlp dan memakai NewPipe sebagai cadangan. Prompt mengirim dua teks tersebut dan menghasilkan judul berlabel bahasa, nama performer, dan deskripsi konteks. Album berasal dari metadata YouTube Music ketika tersedia. Respons divalidasi sebelum review. API key disimpan per profil melalui penyimpanan kredensial OS. IPC hanya mengembalikan status ketersediaan key.
 
