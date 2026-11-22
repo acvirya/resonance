@@ -1,4 +1,4 @@
-import type { Track } from './music';
+import type { Track } from '$lib/types/music';
 
 export type AutomaticDownloadScope = 'favorites' | 'collections';
 export type AutomaticDownloadMode = 'off' | AutomaticDownloadScope;

@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { downloads } from '$lib/stores/downloads.svelte';
+import { downloads } from '$lib/downloads/downloads.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { playlists } from '$lib/stores/playlists.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';

@@ -3,8 +3,8 @@
   import type { Track } from '$lib/types/music';
   import type { TrackSelection } from '$lib/stores/track-selection.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
-  import { queue } from '$lib/stores/queue.svelte';
-  import { downloads } from '$lib/stores/downloads.svelte';
+  import { queue } from '$lib/playback/queue.svelte';
+  import { downloads } from '$lib/downloads/downloads.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { library } from '$lib/stores/library.svelte';
   import { trackBatch, type SelectionAction } from '$lib/services/track-batch';

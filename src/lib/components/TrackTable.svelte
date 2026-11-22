@@ -5,7 +5,7 @@
   import TrackSelectionBar from './TrackSelectionBar.svelte';
   import { MoreHorizontal, Heart, Pause, Check } from 'lucide-svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
-  import { downloads } from '$lib/stores/downloads.svelte';
+  import { downloads } from '$lib/downloads/downloads.svelte';
   import { trackMenu } from '$lib/services/track-actions';
 
   import { isPlayable } from '$lib/services/tracks';
@@ -14,8 +14,8 @@
   import TrackAvailability from '$lib/components/TrackAvailability.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
   import { library } from '$lib/stores/library.svelte';
-  import { player } from '$lib/stores/player.svelte';
-  import { queue } from '$lib/stores/queue.svelte';
+  import { player } from '$lib/playback/player.svelte';
+  import { queue } from '$lib/playback/queue.svelte';
 
   let {
     tracks = [],

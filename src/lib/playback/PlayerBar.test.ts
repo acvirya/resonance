@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { invoke } from '@tauri-apps/api/core';
 import PlayerBar from './PlayerBar.svelte';
-import { queue } from '$lib/stores/queue.svelte';
+import { queue } from './queue.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { desktop } from '$lib/stores/desktop.svelte';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';

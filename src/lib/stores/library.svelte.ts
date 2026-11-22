@@ -4,7 +4,7 @@ import type { Track } from '$lib/types/music';
 import { lookupCatalogue } from '$lib/services/catalogue-query';
 import { toasts } from './toasts.svelte';
 import { undo } from './undo.svelte';
-import type { DownloadStore } from './downloads.svelte';
+import type { DownloadStore } from '$lib/downloads/downloads.svelte';
 
 export type TrackBatchAction =
   'add' | 'remove' | 'delete-download' | 'playlist-add' | 'playlist-remove' | 'download';
@@ -23,7 +23,7 @@ export class LibraryStore {
   private known = new SvelteMap<string, Track>();
   private downloadMembership = new Set<(tracks: Track[]) => void>();
   private tail: Promise<unknown> = Promise.resolve();
-  constructor(private readonly downloadStore?: DownloadStore) {}
+  constructor(private readonly downloadStore?: Pick<DownloadStore, 'withCancelledSources'>) {}
   batch(
     tracks: Track[],
     action: TrackBatchAction,
@@ -46,7 +46,7 @@ export class LibraryStore {
           return saved;
         };
         if (action !== 'remove' && action !== 'delete-download') return mutate();
-        const downloads = this.downloadStore ?? (await import('./downloads.svelte')).downloads;
+        const downloads = this.downloadStore ?? (await import('$lib/downloads/downloads.svelte')).downloads;
         return downloads.withCancelledSources(tracks, mutate);
       });
     this.tail = result;

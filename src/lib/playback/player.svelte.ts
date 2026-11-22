@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
-import { connectivity } from './connectivity.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sourceFailure, type SourceFailure } from '$lib/services/source-failure';
 
 type Provider = 'yt-dlp' | 'newpipe';

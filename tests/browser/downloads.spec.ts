@@ -36,7 +36,7 @@ test('a completed download from a missing catalogue row can be retried after rel
   await installTauriFixture(page);
   await page.goto('/downloads?tab=history');
   await page.evaluate(async () => {
-    const modulePath = '/src/lib/services/download-session.ts';
+    const modulePath = '/src/lib/downloads/download-session.ts';
     const { downloadRepository } = await import(/* @vite-ignore */ modulePath);
     await downloadRepository.apply({
       upsert: [

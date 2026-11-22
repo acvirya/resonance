@@ -3,12 +3,12 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { DownloadStore } from './downloads.svelte';
-import { library } from './library.svelte';
-import { recoverJobs } from '$lib/services/download-session';
-import type { DownloadJob } from './downloads.svelte';
+import { library } from '$lib/stores/library.svelte';
+import { recoverJobs } from './download-session';
+import type { DownloadJob } from './download-job';
 import type { Track } from '$lib/types/music';
-import { undo } from './undo.svelte';
-import { connectivity } from './connectivity.svelte';
+import { undo } from '$lib/stores/undo.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 const track = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',

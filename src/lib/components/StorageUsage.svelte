@@ -4,7 +4,7 @@
   import { preferences } from '$lib/stores/preferences.svelte';
   import { coalescedRefresh } from '$lib/services/coalesced-refresh';
   import { library } from '$lib/stores/library.svelte';
-  import { downloads } from '$lib/stores/downloads.svelte';
+  import { downloads } from '$lib/downloads/downloads.svelte';
   import { undo } from '$lib/stores/undo.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   type Usage = {

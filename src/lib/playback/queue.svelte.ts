@@ -1,16 +1,16 @@
-import { player } from '$lib/stores/player.svelte';
+import { player } from './player.svelte';
 import type { Track } from '$lib/types/music';
-import { library } from './library.svelte';
+import { library } from '$lib/stores/library.svelte';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
 import { lookupAvailableAudio } from '$lib/services/catalogue-query';
 import { invoke } from '@tauri-apps/api/core';
-import { online } from './online.svelte';
-import { playlists } from './playlists.svelte';
-import { connectivity } from './connectivity.svelte';
-import { toasts } from './toasts.svelte';
-import type { PlaybackCheckpoint } from '$lib/services/playback-session';
+import { online } from '$lib/stores/online.svelte';
+import { playlists } from '$lib/stores/playlists.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
+import { toasts } from '$lib/stores/toasts.svelte';
+import type { PlaybackCheckpoint } from './playback-session';
 import { sourceFailure } from '$lib/services/source-failure';
-import { undo } from './undo.svelte';
+import { undo } from '$lib/stores/undo.svelte';
 
 export type RepeatMode = 'off' | 'queue' | 'one';
 
@@ -60,6 +60,20 @@ export class QueueStore {
       : (this.items.find((item) =>
           track.queueEntryId ? sameEntry(item, track) : item === track || sameTrack(item, track),
         ) ?? (track.queueEntryId ? track : newEntry(track)));
+  }
+  /** Refresh the display metadata without replacing queue occurrence identities. */
+  refreshTracks(project: (track: Track) => Track): void {
+    const refresh = (track: Track): Track => {
+      const updated = project(track);
+      return updated === track ? track : { ...updated, queueEntryId: track.queueEntryId };
+    };
+    const previous = this.items;
+    const next = previous.map(refresh);
+    if (next.some((track, index) => track !== previous[index])) this.items = next;
+    if (this.current) {
+      const updated = next.find((item) => sameEntry(item, this.current)) ?? refresh(this.current);
+      if (updated !== this.current) this.current = updated;
+    }
   }
   isShuffled = $state(false);
   repeatMode = $state<RepeatMode>('off');
@@ -490,10 +504,7 @@ export class QueueStore {
         !sameEntry(this.currentTrack, track)
       )
         return;
-      this.queue = this.queue.map((item) =>
-        sameTrack(item, updated) ? { ...updated, queueEntryId: item.queueEntryId } : item,
-      );
-      this.currentTrack = { ...updated, queueEntryId: track.queueEntryId };
+      this.refreshTracks((item) => (sameTrack(item, updated) ? updated : item));
       library.replaceTrack(updated);
       online.replaceTrack(updated);
       playlists.replaceTrack(updated);

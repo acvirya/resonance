@@ -1,6 +1,6 @@
 import type { Track } from '$lib/types/music';
-import { localizedTrackTitles } from './track-titles';
-import { fuzzyMatch } from './storage';
+import { localizedTrackTitles } from '$lib/services/track-titles';
+import { fuzzyMatch } from '$lib/services/storage';
 
 export type QueueEntry = { track: Track; index: number };
 

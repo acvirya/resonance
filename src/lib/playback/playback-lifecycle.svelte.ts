@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
 import { isTauri } from '@tauri-apps/api/core';
-import { queue } from '$lib/stores/queue.svelte';
-import { player } from '$lib/stores/player.svelte';
+import { queue } from './queue.svelte';
+import { player } from './player.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import {

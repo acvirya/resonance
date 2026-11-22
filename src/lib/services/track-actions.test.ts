@@ -3,7 +3,7 @@ import { trackMenu } from './track-actions';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { editor } from '$lib/stores/editor.svelte';
-import { queue } from '$lib/stores/queue.svelte';
+import { queue } from '$lib/playback/queue.svelte';
 import type { Track } from '$lib/types/music';
 
 const track: Track = {

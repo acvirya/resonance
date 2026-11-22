@@ -1,6 +1,6 @@
 import { library } from '$lib/stores/library.svelte';
 import { playlists } from '$lib/stores/playlists.svelte';
-import { queue } from '$lib/stores/queue.svelte';
+import { queue } from '$lib/playback/queue.svelte';
 import { online } from '$lib/stores/online.svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
 import type { Track } from '$lib/types/music';
@@ -10,11 +10,7 @@ export function replaceCatalogueTrack(updated: Track): void {
   library.replaceTrack(updated);
   online.replaceTrack(updated);
   playlists.replaceTrack(updated);
-  queue.queue = queue.queue.map((track) =>
-    track.id === updated.id ? { ...updated, queueEntryId: track.queueEntryId } : track,
-  );
-  if (queue.currentTrack?.id === updated.id)
-    queue.currentTrack = { ...updated, queueEntryId: queue.currentTrack.queueEntryId };
+  queue.refreshTracks((track) => (track.id === updated.id ? updated : track));
 }
 
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */
@@ -44,10 +40,9 @@ export async function refreshCatalogue(changed?: Track[]): Promise<void> {
       : track;
   };
   library.recentTracks = library.recentTracks.map(replace);
-  queue.queue = queue.queue.map(replace);
-  if (queue.currentTrack) queue.currentTrack = replace(queue.currentTrack);
+  queue.refreshTracks(replace);
   online.results = online.results.map(replace);
-  const { downloads } = await import('$lib/stores/downloads.svelte');
+  const { downloads } = await import('$lib/downloads/downloads.svelte');
   await downloads.reconcile(changed ? updated : undefined);
   await preferences.refreshCacheStatus();
 }

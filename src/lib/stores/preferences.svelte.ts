@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { SortField, SortOrder } from '$lib/services/catalogue-query';
 import { normalizeTitleLanguage, trackTitle } from '$lib/services/track-titles';
 import type { Track } from '$lib/types/music';
-import type { AutomaticDownloadMode } from '$lib/types/automatic-download';
+import type { AutomaticDownloadMode } from '$lib/downloads/automatic-download';
 import { undo } from './undo.svelte';
 
 interface Preferences {

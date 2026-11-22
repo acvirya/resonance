@@ -19,9 +19,9 @@ import { QueueStore } from './queue.svelte';
 import { player } from './player.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
-import { connectivity } from './connectivity.svelte';
-import { toasts } from './toasts.svelte';
-import { undo } from './undo.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
+import { toasts } from '$lib/stores/toasts.svelte';
+import { undo } from '$lib/stores/undo.svelte';
 const tracks = ['a', 'b', 'c'].map((id) => ({
   id,
   title: id,
@@ -123,6 +123,27 @@ it('preserves the active duplicate and all entry IDs across session restore and 
   );
   expect(restored.currentTrack?.queueEntryId).toBe(second.queueEntryId);
 });
+
+it('refreshes catalogue metadata for every occurrence while keeping the active entry', () => {
+  const queue = new QueueStore();
+  queue.setQueue([tracks[0], tracks[0], tracks[1]]);
+  const entries = queue.queue;
+  queue.currentTrack = entries[1];
+
+  queue.refreshTracks((track) => track);
+  expect(queue.queue).toBe(entries);
+  queue.refreshTracks((track) =>
+    track.id === 'a' ? { ...tracks[0], title: 'Edited', downloaded: true } : track,
+  );
+
+  expect(queue.queue.map((track) => track.queueEntryId)).toEqual(
+    entries.map((track) => track.queueEntryId),
+  );
+  expect(queue.queue.map((track) => track.title)).toEqual(['Edited', 'Edited', 'b']);
+  expect(queue.queue[2]).toBe(entries[2]);
+  expect(queue.currentTrack).toBe(queue.queue[1]);
+});
+
 it('skips unavailable sources offline, avoids metadata requests, and stops an empty offline queue', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);

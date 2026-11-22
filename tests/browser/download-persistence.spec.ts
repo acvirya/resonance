@@ -7,7 +7,7 @@ test('upgrades the published IndexedDB v1 snapshot atomically and persists only 
   await installTauriFixture(page);
   await page.goto('/');
   const result = await page.evaluate(async () => {
-    const modulePath = '/src/lib/services/download-session.ts';
+    const modulePath = '/src/lib/downloads/download-session.ts';
     const { downloadRepository: repo } = await import(/* @vite-ignore */ modulePath);
     const done = (tx: IDBTransaction) =>
       new Promise<void>((resolve, reject) => {
@@ -85,7 +85,7 @@ test('incomplete v1 migration aborts without losing the old database and can be 
   await installTauriFixture(page);
   await page.goto('/');
   const result = await page.evaluate(async () => {
-    const modulePath = '/src/lib/services/download-session.ts';
+    const modulePath = '/src/lib/downloads/download-session.ts';
     const { downloadRepository: repo } = await import(/* @vite-ignore */ modulePath);
     const open = (version?: number) =>
       new Promise<IDBDatabase>((resolve, reject) => {

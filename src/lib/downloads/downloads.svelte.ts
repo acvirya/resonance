@@ -1,35 +1,20 @@
-import { toasts } from './toasts.svelte';
+import type { DownloadJob, DownloadProgress } from './download-job';
+import { toasts } from '$lib/stores/toasts.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { library, type TrackBatchResult } from './library.svelte';
+import { library, type TrackBatchResult } from '$lib/stores/library.svelte';
 import type { Track } from '$lib/types/music';
-import { downloadRepository, type DownloadRepository } from '$lib/services/download-session';
-import { undo } from './undo.svelte';
+import { downloadRepository, type DownloadRepository } from './download-session';
+import { undo } from '$lib/stores/undo.svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { connectivity } from './connectivity.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sourceFailure } from '$lib/services/source-failure';
 import {
   matchesDownloadScope,
   type AutomaticDownloadMode,
   type AutomaticDownloadScope,
-} from '$lib/types/automatic-download';
+} from './automatic-download';
 
-interface Progress {
-  jobId: string;
-  percent: number | null;
-  stage: string;
-}
-export interface DownloadJob extends Progress {
-  automatic?: true;
-  undoGroupId?: string;
-  cancelledByChange?: { id: string; at: number };
-  title: string;
-  track: Track;
-  error?: string;
-  filePath?: string;
-  networkRetries?: number;
-  retryAt?: number;
-}
 export class DownloadStore {
   private order = $state.raw<string[]>([]);
   private index = new SvelteMap<string, DownloadJob>();
@@ -90,7 +75,7 @@ export class DownloadStore {
   private interrupted = $state(0);
   private dirty = new Map<string, DownloadJob>();
   private removed = new Set<string>();
-  private progress = new Map<string, Progress>();
+  private progress = new Map<string, DownloadProgress>();
   private progressTimer?: ReturnType<typeof setTimeout>;
   private saveTimer?: ReturnType<typeof setTimeout>;
   get jobIds(): string[] {
@@ -684,7 +669,7 @@ export class DownloadStore {
     try {
       // Commit queued/preparing identities before starting external work.
       if (this.repository) await this.persist();
-      unlisten = await listen<Progress>('download-progress', ({ payload }) => {
+      unlisten = await listen<DownloadProgress>('download-progress', ({ payload }) => {
         if (payload.jobId !== jobId) return;
         if (this.cancelled.has(jobId)) void this.sendCancel(jobId);
         else {

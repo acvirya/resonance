@@ -3,10 +3,10 @@ import {
   readPlaybackCheckpoint,
   savePlaybackCheckpoint,
   selectPlaybackCheckpoint,
-  sessionTrack,
   type PlaybackCheckpoint,
 } from './playback-session';
-import { trackTitle } from './track-titles';
+import { persistedTrack } from '$lib/services/persisted-track';
+import { trackTitle } from '$lib/services/track-titles';
 
 const track = {
   id: 'old-id',
@@ -21,17 +21,17 @@ const track = {
 beforeEach(() => localStorage.clear());
 
 it('retains occurrence identity without turning it into the source identity', () => {
-  expect(sessionTrack({ ...track, queueEntryId: 'entry-second' })).toMatchObject({
+  expect(persistedTrack({ ...track, queueEntryId: 'entry-second' })).toMatchObject({
     id: 'youtube:abcdefghijk',
     queueEntryId: 'entry-second',
   });
-  expect(sessionTrack({ ...track, queueEntryId: '../../invalid' })).not.toHaveProperty(
+  expect(persistedTrack({ ...track, queueEntryId: '../../invalid' })).not.toHaveProperty(
     'queueEntryId',
   );
 });
 
 it('stores canonical display metadata without paths, proxy URLs or foreign audio', () => {
-  const sanitized = sessionTrack({
+  const sanitized = persistedTrack({
     ...track,
     filePath: 'C:/private/hash.opus',
     coverUrl: 'http://127.0.0.1:1234/private-token',
@@ -43,11 +43,11 @@ it('stores canonical display metadata without paths, proxy URLs or foreign audio
     discNumber: 1,
   });
   expect(sanitized).toEqual({ ...track, id: 'youtube:abcdefghijk' });
-  expect(sessionTrack({ ...track, source: 'local' })).toBeNull();
-  expect(sessionTrack({ ...track, youtubeId: '../../x' })).toBeNull();
-  expect(sessionTrack({ ...track, duration: Infinity })?.duration).toBe(0);
+  expect(persistedTrack({ ...track, source: 'local' })).toBeNull();
+  expect(persistedTrack({ ...track, youtubeId: '../../x' })).toBeNull();
+  expect(persistedTrack({ ...track, duration: Infinity })?.duration).toBe(0);
   expect(
-    sessionTrack({ ...track, coverUrl: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' })
+    persistedTrack({ ...track, coverUrl: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' })
       ?.coverUrl,
   ).toContain('i.ytimg.com');
 });
@@ -77,7 +77,7 @@ it('recovers from missing, corrupted and partially invalid checkpoints', () => {
 });
 
 it('restores the preferred display title without persisting the AI proposal', () => {
-  const saved = sessionTrack({
+  const saved = persistedTrack({
     ...track,
     metadata: {
       titles: [{ textLanguage: 'French', name: 'Chanson' }, null],
@@ -86,7 +86,7 @@ it('restores the preferred display title without persisting the AI proposal', ()
   });
   expect(saved).not.toHaveProperty('metadata');
   expect(saved?.sessionTitles).toHaveLength(1);
-  const restored = sessionTrack(saved);
+  const restored = persistedTrack(saved);
   expect(trackTitle(restored!, 'french', 'english')).toBe('Chanson');
 });
 
@@ -111,7 +111,7 @@ it('retains playback settings and bounds previous-track history', () => {
 });
 
 it('drops untrusted legacy artists and never stores uploader fields in sessions', () => {
-  const result = sessionTrack({
+  const result = persistedTrack({
     ...track,
     rawTitle: undefined,
     musicMetadata: undefined,
@@ -120,7 +120,7 @@ it('drops untrusted legacy artists and never stores uploader fields in sessions'
   });
   expect(result?.artist).toBeUndefined();
   expect(result).not.toHaveProperty('uploader');
-  expect(sessionTrack({ ...track, title: 'Edited Title' })).toMatchObject({
+  expect(persistedTrack({ ...track, title: 'Edited Title' })).toMatchObject({
     title: 'Edited Title',
     rawTitle: 'Music Source Title',
     musicMetadata: true,

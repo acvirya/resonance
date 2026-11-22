@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { LibraryStore } from './library.svelte';
 import { playlists } from './playlists.svelte';
 import { toasts } from './toasts.svelte';
-import { DownloadStore } from './downloads.svelte';
+import { DownloadStore } from '$lib/downloads/downloads.svelte';
 const track = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',

@@ -1,10 +1,10 @@
 import { CornerDownRight, Download, Library, ListChecks, ListPlus, Trash2 } from 'lucide-svelte';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
-import { downloads } from '$lib/stores/downloads.svelte';
+import { downloads } from '$lib/downloads/downloads.svelte';
 import { editor } from '$lib/stores/editor.svelte';
 import { library } from '$lib/stores/library.svelte';
-import { queue } from '$lib/stores/queue.svelte';
+import { queue } from '$lib/playback/queue.svelte';
 import type { Track } from '$lib/types/music';
 import { isPlayable } from './tracks';
 

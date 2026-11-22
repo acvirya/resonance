@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { downloads } from '$lib/stores/downloads.svelte';
+import { downloads } from '$lib/downloads/downloads.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import { restoreApplicationData } from './app-startup';

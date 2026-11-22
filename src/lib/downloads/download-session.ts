@@ -1,5 +1,5 @@
-import { sessionTrack } from './playback-session';
-import type { DownloadJob } from '$lib/stores/downloads.svelte';
+import { persistedTrack } from '$lib/services/persisted-track';
+import type { DownloadJob } from './download-job';
 
 export interface DownloadRepository {
   read(): Promise<DownloadJob[]>;
@@ -77,7 +77,7 @@ export function openDownloads(): Promise<IDBDatabase> {
   });
 }
 function portableJob(job: DownloadJob) {
-  const track = sessionTrack(job.track);
+  const track = persistedTrack(job.track);
   return {
     jobId: job.jobId,
     undoGroupId: job.undoGroupId,
@@ -105,7 +105,7 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
   return values.flatMap((value) => {
     if (!value || typeof value !== 'object') return [];
     const job = value as DownloadJob;
-    const track = sessionTrack(job.track);
+    const track = persistedTrack(job.track);
     if (
       !track ||
       typeof job.jobId !== 'string' ||

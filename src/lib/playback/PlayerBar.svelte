@@ -18,8 +18,8 @@
     MoreHorizontal,
   } from 'lucide-svelte';
   import { covers } from '$lib/services/covers';
-  import { player } from '$lib/stores/player.svelte';
-  import { queue } from '$lib/stores/queue.svelte';
+  import { player } from './player.svelte';
+  import { queue } from './queue.svelte';
   import type { Track } from '$lib/types/music';
   import { library } from '$lib/stores/library.svelte';
   import { desktop } from '$lib/stores/desktop.svelte';

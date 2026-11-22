@@ -161,7 +161,7 @@ export class PlaylistStore {
   async play(id: string, where?: 'next' | 'last'): Promise<void> {
     try {
       const tracks = await this.allTracks(id);
-      const { queue } = await import('./queue.svelte');
+      const { queue } = await import('$lib/playback/queue.svelte');
       if (where) queue.queueMany(tracks, where);
       else queue.playAll(tracks);
     } catch (error) {
@@ -171,7 +171,7 @@ export class PlaylistStore {
   async download(id: string): Promise<void> {
     try {
       const tracks = await this.allTracks(id);
-      const { downloads } = await import('./downloads.svelte');
+      const { downloads } = await import('$lib/downloads/downloads.svelte');
       await downloads.startSelection(tracks);
     } catch (error) {
       toasts.show(error);

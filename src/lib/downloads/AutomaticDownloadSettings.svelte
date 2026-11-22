@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
-  import Modal from './Modal.svelte';
-  import SelectField from './SelectField.svelte';
+  import Modal from '$lib/components/Modal.svelte';
+  import SelectField from '$lib/components/SelectField.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import type {
     AutomaticDownloadMode,
     AutomaticDownloadScope,
-  } from '$lib/types/automatic-download';
+  } from './automatic-download';
 
   const descriptionId = $props.id();
   const options: { value: AutomaticDownloadMode; label: string }[] = [

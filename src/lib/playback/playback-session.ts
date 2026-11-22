@@ -1,7 +1,6 @@
 import type { Track } from '$lib/types/music';
-import { isPlayable } from './tracks';
-import { readSaved, save } from './storage';
-import { displayTitleVariants } from './track-titles';
+import { readSaved, save } from '$lib/services/storage';
+import { persistedTrack } from '$lib/services/persisted-track';
 
 export interface PlaybackCheckpoint {
   currentTrack: Track | null;
@@ -21,50 +20,6 @@ export interface PlaybackSnapshot {
   checkpoint: PlaybackCheckpoint | null;
 }
 
-/** Keep identities and display metadata, never private paths or expiring stream/proxy URLs. */
-export function sessionTrack(value: unknown): Track | null {
-  if (!value || typeof value !== 'object') return null;
-  const track = value as Track;
-  if (!isPlayable(track) || typeof track.title !== 'string') return null;
-  const result: Track = {
-    id: `youtube:${track.youtubeId}`,
-    youtubeId: track.youtubeId,
-    source: 'youtube',
-    title: track.title.slice(0, 4096),
-    duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
-  };
-  if (typeof track.queueEntryId === 'string' && /^[\w-]{1,100}$/.test(track.queueEntryId))
-    result.queueEntryId = track.queueEntryId;
-  if (typeof track.rawTitle === 'string') result.rawTitle = track.rawTitle.slice(0, 4096);
-  if (typeof track.musicMetadata === 'boolean') result.musicMetadata = track.musicMetadata;
-  if (typeof track.musicTitleAvailable === 'boolean')
-    result.musicTitleAvailable = track.musicTitleAvailable;
-  const titles = displayTitleVariants(track);
-  if (Array.isArray(titles) && titles.length) {
-    const safeTitles = titles.slice(0, 20).flatMap((title) => {
-      if (typeof title?.name !== 'string' || typeof title.textLanguage !== 'string') return [];
-      return [{ name: title.name.slice(0, 500), textLanguage: title.textLanguage.slice(0, 80) }];
-    });
-    if (safeTitles.length) result.sessionTitles = safeTitles;
-  }
-  for (const key of ['artist', 'album'] as const)
-    if (
-      typeof track[key] === 'string' &&
-      (key !== 'artist' || track.rawTitle || track.musicMetadata)
-    )
-      result[key] = track[key].slice(0, 4096);
-  if (typeof track.coverUrl === 'string') {
-    try {
-      const url = new URL(track.coverUrl);
-      if (url.protocol === 'https:' && /(^|\.)ytimg\.com$/.test(url.hostname))
-        result.coverUrl = url.href;
-    } catch {
-      /* Display metadata is optional. */
-    }
-  }
-  return result;
-}
-
 export function readPlaybackCheckpoint(): PlaybackCheckpoint | null {
   return parseCheckpoint(
     readSaved('playback', null, (v): v is Record<string, unknown> => !!v && typeof v === 'object'),
@@ -75,7 +30,7 @@ function parseCheckpoint(input: unknown): PlaybackCheckpoint | null {
   if (!input || typeof input !== 'object') return null;
   const value = input as Record<string, unknown>;
   return {
-    currentTrack: sessionTrack(value.currentTrack),
+    currentTrack: persistedTrack(value.currentTrack),
     currentTime:
       typeof value.currentTime === 'number' && Number.isFinite(value.currentTime)
         ? Math.max(0, value.currentTime)
@@ -90,7 +45,7 @@ function parseCheckpoint(input: unknown): PlaybackCheckpoint | null {
     history: Array.isArray(value.history)
       ? value.history
           .slice(-100)
-          .map(sessionTrack)
+          .map(persistedTrack)
           .filter((t): t is Track => !!t)
       : [],
     wasPlaying: value.wasPlaying === true,
@@ -102,10 +57,10 @@ function parseCheckpoint(input: unknown): PlaybackCheckpoint | null {
 function sanitizeCheckpoint(value: PlaybackCheckpoint): PlaybackCheckpoint {
   return {
     ...value,
-    currentTrack: sessionTrack(value.currentTrack),
+    currentTrack: persistedTrack(value.currentTrack),
     history: value.history
       .slice(-100)
-      .map(sessionTrack)
+      .map(persistedTrack)
       .filter((track): track is Track => !!track),
   };
 }
@@ -157,7 +112,7 @@ export async function savePlaybackQueue(
       transaction.objectStore('chunks').put(
         tracks
           .slice(i * 200, (i + 1) * 200)
-          .map(sessionTrack)
+          .map(persistedTrack)
           .filter(Boolean),
         `${revision}:${i}`,
       );
@@ -218,7 +173,7 @@ export async function readPlaybackSnapshot(): Promise<PlaybackSnapshot | null> {
     for (const chunk of result) {
       if (!chunk) return null;
       for (const value of chunk) {
-        const track = sessionTrack(value);
+        const track = persistedTrack(value);
         if (track) tracks.push(track);
       }
       await new Promise((resolve) => setTimeout(resolve, 0));

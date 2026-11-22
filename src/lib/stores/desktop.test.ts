@@ -9,13 +9,13 @@ const native = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => native }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => vi.fn()) }));
-vi.mock('./queue.svelte', () => ({
+vi.mock('$lib/playback/queue.svelte', () => ({
   queue: { togglePlay: vi.fn(), playNext: vi.fn(), playPrevious: vi.fn() },
 }));
-vi.mock('./player.svelte', () => ({ player: { stop: vi.fn() } }));
+vi.mock('$lib/playback/player.svelte', () => ({ player: { stop: vi.fn() } }));
 import { invoke } from '@tauri-apps/api/core';
-import { player } from './player.svelte';
-import { queue } from './queue.svelte';
+import { player } from '$lib/playback/player.svelte';
+import { queue } from '$lib/playback/queue.svelte';
 import { desktop, handleMediaAction } from './desktop.svelte';
 import { listen } from '@tauri-apps/api/event';
 

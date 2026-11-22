@@ -1,14 +1,14 @@
 <script lang="ts">
   import { preferences } from '$lib/stores/preferences.svelte';
   import { X, Trash2, GripVertical, Volume2, Search, ListMusic } from 'lucide-svelte';
-  import { queue } from '$lib/stores/queue.svelte';
+  import { queue } from './queue.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
   import TrackCover from '$lib/components/TrackCover.svelte';
   import TrackAvailability from '$lib/components/TrackAvailability.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
   import { onDestroy } from 'svelte';
-  import Drawer from './Drawer.svelte';
-  import { searchQueue, type QueueEntry } from '$lib/services/queue-search';
+  import Drawer from '$lib/components/Drawer.svelte';
+  import { searchQueue, type QueueEntry } from './queue-search';
   import type { Track } from '$lib/types/music';
 
   let search = $state('');

@@ -8,8 +8,8 @@
   import { restoreApplicationData } from '$lib/services/app-startup';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import TitleBar from '$lib/components/TitleBar.svelte';
-  import PlayerBar from '$lib/components/PlayerBar.svelte';
-  import QueueDrawer from '$lib/components/QueueDrawer.svelte';
+  import PlayerBar from '$lib/playback/PlayerBar.svelte';
+  import QueueDrawer from '$lib/playback/QueueDrawer.svelte';
   import BottomNavigation from '$lib/components/BottomNavigation.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import TagEditor from '$lib/components/TagEditor.svelte';
@@ -20,14 +20,14 @@
   import { editor } from '$lib/stores/editor.svelte';
   import { desktop } from '$lib/stores/desktop.svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
-  import { player } from '$lib/stores/player.svelte';
-  import { queue } from '$lib/stores/queue.svelte';
+  import { player } from '$lib/playback/player.svelte';
+  import { queue } from '$lib/playback/queue.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
-  import { connectPlaybackSession } from '$lib/services/playback-lifecycle.svelte';
-  import { connectPlaybackPreparation } from '$lib/services/playback-preparation.svelte';
+  import { connectPlaybackSession } from '$lib/playback/playback-lifecycle.svelte';
+  import { connectPlaybackPreparation } from '$lib/playback/playback-preparation.svelte';
   import { trackIdentity } from '$lib/services/tracks';
-  import { downloads } from '$lib/stores/downloads.svelte';
+  import { downloads } from '$lib/downloads/downloads.svelte';
 
   import { connectNavigationMemory } from '$lib/services/navigation-memory';
   connectNavigationMemory();

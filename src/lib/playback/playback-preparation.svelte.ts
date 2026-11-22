@@ -1,8 +1,8 @@
 import { untrack } from 'svelte';
-import { player } from '$lib/stores/player.svelte';
-import { queue } from '$lib/stores/queue.svelte';
+import { player } from './player.svelte';
+import { queue } from './queue.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { trackIdentity } from './tracks';
+import { trackIdentity } from '$lib/services/tracks';
 
 /** Prepare one next source only in the last twenty seconds of actual playback. */
 export function connectPlaybackPreparation(): () => void {

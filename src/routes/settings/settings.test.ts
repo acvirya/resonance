@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import Settings from './+page.svelte';
-import { player } from '$lib/stores/player.svelte';
+import { player } from '$lib/playback/player.svelte';
 
 afterEach(() => player.setVolume(80));
 

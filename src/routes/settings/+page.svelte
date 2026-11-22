@@ -1,7 +1,7 @@
 <script lang="ts">
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MetadataSettings from '$lib/components/MetadataSettings.svelte';
-  import AutomaticDownloadSettings from '$lib/components/AutomaticDownloadSettings.svelte';
+  import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
   import { version as appVersion } from '../../../package.json';
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
@@ -12,10 +12,10 @@
   import type { SortField, SortOrder } from '$lib/services/catalogue-query';
   import { Volume2, Info, Trash2, LoaderCircle } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { player } from '$lib/stores/player.svelte';
+  import { player } from '$lib/playback/player.svelte';
   import { open, save } from '@tauri-apps/plugin-dialog';
   import { undo } from '$lib/stores/undo.svelte';
-  import { downloads } from '$lib/stores/downloads.svelte';
+  import { downloads } from '$lib/downloads/downloads.svelte';
   import { refreshCatalogue } from '$lib/services/catalogue';
   import { listen } from '@tauri-apps/api/event';
   import Drawer from '$lib/components/Drawer.svelte';
