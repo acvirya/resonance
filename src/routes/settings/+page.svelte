@@ -57,14 +57,18 @@
         expectedDigest: restore.preview.digest,
       });
       restore = null;
-      await undo.refresh();
-      await refreshCatalogue();
-      void downloads.scanAutomatic().catch((error) => toasts.show(error));
-      await loadBackups();
       toasts.show(
         `Catalogue restored (${summary.tracks} tracks, ${summary.playlists} playlists).`,
         'info',
       );
+      await Promise.all([
+        undo.refresh(),
+        loadBackups(),
+        refreshCatalogue().catch((error) =>
+          toasts.show(`Could not refresh the restored catalogue: ${String(error)}`),
+        ),
+      ]);
+      void downloads.scanAutomatic().catch((error) => toasts.show(error));
     } catch (error) {
       toasts.show(error);
     } finally {

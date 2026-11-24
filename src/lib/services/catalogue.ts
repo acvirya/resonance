@@ -15,11 +15,20 @@ export function replaceCatalogueTrack(updated: Track): void {
 
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */
 export async function refreshCatalogue(changed?: Track[]): Promise<void> {
-  await playlists.hydrate();
-  await refreshCatalogueTracks(changed);
+  await finishRefreshes([playlists.hydrate(), refreshCatalogueTracks(changed)]);
 }
 
-export async function refreshCatalogueTracks(changed?: Track[]): Promise<void> {
+async function finishRefreshes(reads: Promise<void>[]): Promise<void> {
+  const results = await Promise.allSettled(reads);
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure) throw failure.reason;
+}
+
+export function refreshCatalogueTracks(changed?: Track[]): Promise<void> {
+  return finishRefreshes([refreshTrackViews(changed), preferences.refreshCacheStatus()]);
+}
+
+async function refreshTrackViews(changed?: Track[]): Promise<void> {
   const updated = new Map(changed?.map((track) => [track.id, track]));
   if (!changed) {
     const visible = [
@@ -50,5 +59,4 @@ export async function refreshCatalogueTracks(changed?: Track[]): Promise<void> {
   online.results = online.results.map(replace);
   const { downloads } = await import('$lib/downloads/downloads.svelte');
   await downloads.reconcile(changed ? updated : undefined);
-  await preferences.refreshCacheStatus();
 }
