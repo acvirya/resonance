@@ -122,6 +122,8 @@ Download lama disalin ke aset internal, termasuk cover tertanam yang dapat dibac
 
 Frontend membuka query katalog setelah percobaan migrasi selesai. Recents dan playlist dimuat secara independen, sehingga kegagalan salah satu pembacaan tidak menahan Collections. Rekonsiliasi otomatis Downloads menunggu migrasi agar state aset lama sudah tersedia untuk verifikasi. Sinkronisasi konfigurasi cache dan close behavior ke native menunggu preferensi tersimpan dibaca.
 
+Setelah mutasi katalog, frontend menyegarkan ringkasan playlist, tampilan trek, dan statistik cache secara independen. Kegagalan membaca playlist tetap mengizinkan pembaruan antrean dan rekonsiliasi unduhan. Saat memulihkan backup, UI mengonfirmasi keberhasilan begitu impor native selesai dan melaporkan kegagalan pembacaan lanjutan secara terpisah.
+
 ## Integrasi online
 
 Modul native `src-tauri/src/youtube_resolver/` menangani pencarian track dan artist, katalog channel, pengambilan metadata dan deskripsi video, resolusi URL audio, serta diagnostik extractor. Tauri membuat satu resolver di `lib.rs` dan berbagi handle beserta cache metadata YouTube Music dengan Explore, Playback, Downloads, dan ekstraksi AI.
@@ -129,6 +131,8 @@ Modul native `src-tauri/src/youtube_resolver/` menangani pencarian track dan art
 `online.rs` menggabungkan hasil resolver dengan data Catalogue untuk pencarian dan pengayaan metadata sumber. Resolver bisa diuji langsung dengan fixture subprocess dan HTTP tanpa database atau WebView.
 
 `src-tauri/src/playback/` menangani pemilihan antara audio tersimpan dan sumber YouTube, siklus prebuffer, serta proxy loopback. `src/lib/playback/` menangani pemutar, queue, shuffle/repeat, dan sesi. Catalogue memperbarui tampilan metadata melalui queue, yang mempertahankan identitas setiap kemunculan.
+
+Playback native memiliki satu persiapan audio aktif dan mengingat delapan ID pembatalan terakhir untuk menangani pesan IPC yang tiba di luar urutan. Di WebView, elemen audio lama tetap menangani akhir lagu dan pemulihan stream jika pemuatan lagu pengganti gagal. Explore dan Playback menerapkan hasil pengayaan hanya selama objek trek yang diminta masih berlaku. Edit katalog yang terjadi selama permintaan berjalan mendapat prioritas. Saat sesi dipulihkan, setiap kemunculan lagu aktif memperoleh metadata terbaru dari checkpoint yang telah dihidrasi dan mempertahankan ID antreannya.
 
 `src-tauri/src/downloads/` memiliki registrasi job aktif, pembatalan, transfer audio dan cover, serta batas transfer per sumber dan global. Catalogue memvalidasi kelayakan dan mencatat keanggotaan. Media Storage memeriksa generasi sumber dan menerbitkan aset. `src/lib/downloads/` menangani penjadwalan persisten, kebijakan auto-download, retry dan UI. Persistensi Playback dan Downloads memakai fungsi bersama untuk menyimpan metadata tampilan trek tanpa path privat dan URL stream yang kedaluwarsa.
 
