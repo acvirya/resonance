@@ -2,6 +2,82 @@ import { expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { PlayerStore } from './player.svelte';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
+import { connectivity } from '$lib/stores/connectivity.svelte';
+
+const song = {
+  id: 'youtube:abcdefghijk',
+  youtubeId: 'abcdefghijk',
+  source: 'youtube' as const,
+  title: 'Song',
+  duration: 10,
+};
+
+it.each([false, true])(
+  'delivers the active track end after a failed switch (ended during switch: %s)',
+  async (duringSwitch) => {
+    const store = new PlayerStore();
+    const ended = vi.fn();
+    let element!: HTMLMediaElement;
+    let fail!: (error: Error) => void;
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (
+      this: HTMLMediaElement,
+    ) {
+      element = this;
+    });
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    vi.mocked(invoke)
+      .mockReset()
+      .mockResolvedValueOnce({ url: '/audio', provider: null })
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    try {
+      store.setOnTrackEnd(ended);
+      expect(await store.loadTrack(song)).toBe(true);
+      const switching = store.loadTrack({
+        ...song,
+        id: 'youtube:other______',
+        youtubeId: 'other______',
+      });
+      await vi.waitFor(() => expect(fail).toBeDefined());
+      if (duringSwitch) element.dispatchEvent(new Event('ended'));
+      fail(new Error('Private video'));
+      expect(await switching).toBe(false);
+      if (!duringSwitch) element.dispatchEvent(new Event('ended'));
+      await vi.waitFor(() => expect(ended).toHaveBeenCalledWith(song.id));
+      expect(ended).toHaveBeenCalledOnce();
+      expect(store.isFinished).toBe(true);
+    } finally {
+      store.dispose();
+      play.mockRestore();
+      pause.mockRestore();
+      load.mockRestore();
+    }
+  },
+);
+
+it('ignores a late resolver failure after stop without retrying or reporting an outage', async () => {
+  const store = new PlayerStore();
+  let fail!: (error: Error) => void;
+  const source = connectivity.source;
+  connectivity.source = 'unknown';
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+  try {
+    const loading = store.loadTrack(song);
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    const stopped = store.stop();
+    fail(new Error('network timeout'));
+    expect(await loading).toBe(false);
+    await stopped;
+    expect(store.error).toBeNull();
+    expect(connectivity.source).toBe('unknown');
+    expect(invoke).toHaveBeenCalledOnce();
+  } finally {
+    connectivity.source = source;
+    store.dispose();
+  }
+});
 it('rejects arbitrary external audio and uses source identity even when a managed path exists', async () => {
   const store = new PlayerStore();
   vi.mocked(invoke).mockReset();

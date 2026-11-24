@@ -13,10 +13,6 @@ type Preparation = {
   result: Promise<ResolvedStream | null>;
 };
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** Only handles the physical audio engine; no queue/navigation logic. */
 export class PlayerStore {
   isPlaying = $state(false);
@@ -39,7 +35,8 @@ export class PlayerStore {
     if (this.error && !this.isPlaying) return 'error';
     return this.isPlaying ? 'playing' : this.loadedPath ? 'paused' : 'idle';
   }
-  private loadRevision = 0;
+  private loadRevision = Symbol();
+  private activeRevision: symbol | null = null;
   private pendingLoads = 0;
   private commandTail: Promise<void> = Promise.resolve();
   private onTrackEnd: ((filePath: string) => void) | null = null;
@@ -98,7 +95,7 @@ export class PlayerStore {
   dispose(): void {
     this.cancelPreparation();
     if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
-    this.loadRevision += 1;
+    this.loadRevision = Symbol();
     this.onTrackEnd = null;
     this.releaseOnline();
   }
@@ -138,7 +135,7 @@ export class PlayerStore {
       return Promise.resolve(false);
     }
 
-    const request = ++this.loadRevision;
+    const request = (this.loadRevision = Symbol());
     this.failureTrackIdentity = trackIdentity(track);
     const prepared = this.claimPreparation(track);
     this.wantsPlayback = true;
@@ -165,8 +162,14 @@ export class PlayerStore {
           resolved,
         );
       } catch (error) {
-        // Preserve the playing source if preparing its replacement fails.
-        this.reportError('Could not play audio', error);
+        if (request === this.loadRevision) {
+          // The previous element still owns its end and recovery handlers after a failed switch.
+          if (this.activeRevision) {
+            this.loadRevision = this.activeRevision;
+            this.wantsPlayback = this.wantsPlayback && this.isPlaying;
+          }
+          this.reportError('Could not play audio', error);
+        }
         return false;
       } finally {
         if (this.claimedPreparation === prepared) this.claimedPreparation = null;
@@ -177,6 +180,7 @@ export class PlayerStore {
   }
 
   private releaseOnline(): void {
+    this.activeRevision = null;
     clearInterval(this.watchdog);
     this.watchdog = undefined;
     this.isBuffering = false;
@@ -196,7 +200,7 @@ export class PlayerStore {
 
   private async loadOnline(
     track: Track,
-    request: number,
+    request: symbol,
     excludedProvider?: Provider,
     resumeAt = 0,
     bypassCache = false,
@@ -211,12 +215,15 @@ export class PlayerStore {
       const resolved =
         attempt === 0 && prepared
           ? prepared
-          : await this.resolveStream({
-              youtubeId: track.youtubeId,
-              ...(!connectivity.online ? { offlineOnly: true } : {}),
-              ...(excluded ? { excludedProvider: excluded } : {}),
-              ...(bypassCache ? { bypassCache: true } : {}),
-            });
+          : await this.resolveStream(
+              {
+                youtubeId: track.youtubeId,
+                ...(!connectivity.online ? { offlineOnly: true } : {}),
+                ...(excluded ? { excludedProvider: excluded } : {}),
+                ...(bypassCache ? { bypassCache: true } : {}),
+              },
+              request,
+            );
       if (request !== this.loadRevision) return false;
       provider = resolved.provider;
       next = new Audio(resolved.url);
@@ -255,6 +262,7 @@ export class PlayerStore {
     }
     this.releaseOnline();
     this.onlineAudio = next;
+    this.activeRevision = request;
     next.volume = this.volume / 100;
     this.loadedPath = trackIdentity(track);
     this.currentTime = resumeAt;
@@ -294,18 +302,21 @@ export class PlayerStore {
     };
     next.onended = () => {
       if (this.onlineAudio !== next || this.ended) return;
-      if (request !== this.loadRevision) {
-        this.isPlaying = false;
-        return;
-      }
       this.ended = true;
       this.isPlaying = false;
       this.isBuffering = false;
-      this.wantsPlayback = false;
-      this.onTrackEnd?.(trackIdentity(track));
+      if (request === this.loadRevision) {
+        this.wantsPlayback = false;
+        this.onTrackEnd?.(trackIdentity(track));
+      } else {
+        void this.enqueue(async () => {
+          if (request === this.loadRevision && this.ended) this.onTrackEnd?.(trackIdentity(track));
+        });
+      }
     };
     const recover = () => {
       if (this.onlineAudio !== next || recovering || request !== this.loadRevision) return;
+      this.failureTrackIdentity = trackIdentity(track);
       recovering = true;
       next.onerror = null;
       this.isBuffering = this.wantsPlayback;
@@ -369,19 +380,21 @@ export class PlayerStore {
     return true;
   }
 
-  /** Returns actual engine playing state. A finished track needs loadTrack(). */
-  private async resolveStream(args: Record<string, unknown>): Promise<ResolvedStream> {
+  private async resolveStream(
+    args: Record<string, unknown>,
+    request: symbol,
+  ): Promise<ResolvedStream> {
     for (let attempt = 0; ; attempt++) {
       try {
         const stream = await invoke<ResolvedStream>('resolve_stream', args);
-        if (stream.provider) connectivity.succeeded();
+        if (request === this.loadRevision && stream.provider) connectivity.succeeded();
         return stream;
       } catch (error) {
+        if (request !== this.loadRevision) throw error;
         if (!args.offlineOnly) connectivity.failed(error);
         if (attempt >= 1 || !connectivity.online || !sourceFailure(error).retryable) throw error;
-        const revision = this.loadRevision;
         await new Promise((resolve) => setTimeout(resolve, 500));
-        if (revision !== this.loadRevision || !this.wantsPlayback)
+        if (request !== this.loadRevision || !this.wantsPlayback)
           throw new Error('Playback cancelled');
       }
     }
@@ -435,7 +448,7 @@ export class PlayerStore {
   stop(): Promise<void> {
     this.cancelPreparation();
     if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
-    this.loadRevision += 1;
+    this.loadRevision = Symbol();
     this.wantsPlayback = false;
     return this.enqueue(async () => {
       try {
