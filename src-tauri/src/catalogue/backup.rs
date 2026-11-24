@@ -4,7 +4,7 @@ use crate::{
     history,
     models::Track,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, path::Path};
@@ -156,27 +156,28 @@ impl Catalogue {
     pub fn preview_catalogue(&self, path: &Path) -> Result<RestorePreview> {
         let (backup, digest) = read_backup(path)?;
         let db = self.connect()?;
-        let mut existing = db
-            .prepare("SELECT in_library FROM tracks WHERE youtube_id=?1")
+        let ids: Vec<_> = backup
+            .tracks
+            .iter()
+            .map(|item| &item.track.youtube_id)
+            .collect();
+        let updated: i64 = db
+            .query_row(
+                "SELECT count(*) FROM json_each(?1) AS incoming
+                 WHERE EXISTS (SELECT 1 FROM tracks
+                               WHERE youtube_id=incoming.value AND in_library=1)",
+                [serde_json::to_string(&ids).map_err(err)?],
+                |row| row.get(0),
+            )
             .map_err(err)?;
-        let mut added = 0;
-        for item in &backup.tracks {
-            if !existing
-                .query_row([&item.track.youtube_id], |r| r.get::<_, bool>(0))
-                .optional()
-                .map_err(err)?
-                .unwrap_or(false)
-            {
-                added += 1;
-            }
-        }
+        let updated = usize::try_from(updated).map_err(err)?;
         Ok(RestorePreview {
             tracks: backup.tracks.len(),
             playlists: backup.playlists.len(),
             favorites: backup.tracks.iter().filter(|t| t.favorite).count(),
             metadata_edits: backup.tracks.iter().filter(|t| t.edited).count(),
-            added,
-            updated: backup.tracks.len() - added,
+            added: backup.tracks.len() - updated,
+            updated,
             digest,
         })
     }

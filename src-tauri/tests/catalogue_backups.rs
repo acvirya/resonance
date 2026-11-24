@@ -118,6 +118,30 @@ fn pre_migration_snapshot_includes_committed_wal_and_leaves_original_untouched()
 }
 
 #[test]
+fn preview_counts_only_collection_members_as_updates() {
+    let root = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let mut rows = Vec::new();
+    for (id, action) in [
+        ("abcdefghijk", Some("add")),
+        ("12345678901", Some("recent")),
+        ("ABCDEFGHIJK", None),
+    ] {
+        let track = serde_json::json!({"id":format!("youtube:{id}"),"source":"youtube","youtubeId":id,"title":"Track","duration":30});
+        if let Some(action) = action {
+            db.remember(serde_json::from_value(track.clone()).unwrap(), action)
+                .unwrap();
+        }
+        rows.push(serde_json::json!({"track":track,"favorite":false,"edited":false,"added":1}));
+    }
+    let path = files.path().join("backup.json");
+    std::fs::write(&path, serde_json::json!({"format":"resonance-catalogue","version":2,"tracks":rows,"playlists":[]}).to_string()).unwrap();
+    let preview = db.preview_catalogue(&path).unwrap();
+    assert_eq!((preview.added, preview.updated), (2, 1));
+}
+
+#[test]
 fn restore_preview_is_read_only_and_digest_pins_the_confirmed_contents() {
     let root = tempfile::tempdir().unwrap();
     let files = tempfile::tempdir().unwrap();
