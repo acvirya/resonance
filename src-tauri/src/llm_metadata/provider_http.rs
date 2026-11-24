@@ -416,8 +416,7 @@ mod tests {
         )
         .await
         .expect("long waits should return to the queue")
-        .err()
-        .expect("503");
+        .expect_err("503");
         assert!(failure.retry);
         assert_eq!(failure.retry_after, Some(Duration::from_secs(120)));
         server.abort();
