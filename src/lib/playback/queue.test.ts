@@ -165,6 +165,22 @@ it('refreshes catalogue metadata for every occurrence while keeping the active e
   expect(queue.currentTrack).toBe(queue.queue[1]);
 });
 
+it('uses refreshed metadata for previous tracks and already drawn shuffle choices', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(tracks[0]);
+  await queue.playNext();
+  queue.toggleShuffle();
+  const next = queue.peekNext()!;
+  const previous = queue.sessionHistory[0];
+  queue.refreshTracks((track) => ({ ...track, title: 'Updated ' + track.id }));
+  expect(queue.peekNext()).toMatchObject({ queueEntryId: next.queueEntryId, title: 'Updated ' + next.id });
+  await queue.playPrevious();
+  expect(player.loadTrack).toHaveBeenLastCalledWith(
+    expect.objectContaining({ queueEntryId: previous.queueEntryId, title: 'Updated ' + previous.id }), 0,
+  );
+});
+
 it('skips unavailable sources offline, avoids metadata requests, and stops an empty offline queue', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);

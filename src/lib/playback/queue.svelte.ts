@@ -69,11 +69,15 @@ export class QueueStore {
       const updated = project(track);
       return updated === track ? track : { ...updated, queueEntryId: track.queueEntryId };
     };
-    const previous = this.items;
-    const next = previous.map(refresh);
-    if (next.some((track, index) => track !== previous[index])) this.items = next;
+    const refreshList = (tracks: Track[]): Track[] => {
+      const next = tracks.map(refresh);
+      return next.some((track, index) => track !== tracks[index]) ? next : tracks;
+    };
+    this.items = refreshList(this.items);
+    this.history = refreshList(this.history);
+    this.shufflePool = refreshList(this.shufflePool);
     if (this.current) {
-      const updated = next.find((item) => sameEntry(item, this.current)) ?? refresh(this.current);
+      const updated = this.items.find((item) => sameEntry(item, this.current)) ?? refresh(this.current);
       if (updated !== this.current) this.current = updated;
     }
     this.radio.refreshTracks(project);

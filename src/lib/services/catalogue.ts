@@ -26,6 +26,8 @@ export async function refreshCatalogueTracks(changed?: Track[]): Promise<void> {
       ...library.rememberedTracks(),
       ...library.recentTracks,
       ...queue.queue,
+      ...queue.sessionHistory,
+      ...queue.radio.suggestions,
       ...online.results,
       ...(queue.currentTrack ? [queue.currentTrack] : []),
     ];
