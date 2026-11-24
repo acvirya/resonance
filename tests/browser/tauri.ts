@@ -487,7 +487,12 @@ export async function installTauriFixture(
                   callbacks.get(id)?.({ event: args.event, id, payload: args.payload });
                 return;
               case 'desktop_status':
-                return [];
+                return { mini: sessionStorage.getItem('fixture-mini') === 'true', shortcutErrors: [] };
+              case 'toggle_mini_player': {
+                const mini = sessionStorage.getItem('fixture-mini') !== 'true';
+                sessionStorage.setItem('fixture-mini', String(mini));
+                return mini;
+              }
               case 'plugin:path|resolve_directory':
                 return '/music';
               case 'library_migration':

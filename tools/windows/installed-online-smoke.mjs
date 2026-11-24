@@ -101,8 +101,8 @@ try {
   await check('bundled tool diagnostics', async () => {
     const diagnostics = await page.evaluate(async () => {
       const tools = await window.__TAURI_INTERNALS__.invoke('online_status');
-      const shortcuts = await window.__TAURI_INTERNALS__.invoke('desktop_status');
-      return { tools, shortcuts };
+      const { shortcutErrors } = await window.__TAURI_INTERNALS__.invoke('desktop_status');
+      return { tools, shortcuts: shortcutErrors };
     });
     for (const name of ['ytDlp', 'ffmpeg', 'newpipe'])
       expect(diagnostics.tools[name]?.Ok, `Bundled ${name}`).toBeTruthy();

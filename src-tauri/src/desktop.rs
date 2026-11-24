@@ -122,23 +122,49 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn desktop_status(state: tauri::State<'_, DesktopState>) -> Result<Vec<String>, String> {
-    Ok(state
-        .shortcut_errors
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone())
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopStatus {
+    mini: bool,
+    shortcut_errors: Vec<String>,
 }
 
 #[tauri::command]
-pub fn set_mini_player(
+pub fn desktop_status(state: tauri::State<'_, DesktopState>) -> Result<DesktopStatus, String> {
+    Ok(DesktopStatus {
+        mini: state
+            .full_window
+            .lock()
+            .map_err(|e| e.to_string())?
+            .is_some(),
+        shortcut_errors: state
+            .shortcut_errors
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone(),
+    })
+}
+
+#[tauri::command]
+pub fn toggle_mini_player(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, DesktopState>,
-    enabled: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mut previous = state.full_window.lock().map_err(|e| e.to_string())?;
-    if enabled && previous.is_none() {
+    if let Some(full) = *previous {
+        if window.is_maximized().map_err(|e| e.to_string())? {
+            window.unmaximize().map_err(|e| e.to_string())?;
+        }
+        window
+            .set_min_size(Some(tauri::LogicalSize::<f64>::from(FULL_MINIMUM)))
+            .map_err(|e| e.to_string())?;
+        window.set_size(full.size).map_err(|e| e.to_string())?;
+        window.set_always_on_top(false).map_err(|e| e.to_string())?;
+        if full.maximized {
+            window.maximize().map_err(|e| e.to_string())?;
+        }
+        *previous = None;
+    } else {
         let maximized = window.is_maximized().map_err(|e| e.to_string())?;
         if maximized {
             window.unmaximize().map_err(|e| e.to_string())?;
@@ -153,21 +179,8 @@ pub fn set_mini_player(
             .map_err(|e| e.to_string())?;
         window.set_always_on_top(true).map_err(|e| e.to_string())?;
         *previous = Some(FullWindow { size, maximized });
-    } else if !enabled && let Some(full) = *previous {
-        if window.is_maximized().map_err(|e| e.to_string())? {
-            window.unmaximize().map_err(|e| e.to_string())?;
-        }
-        window
-            .set_min_size(Some(tauri::LogicalSize::<f64>::from(FULL_MINIMUM)))
-            .map_err(|e| e.to_string())?;
-        window.set_size(full.size).map_err(|e| e.to_string())?;
-        window.set_always_on_top(false).map_err(|e| e.to_string())?;
-        if full.maximized {
-            window.maximize().map_err(|e| e.to_string())?;
-        }
-        *previous = None;
     }
-    Ok(())
+    Ok(previous.is_some())
 }
 
 #[cfg(test)]

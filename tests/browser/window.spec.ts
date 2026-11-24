@@ -45,6 +45,7 @@ test('custom title bar controls the native window and its mode menu supports key
   expect(calls.every((call) => call.args.label === 'main')).toBe(true);
   await switchPlayerMode(page, 'Mini player');
   await expect(page.locator('main')).toHaveCount(0);
+  await page.reload();
   await switchPlayerMode(page, 'Full player');
   await expect(page.locator('main')).toBeVisible();
 });

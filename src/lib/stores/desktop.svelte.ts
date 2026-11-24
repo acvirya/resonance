@@ -36,13 +36,20 @@ export const desktop = new (class {
       this.error = String(e);
     }
   }
-  async toggleMini(): Promise<void> {
-    try {
-      if (isTauri()) await invoke('set_mini_player', { enabled: !this.mini });
+  private modeRevision = 0;
+  private pendingMode: Promise<void> | null = null;
+  toggleMini(): Promise<void> {
+    if (!isTauri()) {
       this.mini = !this.mini;
-    } catch (e) {
-      this.error = String(e);
+      return Promise.resolve();
     }
+    return (this.pendingMode ??= invoke<boolean>('toggle_mini_player')
+      .then((mini) => {
+        this.modeRevision++;
+        this.mini = mini;
+      })
+      .catch((error) => { this.error = String(error); })
+      .finally(() => { this.pendingMode = null; }));
   }
   async connect(): Promise<() => void> {
     if (!isTauri()) return () => {};
@@ -63,8 +70,10 @@ export const desktop = new (class {
         }),
       );
       await this.syncWindow();
-      const errors = await invoke<string[]>('desktop_status');
-      this.error = errors.join('\n');
+      const revision = this.modeRevision;
+      const status = await invoke<{ mini: boolean; shortcutErrors: string[] }>('desktop_status');
+      if (revision === this.modeRevision) this.mini = status.mini;
+      this.error = status.shortcutErrors.join('\n');
     } catch (e) {
       this.error = String(e);
     }

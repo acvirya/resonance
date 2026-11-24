@@ -28,11 +28,13 @@ it('routes native tray/keyboard actions through the same queue controller', asyn
   expect(player.stop).toHaveBeenCalledTimes(1);
 });
 it('commits mini mode only when the native resize succeeds', async () => {
-  vi.mocked(invoke).mockRejectedValueOnce('resize failed').mockResolvedValueOnce(undefined);
+  vi.mocked(invoke).mockRejectedValueOnce('resize failed').mockResolvedValueOnce(true);
   await desktop.toggleMini();
   expect(desktop.mini).toBe(false);
   expect(desktop.error).toContain('resize failed');
-  await desktop.toggleMini();
+  const pending = desktop.toggleMini();
+  expect(desktop.toggleMini()).toBe(pending);
+  await pending;
   expect(desktop.mini).toBe(true);
 });
 
@@ -50,7 +52,7 @@ it('uses native minimize, maximize and close requests and surfaces window failur
 });
 
 it('synchronizes OS resize state and releases native listeners on disconnect', async () => {
-  vi.mocked(invoke).mockResolvedValueOnce([]);
+  vi.mocked(invoke).mockResolvedValueOnce({ mini: false, shortcutErrors: [] });
   const disconnect = await desktop.connect();
   expect(desktop.maximized).toBe(true);
   native.isMaximized.mockResolvedValueOnce(false);

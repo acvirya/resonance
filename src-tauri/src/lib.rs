@@ -149,7 +149,7 @@ pub fn run() {
             catalogue::commands::library_migration,
             desktop::desktop_status,
             desktop::set_close_behavior,
-            desktop::set_mini_player,
+            desktop::toggle_mini_player,
             desktop::notify_track,
             online::search_online,
             online::search_online_artists,
