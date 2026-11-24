@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { fuzzyMatch, isStringList, readSaved, save } from './storage';
+import { isStringList, readSaved, save } from './storage';
 
-describe('saved state and fuzzy matching', () => {
+describe('saved state', () => {
   it('recovers from malformed and wrong-shaped persisted data', () => {
     localStorage.setItem('resonance.v1.folders', '{bad');
     expect(readSaved('folders', [], isStringList)).toEqual([]);
@@ -9,10 +9,5 @@ describe('saved state and fuzzy matching', () => {
     expect(readSaved('folders', [], isStringList)).toEqual([]);
     save('folders', ['/music']);
     expect(readSaved('folders', [], isStringList)).toEqual(['/music']);
-  });
-  it('handles accents, subsequences, and words across metadata', () => {
-    expect(fuzzyMatch('bync halo', 'Beyoncé Halo')).toBe(true);
-    expect(fuzzyMatch('xyz', 'Beyoncé Halo')).toBe(false);
-    expect(fuzzyMatch('', 'Any')).toBe(true);
   });
 });

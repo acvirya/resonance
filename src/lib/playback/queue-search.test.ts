@@ -27,6 +27,18 @@ it('searches metadata while retaining order and the positions of repeated tracks
   ).toEqual([2]);
 });
 
+it.each([
+  ['bync halo', true],
+  ['beyonce', true],
+  ['🎵光', true],
+  ['xyz', false],
+  ['', true],
+])('matches the Unicode subsequences in %j', async (query, matches) => {
+  const tracks = [{ ...track('music', '🎵月光 Halo'), artist: 'Beyoncé' }];
+  const results = await searchQueue(tracks, query, new AbortController().signal);
+  expect(results.length).toBe(matches ? 1 : 0);
+});
+
 it('yields between batches and discards a search cancelled while work is pending', async () => {
   vi.useFakeTimers();
   const controller = new AbortController();
