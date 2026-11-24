@@ -108,7 +108,7 @@ it('only actual network transfer progress can clear a source outage, not cache p
     progress = handler as typeof progress;
     return vi.fn<() => void>();
   });
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === 'download_track') return { ...track, downloaded: true };
     return [];
   });
