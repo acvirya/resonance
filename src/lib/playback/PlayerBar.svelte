@@ -91,7 +91,7 @@
   }
 
   let isFavorite = $derived(
-    queue.currentTrack !== null && library.isFavorite(queue.currentTrack.id, queue.currentTrack),
+    queue.currentTrack !== null && library.isFavorite(queue.currentTrack),
   );
 
   let isScrubbing = $state(false);
@@ -133,8 +133,7 @@
   });
 
   function toggleFavorite(): void {
-    const id = queue.currentTrack?.id;
-    if (id) library.toggleFavorite(id, queue.currentTrack!);
+    if (queue.currentTrack) library.toggleFavorite(queue.currentTrack);
   }
 
   async function toggleQueue(): Promise<void> {

@@ -37,7 +37,7 @@ it('uses the authoritative favorite result including automatic library membershi
   const store = new LibraryStore(new DownloadStore());
   vi.mocked(invoke).mockResolvedValue({ ...track, isFavorite: true, inLibrary: true });
   await store.action(track, 'favorite');
-  expect(store.isFavorite(track.id)).toBe(true);
+  expect(store.isFavorite(track)).toBe(true);
   expect(store.isInLibrary(track)).toBe(true);
   vi.mocked(invoke).mockResolvedValue({ ...track, isFavorite: true, inLibrary: true });
   await store.add(track);
@@ -61,7 +61,7 @@ it('removes the managed download and clears favorites and playlist references', 
   await store.remove(downloaded);
   expect(invoke).toHaveBeenCalledWith('track_batch', { tracks: [downloaded], action: 'remove' });
   expect(store.isInLibrary(downloaded)).toBe(false);
-  expect(store.isFavorite(track.id)).toBe(false);
+  expect(store.isFavorite(track)).toBe(false);
   expect(store.snapshot(track).filePath).toBeUndefined();
   expect(playlists.items[0].tracks).toEqual([]);
 });
@@ -72,7 +72,7 @@ it('preserves membership and favorite state when removal fails', async () => {
   vi.mocked(invoke).mockRejectedValue('locked');
   expect(await store.remove(track)).toBe(false);
   expect(store.isInLibrary(track)).toBe(true);
-  expect(store.isFavorite(track.id)).toBe(true);
+  expect(store.isFavorite(track)).toBe(true);
 });
 it('waits for a pending favorite before removing so it cannot restore deleted membership', async () => {
   const store = new LibraryStore(new DownloadStore());
@@ -92,7 +92,7 @@ it('waits for a pending favorite before removing so it cannot restore deleted me
   await favorite;
   expect(await removal).toBe(true);
   expect(store.isInLibrary(track)).toBe(false);
-  expect(store.isFavorite(track.id)).toBe(false);
+  expect(store.isFavorite(track)).toBe(false);
 });
 it('keeps managed asset flags when enrichment supplies only remote metadata', () => {
   const store = new LibraryStore();
@@ -112,7 +112,7 @@ it('serializes toggles and recovers after a failed database write', async () => 
     .mockResolvedValueOnce({ ...track, isFavorite: true });
   await expect(store.action(track, 'favorite')).rejects.toBe('locked');
   await store.action(track, 'favorite');
-  expect(store.isFavorite(track.id)).toBe(true);
+  expect(store.isFavorite(track)).toBe(true);
 });
 it.each(['remove', 'delete-download'] as const)(
   'cancels a single track download plan and restores it with the same %s Undo',

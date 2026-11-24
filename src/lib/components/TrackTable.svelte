@@ -233,7 +233,7 @@
           {@const current = isCurrentTrack(track)}
           {@const playing = current && player.isPlaying && player.isLoaded(track)}
           {@const playable = isPlayable(track)}
-          {@const favorite = library.isFavorite(track.id, track)}
+          {@const favorite = library.isFavorite(track)}
           {@const name = preferences.displayTitle(track)?.trim() || 'Untitled track'}
           {@const playLabel = current
             ? playing
@@ -307,7 +307,7 @@
               >
               <button
                 type="button"
-                onclick={() => library.toggleFavorite(track.id, track)}
+                onclick={() => library.toggleFavorite(track)}
                 aria-label={favorite ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
                 aria-pressed={favorite}
                 title="Favorite"

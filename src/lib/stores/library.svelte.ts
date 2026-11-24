@@ -83,8 +83,8 @@ export class LibraryStore {
   snapshot(track: Track): Track {
     return this.known.get(track.id) ?? track;
   }
-  isFavorite(id: string, track?: Track): boolean {
-    return (this.known.get(id) ?? track)?.isFavorite === true;
+  isFavorite(track: Track): boolean {
+    return this.snapshot(track).isFavorite === true;
   }
   async action(
     track: Track,
@@ -133,8 +133,8 @@ export class LibraryStore {
       toasts.show(error);
     }
   }
-  toggleFavorite(_id: string, track?: Track): void {
-    if (track) void this.action(track, 'favorite').catch((e) => toasts.show(e));
+  toggleFavorite(track: Track): void {
+    void this.action(track, 'favorite').catch((e) => toasts.show(e));
   }
   recordPlay(track: Track): void {
     this.recentTracks = [track, ...this.recentTracks.filter((t) => t.id !== track.id)].slice(
