@@ -120,12 +120,10 @@ export function connectPlaybackSession(): () => void {
       }
       if (disposed) return;
       const restored = saved && queue.restoreSession(snapshot?.tracks ?? [], saved);
-      if (
-        restored &&
-        snapshot?.checkpoint &&
-        changedPlaybackChunks(snapshot.tracks, queue.queue)?.length === 0
-      ) {
-        published = { ...snapshot, tracks: queue.queue };
+      if (restored && snapshot?.checkpoint) {
+        published = changedPlaybackChunks(snapshot.tracks, queue.queue)?.length === 0
+          ? { ...snapshot, tracks: queue.queue }
+          : snapshot;
       } else if (readFailed && (restored || queue.queue === startingQueue)) {
         // Wait for a queue edit before writing after a failed read.
         skipInitialWrite = queue.queue;

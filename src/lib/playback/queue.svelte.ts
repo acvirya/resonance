@@ -198,17 +198,22 @@ export class QueueStore {
   restoreSession(tracks: Track[], saved: PlaybackCheckpoint): boolean {
     if (this.generation !== 0 || this.currentTrack || this.queue.length) return false;
     this.generation++;
-    this.queue = saved.queueEmpty ? [] : tracks;
+    const current = saved.currentTrack;
+    const restored = saved.queueEmpty ? [] : tracks;
+    // The active checkpoint may already contain newer native metadata than the queue chunks.
+    this.queue = current
+      ? restored.map((item) =>
+          sameTrack(item, current) ? { ...item, ...current, queueEntryId: item.queueEntryId } : item,
+        )
+      : restored;
     if (
-      saved.currentTrack &&
+      current &&
       !this.queue.some((track) =>
-        saved.currentTrack?.queueEntryId
-          ? sameEntry(track, saved.currentTrack)
-          : sameTrack(track, saved.currentTrack),
+        current.queueEntryId ? sameEntry(track, current) : sameTrack(track, current),
       )
     )
-      this.queue = [...this.queue, saved.currentTrack];
-    this.currentTrack = saved.currentTrack;
+      this.queue = [...this.queue, current];
+    this.currentTrack = current;
     this.history = entries(saved.history);
     this.isShuffled = saved.isShuffled;
     this.repeatMode = saved.repeatMode;

@@ -127,7 +127,7 @@ it('preserves the active duplicate and all entry IDs across session restore and 
   const second = original.queue[1];
   const restored = new QueueStore();
   restored.restoreSession(original.queue, {
-    currentTrack: second,
+    currentTrack: { ...second, title: 'Hydrated title', downloaded: true },
     currentTime: 2,
     volume: 80,
     isShuffled: false,
@@ -136,6 +136,11 @@ it('preserves the active duplicate and all entry IDs across session restore and 
     wasPlaying: false,
   });
   expect(restored.currentTrack?.queueEntryId).toBe(second.queueEntryId);
+  expect(restored.currentTrack).toBe(restored.queue[1]);
+  expect(restored.queue.map((item) => [item.title, item.downloaded])).toEqual([
+    ['Hydrated title', true],
+    ['Hydrated title', true],
+  ]);
   vi.mocked(invoke).mockResolvedValue({ ...tracks[0], title: 'Fresh title' });
   await restored.playTrack(second);
   await vi.waitFor(() => expect(restored.currentTrack?.title).toBe('Fresh title'));
