@@ -48,6 +48,34 @@ fn daily_snapshots_are_bounded_and_skip_until_next_day() {
 }
 
 #[test]
+fn clock_rollback_preserves_the_new_daily_backup_even_at_the_retention_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    for _ in 0..7 {
+        db.automatic_backup("daily", true).unwrap();
+    }
+    let old = db.local_backups().unwrap();
+    let future = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400);
+    for backup in &old {
+        std::fs::File::options()
+            .write(true)
+            .open(&backup.path)
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+    }
+    assert!(db.automatic_backup("daily", false).unwrap());
+    let retained = db.local_backups().unwrap();
+    assert_eq!(retained.len(), 7);
+    assert!(
+        retained
+            .iter()
+            .any(|b| old.iter().all(|o| o.name != b.name))
+    );
+    assert!(!db.automatic_backup("daily", false).unwrap());
+}
+
+#[test]
 fn pre_migration_snapshot_includes_committed_wal_and_leaves_original_untouched() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("data")).unwrap();

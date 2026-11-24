@@ -50,28 +50,27 @@ fn list(root: &Path) -> Result<Vec<LocalBackup>> {
         else {
             continue;
         };
-        backups.push(LocalBackup {
-            name,
-            kind: kind.into(),
-            path: entry.path().to_string_lossy().into_owned(),
-            bytes: meta.len(),
-            created: meta
-                .modified()
-                .map_err(err)?
-                .duration_since(UNIX_EPOCH)
-                .map_err(err)?
-                .as_secs(),
-        });
+        let modified = meta.modified().map_err(err)?;
+        backups.push((
+            modified,
+            LocalBackup {
+                name,
+                kind: kind.into(),
+                path: entry.path().to_string_lossy().into_owned(),
+                bytes: meta.len(),
+                created: modified.duration_since(UNIX_EPOCH).map_err(err)?.as_secs(),
+            },
+        ));
     }
-    backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.name.cmp(&a.name)));
-    Ok(backups)
+    backups.sort_by(|(at, a), (bt, b)| bt.cmp(at).then_with(|| b.name.cmp(&a.name)));
+    Ok(backups.into_iter().map(|(_, backup)| backup).collect())
 }
-fn retain(root: &Path, kind: &str, limit: usize) -> Result<()> {
-    // Only prune after the replacement has been durably published.
+fn retain(root: &Path, kind: &str, published: &str, limit: usize) -> Result<()> {
+    // Timestamps may tie or move backwards. Always reserve one slot for this publication.
     for backup in list(root)?
         .into_iter()
-        .filter(|b| b.kind == kind)
-        .skip(limit)
+        .filter(|b| b.kind == kind && b.name != published)
+        .skip(limit - 1)
     {
         fs::remove_file(backup.path).map_err(err)?;
     }
@@ -110,13 +109,13 @@ pub fn before_migration(root: &Path, target_version: i64) -> Result<()> {
     db.execute("VACUUM INTO ?1", [temp.path().to_string_lossy().as_ref()])
         .map_err(err)?;
     temp.as_file().sync_all().map_err(err)?;
-    temp.persist(directory(root).join(format!(
+    let name = format!(
         "pre-migration-{}-v{version}-{}.sqlite",
         now(),
         uuid::Uuid::new_v4()
-    )))
-    .map_err(err)?;
-    retain(root, "pre-migration", 3)
+    );
+    temp.persist(directory(root).join(&name)).map_err(err)?;
+    retain(root, "pre-migration", &name, 3)
 }
 impl Catalogue {
     pub fn local_backups(&self) -> Result<Vec<LocalBackup>> {
@@ -137,16 +136,21 @@ impl Catalogue {
             .map_err(err)?;
         fs2::FileExt::try_lock_exclusive(&lock).map_err(err)?;
         if !force
-            && list(self.root())?
-                .iter()
-                .any(|b| b.kind == kind && now().saturating_sub(b.created) < 86_400)
+            && list(self.root())?.iter().any(|b| {
+                b.kind == kind && now().checked_sub(b.created).is_some_and(|age| age < 86_400)
+            })
         {
             return Ok(false);
         }
         crate::media_storage::usage::ensure_space(self.root(), 8 * 1024 * 1024)?;
-        let path = dir.join(format!("{kind}-{}-{}.json", now(), uuid::Uuid::new_v4()));
-        self.export_catalogue_to(&path, true)?;
-        retain(self.root(), kind, if kind == "daily" { 7 } else { 3 })?;
+        let name = format!("{kind}-{}-{}.json", now(), uuid::Uuid::new_v4());
+        self.export_catalogue_to(&dir.join(&name), true)?;
+        retain(
+            self.root(),
+            kind,
+            &name,
+            if kind == "daily" { 7 } else { 3 },
+        )?;
         Ok(true)
     }
 }
