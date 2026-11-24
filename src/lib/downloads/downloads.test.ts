@@ -500,6 +500,22 @@ it('cancels before listener registration without starting a native job', async (
   expect(store.jobs[0].stage).toBe('cancelled');
 });
 
+it('keeps the active transfer when cancelling an older interrupted job for the same source', async () => {
+  const store = new DownloadStore();
+  store.jobs = [{ jobId: 'old', title: track.title, track, stage: 'interrupted', percent: null }];
+  let finish!: (value: Track) => void;
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+  const active = store.start(track, false);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  await store.cancel('old', false);
+  const duplicate = store.start(track, false);
+  expect(store.jobIds).toHaveLength(2);
+  finish({ ...track, downloaded: true });
+  await Promise.all([active, duplicate]);
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
 it('bounds transfers, deduplicates sources, and cancels queued jobs without native requests', async () => {
   vi.mocked(listen).mockResolvedValue(vi.fn());
   const pending = new Map<string, (value: unknown) => void>();

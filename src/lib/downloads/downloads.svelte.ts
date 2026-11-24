@@ -196,6 +196,12 @@ export class DownloadStore {
   private activeSources = new Map<string, string>();
   private blockedSources = new Map<string, number>();
   private completions = new Map<string, { promise: Promise<void>; done: () => void }>();
+  private releaseJob({ jobId, track }: DownloadJob): void {
+    const source = track.youtubeId;
+    if (source && this.activeSources.get(source) === jobId) this.activeSources.delete(source);
+    this.completions.get(jobId)?.done();
+    this.completions.delete(jobId);
+  }
   private initialization: Promise<void> | null = null;
   private restored = false;
   private persistence: Promise<void> = Promise.resolve();
@@ -414,10 +420,7 @@ export class DownloadStore {
   private dropAutomatic(pending: Set<string>): void {
     if (!pending.size) return;
     for (const id of pending) {
-      const source = this.index.get(id)?.track.youtubeId;
-      if (source && this.activeSources.get(source) === id) this.activeSources.delete(source);
-      this.completions.get(id)?.done();
-      this.completions.delete(id);
+      this.releaseJob(this.index.get(id)!);
       this.drop(id);
     }
     this.order = this.order.filter((id) => !pending.has(id));
@@ -455,9 +458,7 @@ export class DownloadStore {
       for (const queued of batch) {
         const job = this.index.get(queued.jobId);
         if (job !== queued || job.stage !== 'queued') continue;
-        this.activeSources.delete(job.track.youtubeId!);
-        this.completions.get(job.jobId)?.done();
-        this.completions.delete(job.jobId);
+        this.releaseJob(job);
         this.update(job.jobId, { stage: 'interrupted', error: String(error) });
       }
       throw error;
@@ -740,11 +741,7 @@ export class DownloadStore {
       this.started.delete(jobId);
       this.cancelled.delete(jobId);
       this.running.delete(jobId);
-      if (this.index.get(jobId)?.stage !== 'waiting') {
-        this.activeSources.delete(track.youtubeId!);
-        this.completions.get(jobId)?.done();
-        this.completions.delete(jobId);
-      }
+      if (this.index.get(jobId)?.stage !== 'waiting') this.releaseJob(job);
       // Retention is indexed too: no queue-wide scan after every completed transfer.
       const dropped = new Set<string>();
       while (this.history.size > 200 || (dropped.size > 0 && this.history.size > 100)) {
@@ -782,10 +779,8 @@ export class DownloadStore {
     this.cancelled.add(jobId);
     if (!this.running.has(jobId)) {
       this.update(jobId, { stage: 'cancelled' });
-      this.completions.get(jobId)?.done();
-      this.completions.delete(jobId);
+      this.releaseJob(job);
       this.cancelled.delete(jobId);
-      this.activeSources.delete(job.track.youtubeId!);
       await this.persist().catch((error) => toasts.show(error));
       return;
     }
@@ -808,9 +803,7 @@ export class DownloadStore {
           if (this.started.has(job.jobId)) cancellations.push(this.sendCancel(job.jobId));
           return { ...job, stage: 'cancelling' };
         }
-        this.activeSources.delete(job.track.youtubeId!);
-        this.completions.get(job.jobId)?.done();
-        this.completions.delete(job.jobId);
+        this.releaseJob(job);
         return { ...job, stage: 'cancelled' };
       });
       await Promise.all(cancellations);
