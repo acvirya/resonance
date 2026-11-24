@@ -35,7 +35,6 @@ pub fn run() {
         context
     };
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(desktop::DesktopState::default())

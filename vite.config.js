@@ -18,7 +18,6 @@ export default defineConfig(() => ({
       '@tauri-apps/api/path',
       '@tauri-apps/api/window',
       '@tauri-apps/plugin-dialog',
-      '@tauri-apps/plugin-opener',
       'lucide-svelte',
     ],
   },
