@@ -119,7 +119,7 @@ fn killed_undo_recovers_its_durable_file_plan_and_can_be_repeated() {
                 Some(b"artwork"),
             )
             .unwrap();
-        db.remove("abcdefghijk").unwrap();
+        db.track_batch(vec![track()], "remove", None).unwrap();
         drop(db);
         kill_at(command(root.path(), "undo"), root.path(), checkpoint);
         let db = Catalogue::new(root.path()).unwrap();
@@ -213,7 +213,8 @@ fn usage_accounts_for_audio_quarantine_staging_and_database_after_deletion() {
     assert_eq!(before.download_tracks, 1);
     assert!(before.download_bytes > 0 && before.download_bytes < before.asset_bytes);
     assert_eq!(before.cache_bytes, 0);
-    db.remove_download("abcdefghijk").unwrap();
+    db.track_batch(vec![track()], "delete-download", None)
+        .unwrap();
     let after = db.storage().storage_usage().unwrap();
     assert_eq!(after.asset_bytes, 0);
     assert_eq!(after.download_bytes, 0);
@@ -237,7 +238,7 @@ fn failed_undo_manifest_write_returns_media_to_quarantine_before_retry() {
             Some(b"artwork"),
         )
         .unwrap();
-    db.remove("abcdefghijk").unwrap();
+    db.track_batch(vec![track()], "remove", None).unwrap();
     drop(db);
     let output = command(root.path(), "undo")
         .env("RESONANCE_TEST_DISK_FULL_AT", "undo-manifest")

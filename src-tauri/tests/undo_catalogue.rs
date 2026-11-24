@@ -13,9 +13,9 @@ fn undo(db: &Catalogue) {
 fn undo_preserves_embedded_nul_unicode_and_expires_old_events() {
     let dir = tempfile::tempdir().unwrap();
     let db = Catalogue::new(dir.path()).unwrap();
-    db.playlist_mutate("mix", "create", Some("未だ\0青い '".into()), None, None)
+    db.playlist_mutate("mix", "create", Some("未だ\0青い '".into()), None)
         .unwrap();
-    db.playlist_mutate("mix", "rename", Some("New".into()), None, None)
+    db.playlist_mutate("mix", "rename", Some("New".into()), None)
         .unwrap();
     undo(&db);
     assert_eq!(
@@ -26,7 +26,7 @@ fn undo_preserves_embedded_nul_unicode_and_expires_old_events() {
     sql.execute("UPDATE undo_events SET created=0", []).unwrap();
     assert!(db.undo_history().unwrap().is_empty());
     for i in 0..55 {
-        db.playlist_mutate("mix", "rename", Some(format!("Name {i}")), None, None)
+        db.playlist_mutate("mix", "rename", Some(format!("Name {i}")), None)
             .unwrap();
     }
     assert_eq!(db.undo_history().unwrap().len(), 50);
@@ -121,14 +121,13 @@ fn undo_favorite_auto_add_and_playlist_cascade_is_lifo_and_atomic() {
     undo(&db);
     let restored = db.get("abcdefghijk").unwrap().unwrap();
     assert!(!restored.in_library && restored.is_favorite != Some(true));
-    db.playlist_mutate("test", "create", Some("Mix".into()), None, None)
+    db.playlist_mutate("test", "create", Some("Mix".into()), None)
         .unwrap();
-    db.playlist_mutate("test", "add", None, None, Some(track("abcdefghijk")))
+    db.track_batch(vec![track("abcdefghijk")], "playlist-add", Some("test"))
         .unwrap();
     let earlier = db.undo_history().unwrap()[1].id.clone();
     assert!(db.undo_change(&earlier).is_err());
-    db.playlist_mutate("test", "delete", None, None, None)
-        .unwrap();
+    db.playlist_mutate("test", "delete", None, None).unwrap();
     undo(&db);
     assert_eq!(
         db.query(Query {
@@ -156,9 +155,9 @@ fn undo_removal_restores_audio_cover_favorite_and_playlist_without_rewriting_aud
     let dir = tempfile::tempdir().unwrap();
     let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track("abcdefghijk"), "favorite").unwrap();
-    db.playlist_mutate("test", "create", Some("Mix".into()), None, None)
+    db.playlist_mutate("test", "create", Some("Mix".into()), None)
         .unwrap();
-    db.playlist_mutate("test", "add", None, None, Some(track("abcdefghijk")))
+    db.track_batch(vec![track("abcdefghijk")], "playlist-add", Some("test"))
         .unwrap();
     let audio = dir.path().join("staging/test.m4a");
     std::fs::write(&audio, b"immutable audio").unwrap();
@@ -175,7 +174,8 @@ fn undo_removal_restores_audio_cover_favorite_and_playlist_without_rewriting_aud
         )
         .unwrap();
     let source = db.storage().asset_dir("abcdefghijk");
-    db.remove("abcdefghijk").unwrap();
+    db.track_batch(vec![track("abcdefghijk")], "remove", None)
+        .unwrap();
     assert!(!source.exists());
     undo(&db);
     assert_eq!(
@@ -197,7 +197,8 @@ fn undo_removal_restores_audio_cover_favorite_and_playlist_without_rewriting_aud
         .total,
         1
     );
-    db.remove_download("abcdefghijk").unwrap();
+    db.track_batch(vec![track("abcdefghijk")], "delete-download", None)
+        .unwrap();
     undo(&db);
     assert!(db.get("abcdefghijk").unwrap().unwrap().downloaded);
 }
@@ -220,7 +221,8 @@ fn undo_after_audio_eviction_restores_catalogue_without_claiming_offline_availab
             None,
         )
         .unwrap();
-    db.remove("abcdefghijk").unwrap();
+    db.track_batch(vec![track("abcdefghijk")], "remove", None)
+        .unwrap();
     let undo_root = dir.path().join("undo");
     assert!(undo_root.starts_with(dir.path()));
     std::fs::remove_dir_all(undo_root).unwrap();
@@ -246,9 +248,9 @@ fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_histo
     let dir = tempfile::tempdir().unwrap();
     let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track("abcdefghijk"), "favorite").unwrap();
-    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None)
         .unwrap();
-    db.playlist_mutate("mix", "add", None, None, Some(track("abcdefghijk")))
+    db.track_batch(vec![track("abcdefghijk")], "playlist-add", Some("mix"))
         .unwrap();
     let source = dir.path().join("staging/source");
     std::fs::write(&source, b"immutable audio").unwrap();
@@ -323,7 +325,7 @@ fn startup_migrates_legacy_undo_schema_without_changing_catalogue_audio_or_histo
     let restored = db.get("abcdefghijk").unwrap().unwrap();
     assert_eq!(restored.title, "Original");
     assert!(restored.in_library && restored.downloaded && restored.is_favorite == Some(true));
-    db.playlist_mutate("mix", "rename", Some("Changed".into()), None, None)
+    db.playlist_mutate("mix", "rename", Some("Changed".into()), None)
         .unwrap();
     undo(&db);
     assert_eq!(
@@ -354,7 +356,8 @@ fn legacy_pending_undo_can_be_retried_without_losing_quarantined_or_partly_resto
             )
             .unwrap();
         let active = db.storage().asset_dir("abcdefghijk");
-        db.remove("abcdefghijk").unwrap();
+        db.track_batch(vec![track("abcdefghijk")], "remove", None)
+            .unwrap();
         let history = db.undo_history().unwrap();
         let event = history[0].id.clone();
         let quarantine = dir

@@ -28,9 +28,9 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     let dir = tempfile::tempdir().unwrap();
     let db = Catalogue::new(dir.path()).unwrap();
     db.remember(track(), "favorite").unwrap();
-    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None)
         .unwrap();
-    db.playlist_mutate("mix", "add", None, None, Some(track()))
+    db.track_batch(vec![track()], "playlist-add", Some("mix"))
         .unwrap();
     let audio = dir.path().join("staging/source");
     std::fs::write(&audio, b"immutable audio").unwrap();

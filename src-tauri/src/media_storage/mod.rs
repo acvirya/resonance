@@ -265,23 +265,6 @@ impl MediaStorage {
             .optional()
             .map_err(err)
     }
-    pub fn remove_download(&self, id: &str) -> Result<()> {
-        crate::models::validate_youtube_id(id)?;
-        let _guard = self.lock_assets()?;
-        let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
-        crate::history::begin(&tx, "Delete download")?;
-        tx.execute(
-            "UPDATE tracks SET generation=generation+1 WHERE youtube_id=?1",
-            [id],
-        )
-        .map_err(err)?;
-        self.schedule_removal(&tx, id, true)?;
-        crate::history::finish(&tx)?;
-        tx.commit().map_err(err)?;
-        self.retry_cleanup()?;
-        Ok(())
-    }
     #[allow(clippy::too_many_arguments)]
     pub fn publish(
         &self,

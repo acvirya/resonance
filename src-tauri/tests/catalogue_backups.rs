@@ -1,6 +1,23 @@
 use tauri_app_lib::catalogue::{Catalogue, Query, backups as catalogue_backups};
 
 #[test]
+fn opening_a_newer_profile_leaves_its_database_and_journal_mode_untouched() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("data");
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("local.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE future(value TEXT); INSERT INTO future VALUES('saved'); PRAGMA user_version=999;").unwrap();
+    drop(db);
+    let original = std::fs::read(&path).unwrap();
+
+    let error = Catalogue::new(root.path()).err().unwrap();
+    assert!(error.contains("newer version"));
+    assert!(std::fs::read(path).unwrap() == original, "profile changed");
+    assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
+}
+
+#[test]
 fn daily_snapshots_are_bounded_and_skip_until_next_day() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();

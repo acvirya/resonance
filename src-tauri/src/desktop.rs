@@ -132,11 +132,6 @@ pub fn desktop_status(state: tauri::State<'_, DesktopState>) -> Result<Vec<Strin
 }
 
 #[tauri::command]
-pub fn hide_to_tray(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.hide().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub fn set_mini_player(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, DesktopState>,

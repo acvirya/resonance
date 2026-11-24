@@ -3,6 +3,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true })
 import { invoke } from '@tauri-apps/api/core';
 import { PlaylistStore } from './playlists.svelte';
 import { library } from './library.svelte';
+import { toasts } from './toasts.svelte';
 const song = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',
@@ -14,43 +15,56 @@ beforeEach(() => {
   localStorage.clear();
   vi.mocked(invoke).mockReset();
 });
-it('serializes incremental mutations and reads exact membership without copying playlist tracks', async () => {
+it('finishes a pending summary read before publishing a newer playlist mutation', async () => {
   const store = new PlaylistStore();
-  vi.mocked(invoke).mockImplementation(async (command, args) =>
-    command === 'playlist_memberships'
-      ? ['mix']
-      : command === 'library_tracks'
-        ? [{ ...song, inLibrary: true, isFavorite: false }]
-        : [{ id: 'mix', name: 'Mix', tracks: [], trackCount: 1 }],
+  let finish!: (items: unknown[]) => void;
+  const updated = { id: 'mix', name: 'Renamed', tracks: [], trackCount: 1 };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'playlist_catalogue')
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    if (command === 'playlist_mutate') return [updated];
+    if (command === 'playlist_memberships_many') return { abcdefghijk: ['mix'] };
+    return [];
+  });
+  const initial = store.hydrate();
+  store.rename('mix', 'Renamed');
+  const membership = store.containingPlaylists([song]);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  expect(invoke).toHaveBeenCalledTimes(1);
+  finish([{ ...updated, name: 'Old' }]);
+  await initial;
+  expect(await membership).toEqual(new Set(['mix']));
+  expect(store.items).toEqual([updated]);
+});
+it('creates a playlist and adds a single track with one catalogue mutation', async () => {
+  const store = new PlaylistStore();
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'track_batch' ? { changeId: 'event', tracks: [{ ...song, inLibrary: true }] } : [],
   );
-  store.rename('mix', 'Mix');
-  store.add('mix', song);
-  await store.loadMembership(song);
-  expect(store.contains('mix', song)).toBe(true);
-  expect(store.items[0].tracks).toEqual([]);
+  await store.changeTracks([song], 'playlist-add', undefined, 'Mix');
+  expect(invoke).toHaveBeenCalledWith('track_batch', {
+    tracks: [song],
+    action: 'playlist-add',
+    newPlaylistName: 'Mix',
+  });
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'track_batch')).toHaveLength(1);
+  expect(invoke).not.toHaveBeenCalledWith('playlist_mutate', expect.anything());
   expect(library.isInLibrary(song)).toBe(true);
-  expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toEqual([
-    'playlist_mutate',
-    'undo_history',
-    'playlist_mutate',
-    'library_tracks',
-    'undo_history',
-    'playlist_memberships',
-  ]);
-  expect(localStorage.getItem('resonance.v1.playlists')).toBeNull();
 });
-it('clears cached membership and reloads summaries after a library removal', async () => {
+it('reports a failed summary refresh without presenting a committed playlist as unsaved', async () => {
   const store = new PlaylistStore();
-  store.items = [{ id: 'mix', name: 'Mix', tracks: [], trackCount: 1 }];
-  vi.mocked(invoke).mockResolvedValueOnce(['mix']);
-  await store.loadMembership(song);
-  expect(store.contains('mix', song)).toBe(true);
-  vi.mocked(invoke).mockResolvedValueOnce([{ id: 'mix', name: 'Mix', tracks: [], trackCount: 0 }]);
-  await store.refreshAfterRemoval(song);
-  expect(store.contains('mix', song)).toBe(false);
-  expect(store.items[0].trackCount).toBe(0);
-  expect(invoke).toHaveBeenLastCalledWith('playlist_catalogue');
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'playlist_catalogue') throw new Error('summary unavailable');
+    return command === 'track_batch' ? { changeId: 'event', tracks: [song] } : [];
+  });
+  await store.changeTracks([song], 'playlist-add', undefined, 'Mix');
+  expect(store.revision).toBe(1);
+  expect(toasts.items.some((item) => item.message.includes('Playlist saved'))).toBe(true);
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'track_batch')).toHaveLength(1);
 });
+
 it('loads playlist audio in bounded batches only for an explicit queue action', async () => {
   const store = new PlaylistStore();
   vi.mocked(invoke).mockImplementation(async (_command, args) => {

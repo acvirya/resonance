@@ -616,10 +616,6 @@ export async function installTauriFixture(
                   incomplete: 0,
                   repaired: args.repair,
                 };
-              case 'playlist_memberships':
-                return db.playlists
-                  .filter((p: any) => p.tracks.some((t: Song) => t.youtubeId === args.youtubeId))
-                  .map((p: any) => p.id);
               case 'playlist_memberships_many':
                 return Object.fromEntries(
                   (args.youtubeIds as string[]).map((id) => [
@@ -631,7 +627,6 @@ export async function installTauriFixture(
                 );
               case 'playlist_mutate': {
                 const p = db.playlists.find((p: any) => p.id === args.id);
-                const track = args.track as Song;
                 switch (args.action) {
                   case 'create':
                     db.playlists.push({ id: args.id, name: args.name, tracks: [] });
@@ -648,16 +643,7 @@ export async function installTauriFixture(
                   case 'delete':
                     db.playlists = db.playlists.filter((p: any) => p.id !== args.id);
                     break;
-                  default: {
-                    const exists = p.tracks.some((t: Song) => t.id === track.id);
-                    if (args.action === 'remove' || (args.action === 'toggle' && exists))
-                      p.tracks = p.tracks.filter((t: Song) => t.id !== track.id);
-                    else {
-                      if (!exists) p.tracks.push(track);
-                      db.records[track.id] = { ...get(track), inLibrary: true };
-                    }
-                    break;
-                  }
+                  default: throw new Error('Invalid playlist action');
                 }
                 persist();
                 return catalogue();
@@ -785,27 +771,6 @@ export async function installTauriFixture(
                 db.records[track.id] = updated;
                 persist();
                 return updated;
-              }
-              case 'delete_download': {
-                const track = all().find((t) => t.youtubeId === args.youtubeId)!;
-                db.records[track.id] = { ...track, downloaded: false, filePath: undefined };
-                persist();
-                return db.records[track.id];
-              }
-              case 'library_remove': {
-                const track = all().find((t) => t.youtubeId === args.youtubeId);
-                if (track)
-                  db.records[track.id] = {
-                    ...track,
-                    inLibrary: false,
-                    isFavorite: false,
-                    downloaded: false,
-                    filePath: undefined,
-                  };
-                for (const p of db.playlists)
-                  p.tracks = p.tracks.filter((t: Song) => t.youtubeId !== args.youtubeId);
-                persist();
-                return;
               }
               case 'library_cover':
                 return null;

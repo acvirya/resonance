@@ -98,7 +98,7 @@ Mutex per video menyatukan download bersamaan. Cache dan download memakai objek 
 
 ## Cache dan penghapusan
 
-Cache memiliki dua batas yang berlaku bersamaan: 500 track dan 5 GB (1024³ byte) secara default; masing-masing 0 menonaktifkan batas tersebut. LRU menghapus aset tanpa pin sampai kedua batas terpenuhi. Audio tunggal yang melebihi batas ukuran tidak dicache. Settings memisahkan jumlah/ukuran byte audio cache dan download offline. `delete_download` membatalkan transfer sumber, menaikkan generation dan menghapus aset/cover tanpa mengubah Collections, favorit, playlist atau riwayat; publikasi lama tidak dapat mengembalikan download tersebut.
+Cache memiliki dua batas yang berlaku bersamaan: 500 track dan 5 GB (1024³ byte) secara default; masing-masing 0 menonaktifkan batas tersebut. LRU menghapus aset tanpa pin sampai kedua batas terpenuhi. Audio tunggal yang melebihi batas ukuran tidak dicache. Settings memisahkan jumlah/ukuran byte audio cache dan download offline. `track_batch` dengan aksi `delete-download` membatalkan transfer sumber, menaikkan generation dan menghapus aset/cover tanpa mengubah Collections, favorit, playlist atau riwayat; publikasi lama tidak dapat mengembalikan download tersebut.
 
 Settings menyediakan `clear_audio_cache` untuk menghapus seluruh aset tanpa pin, tanpa mengubah preferensi cache, keanggotaan Collections atau download offline. Clear dan publikasi transfer diserialisasi dengan generation guard bersama; transfer yang dimulai sebelum clear tidak dapat mengisi ulang cache. I/O tetap berjalan pada blocking pool. Frontend mengantrekan clear bersama konfigurasi cache, menggabungkan klik berulang, menampilkan progress dan memperbolehkan retry setelah toast error.
 
@@ -109,6 +109,8 @@ Remove from library membatalkan job download sumber tersebut, mengosongkan membe
 Cleanup hanya menerima path direktori sumber terkelola. File Windows yang sedang dipakai dapat tertunda; maintenance mencoba lagi setiap 15 detik dan sebelum publikasi sumber tersebut. Publikasi baru ditahan sampai cleanup lama selesai. Riwayat tetap ada dan dapat kembali memakai stream. File eksternal pengguna tidak menjadi target cleanup.
 
 ## Migrasi
+
+Saat membuka profil, aplikasi membaca versi SQLite melalui koneksi hanya-baca. Jika versinya lebih tinggi daripada yang didukung aplikasi, startup berhenti sebelum memasang tabel atau trigger dan sebelum mengganti mode jurnal.
 
 Upgrade skema SQLite ke versi 2 berjalan sekali dalam transaksi: favorit, isi playlist, dan download eksplisit lama yang belum menjadi anggota dimasukkan ke Collections tanpa menghapus referensi pengguna. Trigger Favorite dan penambahan relasi playlist menegakkan keanggotaan yang sama untuk mutasi biasa maupun import lama. Marker versi mencegah startup berikutnya memulihkan lagu yang sudah dihapus pengguna.
 
@@ -188,11 +190,11 @@ Title bar menggantikan dekorasi Windows. Menu nama Resonance menyediakan mini/fu
 
 ## IPC dan pengujian
 
-- Katalog: `library_query`, `library_tracks`, `library_action`, `library_remove`, `library_cover`, `delete_download`, `available_audio_ids`, `track_batch`.
+- Katalog: `library_query`, `library_tracks`, `library_action`, `library_cover`, `available_audio_ids`, `track_batch`.
 - Migrasi: `library_migration`, `library_import`, `library_migrate_asset`, `library_migrate_playlist`.
-- Playlist: `playlist_catalogue`, `playlist_mutate`, `playlist_memberships`, `playlist_memberships_many`.
+- Playlist: `playlist_catalogue`, `playlist_mutate`, `playlist_memberships_many`.
 - Online: `search_online`, `online_metadata`, `resolve_stream`, `prepare_stream`, `cancel_prepared_stream`, `consume_prepared_stream`, `online_status`, `download_track`, `cancel_download`, `configure_audio_cache`, `audio_cache_status`, `clear_audio_cache`.
-- Desktop: `desktop_status`, `set_mini_player`, `set_close_behavior`, `hide_to_tray`, `notify_track`.
+- Desktop: `desktop_status`, `set_mini_player`, `set_close_behavior`, `notify_track`.
 
 Event download-progress berisi jobId/percent/stage dan media-control membawa action. Model IPC memakai camelCase. Endpoint scanner, tag writer dan audio Rodio lama tidak lagi didaftarkan.
 
@@ -216,7 +218,7 @@ Fitur baru yang mengubah data harus memasukkan tabel/kolom ke registry, membuka 
 
 Pilihan banyak lagu menggunakan Ctrl/Meta untuk toggle, Shift untuk rentang dan tekan lama 500 ms pada sentuhan; gerakan lebih dari 10 px membatalkan tekan lama agar scroll tetap alami. Pilihan terikat halaman hasil (maksimal 200 track untuk katalog), bertahan terhadap pengayaan metadata, dan direset saat pencarian/filter/pagination berubah. Toolbar menyediakan download, Collections, playlist, queue next/last, penghapusan download dan penghapusan Collections dengan penjelasan dampak.
 
-`track_batch` memvalidasi seluruh input dan menduplikasi ID YouTube sebelum satu transaksi writer dan satu event Undo. Membuat playlist beserta anggotanya juga satu transaksi. Pembacaan membership beberapa lagu memakai IPC batch maksimal 200 ID, mempertahankan status setiap lagu. Download kelompok menyimpan ID event Undo pada job IndexedDB; publikasi audio asinkron bergabung ke event tersebut. Undo membatalkan job terkait, menunggu transfer berhenti, lalu membalik katalog/aset. Publikasi yang terlambat ditolak setelah event di-Undo atau kedaluwarsa. Queue memakai satu snapshot Undo untuk setiap penyisipan kelompok.
+`track_batch` memvalidasi seluruh input, memproses setiap ID YouTube sekali dalam satu transaksi tulis, dan mencatat satu aksi Undo. Membuat playlist beserta anggotanya juga satu transaksi. Pemilih playlist memakai jalur ini untuk satu lagu maupun pilihan banyak lagu. Pemilih membaca keanggotaan dalam batch maksimal 200 ID pada satu snapshot SQLite per batch, lalu menampilkan centang untuk playlist yang memuat seluruh pilihan. Hasil hanya disimpan selama menu terbuka. Pembacaan ringkasan dan mutasi atribut playlist diurutkan di store agar hasil startup yang terlambat tidak menimpa perubahan pengguna. Download kelompok menyimpan ID event Undo pada job IndexedDB; publikasi audio asinkron bergabung ke event tersebut. Undo membatalkan job terkait, menunggu transfer berhenti, lalu membalik katalog/aset. Publikasi yang terlambat ditolak setelah event di-Undo atau kedaluwarsa. Queue memakai satu snapshot Undo untuk setiap penyisipan kelompok.
 
 Penghapusan satu lagu maupun kelompok memakai jalur `track_batch` yang sama untuk menghapus download atau keanggotaan Collections. Jalur ini memblokir enqueue ulang sumber yang dipilih, membatalkan rencana menunggu/aktif dan menunggu transfer berhenti sebelum mutasi katalog. Sumber lain tetap berjalan. Job yang dibatalkan menyimpan referensi event Undo di IndexedDB selama 24 jam; Undo katalog mengembalikan rencana sebagai interrupted tanpa memulai transfer otomatis. Retensi memakai indeks dan satu timer per kelompok, sehingga kedaluwarsa tetap berjalan ketika aplikasi terus terbuka tanpa menelusuri seluruh antrean. Kegagalan mutasi juga meninggalkan rencana yang bisa di-Resume; kegagalan inisialisasi IndexedDB tidak menjalankan penghapusan native dan bisa dicoba ulang pada sesi yang sama. Handler native membatalkan transfer sumber setelah memvalidasi seluruh pilihan; generation tetap melindungi publikasi terlambat.
 

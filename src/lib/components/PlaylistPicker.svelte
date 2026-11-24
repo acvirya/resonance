@@ -1,24 +1,44 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { Plus, ArrowLeft, Check, Search } from 'lucide-svelte';
-  import { trackBatch } from '$lib/services/track-batch';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import type { Track } from '$lib/types/music';
   let {
-    track,
-    tracks: batch,
+    tracks,
     anchor,
     autofocus = true,
     onback,
   }: {
-    track?: Track;
-    tracks?: Track[];
+    tracks: Track[];
     anchor: HTMLElement;
     autofocus?: boolean;
     onback: () => void;
   } = $props();
-  const tracks = $derived(batch ?? (track ? [track] : []));
+  let membership = $state.raw<Set<string> | null>(null);
+  let readFailed = $state(false);
+  let retry = $state(0);
+  $effect(() => {
+    playlists.revision;
+    retry;
+    let active = true;
+    membership = null;
+    readFailed = false;
+    void playlists
+      .containingPlaylists(tracks)
+      .then((result) => {
+        if (active) membership = result;
+      })
+      .catch((error) => {
+        if (active) {
+          readFailed = true;
+          toasts.show(error);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  });
   let saving = $state(false);
   let search = $state(''),
     name = $state(''),
@@ -34,7 +54,6 @@
     ),
   );
   onMount(() => {
-    void playlists.loadMembershipMany(tracks).catch((error) => toasts.show(error));
     const rect = anchor.getBoundingClientRect();
     width = Math.min(300, window.innerWidth - 16);
     height = Math.min(440, window.innerHeight - 16);
@@ -52,10 +71,7 @@
     if (saving) return;
     saving = true;
     try {
-      if (batch) {
-        await trackBatch(tracks, 'playlist-add', undefined, name);
-        await playlists.loadMembershipMany(tracks);
-      } else if (track) playlists.add(playlists.create(name), track);
+      await playlists.changeTracks(tracks, 'playlist-add', undefined, name);
       creating = false;
       name = '';
       search = '';
@@ -75,7 +91,7 @@
       return;
     }
     if (e.key === 'Tab') {
-      const controls = [...panel.querySelectorAll<HTMLElement>('button,input')];
+      const controls = [...panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled')];
       if (e.shiftKey && document.activeElement === controls[0]) {
         e.preventDefault();
         controls.at(-1)?.focus();
@@ -85,7 +101,7 @@
       }
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      const controls = [...panel.querySelectorAll<HTMLElement>('button,input')];
+      const controls = [...panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled')];
       const index = controls.indexOf(document.activeElement as HTMLElement);
       e.preventDefault();
       controls[
@@ -150,20 +166,24 @@
       >
     </form>{/if}
   <div class="min-h-0 overflow-y-auto border-t border-zinc-800 pt-1">
+    {#if readFailed}<button class="button-secondary" onclick={() => retry++}
+        >Retry loading playlists</button
+      >{/if}
     {#each filtered as playlist (playlist.id)}
-      {@const checked = tracks.every((t) => playlists.contains(playlist.id, t))}
+      {@const checked = membership?.has(playlist.id) ?? false}
       <button
         role="menuitemcheckbox"
         aria-checked={checked}
         class="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm hover:bg-zinc-800"
-        disabled={saving}
+        disabled={saving || membership === null}
         onclick={async () => {
           saving = true;
           try {
-            if (batch) {
-              await trackBatch(tracks, checked ? 'playlist-remove' : 'playlist-add', playlist.id);
-              await playlists.loadMembershipMany(tracks);
-            } else if (track) playlists.toggleTrack(playlist.id, track);
+            await playlists.changeTracks(
+              tracks,
+              checked ? 'playlist-remove' : 'playlist-add',
+              playlist.id,
+            );
           } catch (error) {
             toasts.show(error);
           } finally {

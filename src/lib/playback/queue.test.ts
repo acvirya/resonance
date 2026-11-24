@@ -61,6 +61,26 @@ it('undoes duplicate removal, clear and reorder with stable IDs, while play/next
   expect(queue.currentTrack?.queueEntryId).toBe(entries[2].queueEntryId);
   expect(player.restorePosition).toHaveBeenCalled();
 });
+it('keeps the first song and subsequent insertions while the first audio load is pending', async () => {
+  const queue = new QueueStore();
+  let finish!: (success: boolean) => void;
+  vi.mocked(player.loadTrack).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const playing = queue.playTrackSolo(tracks[0]);
+  queue.queueLast(tracks[2]);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  queue.queueNext(tracks[1]);
+  queue.queueMany([tracks[1]], 'last');
+  finish(true);
+  expect(await playing).toBe(true);
+  expect(queue.currentTrack?.id).toBe('a');
+  expect(queue.queue.map((track) => track.id)).toEqual(['a', 'b', 'c', 'b']);
+});
+
 it('offers retry/skip and excludes permanent failures even across repeated queue cycles', async () => {
   const queue = new QueueStore();
   queue.setQueue([tracks[0], tracks[1], tracks[1], tracks[2]]);

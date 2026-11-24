@@ -3,7 +3,7 @@ use crate::{
     catalogue::{Catalogue, canonical},
     history,
     models::Track,
-    persistence::now,
+    persistence::{err, now},
 };
 use rusqlite::params;
 
@@ -24,16 +24,21 @@ impl Catalogue {
         }
         let db = self.connect()?;
         let mut query = db
-            .prepare_cached("SELECT playlist_id FROM playlist_tracks WHERE youtube_id=?1")
-            .map_err(|e| e.to_string())?;
+            .prepare(
+                "SELECT sources.value, p.playlist_id FROM
+             (SELECT DISTINCT value FROM json_each(?1)) AS sources
+             LEFT JOIN playlist_tracks p ON p.youtube_id = sources.value",
+            )
+            .map_err(err)?;
+        let rows = query
+            .query_map([serde_json::to_string(&ids).map_err(err)?], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .map_err(err)?;
         let mut result = std::collections::HashMap::new();
-        for id in ids {
-            let playlists = query
-                .query_map([&id], |r| r.get::<_, String>(0))
-                .map_err(|e| e.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            result.insert(id, playlists);
+        for row in rows {
+            let (id, playlist) = row.map_err(err)?;
+            result.entry(id).or_insert_with(Vec::new).extend(playlist);
         }
         Ok(result)
     }

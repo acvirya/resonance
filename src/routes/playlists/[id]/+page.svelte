@@ -197,7 +197,7 @@
         resetKey={resultKey}
         {tracks}
         indexOffset={view.offset}
-        onRemove={(index) => playlists.removeTrack(playlist.id, index, tracks[index])}
+        onRemove={(index) => void playlists.changeTracks([tracks[index]], 'playlist-remove', playlist.id).catch((error) => toasts.show(error))}
       />{:else}<EmptyState
         title="This playlist is empty"
         description="Use Add to playlist on a track in Collections or Explore."

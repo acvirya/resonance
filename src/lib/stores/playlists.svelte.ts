@@ -1,11 +1,10 @@
-import { SvelteMap } from 'svelte/reactivity';
 import type { Track } from '$lib/types/music';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { toasts } from './toasts.svelte';
 import { readSaved, save } from '$lib/services/storage';
-import { cataloguePageSize, lookupCatalogue, queryCatalogue } from '$lib/services/catalogue-query';
-import { library } from './library.svelte';
+import { cataloguePageSize, queryCatalogue } from '$lib/services/catalogue-query';
 import { undo } from './undo.svelte';
+import { library } from './library.svelte';
 
 export interface Playlist {
   id: string;
@@ -66,81 +65,82 @@ export function readStoredPlaylists(): Playlist[] {
 export class PlaylistStore {
   items = $state.raw<Playlist[]>([]);
   revision = $state(0);
-  private membership = new SvelteMap<string, boolean>();
   restore(): void {
     this.items = readStoredPlaylists();
   }
   private tail: Promise<unknown> = Promise.resolve();
-  async hydrate(): Promise<void> {
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(operation);
+    this.tail = result.catch(() => {});
+    return result;
+  }
+  private async readSummaries(): Promise<void> {
     this.items = (await invoke<Playlist[]>('playlist_catalogue')) ?? [];
-    this.membership.clear();
     this.revision++;
   }
+  hydrate(): Promise<void> {
+    return this.serialize(() => this.readSummaries());
+  }
   private commit(items: Playlist[], label?: string): void {
+    save('playlists', items);
     if (label) {
       const previous = this.items;
       undo.record(label, () => {
         this.commit(previous);
-        this.revision++;
       });
     }
-    save('playlists', items);
     this.items = items;
+    this.revision++;
   }
   private mutate(id: string, action: string, args: Record<string, unknown> = {}): void {
-    this.tail = this.tail
-      .catch(() => {})
-      .then(async () => {
-        const items = await invoke<Playlist[]>('playlist_mutate', { id, action, ...args });
-        if (items) this.items = items;
-        const track = args.track as Track | undefined;
-        if (track) {
-          const saved = track.youtubeId ? await lookupCatalogue([track.youtubeId]) : [];
-          if (saved?.[0]) {
-            library.applyTrack(saved[0]);
-            library.publishDownloadMembership(saved);
-          }
-        }
+    void this.serialize(async () => {
+      try {
+        this.items = await invoke<Playlist[]>('playlist_mutate', { id, action, ...args });
         this.revision++;
-        await undo.refresh();
-      })
-      .catch(async (error) => {
+      } catch (error) {
         toasts.show(error);
-        this.membership.clear();
-        await this.hydrate();
-      });
+        await this.readSummaries();
+        return;
+      }
+      await undo.refresh();
+    }).catch((error) => toasts.show(error));
   }
   async refreshAfterRemoval(track: Track): Promise<void> {
-    await this.tail;
-    this.membership.clear();
     if (isTauri()) await this.hydrate();
     else
       this.commit(
         this.items.map((p) => ({ ...p, tracks: p.tracks.filter((t) => t.id !== track.id) })),
       );
-    this.revision++;
   }
-  async loadMembership(track: Track): Promise<void> {
-    if (!isTauri()) return;
+  async containingPlaylists(tracks: Track[]): Promise<Set<string>> {
+    if (!tracks.length) return new Set();
+    if (!isTauri()) {
+      const selected = [...new Set(tracks.map((track) => track.id))];
+      return new Set(
+        this.items
+          .filter((playlist) => {
+            const members = new Set(playlist.tracks.map((track) => track.id));
+            return selected.every((id) => members.has(id));
+          })
+          .map((playlist) => playlist.id),
+      );
+    }
     await this.tail;
-    const ids = new Set(
-      await invoke<string[]>('playlist_memberships', { youtubeId: track.youtubeId }),
-    );
-    for (const p of this.items) this.membership.set(`${p.id}\0${track.youtubeId}`, ids.has(p.id));
-  }
-  async loadMembershipMany(tracks: Track[]): Promise<void> {
-    if (!isTauri()) return;
-    await this.tail;
-    const ids = [...new Set(tracks.flatMap((t) => (t.youtubeId ? [t.youtubeId] : [])))];
-    for (let offset = 0; offset < ids.length; offset += 200) {
+    const ids = [...new Set(tracks.flatMap((track) => (track.youtubeId ? [track.youtubeId] : [])))];
+    if (tracks.some((track) => !track.youtubeId)) return new Set();
+    const counts = new Map<string, number>();
+    for (let offset = 0; offset < ids.length; offset += cataloguePageSize) {
+      const batch = ids.slice(offset, offset + cataloguePageSize);
       const memberships = await invoke<Record<string, string[]>>('playlist_memberships_many', {
-        youtubeIds: ids.slice(offset, offset + 200),
+        youtubeIds: batch,
       });
-      for (const [source, values] of Object.entries(memberships)) {
-        const found = new Set(values);
-        for (const p of this.items) this.membership.set(`${p.id}\0${source}`, found.has(p.id));
+      for (const id of batch) {
+        for (const playlist of memberships[id] ?? []) {
+          counts.set(playlist, (counts.get(playlist) ?? 0) + 1);
+        }
       }
     }
+    return new Set([...counts].filter(([, count]) => count === ids.length).map(([id]) => id));
   }
   async allTracks(id: string): Promise<Track[]> {
     if (!isTauri()) return this.items.find((p) => p.id === id)?.tracks ?? [];
@@ -236,56 +236,50 @@ export class PlaylistStore {
       'Change playlist cover',
     );
   }
-  contains(id: string, track: Track): boolean {
-    if (isTauri()) return this.membership.get(`${id}\0${track.youtubeId}`) ?? false;
-    return !!this.items.find((p) => p.id === id)?.tracks.some((t) => t.id === track.id);
-  }
-  toggleTrack(id: string, track: Track): void {
+  async changeTracks(
+    tracks: Track[],
+    action: 'playlist-add' | 'playlist-remove',
+    playlistId?: string,
+    newName?: string,
+  ): Promise<void> {
+    if (!tracks.length) return;
     if (isTauri()) {
-      this.membership.set(`${id}\0${track.youtubeId}`, !this.contains(id, track));
-      this.mutate(id, 'toggle', { track });
-      return;
+      return this.serialize(async () => {
+        const saved = await library.batch(tracks, action, playlistId, newName);
+        const refreshTracks = async () => {
+          const { refreshCatalogueTracks } = await import('$lib/services/catalogue');
+          await refreshCatalogueTracks(saved.tracks);
+        };
+        const results = await Promise.allSettled([
+          this.readSummaries(),
+          refreshTracks(),
+          undo.refresh(),
+        ]);
+        if (results[0].status === 'rejected') this.revision++;
+        for (const result of results) {
+          if (result.status === 'rejected')
+            toasts.show(
+              `Playlist saved, but its view could not be refreshed: ${String(result.reason)}`,
+            );
+        }
+      });
     }
-    this.commit(
-      this.items.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              tracks: p.tracks.some((t) => t.id === track.id)
-                ? p.tracks.filter((t) => t.id !== track.id)
-                : [...p.tracks, track],
-            }
-          : p,
-      ),
-      'Change playlist tracks',
-    );
-  }
-  add(id: string, track: Track): void {
-    if (isTauri()) {
-      this.membership.set(`${id}\0${track.youtubeId}`, true);
-      this.mutate(id, 'add', { track });
-      return;
+    const items = [...this.items];
+    if (newName !== undefined) {
+      if (!newName.trim()) throw new Error('Enter a playlist name.');
+      playlistId = crypto.randomUUID();
+      items.push({ id: playlistId, name: newName.trim(), tracks: [] });
     }
-    this.commit(
-      this.items.map((p) =>
-        p.id === id && !p.tracks.some((t) => t.id === track.id)
-          ? { ...p, tracks: [...p.tracks, track] }
-          : p,
-      ),
-      'Add to playlist',
-    );
-  }
-  removeTrack(id: string, index: number, track?: Track): void {
-    if (isTauri()) {
-      if (track) this.mutate(id, 'remove', { track });
-      return;
+    const index = items.findIndex((playlist) => playlist.id === playlistId);
+    if (index < 0) throw new Error('Playlist not found');
+    const playlist = items[index];
+    const members = new Map(playlist.tracks.map((track) => [track.id, track]));
+    for (const track of tracks) {
+      if (action === 'playlist-remove') members.delete(track.id);
+      else if (!members.has(track.id)) members.set(track.id, track);
     }
-    this.commit(
-      this.items.map((p) =>
-        p.id === id ? { ...p, tracks: p.tracks.filter((_, i) => i !== index) } : p,
-      ),
-      'Remove from playlist',
-    );
+    items[index] = { ...playlist, tracks: [...members.values()] };
+    this.commit(items, newName !== undefined ? 'Create playlist' : 'Change playlist tracks');
   }
   replaceTrack(track: Track): void {
     if (isTauri()) {

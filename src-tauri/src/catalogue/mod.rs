@@ -704,28 +704,6 @@ impl Catalogue {
                     .into()
             })
     }
-    pub fn remove_download(&self, id: &str) -> Result<Track> {
-        self.storage.remove_download(id)?;
-        self.get(id)?.ok_or("Track not found".into())
-    }
-    pub fn remove(&self, id: &str) -> Result<()> {
-        crate::models::validate_youtube_id(id)?;
-        let _guard = self.storage.lock_assets()?;
-        let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
-        crate::history::begin(&tx, "Remove from Collections")?;
-        tx.execute(
-            "UPDATE tracks SET in_library=0,favorite=0,removed=1,generation=generation+1 WHERE youtube_id=?1",
-            [id],
-        )
-        .map_err(err)?;
-        tx.execute("DELETE FROM playlist_tracks WHERE youtube_id=?1", [id])
-            .map_err(err)?;
-        self.storage.schedule_removal(&tx, id, true)?;
-        crate::history::finish(&tx)?;
-        tx.commit().map_err(err)?;
-        self.storage.retry_cleanup()
-    }
 }
 
 #[derive(Serialize)]
@@ -781,10 +759,11 @@ impl Catalogue {
         action: &str,
         name: Option<String>,
         cover: Option<serde_json::Value>,
-        track: Option<Track>,
     ) -> Result<()> {
         let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
         if id.is_empty() || id.len() > 200 {
             return Err("Invalid playlist ID".into());
         }
@@ -796,13 +775,13 @@ impl Catalogue {
                 "delete" => "Delete playlist",
                 "pin" => "Pin playlist",
                 "cover" => "Change playlist cover",
-                _ => "Change playlist tracks",
+                _ => return Err("Invalid playlist action".into()),
             },
         )?;
         match action {
             "create" | "rename" => {
                 let name = name.unwrap_or_default().trim().to_string();
-                if name.is_empty() || name.len() > 800 {
+                if name.is_empty() || name.chars().count() > 200 {
                     return Err("Invalid playlist name".into());
                 }
                 if action == "create" {
@@ -834,20 +813,6 @@ impl Catalogue {
                 tx.execute("DELETE FROM playlists WHERE id=?1", [id])
                     .map_err(err)?;
             }
-            "toggle" | "add" | "remove" => {
-                let track = Self::upsert(&tx, track.ok_or("Track unavailable")?, false)?;
-                let source = track.youtube_id.unwrap();
-                let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2)",params![id,source],|r|r.get(0)).map_err(err)?;
-                if action == "remove" || (action == "toggle" && exists) {
-                    tx.execute(
-                        "DELETE FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2",
-                        params![id, source],
-                    )
-                    .map_err(err)?;
-                } else {
-                    tx.execute("INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,(SELECT COALESCE(MAX(position),-1)+1 FROM playlist_tracks WHERE playlist_id=?1))",params![id,source]).map_err(err)?;
-                }
-            }
             _ => return Err("Invalid playlist action".into()),
         }
         crate::history::finish(&tx)?;
@@ -861,84 +826,4 @@ pub struct Playlist {
     pub pinned: Option<bool>,
     pub cover: Option<serde_json::Value>,
     pub tracks: Vec<Track>,
-}
-impl Catalogue {
-    pub fn import_playlists(&self, items: Vec<Playlist>) -> Result<()> {
-        let mut db = self.connect()?;
-        {
-            let tx = db.transaction().map_err(err)?;
-            tx.execute("DELETE FROM playlists", []).map_err(err)?;
-            for playlist in items {
-                tx.execute(
-                    "INSERT INTO playlists VALUES(?1,?2,?3,?4)",
-                    params![
-                        playlist.id,
-                        playlist.name,
-                        playlist.pinned.unwrap_or(false),
-                        playlist.cover.map(|v| v.to_string())
-                    ],
-                )
-                .map_err(err)?;
-                for (index, track) in playlist.tracks.into_iter().enumerate() {
-                    let Ok(track) = Self::upsert(&tx, legacy_metadata(track), false) else {
-                        continue;
-                    };
-                    tx.execute(
-                        "INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,?3)",
-                        params![playlist.id, track.youtube_id, index as i64],
-                    )
-                    .map_err(err)?;
-                }
-            }
-            tx.commit().map_err(err)?;
-        }
-        Ok(())
-    }
-    pub fn playlists(&self, items: Option<Vec<Playlist>>) -> Result<Vec<Playlist>> {
-        if let Some(items) = items {
-            self.import_playlists(items)?;
-        }
-        let db = self.connect()?;
-        let mut result = Vec::new();
-        let mut statement = db
-            .prepare("SELECT id,name,pinned,cover FROM playlists ORDER BY rowid")
-            .map_err(err)?;
-        let rows = statement
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, bool>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            })
-            .map_err(err)?;
-        for row in rows {
-            let (id, name, pinned, cover) = row.map_err(err)?;
-            let mut tracks = Vec::new();
-            let mut statement=db.prepare("SELECT t.json,t.in_library,t.favorite,t.added FROM playlist_tracks p JOIN tracks t USING(youtube_id) WHERE playlist_id=?1 ORDER BY position").map_err(err)?;
-            for row in statement
-                .query_map([&id], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, bool>(1)?,
-                        r.get::<_, bool>(2)?,
-                        r.get::<_, i64>(3)?,
-                    ))
-                })
-                .map_err(err)?
-            {
-                let (json, member, favorite, added) = row.map_err(err)?;
-                tracks.push(self.decorate(&db, &json, member, favorite, added)?);
-            }
-            result.push(Playlist {
-                id,
-                name,
-                pinned: Some(pinned),
-                cover: cover.and_then(|s| serde_json::from_str(&s).ok()),
-                tracks,
-            });
-        }
-        Ok(result)
-    }
 }

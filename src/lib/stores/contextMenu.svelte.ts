@@ -7,7 +7,6 @@ export interface ContextMenuItem {
   action: () => void;
   danger?: boolean;
   disabled?: boolean;
-  playlistTrack?: Track;
   playlistTracks?: Track[];
 }
 

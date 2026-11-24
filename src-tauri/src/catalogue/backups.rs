@@ -90,7 +90,10 @@ pub fn before_migration(root: &Path, target_version: i64) -> Result<()> {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version >= target_version {
+    if version > target_version {
+        return Err("This catalogue was created by a newer version of Resonance".into());
+    }
+    if version == target_version {
         return Ok(());
     }
     fs::create_dir_all(directory(root)).map_err(err)?;

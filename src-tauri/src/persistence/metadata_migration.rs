@@ -6,7 +6,10 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 pub(crate) const SCHEMA_VERSION: i64 = 17;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
-    let version: i64 = db
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
     if version > SCHEMA_VERSION {
@@ -15,9 +18,6 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
     if version == SCHEMA_VERSION {
         return Ok(());
     }
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
     if version < 10 {
         install_video_schema(&tx)?;
     }

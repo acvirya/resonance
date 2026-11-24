@@ -37,19 +37,18 @@ fn portable_backup_round_trips_edits_favorites_order_pin_cover_but_never_audio()
     let mut edited = t;
     edited.title = "My title".into();
     db.remember(edited, "metadata").unwrap();
-    db.playlist_mutate("mix", "create", Some("Daily".into()), None, None)
+    db.playlist_mutate("mix", "create", Some("Daily".into()), None)
         .unwrap();
     for id in ["12345678901", "abcdefghijk"] {
-        db.playlist_mutate("mix", "add", None, None, Some(track(id, id)))
+        db.track_batch(vec![track(id, id)], "playlist-add", Some("mix"))
             .unwrap();
     }
-    db.playlist_mutate("mix", "pin", None, None, None).unwrap();
+    db.playlist_mutate("mix", "pin", None, None).unwrap();
     db.playlist_mutate(
         "mix",
         "cover",
         None,
         Some(serde_json::json!({"icon":"heart","color":"#831843"})),
-        None,
     )
     .unwrap();
     let path = files.path().join("backup.json");
@@ -267,7 +266,8 @@ fn audit_revalidates_generation_before_repair_and_never_resurrects_removed_downl
         .audit_catalogue_controlled(true, &AtomicBool::new(false), |p| {
             if p.phase == "validating" && !changed {
                 changed = true;
-                db.remove_download("abcdefghijk").unwrap();
+                db.track_batch(vec![track("abcdefghijk", "Song")], "delete-download", None)
+                    .unwrap();
             }
         })
         .unwrap();

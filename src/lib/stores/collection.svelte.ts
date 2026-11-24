@@ -62,5 +62,6 @@ export class CollectionStore {
   }
   cancel(): void {
     this.revision++;
+    this.busy = false;
   }
 }

@@ -37,3 +37,23 @@ it('does not lose an invalidation in the completion microtask', async () => {
   await first;
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+it('runs a pending refresh after a superseded read fails', async () => {
+  let fail!: (error: Error) => void;
+  const read = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((_ok, reject) => {
+          fail = reject;
+        }),
+    )
+    .mockResolvedValue(5);
+  const publish = vi.fn();
+  const reader = coalescedRefresh(read, publish);
+  const first = reader.refresh();
+  const next = reader.refresh();
+  fail(new Error('temporary failure'));
+  await Promise.all([first, next]);
+  expect(publish.mock.calls).toEqual([[5]]);
+});

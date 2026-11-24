@@ -21,6 +21,7 @@ fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
             "abcdefghij0".into(),
             "abcdefghij1".into(),
             "abcdefghij2".into(),
+            "abcdefghij0".into(),
         ])
         .unwrap();
     assert_eq!(memberships["abcdefghij0"].len(), 1);
@@ -77,7 +78,7 @@ fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
     let tracks = vec![track(0), track(1)];
-    db.playlist_mutate("p", "create", Some("Playlist".into()), None, None)
+    db.playlist_mutate("p", "create", Some("Playlist".into()), None)
         .unwrap();
     db.track_batch(tracks.clone(), "playlist-add", Some("p"))
         .unwrap();

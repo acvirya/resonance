@@ -23,6 +23,16 @@ it('recovers active jobs without signed URLs, paths, stale percentages or duplic
   expect(jobs[0].track).not.toHaveProperty('coverUrl');
   expect(recoverJobs([{ jobId: 'cancel', track, stage: 'cancelling' }])[0].stage).toBe('cancelled');
 });
+it('keeps both cancellation history and a resumable job for the same source in either order', () => {
+  const cancelled = { jobId: 'old', track, stage: 'cancelling' };
+  const retry = { jobId: 'retry', track, stage: 'queued' };
+  for (const entries of [[cancelled, retry], [retry, cancelled]]) {
+    expect(Object.fromEntries(recoverJobs(entries).map((job) => [job.jobId, job.stage]))).toEqual({
+      old: 'cancelled',
+      retry: 'interrupted',
+    });
+  }
+});
 it('retains recent grouped cancellation for Undo but discards expired or malformed references', () => {
   const id = '12345678-1234-1234-1234-123456789abc';
   const jobs = recoverJobs([

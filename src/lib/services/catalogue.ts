@@ -16,6 +16,10 @@ export function replaceCatalogueTrack(updated: Track): void {
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */
 export async function refreshCatalogue(changed?: Track[]): Promise<void> {
   await playlists.hydrate();
+  await refreshCatalogueTracks(changed);
+}
+
+export async function refreshCatalogueTracks(changed?: Track[]): Promise<void> {
   const updated = new Map(changed?.map((track) => [track.id, track]));
   if (!changed) {
     const visible = [

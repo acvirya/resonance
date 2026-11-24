@@ -1204,7 +1204,7 @@ fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
     assert!(store.claim_metadata().unwrap().is_none());
     store.enqueue_metadata(SONG, false).unwrap();
     let old = store.claim_metadata().unwrap().unwrap();
-    db.remove(SONG).unwrap();
+    db.track_batch(vec![track(SONG)], "remove", None).unwrap();
     db.remember(track(SONG), "add").unwrap();
     store.enqueue_metadata(SONG, false).unwrap();
     store

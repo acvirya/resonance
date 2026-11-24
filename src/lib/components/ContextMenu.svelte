@@ -6,7 +6,6 @@
   import { toasts } from '$lib/stores/toasts.svelte';
   let selected = $state<{
     tracks: Track[];
-    batch: boolean;
     anchor: HTMLElement;
     focus: boolean;
   } | null>(null);
@@ -48,11 +47,10 @@
     if (!buttons.length) return;
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const item = contextMenu.items[Number(buttons[index]?.dataset.menuIndex)];
-    if (event.key === 'ArrowRight' && (item?.playlistTrack || item?.playlistTracks)) {
+    if (event.key === 'ArrowRight' && item?.playlistTracks) {
       event.preventDefault();
       selected = {
-        tracks: item.playlistTracks ?? [item.playlistTrack!],
-        batch: !!item.playlistTracks,
+        tracks: item.playlistTracks,
         anchor: buttons[index],
         focus: true,
       };
@@ -115,28 +113,26 @@
         role="menuitem"
         data-menu-index={index}
         disabled={item.disabled}
-        aria-haspopup={item.playlistTrack || item.playlistTracks ? 'menu' : undefined}
-        aria-expanded={item.playlistTrack || item.playlistTracks ? !!selected : undefined}
+        aria-haspopup={item.playlistTracks ? 'menu' : undefined}
+        aria-expanded={item.playlistTracks ? !!selected : undefined}
         onpointerenter={(e) => {
           if (
-            (item.playlistTrack || item.playlistTracks) &&
+            item.playlistTracks &&
             !selected &&
             e.pointerType === 'mouse' &&
             window.innerWidth >= 640
           )
             selected = {
-              tracks: item.playlistTracks ?? [item.playlistTrack!],
-              batch: !!item.playlistTracks,
+              tracks: item.playlistTracks,
               anchor: e.currentTarget,
               focus: false,
             };
         }}
         onclick={(e) => {
           if (item.disabled) return;
-          if (item.playlistTrack || item.playlistTracks) {
+          if (item.playlistTracks) {
             selected = {
-              tracks: item.playlistTracks ?? [item.playlistTrack!],
-              batch: !!item.playlistTracks,
+              tracks: item.playlistTracks,
               anchor: e.currentTarget,
               focus: true,
             };
@@ -160,13 +156,12 @@
           <Icon class="h-4 w-4 shrink-0" strokeWidth={1.8} />
         {/if}
         <span class="min-w-0 break-words">{item.label}</span>
-        {#if item.playlistTrack || item.playlistTracks}<ChevronRight class="ml-auto h-4 w-4" />{/if}
+        {#if item.playlistTracks}<ChevronRight class="ml-auto h-4 w-4" />{/if}
       </button>
     {/each}
   </div>
   {#if selected}{#key selected}<PlaylistPicker
-        track={selected.batch ? undefined : selected.tracks[0]}
-        tracks={selected.batch ? selected.tracks : undefined}
+        tracks={selected.tracks}
         anchor={selected.anchor}
         autofocus={selected.focus}
         onback={back}

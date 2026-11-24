@@ -274,15 +274,21 @@ export class QueueStore {
     });
   }
 
+  private insertionAnchor(): Track | null {
+    // The first play can still be resolving when the user queues another song.
+    return this.loadingEntry ?? this.currentTrack ?? (this.isNavigating ? this.queue[0] : null);
+  }
+
   queueMany(tracks: Track[], position: 'next' | 'last'): void {
     const playable = tracks.filter(isPlayable).map(newEntry);
     if (!playable.length) return;
     this.rememberChange('Add playlist to queue');
-    if (!this.queue.length || !this.currentTrack) {
+    const anchor = this.insertionAnchor();
+    if (!this.queue.length || !anchor) {
       this.playAll(playable);
       return;
     }
-    const index = this.queue.findIndex((t) => sameEntry(t, this.currentTrack));
+    const index = this.queue.findIndex((t) => sameEntry(t, anchor));
     const insertAt = position === 'next' && index >= 0 ? index + 1 : this.queue.length;
     this.queue = [...this.queue.slice(0, insertAt), ...playable, ...this.queue.slice(insertAt)];
     // Rebuild the remaining shuffle cycle to include newly queued tracks.
@@ -302,12 +308,13 @@ export class QueueStore {
     this.rememberChange('Queue next');
     track = newEntry(track);
 
-    if (this.queue.length === 0 || !this.currentTrack) {
+    const anchor = this.insertionAnchor();
+    if (!this.queue.length || !anchor) {
       void this.playTrackSolo(track);
       return;
     }
 
-    const currentIndex = this.queue.findIndex((t) => sameEntry(t, this.currentTrack));
+    const currentIndex = this.queue.findIndex((t) => sameEntry(t, anchor));
     const insertAt = currentIndex >= 0 ? currentIndex + 1 : this.queue.length;
 
     const updated = [...this.queue];
@@ -323,7 +330,7 @@ export class QueueStore {
     this.rememberChange('Queue last');
     track = newEntry(track);
 
-    if (this.queue.length === 0 || !this.currentTrack) {
+    if (!this.queue.length || !this.insertionAnchor()) {
       void this.playTrackSolo(track);
       return;
     }

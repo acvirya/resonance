@@ -240,7 +240,7 @@ fn playback_and_downloads_share_audio_and_catalogue_undo_through_ipc() {
         .manage(storage)
         .invoke_handler(tauri::generate_handler![
             commands::library_query,
-            catalogue_actions::delete_download,
+            catalogue_actions::track_batch,
             playback::prepare_stream,
             playback::consume_prepared_stream,
             playback::resolve_stream,
@@ -315,7 +315,11 @@ fn playback_and_downloads_share_audio_and_catalogue_undo_through_ipc() {
     );
     assert_eq!(invoke("clear_audio_cache", json!({}))["downloadTracks"], 1);
 
-    let track = invoke("delete_download", json!({"youtubeId": id}));
+    let removed = invoke(
+        "track_batch",
+        json!({"tracks": [pinned], "action": "delete-download"}),
+    );
+    let track = &removed["tracks"][0];
     assert_eq!(track["inLibrary"], true);
     assert_eq!(track["isFavorite"], true);
     assert_eq!(track["downloaded"], false);

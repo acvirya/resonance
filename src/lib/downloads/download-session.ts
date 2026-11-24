@@ -113,10 +113,11 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
       seen.has(job.jobId)
     )
       return [];
-    const terminal = ['completed', 'failed', 'cancelled'].includes(job.stage);
-    if (!terminal && sources.has(track.youtubeId!)) return [];
+    const stage = job.stage === 'cancelling' ? 'cancelled' : job.stage;
+    const interrupted = !['completed', 'failed', 'cancelled'].includes(stage);
+    if (interrupted && sources.has(track.youtubeId!)) return [];
     seen.add(job.jobId);
-    if (!terminal) sources.add(track.youtubeId!);
+    if (interrupted) sources.add(track.youtubeId!);
     return [
       {
         jobId: job.jobId,
@@ -139,7 +140,7 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
         job.cancelledByChange.at > Date.now() - 86_400_000
           ? { cancelledByChange: job.cancelledByChange }
           : {}),
-        stage: job.stage === 'cancelling' ? 'cancelled' : terminal ? job.stage : 'interrupted',
+        stage: interrupted ? 'interrupted' : stage,
         percent: null,
         ...(Number.isInteger(job.networkRetries) &&
         job.networkRetries! >= 0 &&

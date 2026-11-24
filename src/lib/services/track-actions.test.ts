@@ -41,8 +41,8 @@ it('shares membership restrictions, download protection and playlist actions wit
   expect(onDownload).toHaveBeenCalledOnce();
   contextMenu.items.find((item) => item.label === 'Remove from playlist')!.action();
   expect(onRemove).toHaveBeenCalledOnce();
-  expect(contextMenu.items.find((item) => item.label === 'Add to playlist')?.playlistTrack).toEqual(
-    track,
+  expect(contextMenu.items.find((item) => item.label === 'Add to playlist')?.playlistTracks).toEqual(
+    [track],
   );
   member = true;
   downloaded = true;

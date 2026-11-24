@@ -106,7 +106,7 @@
         await previewRestore(path);
         return;
       }
-      const summary = await invoke<{ tracks: number; playlists: number }>(`catalogue_${action}`, {
+      const summary = await invoke<{ tracks: number; playlists: number }>('catalogue_export', {
         path,
       });
       toasts.show(

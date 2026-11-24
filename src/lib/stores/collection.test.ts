@@ -50,6 +50,7 @@ it('returns to a valid last page after deletion and discards work after navigati
   vi.mocked(invoke).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
   const pending = store.load('library', '', 'title', 'asc');
   store.cancel();
+  expect(store.busy).toBe(false);
   finish({ tracks: [], total: 0, offset: 0 });
   await pending;
   expect(store.tracks).toEqual([song]);

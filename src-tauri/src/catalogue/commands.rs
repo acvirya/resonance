@@ -18,35 +18,14 @@ pub async fn playlist_mutate(
     action: String,
     name: Option<String>,
     cover: Option<serde_json::Value>,
-    track: Option<Track>,
 ) -> Result<Vec<PlaylistSummary>> {
     state
         .run(move |db| {
-            db.playlist_mutate(&id, &action, name, cover, track)?;
+            db.playlist_mutate(&id, &action, name, cover)?;
             db.playlist_catalogue()
         })
         .await
 }
-#[tauri::command]
-pub async fn playlist_memberships(
-    state: tauri::State<'_, Catalogue>,
-    youtube_id: String,
-) -> Result<Vec<String>> {
-    state
-        .run(move |db| {
-            let db = db.connect()?;
-            let mut statement = db
-                .prepare("SELECT playlist_id FROM playlist_tracks WHERE youtube_id=?1")
-                .map_err(err)?;
-            statement
-                .query_map([youtube_id], |r| r.get::<_, String>(0))
-                .map_err(err)?
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(err)
-        })
-        .await
-}
-
 #[tauri::command]
 pub async fn library_query(state: tauri::State<'_, Catalogue>, query: Query) -> Result<Page> {
     state.run(move |db| db.query(query)).await

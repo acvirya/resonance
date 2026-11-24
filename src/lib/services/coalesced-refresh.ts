@@ -12,7 +12,14 @@ export function coalescedRefresh<T>(read: () => Promise<T>, publish: (value: T) 
         try {
           while (dirty && !disposed) {
             dirty = false;
-            const value = await read();
+            let value: T;
+            try {
+              value = await read();
+            } catch (error) {
+              if (disposed) return;
+              if (dirty) continue;
+              throw error;
+            }
             // Do not briefly publish a value already known to be stale.
             if (!dirty && !disposed) publish(value);
           }

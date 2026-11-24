@@ -65,7 +65,7 @@ export function trackMenu(
           },
         ]
       : []),
-    { label: 'Add to playlist', playlistTrack: track, action: () => {} },
+    { label: 'Add to playlist', playlistTracks: [track], action: () => {} },
     { label: 'Queue Next', icon: CornerDownRight, action: () => queue.queueNext(track) },
     { label: 'Queue Last', icon: ListPlus, action: () => queue.queueLast(track) },
   ]);

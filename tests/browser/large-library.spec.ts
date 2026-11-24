@@ -76,14 +76,10 @@ test('virtualizes a large playlist and queue while preserving removal, playback 
   // The same index contract used by the original drag/drop handler survives virtualization.
   const first = queue.getByRole('button', { name: 'Play Playlist 0', exact: true });
   const second = queue.getByRole('button', { name: 'Play Playlist 1', exact: true });
-  const firstBox = await first.boundingBox(),
-    secondBox = await second.boundingBox();
-  expect(firstBox).toBeTruthy();
-  expect(secondBox).toBeTruthy();
-  await page.mouse.move(firstBox!.x + 20, firstBox!.y + 20);
-  await page.mouse.down();
-  await page.mouse.move(secondBox!.x + 20, secondBox!.y + secondBox!.height - 4, { steps: 4 });
-  await page.mouse.up();
+  await first.dragTo(second, {
+    sourcePosition: { x: 20, y: 20 },
+    targetPosition: { x: 20, y: 46 },
+  });
   await expect(queue.getByRole('button').first()).toHaveAttribute('aria-label', 'Play Playlist 1');
   await queue.getByRole('button').first().focus();
   await page.keyboard.press('End');

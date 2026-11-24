@@ -6,25 +6,6 @@ use crate::{
 };
 
 #[tauri::command]
-pub async fn delete_download(
-    state: tauri::State<'_, Catalogue>,
-    downloads: tauri::State<'_, Downloads>,
-    youtube_id: String,
-) -> Result<Track, String> {
-    downloads.cancel_sources([youtube_id.as_str()])?;
-    state.run(move |db| db.remove_download(&youtube_id)).await
-}
-#[tauri::command]
-pub async fn library_remove(
-    state: tauri::State<'_, Catalogue>,
-    downloads: tauri::State<'_, Downloads>,
-    youtube_id: String,
-) -> Result<(), String> {
-    downloads.cancel_sources([youtube_id.as_str()])?;
-    state.run(move |db| db.remove(&youtube_id)).await
-}
-
-#[tauri::command]
 pub async fn track_batch(
     state: tauri::State<'_, Catalogue>,
     downloads: tauri::State<'_, Downloads>,

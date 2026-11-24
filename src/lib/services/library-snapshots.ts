@@ -18,20 +18,6 @@ function open(): Promise<IDBDatabase> {
     };
   }));
 }
-// Structured cloning and IndexedDB disk I/O avoid serializing thousands of tracks
-// into synchronous localStorage on the UI thread.
-export async function saveFolderSnapshot(folder: string, tracks: Track[] | null): Promise<void> {
-  if (typeof indexedDB === 'undefined') return;
-  const db = await open();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction('folders', 'readwrite');
-    const store = transaction.objectStore('folders');
-    if (tracks === null) store.delete(folder);
-    else store.put(tracks, folder);
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = transaction.onerror = () => reject(transaction.error);
-  });
-}
 export async function readFolderSnapshots(folders: string[]): Promise<Map<string, Track[]>> {
   const result = new Map<string, Track[]>();
   if (typeof indexedDB === 'undefined' || !folders.length) return result;

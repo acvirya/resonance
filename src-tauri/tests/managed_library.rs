@@ -78,7 +78,8 @@ async fn automatic_download_pages_skip_pinned_audio_and_require_current_membersh
     db.remember(track(favorite, "Same title"), "favorite")
         .unwrap();
     assert!(db.prepare_automatic_download(favorite, Favorites).is_err());
-    db.remove(favorite).unwrap();
+    db.track_batch(vec![track(favorite, "Song")], "remove", None)
+        .unwrap();
     assert!(
         db.prepare_automatic_download(favorite, Collections)
             .is_err()
@@ -215,12 +216,12 @@ async fn byte_budget_and_track_limit_evict_lru_but_never_downloads() {
 fn delete_download_preserves_catalogue_relations_and_blocks_stale_publication() {
     let dir = tempfile::tempdir().unwrap();
     let db = Catalogue::new(dir.path()).unwrap();
-    let track = db
+    let kept = db
         .remember(track("abcdefghijk", "Keep me"), "favorite")
         .unwrap();
-    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None)
         .unwrap();
-    db.playlist_mutate("mix", "toggle", None, None, Some(track))
+    db.track_batch(vec![kept], "playlist-add", Some("mix"))
         .unwrap();
     let source = dir.path().join("source.m4a");
     std::fs::write(&source, b"data").unwrap();
@@ -236,10 +237,24 @@ fn delete_download_preserves_catalogue_relations_and_blocks_stale_publication() 
             Some(b"cover"),
         )
         .unwrap();
-    let updated = db.remove_download("abcdefghijk").unwrap();
+    let updated = db
+        .track_batch(vec![track("abcdefghijk", "Song")], "delete-download", None)
+        .unwrap()
+        .tracks
+        .pop()
+        .unwrap();
     assert!(updated.in_library && updated.is_favorite.unwrap() && !updated.downloaded);
     assert!(updated.file_path.is_none());
-    assert_eq!(db.playlists(None).unwrap()[0].tracks.len(), 1);
+    assert_eq!(
+        db.query(Query {
+            playlist_id: Some("mix".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .tracks
+        .len(),
+        1
+    );
     assert!(
         db.storage()
             .publish(
@@ -278,17 +293,29 @@ fn favorites_belong_to_library_and_removal_clears_relations_but_preserves_histor
     let item = db.remember(favorite, "add").unwrap();
     assert!(item.in_library);
     db.remember(item.clone(), "recent").unwrap();
-    db.playlists(Some(vec![tauri_app_lib::catalogue::Playlist {
-        id: "mix".into(),
-        name: "Mix".into(),
-        pinned: Some(true),
-        cover: None,
-        tracks: vec![item],
-    }]))
+    db.migrate_playlist(
+        tauri_app_lib::catalogue::Playlist {
+            id: "mix".into(),
+            name: "Mix".into(),
+            pinned: Some(true),
+            cover: None,
+            tracks: vec![item],
+        },
+        0,
+    )
     .unwrap();
-    db.remove("abcdefghijk").unwrap();
+    db.track_batch(vec![track("abcdefghijk", "Song")], "remove", None)
+        .unwrap();
     assert!(!db.get("abcdefghijk").unwrap().unwrap().is_favorite.unwrap());
-    assert!(db.playlists(None).unwrap()[0].tracks.is_empty());
+    assert!(
+        db.query(Query {
+            playlist_id: Some("mix".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .tracks
+        .is_empty()
+    );
     assert_eq!(
         db.query(Query {
             scope: Some("recent".into()),
@@ -321,7 +348,8 @@ fn metadata_requires_saved_membership_and_rejected_edits_leave_no_changes() {
         .unwrap();
     db.remember(track("abcdefghijk", "Edited"), "metadata")
         .unwrap();
-    db.remove("abcdefghijk").unwrap();
+    db.track_batch(vec![track("abcdefghijk", "Song")], "remove", None)
+        .unwrap();
     assert!(
         db.remember(track("abcdefghijk", "Rejected"), "metadata")
             .is_err()
@@ -338,17 +366,26 @@ fn unfavorite_and_playlist_removal_keep_library_and_history_alone_does_not_add()
     assert!(db.remember(song.clone(), "favorite").unwrap().in_library);
     let saved = db.remember(song.clone(), "favorite").unwrap();
     assert!(saved.in_library && !saved.is_favorite.unwrap());
-    db.remove("abcdefghijk").unwrap();
-    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+    db.track_batch(vec![track("abcdefghijk", "Song")], "remove", None)
         .unwrap();
-    db.playlist_mutate("mix", "toggle", None, None, Some(song.clone()))
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None)
+        .unwrap();
+    db.track_batch(vec![song.clone()], "playlist-add", Some("mix"))
         .unwrap();
     assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
     assert!(db.storage().generation("abcdefghijk").unwrap().is_some());
-    db.playlist_mutate("mix", "toggle", None, None, Some(song))
+    db.track_batch(vec![song], "playlist-remove", Some("mix"))
         .unwrap();
     assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
-    assert!(db.playlists(None).unwrap()[0].tracks.is_empty());
+    assert!(
+        db.query(Query {
+            playlist_id: Some("mix".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .tracks
+        .is_empty()
+    );
 }
 
 #[test]
@@ -374,7 +411,9 @@ fn upgrades_existing_favorites_playlists_and_downloads_once_without_restoring_re
         assert!(upgraded.get(id).unwrap().unwrap().in_library);
     }
     assert!(!upgraded.get("history0001").unwrap().unwrap().in_library);
-    upgraded.remove("abcdefghijk").unwrap();
+    upgraded
+        .track_batch(vec![track("abcdefghijk", "Song")], "remove", None)
+        .unwrap();
     let restarted = Catalogue::new(dir.path()).unwrap();
     assert!(!restarted.get("abcdefghijk").unwrap().unwrap().in_library);
     restarted
@@ -440,7 +479,8 @@ fn immutable_assets_are_deduplicated_case_safe_and_deleted_with_sidecars() {
         std::fs::read(directory.join(format!("{}.opus", first.sha256))).unwrap(),
         b"original audio"
     );
-    db.remove("aB3xY7pQ_2k").unwrap();
+    db.track_batch(vec![track("aB3xY7pQ_2k", "Song")], "remove", None)
+        .unwrap();
     assert!(!directory.exists());
     assert!(source.path().exists());
     assert!(
@@ -550,14 +590,12 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
     let db = &catalogue;
     db.remember(track("abcdefghijk", "Downloaded"), "favorite")
         .unwrap();
-    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None)
         .unwrap();
-    db.playlist_mutate(
-        "mix",
-        "toggle",
-        None,
-        None,
-        Some(track("abcdefghijk", "Downloaded")),
+    db.track_batch(
+        vec![track("abcdefghijk", "Downloaded")],
+        "playlist-add",
+        Some("mix"),
     )
     .unwrap();
     let downloaded = cache.lookup("abcdefghijk", None).await.unwrap();
@@ -590,7 +628,16 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
     let saved = db.get("abcdefghijk").unwrap().unwrap();
     assert!(saved.in_library && saved.downloaded && saved.is_favorite.unwrap());
     assert!(db.get("12345678901").unwrap().unwrap().in_library);
-    assert_eq!(db.playlists(None).unwrap()[0].tracks.len(), 1);
+    assert_eq!(
+        db.query(Query {
+            playlist_id: Some("mix".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .tracks
+        .len(),
+        1
+    );
     assert_eq!(
         Catalogue::new(dir.path())
             .unwrap()
@@ -647,7 +694,8 @@ async fn cache_promotion_survives_eviction_and_disable_and_removal_blocks_late_w
         .unwrap();
     let mut late = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
     late.write(b"late").await.unwrap();
-    db.remove("abcdefghijk").unwrap();
+    db.track_batch(vec![track("abcdefghijk", "Song")], "remove", None)
+        .unwrap();
     assert!(late.finish().await.is_err());
     assert!(cache.lookup("abcdefghijk", None).await.is_none());
     assert!(cache.begin("abcdefghijk", "audio/mp4", 4).await.is_none());
@@ -657,24 +705,20 @@ async fn cache_promotion_survives_eviction_and_disable_and_removal_blocks_late_w
 fn incremental_playlists_share_metadata_and_page_in_saved_order() {
     let dir = tempfile::tempdir().unwrap();
     let db = Catalogue::new(dir.path()).unwrap();
-    db.playlist_mutate("mix", "create", Some("Mix".into()), None, None)
+    db.playlist_mutate("mix", "create", Some("Mix".into()), None)
         .unwrap();
     for i in 0..205 {
-        db.playlist_mutate(
-            "mix",
-            "add",
-            None,
-            None,
-            Some(track(&format!("{i:011}"), &format!("Song {i}"))),
+        db.track_batch(
+            vec![track(&format!("{i:011}"), &format!("Song {i}"))],
+            "playlist-add",
+            Some("mix"),
         )
         .unwrap();
     }
-    db.playlist_mutate(
-        "mix",
-        "add",
-        None,
-        None,
-        Some(track("00000000000", "Song 0")),
+    db.track_batch(
+        vec![track("00000000000", "Song 0")],
+        "playlist-add",
+        Some("mix"),
     )
     .unwrap();
     let summary = serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap();
@@ -702,12 +746,10 @@ fn incremental_playlists_share_metadata_and_page_in_saved_order() {
         .unwrap();
     assert_eq!(page.tracks[0].title, "Edited");
     assert_eq!(db.query(Query::default()).unwrap().total, 205);
-    db.playlist_mutate(
-        "mix",
-        "toggle",
-        None,
-        None,
-        Some(track("00000000200", "Remote")),
+    db.track_batch(
+        vec![track("00000000200", "Remote")],
+        "playlist-remove",
+        Some("mix"),
     )
     .unwrap();
     assert_eq!(
@@ -719,8 +761,7 @@ fn incremental_playlists_share_metadata_and_page_in_saved_order() {
         .total,
         204
     );
-    db.playlist_mutate("mix", "delete", None, None, None)
-        .unwrap();
+    db.playlist_mutate("mix", "delete", None, None).unwrap();
     assert!(db.playlist_catalogue().unwrap().is_empty());
     assert!(db.get("00000000200").unwrap().is_some());
 }
@@ -732,7 +773,8 @@ fn cancelled_download_preparation_cannot_restore_removed_membership() {
     db.remember(song.clone(), "add").unwrap();
     let (cancel, receiver) = tokio::sync::watch::channel(false);
     cancel.send(true).unwrap();
-    db.remove("abcdefghijk").unwrap();
+    db.track_batch(vec![track("abcdefghijk", "Song")], "remove", None)
+        .unwrap();
     assert!(
         db.prepare_download(song, &Publication::Manual, &receiver)
             .is_err()
