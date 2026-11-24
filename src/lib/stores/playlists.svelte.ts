@@ -1,4 +1,5 @@
 import type { Track } from '$lib/types/music';
+import { isTrack } from '$lib/services/tracks';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { toasts } from './toasts.svelte';
 import { readSaved, save } from '$lib/services/storage';
@@ -36,16 +37,6 @@ export const playlistColors = [
   '#713f12',
   '#27272a',
 ] as const;
-export function isTrack(value: unknown): value is Track {
-  if (!value || typeof value !== 'object') return false;
-  const t = value as Track;
-  return (
-    typeof t.id === 'string' &&
-    typeof t.title === 'string' &&
-    (t.source === 'local' || t.source === 'youtube') &&
-    Number.isFinite(t.duration)
-  );
-}
 export function readStoredPlaylists(): Playlist[] {
   return readSaved(
     'playlists',

@@ -1,5 +1,5 @@
 import type { Track } from '$lib/types/music';
-import { isTrack } from '$lib/stores/playlists.svelte';
+import { isTrack } from './tracks';
 let database: Promise<IDBDatabase> | undefined;
 function open(): Promise<IDBDatabase> {
   return (database ??= new Promise((resolve, reject) => {

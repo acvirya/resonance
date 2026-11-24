@@ -5,7 +5,8 @@ import { readSaved, isStringList } from './storage';
 import { queryCatalogue } from './catalogue-query';
 import { readFolderSnapshots } from './library-snapshots';
 import { library } from '$lib/stores/library.svelte';
-import { playlists, isTrack, readStoredPlaylists } from '$lib/stores/playlists.svelte';
+import { playlists, readStoredPlaylists } from '$lib/stores/playlists.svelte';
+import { isTrack } from './tracks';
 
 /** Only an explicit source ID or the exact old downloader filename identifies a legacy download. */
 export function migrateTrack(value: Track, downloadRoots: string[] = []): Track | null {
