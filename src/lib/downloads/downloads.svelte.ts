@@ -296,8 +296,7 @@ export class DownloadStore {
       for (const previous of jobs.slice(offset, offset + 100)) {
         const job = this.index.get(previous.jobId);
         if (!job || job.stage !== 'interrupted') continue;
-        this.queueRetry(job, true, job.automatic);
-        batch.push(this.index.get(job.jobId)!);
+        if (this.queueRetry(job, true, job.automatic)) batch.push(this.index.get(job.jobId)!);
       }
       await this.persistQueued(batch);
       this.pump();
@@ -455,7 +454,7 @@ export class DownloadStore {
       // and expose Resume instead of leaving an unstartable queued row after quota errors.
       for (const queued of batch) {
         const job = this.index.get(queued.jobId);
-        if (!job || this.running.has(job.jobId)) continue;
+        if (job !== queued || job.stage !== 'queued') continue;
         this.activeSources.delete(job.track.youtubeId!);
         this.completions.get(job.jobId)?.done();
         this.completions.delete(job.jobId);
@@ -625,7 +624,7 @@ export class DownloadStore {
   private async restart(job: DownloadJob): Promise<void> {
     if (this.repository) await this.initialize();
     const promise = this.queueRetry(job);
-    if (this.repository) await this.persistQueued([job]);
+    if (this.repository) await this.persistQueued(promise ? [this.index.get(job.jobId)!] : []);
     this.pump();
     await promise;
   }
@@ -648,6 +647,8 @@ export class DownloadStore {
       const job = this.index.get(id)!;
       if (this.running.size >= this.concurrency) break;
       if (job.stage !== 'queued' || this.running.has(id)) continue;
+      // Any scheduler can wake this queue while its admission write is in flight.
+      if (this.repository && this.dirty.has(id)) continue;
       if (this.blockedSources.has(job.track.youtubeId!)) continue;
       if (!connectivity.online) {
         this.update(id, { stage: 'waiting', error: 'Your device is offline.', retryAt: undefined });

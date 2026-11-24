@@ -623,6 +623,24 @@ it('coalesces progress and persists only the changed job without replacing termi
   }
 });
 
+it('keeps a queued transfer interruptible when another scheduler runs during a failing write', async () => {
+  let rejectWrite!: (error: Error) => void;
+  const apply = vi.fn().mockImplementationOnce(
+    () => new Promise<void>((_, reject) => (rejectWrite = reject)),
+  ).mockResolvedValue(undefined);
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockResolvedValue({ ...track, downloaded: true });
+  const store = new DownloadStore({ read: async () => [], apply });
+  const result = store.start(track, false);
+  await vi.waitFor(() => expect(apply).toHaveBeenCalledOnce());
+  const scan = store.configureAutomatic('off');
+  rejectWrite(new Error('Quota exceeded'));
+  await expect(result).rejects.toThrow('Quota exceeded');
+  await scan;
+  expect(store.jobs[0].stage).toBe('interrupted');
+  expect(invoke).not.toHaveBeenCalledWith('download_track', expect.anything());
+});
+
 it('retains unsaved jobs after a quota error and resumes the same row after storage recovers', async () => {
   const apply = vi
     .fn()
