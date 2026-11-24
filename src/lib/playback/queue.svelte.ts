@@ -519,7 +519,8 @@ export class QueueStore {
     if (!this.radio.seedId && this.queue.length)
       this.radio.reset((this.queue.find(isPlayable) ?? track).youtubeId!);
     const previous = this.currentTrack;
-    // Metadata never delays playback; only an exact identity can update the current session.
+    const requestedEntry = this.items.find((item) => sameEntry(item, track)) ?? track;
+    // A catalogue edit replaces the entry object even when the occurrence ID stays the same.
     const metadata =
       track.source === 'youtube' && connectivity.online
         ? invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null)
@@ -546,7 +547,7 @@ export class QueueStore {
         !updated ||
         generation !== this.generation ||
         !sameTrack(updated, track) ||
-        !sameEntry(this.currentTrack, track)
+        this.currentTrack !== requestedEntry
       )
         return;
       this.refreshTracks((item) => (sameTrack(item, updated) ? updated : item));

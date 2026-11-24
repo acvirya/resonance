@@ -51,6 +51,22 @@ it('enriches search results before playback with bounded concurrency and ignores
   expect(store.results).toEqual([]);
 });
 
+it('keeps a catalogue edit made while the same search result is being enriched', async () => {
+  const store = new OnlineStore();
+  const track: Track = {
+    id: 'youtube:abcdefghijk', youtubeId: 'abcdefghijk', source: 'youtube', title: 'Video', duration: 10,
+  };
+  let finish!: (value: Track) => void;
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(searchPage([track]))
+    .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  await store.search('video');
+  store.replaceTrack({ ...track, title: 'Edited title' });
+  finish({ ...track, title: 'Old title' });
+  await Promise.resolve();
+  expect(store.results[0].title).toBe('Edited title');
+});
+
 it('discards stale search responses and keeps the newest query', async () => {
   const store = new OnlineStore();
   let first!: (value: unknown) => void;

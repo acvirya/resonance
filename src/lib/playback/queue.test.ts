@@ -380,6 +380,19 @@ it('plays while Music metadata is pending and ignores stale metadata after navig
   expect(queue.currentTrack?.id).toBe('a');
 });
 
+it('keeps a catalogue edit to the playing occurrence when earlier metadata arrives', async () => {
+  const queue = new QueueStore(new RadioQueue(async () => ({ tracks: [], continuation: null })));
+  let finish!: (value: Track) => void;
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  await queue.playTrackSolo(tracks[0]);
+  queue.refreshTracks((item) => ({ ...item, title: 'Edited title' }));
+  finish({ ...tracks[0], title: 'Old title' });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(queue.currentTrack?.title).toBe('Edited title');
+  expect(queue.queue[0]).toBe(queue.currentTrack);
+});
+
 it('rejects metadata for a different recording', async () => {
   const queue = new QueueStore();
   const remote: Track = {

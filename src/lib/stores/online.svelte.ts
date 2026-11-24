@@ -36,6 +36,7 @@ export class OnlineStore {
             const updated = await invoke<Track>('online_metadata', { youtubeId: track.youtubeId });
             if (
               revision === this.revision &&
+              this.results.includes(track) &&
               updated?.id === track.id &&
               updated.youtubeId === track.youtubeId
             )
