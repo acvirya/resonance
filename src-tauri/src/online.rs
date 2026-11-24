@@ -60,7 +60,9 @@ pub async fn online_radio(
     youtube_id: String,
     continuation: Option<String>,
 ) -> Result<RadioPage, String> {
-    let mut page = resolver.radio_page(&youtube_id, continuation.as_deref()).await?;
+    let mut page = resolver
+        .radio_page(&youtube_id, continuation.as_deref())
+        .await?;
     page.tracks = with_saved_tracks(&catalogue, page.tracks).await?;
     Ok(page)
 }

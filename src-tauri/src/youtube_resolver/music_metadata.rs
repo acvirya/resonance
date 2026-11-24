@@ -142,9 +142,12 @@ fn parse_music_next(json: &str, id: &str) -> Result<Track, String> {
     video_url(id)?;
     let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let item = selected(&value, id).ok_or("The track is unavailable on YouTube Music")?;
-    parse_youtube_results(&json!({"entries":[music_track_entry(item)]}).to_string(), true)?
-        .pop()
-        .ok_or_else(|| "YouTube Music metadata is incomplete".into())
+    parse_youtube_results(
+        &json!({"entries":[music_track_entry(item)]}).to_string(),
+        true,
+    )?
+    .pop()
+    .ok_or_else(|| "YouTube Music metadata is incomplete".into())
 }
 
 pub(super) fn music_track_entry(item: &Value) -> Value {
