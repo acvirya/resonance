@@ -7,19 +7,38 @@ use crate::{
 };
 use proxy::StreamProxy;
 use serde::Serialize;
-use std::{collections::HashMap, sync::Mutex};
+use std::{collections::VecDeque, sync::Mutex};
 use tokio::sync::watch;
 
 struct Preparation {
+    id: String,
     cancel: watch::Sender<bool>,
     url: Option<String>,
+}
+
+#[derive(Default)]
+struct Preparations {
+    active: Option<Preparation>,
+    // Cancel IPC can arrive before prepare IPC. Bound the history independently of active audio.
+    cancelled: VecDeque<String>,
+}
+
+impl Preparations {
+    fn cancel_active(&mut self, proxy: &StreamProxy) {
+        if let Some(item) = self.active.take() {
+            item.cancel.send_replace(true);
+            if let Some(url) = item.url {
+                proxy.release(&url);
+            }
+        }
+    }
 }
 
 pub struct Playback {
     resolver: YoutubeResolver,
     cache: AudioCache,
     proxy: StreamProxy,
-    preparations: Mutex<HashMap<String, Preparation>>,
+    preparations: Mutex<Preparations>,
 }
 
 impl Playback {
@@ -84,23 +103,14 @@ async fn resolve_source(
 impl Playback {
     fn cancel_preparation(&self, id: &str) -> Result<(), String> {
         let mut items = self.preparations.lock().map_err(|e| e.to_string())?;
-        if !items.contains_key(id)
-            && items.len() >= 8
-            && let Some(key) = items.keys().next().cloned()
-            && let Some(old) = items.remove(&key)
-        {
-            let _ = old.cancel.send(true);
-            if let Some(url) = old.url {
-                self.proxy.release(&url);
-            }
+        if items.active.as_ref().is_some_and(|item| item.id == id) {
+            items.cancel_active(&self.proxy);
         }
-        let item = items.entry(id.into()).or_insert_with(|| Preparation {
-            cancel: watch::channel(true).0,
-            url: None,
-        });
-        item.cancel.send_replace(true);
-        if let Some(url) = item.url.take() {
-            self.proxy.release(&url);
+        if !items.cancelled.iter().any(|cancelled| cancelled == id) {
+            if items.cancelled.len() == 8 {
+                items.cancelled.pop_front();
+            }
+            items.cancelled.push_back(id.into());
         }
         Ok(())
     }
@@ -125,17 +135,21 @@ async fn prepare_source(
     let (cancel, mut receiver) = watch::channel(false);
     {
         let mut items = state.preparations.lock().map_err(|e| e.to_string())?;
-        if items.contains_key(&preparation_id) {
+        if items.cancelled.contains(&preparation_id)
+            || items
+                .active
+                .as_ref()
+                .is_some_and(|item| item.id == preparation_id)
+        {
             return Err("Playback preparation was cancelled or already exists".into());
         }
         // There is only one next source; cancel older speculative requests immediately.
-        for (_, item) in items.drain() {
-            let _ = item.cancel.send(true);
-            if let Some(url) = item.url {
-                state.proxy.release(&url);
-            }
-        }
-        items.insert(preparation_id.clone(), Preparation { cancel, url: None });
+        items.cancel_active(&state.proxy);
+        items.active = Some(Preparation {
+            id: preparation_id.clone(),
+            cancel,
+            url: None,
+        });
     }
     let result = tokio::select! {
         _ = receiver.changed() => Err("Playback preparation was cancelled".into()),
@@ -143,8 +157,7 @@ async fn prepare_source(
             let resolved = resolve_source(state, youtube_id, None, None, None).await?;
             {
                 let mut items = state.preparations.lock().map_err(|e| e.to_string())?;
-                let Some(item) = items.get_mut(&preparation_id) else { state.proxy.release(&resolved.url); return Err("Playback preparation was cancelled".into()); };
-                if *item.cancel.borrow() { state.proxy.release(&resolved.url); return Err("Playback preparation was cancelled".into()); }
+                let Some(item) = items.active.as_mut().filter(|item| item.id == preparation_id) else { state.proxy.release(&resolved.url); return Err("Playback preparation was cancelled".into()); };
                 item.url = Some(resolved.url.clone());
             }
             // A failed speculative buffer must never prevent ordinary playback from trying this URL.
@@ -172,11 +185,14 @@ pub fn consume_prepared_stream(
     state: tauri::State<'_, Playback>,
     preparation_id: String,
 ) -> Result<(), String> {
-    state
-        .preparations
-        .lock()
-        .map_err(|e| e.to_string())?
-        .remove(&preparation_id);
+    let mut items = state.preparations.lock().map_err(|e| e.to_string())?;
+    if items
+        .active
+        .as_ref()
+        .is_some_and(|item| item.id == preparation_id)
+    {
+        items.active.take();
+    }
     Ok(())
 }
 #[derive(Serialize)]
@@ -224,6 +240,15 @@ mod tests {
             .await
             .unwrap();
         assert!(prepared.provider.is_none());
+        // A delayed prepare from before this track must neither start nor evict this track.
+        assert!(
+            prepare_source(&state, "early".into(), "abcdefghijk".into())
+                .await
+                .is_err()
+        );
+        for index in 0..100 {
+            state.cancel_preparation(&format!("stale-{index}")).unwrap();
+        }
         let client = reqwest::Client::new();
         assert_eq!(
             client
@@ -242,11 +267,6 @@ mod tests {
             client.get(&prepared.url).send().await.unwrap().status(),
             reqwest::StatusCode::NOT_FOUND
         );
-        for index in 0..100 {
-            state
-                .cancel_preparation(&format!("cancelled-{index}"))
-                .unwrap();
-        }
-        assert!(state.preparations.lock().unwrap().len() <= 8);
+        assert!(state.preparations.lock().unwrap().cancelled.len() <= 8);
     }
 }
