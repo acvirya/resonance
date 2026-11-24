@@ -37,8 +37,8 @@ export async function lookupAvailableAudio(sources: Iterable<string>): Promise<S
   const available = new Set<string>();
   for (let offset = 0; offset < ids.length; offset += cataloguePageSize) {
     const batch = ids.slice(offset, offset + cataloguePageSize);
-    const matches = await invoke<string[]>('available_audio_ids', { ids: batch }).catch(() => []);
-    for (const id of matches ?? []) available.add(id);
+    const matches = await invoke<string[]>('available_audio_ids', { ids: batch });
+    for (const id of matches) available.add(id);
   }
   return available;
 }

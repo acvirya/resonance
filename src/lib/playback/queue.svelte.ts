@@ -43,6 +43,15 @@ function newEntry(track: Track): Track {
   return { ...track, queueEntryId: crypto.randomUUID() };
 }
 
+async function readOfflineSources(ids: string[]): Promise<Set<string> | null> {
+  try {
+    return await lookupAvailableAudio(ids);
+  } catch (error) {
+    toasts.show(`Could not check offline audio: ${String(error)}`);
+    return null;
+  }
+}
+
 export class QueueStore {
   private current = $state.raw<Track | null>(null);
   private items = $state.raw<Track[]>([]);
@@ -166,8 +175,8 @@ export class QueueStore {
     if (connectivity.online) return true;
     const generation = this.generation;
     const ids = [...this.queue, ...extra].filter(isPlayable).map((track) => track.youtubeId!);
-    const available = await lookupAvailableAudio(ids);
-    if (generation !== this.generation) return false;
+    const available = await readOfflineSources(ids);
+    if (generation !== this.generation || !available) return false;
     this.offlineSources = available;
     return true;
   }
@@ -488,8 +497,9 @@ export class QueueStore {
     const generation = this.generation;
     if (!connectivity.online) {
       const snapshot = this.queue;
-      const available = await lookupAvailableAudio([track.youtubeId!]);
+      const available = await readOfflineSources([track.youtubeId!]);
       if (
+        !available ||
         generation !== this.generation ||
         (snapshot !== this.queue &&
           snapshot.some((item) => sameEntry(item, track)) &&

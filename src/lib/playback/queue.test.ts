@@ -210,6 +210,22 @@ it('skips unavailable sources offline, avoids metadata requests, and stops an em
   expect(player.pause).toHaveBeenCalled();
   connectivity.online = true;
 });
+it('keeps playback in place and surfaces a failed offline lookup so navigation can be retried', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(tracks[0]);
+  connectivity.online = false;
+  vi.mocked(invoke).mockRejectedValueOnce('Catalogue busy');
+  vi.mocked(player.pause).mockClear();
+  expect(await queue.playNext()).toBe(false);
+  expect(queue.currentTrack?.id).toBe('a');
+  expect(player.pause).not.toHaveBeenCalled();
+  expect(toasts.items.map((item) => item.message)).toContain('Could not check offline audio: Catalogue busy');
+  vi.mocked(invoke).mockResolvedValue(tracks.map((track) => track.youtubeId));
+  expect(await queue.playNext()).toBe(true);
+  expect(queue.currentTrack?.id).toBe('b');
+});
+
 it('looks up only deduplicated queue and selected sources in bounded offline batches', async () => {
   const queue = new QueueStore();
   const playlist = Array.from({ length: 201 }, (_, i) => {
