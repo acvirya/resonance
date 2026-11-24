@@ -1,6 +1,6 @@
 import type { Track } from '$lib/types/music';
 import { isPlayable } from './tracks';
-import { displayTitleVariants } from './track-titles';
+import { localizedTrackTitles } from './track-titles';
 
 /** Keep identities and display metadata, never private paths or expiring stream/proxy URLs. */
 export function persistedTrack(value: unknown): Track | null {
@@ -20,7 +20,7 @@ export function persistedTrack(value: unknown): Track | null {
   if (typeof track.musicMetadata === 'boolean') result.musicMetadata = track.musicMetadata;
   if (typeof track.musicTitleAvailable === 'boolean')
     result.musicTitleAvailable = track.musicTitleAvailable;
-  const titles = displayTitleVariants(track);
+  const titles = localizedTrackTitles(track);
   if (Array.isArray(titles) && titles.length) {
     const safeTitles = titles.slice(0, 20).flatMap((title) => {
       if (typeof title?.name !== 'string' || typeof title.textLanguage !== 'string') return [];

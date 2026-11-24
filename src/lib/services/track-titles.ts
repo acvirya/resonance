@@ -8,14 +8,10 @@ export function localizedTrackTitles(track: Track) {
   return track.metadata?.titles ?? track.sessionTitles ?? [];
 }
 
-export function displayTitleVariants(track: Track) {
-  return localizedTrackTitles(track);
-}
-
 export function trackTitle(track: Track, language: string, fallback: string): string {
   const preferred = normalizeTitleLanguage(language);
   if (preferred === 'original') return track.title;
-  const titles = displayTitleVariants(track);
+  const titles = localizedTrackTitles(track);
   const find = (language: string) =>
     titles.find((title) => title.name && normalizeTitleLanguage(title.textLanguage) === language)
       ?.name;
