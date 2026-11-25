@@ -106,3 +106,22 @@ it('continues loading if the user scrolls away from a failed range', async () =>
   expect(query.mock.calls.flat()).toEqual([0, 5000, 10000]);
   loader.stop();
 });
+
+it('keeps visible rows mounted across refreshes while explicit reads await fresh data', async () => {
+  const loader = new RangeLoader<number>(200);
+  loader.reset(async (offset) => rows(offset), 200);
+  await loader.read(200, 201);
+  let finish!: (page: ReturnType<typeof rows>) => void;
+  loader.reset(() => new Promise((resolve) => (finish = resolve)));
+  expect(loader.get(200)).toBe(200);
+  await Promise.resolve();
+  loader.reset(async () => ({ items: [999], total: 201 }));
+  expect(loader.get(200)).toBe(200);
+  expect(await loader.read(200, 201)).toEqual([999]);
+  finish(rows(200));
+  expect(loader.get(200)).toBe(999);
+  expect(loader.get(201)).toBeUndefined();
+  loader.reset(async () => rows(200), 200);
+  expect(loader.get(200)).toBeUndefined();
+  loader.stop();
+});

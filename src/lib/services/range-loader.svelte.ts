@@ -11,6 +11,7 @@ export class RangeLoader<T, M = unknown> {
   error = $state('');
   pending = $state(false);
   private pages = $state.raw(new Map<number, T[]>());
+  private refreshing = $state.raw(new Map<number, T[]>());
   private flights = new Map<number, Promise<T[] | undefined>>();
   private fetch?: (offset: number) => Promise<RangePage<T, M>>;
   private generation = 0;
@@ -31,7 +32,7 @@ export class RangeLoader<T, M = unknown> {
 
   get(index: number): T | undefined {
     const offset = this.offset(index);
-    return this.pages.get(offset)?.[index - offset];
+    return (this.pages.get(offset) ?? this.refreshing.get(offset))?.[index - offset];
   }
 
   reset(fetch: (offset: number) => Promise<RangePage<T, M>>, initial?: number): void {
@@ -43,6 +44,15 @@ export class RangeLoader<T, M = unknown> {
       this.metadata = undefined;
     }
     if (this.total === 0) this.total = null;
+    // Keep mounted rows stable while refreshing the same query. Reads and requests
+    // still go through the fresh cache, including after another refresh interrupts this one.
+    const refreshing = new Map<number, T[]>();
+    if (initial === undefined) {
+      for (const [offset, items] of [...this.refreshing, ...this.pages]) {
+        if (this.isVisible(offset)) refreshing.set(offset, items);
+      }
+    }
+    this.refreshing = refreshing;
     this.pages = new Map();
     this.retry();
   }
@@ -119,6 +129,11 @@ export class RangeLoader<T, M = unknown> {
         this.total = total;
         this.metadata = metadata;
         this.accept?.(items);
+        if (this.refreshing.has(offset)) {
+          const remaining = new Map(this.refreshing);
+          remaining.delete(offset);
+          this.refreshing = remaining;
+        }
         const pages = new Map(this.pages).set(offset, items);
         // Favor pages near the current viewport, including when a Shift selection reads offscreen.
         const center = this.offset(this.viewport.start);
