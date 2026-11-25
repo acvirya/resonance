@@ -5,6 +5,49 @@ import { expectTitleBadge } from './title-badge';
 
 test.use({ reducedMotion: 'reduce', hasTouch: true });
 
+test('seekbar fill meets the thumb at a fractional playback position', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await installTauriFixture(page);
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  const footer = page.locator('footer');
+  await footer.getByRole('button', { name: 'Pause', exact: true }).click();
+  const progress = footer.getByRole('slider', { name: 'Track progress' });
+  await progress.fill('24.4');
+  expect(await progress.inputValue()).toBe('24.4');
+
+  // At the rail's centerline, emerald should stop at the left edge of the white thumb.
+  const image = await progress.screenshot({ scale: 'css' });
+  const { thumbCenter, fillEnd } = await page.evaluate(async (png) => {
+    const bitmap = await createImageBitmap(
+      new Blob([Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0))], { type: 'image/png' }),
+    );
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(bitmap, 0, 0);
+    const center = Math.floor(bitmap.height / 2);
+    const { data } = ctx.getImageData(0, center, bitmap.width, 1);
+    let left = -1;
+    let right = -1;
+    let fillEnd = -1;
+    for (let x = 0; x < bitmap.width; x++) {
+      const [r, g, b] = data.subarray(x * 4, x * 4 + 3);
+      if (r > 240 && g > 240 && b > 240) {
+        if (left < 0) left = x;
+        right = x;
+      }
+      if (g > 170 && r < 80) fillEnd = x;
+    }
+    return { thumbCenter: (left + right) / 2, fillEnd };
+  }, image.toString('base64'));
+  expect(thumbCenter).toBeGreaterThan(0);
+  expect(thumbCenter - fillEnd).toBeGreaterThanOrEqual(4);
+  expect(thumbCenter - fillEnd).toBeLessThanOrEqual(8);
+
+  await footer.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(async () => Number(await progress.inputValue())).toBeGreaterThan(24.4);
+});
+
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`player layout and navigation fit ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width === 320 ? 480 : width < 768 ? 800 : 900 });

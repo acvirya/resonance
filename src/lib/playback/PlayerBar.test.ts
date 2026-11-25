@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { invoke } from '@tauri-apps/api/core';
 import PlayerBar from './PlayerBar.svelte';
+import { player } from './player.svelte';
 import { queue } from './queue.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { desktop } from '$lib/stores/desktop.svelte';
@@ -190,4 +191,38 @@ it('uses Unknown Artist for absent and blank metadata and displays only the musi
   expect(screen.queryByText('Hidden Source Title')).toBeNull();
   queue.currentTrack = { ...track, artist: '   ' };
   await waitFor(() => expect(screen.getByText('Unknown Artist')).toBeInTheDocument());
+});
+
+it('uses the same fractional position for the thumb and fill during playback and scrubbing', async () => {
+  const track = {
+    id: 'youtube:abcdefghijk',
+    youtubeId: 'abcdefghijk',
+    source: 'youtube' as const,
+    title: 'Song',
+    duration: 18.4,
+  };
+  queue.currentTrack = track;
+  const expectedTrack = queue.currentTrack;
+  player.currentTime = 10.4;
+  const seek = vi.spyOn(queue, 'seek').mockResolvedValue(true);
+  try {
+    render(PlayerBar);
+    const slider = screen.getByRole<HTMLInputElement>('slider', { name: 'Track progress' });
+    const progress = () => Number.parseFloat(slider.style.getPropertyValue('--progress'));
+    expect(slider.valueAsNumber).toBe(10.4);
+    expect(progress()).toBeCloseTo((10.4 / track.duration) * 100);
+    expect(screen.getByText('0:10')).toBeInTheDocument();
+
+    await fireEvent.input(slider, { target: { value: '2.6' } });
+    player.currentTime = 20;
+    await waitFor(() => expect(progress()).toBeCloseTo((2.6 / track.duration) * 100));
+    expect(slider.valueAsNumber).toBe(2.6);
+    expect(screen.getByText('0:02')).toBeInTheDocument();
+    await fireEvent.change(slider);
+    expect(seek).toHaveBeenCalledExactlyOnceWith(2.6, expectedTrack);
+    expect(slider.valueAsNumber).toBe(track.duration);
+    expect(progress()).toBe(100);
+  } finally {
+    player.currentTime = 0;
+  }
 });

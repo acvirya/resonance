@@ -102,8 +102,9 @@
     const seconds = queue.currentTrack?.duration;
     return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   });
-  let seekMax = $derived(Math.max(1, duration));
-  let seekProgress = $derived(Math.min(100, Math.max(0, (displayTime / seekMax) * 100)));
+  let seekMax = $derived(duration || 1);
+  let seekTime = $derived(Math.min(seekMax, Math.max(0, displayTime)));
+  let seekProgress = $derived((seekTime / seekMax) * 100);
   let previousVolume = $state(80);
   const artworkTrack = $derived(queue.currentTrack ? library.snapshot(queue.currentTrack) : null);
   let localCoverUrl = $state<string | null>(null);
@@ -162,10 +163,25 @@
     return !!a && !!b && a.id === b.id && a.youtubeId === b.youtubeId;
   }
 
-  function handleScrubInput(event: Event): void {
+  function updateScrub(seconds: number): void {
     if (!isScrubbing) scrubTrack = queue.currentTrack;
+    scrubTime = seconds;
     isScrubbing = true;
-    scrubTime = Number((event.currentTarget as HTMLInputElement).value);
+  }
+
+  function handleScrubInput(event: Event): void {
+    updateScrub(Number((event.currentTarget as HTMLInputElement).value));
+  }
+
+  function handleSeekKeydown(event: KeyboardEvent): void {
+    const backward = event.key === 'ArrowLeft' || event.key === 'ArrowDown';
+    const forward = event.key === 'ArrowRight' || event.key === 'ArrowUp';
+    if ((!backward && !forward) || event.altKey || event.ctrlKey || event.metaKey) return;
+
+    // Keep one-second keyboard steps while the thumb and pointer use fractional seconds.
+    event.preventDefault();
+    updateScrub(Math.min(seekMax, Math.max(0, seekTime + (forward ? 1 : -1))));
+    commitScrub();
   }
 
   function cancelScrub(): void {
@@ -173,9 +189,9 @@
     scrubTrack = null;
   }
 
-  function commitScrub(event: Event): void {
+  function commitScrub(): void {
     if (!isScrubbing) return;
-    const seconds = Number((event.currentTarget as HTMLInputElement).value);
+    const seconds = scrubTime;
     const expectedTrack = scrubTrack;
     const canCommit = sameTrack(queue.currentTrack, expectedTrack);
     cancelScrub();
@@ -328,13 +344,14 @@
       type="range"
       min="0"
       max={seekMax}
-      step="1"
-      value={Math.max(0, Math.min(displayTime, seekMax))}
+      step="any"
+      value={seekTime}
       disabled={player.isLoading || queue.isNavigating || !queue.currentTrack || duration <= 0}
       oninput={handleScrubInput}
       onchange={commitScrub}
       onpointercancel={cancelScrub}
       onblur={commitScrub}
+      onkeydown={handleSeekKeydown}
       aria-label="Track progress"
       class="player-slider min-w-0 flex-1"
       style={`--progress: ${seekProgress}%; --fill-color: #34d399;`}
@@ -564,6 +581,7 @@
     height: 56px;
   }
   .player-slider {
+    --thumb-size: 12px;
     appearance: none;
     height: 24px;
     border: none;
@@ -574,7 +592,8 @@
       var(--fill-color) var(--progress),
       #3f3f46 var(--progress)
     );
-    background-size: 100% 4px;
+    /* Align the rail endpoints with the native thumb's center at min and max. */
+    background-size: calc(100% - var(--thumb-size)) 4px;
     background-position: center;
     background-repeat: no-repeat;
   }
@@ -584,9 +603,9 @@
   }
   .player-slider::-webkit-slider-thumb {
     appearance: none;
-    width: 12px;
-    height: 12px;
-    margin-top: -4px;
+    width: var(--thumb-size);
+    height: var(--thumb-size);
+    margin-top: calc((4px - var(--thumb-size)) / 2);
     border-radius: 50%;
     background: #fafafa;
   }
@@ -595,8 +614,8 @@
     background: transparent;
   }
   .player-slider::-moz-range-thumb {
-    width: 12px;
-    height: 12px;
+    width: var(--thumb-size);
+    height: var(--thumb-size);
     border: none;
     border-radius: 50%;
     background: #fafafa;
