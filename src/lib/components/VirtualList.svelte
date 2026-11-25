@@ -1,11 +1,11 @@
 <script lang="ts" generics="T">
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { virtualRange } from '$lib/services/virtual-range';
+  import { pendingPageScroll } from '$lib/services/page-scroll';
 
   let {
     items = [],
     source,
-    initialScroll,
     rowHeight,
     children,
     getKey,
@@ -23,7 +23,6 @@
       request(start: number, end: number): void;
       read(start: number, end: number): Promise<T[] | undefined>;
     };
-    initialScroll?: number;
     rowHeight: number;
     children: Snippet<[T, number]>;
     getKey: (item: T, index: number) => string | number;
@@ -74,7 +73,7 @@
   onMount(() => {
     const element = viewport!;
     scrollHost = pageScroll ? (element.closest('main') ?? element) : element;
-    if (initialScroll !== undefined) scrollHost.scrollTop = initialScroll;
+    if (pageScroll && pendingPageScroll?.host === scrollHost) pendingPageScroll.apply();
     previousResetKey = resetKey;
     mounted = true;
     measure();

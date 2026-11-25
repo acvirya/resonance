@@ -13,12 +13,12 @@
     type CollectionScope,
   } from '$lib/stores/collection.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
+  import { resetPageScroll } from '$lib/services/page-scroll';
 
   let { scope = 'library', embedded = false }: { scope?: CollectionScope; embedded?: boolean } =
     $props();
   const collection = new CollectionStore();
   const view = pageMemory.get(untrack(() => `collection:${scope}`));
-  let initialScroll = $state(0);
   let resultKey = $state('');
   const title = $derived(
     scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
@@ -31,17 +31,14 @@
     const { sortField: sort, sortOrder } = preferences.value;
     const sortKey = `${sort}:${sortOrder}`;
     const key = JSON.stringify([scope, search, sortKey]);
-    const route = page.url.pathname + page.url.search;
+    const url = page.url;
     const currentScope = scope;
     const timer = setTimeout(() => {
       if (!ready) return;
       const changed = key !== resultKey;
-      if (changed) {
-        const saved = pageMemory.get(route).scroll;
-        initialScroll = !resultKey && (!view.sortKey || view.sortKey === sortKey) ? saved : 0;
-        if (resultKey || (saved && !initialScroll))
-          document.querySelector('main')?.scrollTo({ top: 0 });
-      }
+      if (changed && (resultKey || (view.sortKey && view.sortKey !== sortKey)))
+        resetPageScroll(url);
+      const saved = pageMemory.get(url.pathname + url.search).scroll;
       resultKey = key;
       view.sortKey = sortKey;
       collection.configure(
@@ -52,7 +49,7 @@
           descending: sortOrder === 'desc',
           offlineOnly: currentScope === 'downloaded',
         },
-        changed ? Math.floor(initialScroll / trackRowHeight) : undefined,
+        changed ? Math.floor(saved / trackRowHeight) : undefined,
       );
     }, 150);
     return () => clearTimeout(timer);
@@ -74,12 +71,7 @@
 
 <div class={embedded ? 'min-w-0 space-y-4' : 'page-content'}>
   {#if !embedded}<PageHeader {title}>{@render search()}</PageHeader>{/if}
-  <TrackTable
-    source={collection}
-    {initialScroll}
-    resetKey={resultKey}
-    controls={embedded ? search : undefined}
-  />
+  <TrackTable source={collection} resetKey={resultKey} controls={embedded ? search : undefined} />
   {#if !collection.error && (!library.ready || collection.total === null)}
     <p role="status" class="text-sm text-zinc-400">
       {library.ready ? 'Loading collections…' : 'Preparing collections…'}

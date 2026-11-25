@@ -61,7 +61,7 @@ for (const path of ['/collections', '/favorites', '/recent', '/playlists/scroll'
     await item.getByRole('button', { name: /from favorites/ }).click();
     await page.waitForTimeout(350);
     expect(Math.abs((await main.evaluate((el) => el.scrollTop)) - before)).toBeLessThan(65);
-    if (path === '/') {
+    if (path === '/collections') {
       await page.getByLabel('Search tracks').fill('Song 00001');
       await expect(list.getByRole('row', { name: 'Play Song 00001', exact: true })).toBeVisible();
       await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(0);

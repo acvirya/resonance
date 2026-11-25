@@ -18,15 +18,39 @@ test('flushes the last scroll position on pagehide even before the next scroll e
   expect(saved).toBe(12345);
 });
 
+test('wheel input cancels restoration while the catalogue is loading', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 1500, scanDelay: 700 });
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      'resonance.navigation.v1',
+      JSON.stringify([['/collections', { scroll: 15200 }]]),
+    );
+  });
+  await page.goto('/collections');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { __calls: { command: string }[] }).__calls.some(
+          (call) => call.command === 'library_query',
+        ),
+      ),
+    )
+    .toBe(true);
+  const main = page.locator('main');
+  await main.dispatchEvent('wheel', { deltaY: -90 });
+  await expect(page.getByRole('row', { name: 'Play Song 00000', exact: true })).toBeInViewport();
+  await expect.poll(() => main.evaluate((node) => node.scrollTop)).toBe(0);
+});
+
 test('restores collection query and virtual scroll after navigation and Back', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 1500 });
   await page.goto('/collections');
   await page.getByRole('searchbox', { name: 'Search tracks', exact: true }).fill('Song');
   await expect(page.getByRole('row', { name: 'Play Song 00000', exact: true })).toBeVisible();
   await page.locator('main').evaluate((main) => {
-    main.scrollTop = 15200;
+    main.scrollTop = 40800;
   });
-  await expect.poll(() => page.locator('main').evaluate((m) => m.scrollTop)).toBe(15200);
+  await expect.poll(() => page.locator('main').evaluate((m) => m.scrollTop)).toBe(40800);
   await page
     .getByRole('navigation', { name: 'Main navigation', exact: true })
     .getByRole('link', { name: 'Home', exact: true })
@@ -38,13 +62,22 @@ test('restores collection query and virtual scroll after navigation and Back', a
   await expect(page.getByRole('searchbox', { name: 'Search tracks', exact: true })).toHaveValue(
     'Song',
   );
-  await expect.poll(() => page.locator('main').evaluate((m) => m.scrollTop)).toBe(15200);
-  await expect(page.getByRole('row', { name: 'Play Song 00239', exact: true })).toBeInViewport();
+  await expect.poll(() => page.locator('main').evaluate((m) => m.scrollTop)).toBe(40800);
+  await expect(page.getByRole('row', { name: 'Play Song 00639', exact: true })).toBeInViewport();
   await page.reload();
   await expect(page.getByRole('searchbox', { name: 'Search tracks', exact: true })).toHaveValue(
     'Song',
   );
-  await expect.poll(() => page.locator('main').evaluate((m) => m.scrollTop)).toBe(15200);
+  await expect.poll(() => page.locator('main').evaluate((m) => m.scrollTop)).toBe(40800);
+  const offsets = await page.evaluate(() =>
+    (
+      window as unknown as { __calls: { command: string; args: { query: { offset: number } } }[] }
+    ).__calls
+      .filter((call) => call.command === 'library_query')
+      .map((call) => call.args.query.offset),
+  );
+  expect(offsets).toContain(600);
+  expect(offsets).not.toContain(0);
 });
 
 for (const width of [375, 1024]) {

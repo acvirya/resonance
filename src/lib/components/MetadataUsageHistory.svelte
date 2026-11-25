@@ -80,7 +80,6 @@
     <VirtualList
       source={result}
       {rowHeight}
-      {initialScroll}
       pageScroll
       label="Extraction requests"
       getKey={(item) => item.id}

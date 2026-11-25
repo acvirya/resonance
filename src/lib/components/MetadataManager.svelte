@@ -14,6 +14,7 @@
   import { toasts } from '$lib/stores/toasts.svelte';
   import { undo } from '$lib/stores/undo.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
+  import { resetPageScroll } from '$lib/services/page-scroll';
   import type {
     MetadataCategory,
     MetadataEdits,
@@ -52,8 +53,7 @@
   let settings = $state<MetadataSettings>();
   const rowHeight = 112;
   const jobs = new RangeLoader<MetadataJob, number>(metadataPageSize);
-  let resultKey = $state('');
-  let initialScroll = $state(0);
+  let query = $state.raw<{ group: MetadataCategory; search: string }>();
   let mutation = $state('');
   let bulkAction = $state<'clear' | 'confirm' | null>(null);
   let reviewJob = $state.raw<MetadataJob>();
@@ -107,14 +107,12 @@
     const search = view.search;
     const group = category.id;
     const route = page.url.pathname + page.url.search;
-    const key = JSON.stringify([group, search]);
     revision;
     library.revision;
     const timer = setTimeout(() => {
-      const changed = key !== resultKey;
+      const changed = group !== query?.group || search !== query.search;
       if (changed) {
-        initialScroll = pageMemory.get(route).scroll;
-        resultKey = key;
+        query = { group, search };
         reviewJob = undefined;
       }
       jobs.reset(
@@ -122,14 +120,14 @@
           const result = await metadataAi.jobs(group, search, offset);
           return { items: result.items, total: result.total, metadata: result.actionable };
         },
-        changed ? Math.floor(initialScroll / rowHeight) : undefined,
+        changed ? Math.floor(pageMemory.get(route).scroll / rowHeight) : undefined,
       );
     }, 125);
     return () => clearTimeout(timer);
   });
   $effect(() => {
     if (usage) {
-      resultKey = '';
+      query = undefined;
       reviewJob = undefined;
       untrack(() => jobs.stop());
     }
@@ -260,10 +258,7 @@
               () => view.search,
               (search) => {
                 view.search = search;
-                const route = page.url.pathname + page.url.search;
-                const scroll = pageMemory.get(route);
-                scroll.scroll = 0;
-                document.querySelector('main')?.scrollTo({ top: 0 });
+                resetPageScroll(page.url);
               }
             }
             label="Search metadata tracks"
@@ -291,11 +286,10 @@
         </div>
       {/if}
       <section class="min-w-0" aria-label={category.name} aria-busy={jobs.pending}>
-        {#if jobs.total}
+        {#if query?.group === category.id && jobs.total}
           <VirtualList
             source={jobs}
             {rowHeight}
-            {initialScroll}
             pageScroll
             label={`${category.name} tracks`}
             getKey={(job) => job.track.id}
@@ -364,7 +358,7 @@
           </VirtualList>
         {:else if !jobs.error}
           <p role="status" class="text-sm text-zinc-400">
-            {jobs.total === null
+            {query?.group !== category.id || jobs.total === null
               ? 'Loading tracks…'
               : view.search
                 ? 'No matching tracks.'

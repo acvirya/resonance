@@ -23,7 +23,6 @@
   let {
     tracks = [],
     source,
-    initialScroll,
     onRemove,
     onDownload = (track: Track) => void downloads.start(track).catch((error) => toasts.show(error)),
     resetKey,
@@ -34,7 +33,6 @@
     resetKey?: string | number;
     tracks?: Track[];
     source?: RangeLoader<Track>;
-    initialScroll?: number;
     onRemove?: (track: Track) => void;
     onDownload?: (track: Track) => void;
     controls?: Snippet;
@@ -332,7 +330,6 @@
         {resetKey}
         items={tracks}
         {source}
-        {initialScroll}
         rowHeight={trackRowHeight}
         getKey={(track) => track.id}
         label="Track list"

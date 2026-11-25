@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { beforeNavigate, goto } from '$app/navigation';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { untrack } from 'svelte';
   import { online } from '$lib/stores/online.svelte';
@@ -13,12 +13,12 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
+  import { resetPageScroll } from '$lib/services/page-scroll';
 
   const tabs = ['tracks', 'artists'] as const;
   type Tab = (typeof tabs)[number];
   const view = pageMemory.get('/explore');
   const submitted = pageMemory.get('/explore:submitted');
-  const artistView = pageMemory.get('/explore:artists');
   const tab = $derived(page.url.searchParams.get('tab') === 'artists' ? 'artists' : 'tracks');
   const active = $derived(tab === 'artists' ? artistSearch : online);
 
@@ -34,13 +34,6 @@
   $effect(() => {
     if (tab === 'artists' && artistSearch.query === submitted.search && artistSearch.error)
       toasts.show(artistSearch.error);
-  });
-
-  beforeNavigate(() => {
-    if (tab === 'artists' && artistSearch.results.length) {
-      artistView.scroll = document.querySelector('main')?.scrollTop ?? 0;
-      pageMemory.save(artistView);
-    }
   });
 
   function selectTab(next: Tab) {
@@ -69,16 +62,13 @@
   function submit() {
     const query = view.search.trim();
     if (!query) return;
-    artistView.scroll = 0;
+    resetPageScroll(page.url);
     if (query === submitted.search) void active.search(query);
-    else submitted.search = query;
-  }
-
-  function restoreArtistScroll(list: HTMLElement) {
-    const frame = requestAnimationFrame(() => {
-      list.closest('main')?.scrollTo({ top: artistView.scroll });
-    });
-    return { destroy: () => cancelAnimationFrame(frame) };
+    else {
+      const otherTab = tab === 'tracks' ? '/explore?tab=artists' : '/explore';
+      pageMemory.get(otherTab).scroll = 0;
+      submitted.search = query;
+    }
   }
 </script>
 
@@ -141,7 +131,7 @@
       {#if tab === 'tracks' && online.results.length}
         <TrackTable tracks={online.results} resetKey={online.resultVersion} />
       {:else if tab === 'artists' && artistSearch.results.length}
-        <ul use:restoreArtistScroll class="grid min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <ul class="grid min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-3">
           {#each artistSearch.results as artist (artist.id)}
             <li class="min-w-0">
               <a

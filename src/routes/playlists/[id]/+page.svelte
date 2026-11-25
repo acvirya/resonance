@@ -32,7 +32,6 @@
   const tracks = new CollectionStore();
   const native = isTauri();
   let resultKey = $state('');
-  let initialScroll = $state(0);
   $effect(() => {
     const id = playlist?.id;
     const path = page.url.pathname + page.url.search;
@@ -41,11 +40,10 @@
     const timer = setTimeout(() => {
       if (!native || !id) return;
       const changed = id !== resultKey;
-      if (changed) initialScroll = pageMemory.get(path).scroll;
       resultKey = id;
       tracks.configure(
         { playlistId: id },
-        changed ? Math.floor(initialScroll / trackRowHeight) : undefined,
+        changed ? Math.floor(pageMemory.get(path).scroll / trackRowHeight) : undefined,
       );
     }, 100);
     return () => clearTimeout(timer);
@@ -178,7 +176,6 @@
           {playlistId}
           source={native ? tracks : undefined}
           tracks={native ? undefined : playlist.tracks}
-          {initialScroll}
           onRemove={(track) =>
             void playlists
               .changeTracks([track], 'playlist-remove', playlistId)
