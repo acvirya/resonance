@@ -29,7 +29,9 @@
   );
 
   function failed(event: Event) {
-    const src = (event.currentTarget as HTMLImageElement).getAttribute('src');
+    const image = event.currentTarget as HTMLImageElement;
+    if (!image.isConnected) return;
+    const src = image.getAttribute('src');
     // A late error from the previous track must not discard the new track's cover.
     if (!src || src !== currentSrc) return;
     failures = {

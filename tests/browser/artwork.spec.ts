@@ -78,6 +78,24 @@ test('retains a working Music cover without fetching a video thumbnail', async (
   expect(thumbnailRequests).toBe(0);
 });
 
+test('ignores cover errors from rows removed during navigation', async ({ page }) => {
+  await installTauriFixture(page, { remoteCoverUrl: musicCover });
+  await page.route(musicCover, (route) => route.fulfill({ contentType: 'image/png', body: png }));
+  const warnings: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'warning' && message.text().includes('derived_inert'))
+      warnings.push(message.text());
+  });
+  await search(page);
+  const cover = page.getByRole('list', { name: 'Track list' }).getByRole('img');
+  await loaded(cover, musicCover);
+  const previousImage = await cover.elementHandle();
+  await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+  await expect(cover).toHaveCount(0);
+  await previousImage.evaluate((image) => image.dispatchEvent(new Event('error')));
+  expect(warnings).toEqual([]);
+});
+
 test('corrupt artwork and a missing thumbnail leave stable placeholders without retry loops', async ({
   page,
 }) => {
