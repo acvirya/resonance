@@ -11,7 +11,7 @@ export class RangeLoader<T, M = unknown> {
   error = $state('');
   pending = $state(false);
   private pages = $state.raw(new Map<number, T[]>());
-  private refreshing = $state.raw(new Map<number, T[]>());
+  private refreshing = $state.raw<Map<number, T[]>>();
   private flights = new Map<number, Promise<T[] | undefined>>();
   private fetch?: (offset: number) => Promise<RangePage<T, M>>;
   private generation = 0;
@@ -32,7 +32,7 @@ export class RangeLoader<T, M = unknown> {
 
   get(index: number): T | undefined {
     const offset = this.offset(index);
-    return (this.pages.get(offset) ?? this.refreshing.get(offset))?.[index - offset];
+    return (this.refreshing ?? this.pages).get(offset)?.[index - offset];
   }
 
   reset(fetch: (offset: number) => Promise<RangePage<T, M>>, initial?: number): void {
@@ -48,11 +48,11 @@ export class RangeLoader<T, M = unknown> {
     // still go through the fresh cache, including after another refresh interrupts this one.
     const refreshing = new Map<number, T[]>();
     if (initial === undefined) {
-      for (const [offset, items] of [...this.refreshing, ...this.pages]) {
+      for (const [offset, items] of this.refreshing ?? this.pages) {
         if (this.isVisible(offset)) refreshing.set(offset, items);
       }
     }
-    this.refreshing = refreshing;
+    this.refreshing = refreshing.size ? refreshing : undefined;
     this.pages = new Map();
     this.retry();
   }
@@ -68,6 +68,7 @@ export class RangeLoader<T, M = unknown> {
   request(start: number, end: number): void {
     if (end <= start) return;
     this.viewport = { start, end };
+    this.publishRefresh();
     if (this.pages.size > this.maxPages) this.pages = this.trim(new Map(this.pages));
     if (this.failedOffset !== undefined && !this.isVisible(this.failedOffset)) {
       this.failedOffset = undefined;
@@ -96,6 +97,13 @@ export class RangeLoader<T, M = unknown> {
       .sort((a, b) => Math.abs(b - center) - Math.abs(a - center));
     for (const offset of offscreen.slice(0, pages.size - this.maxPages)) pages.delete(offset);
     return pages;
+  }
+
+  private publishRefresh(): void {
+    // Insertions and deletions shift IDs across page boundaries. Replace the
+    // visible snapshot together, or release it when scrolling outside it.
+    if (this.refreshing && (!this.viewportNeedsPage() || this.viewportNeedsPage(this.refreshing)))
+      this.refreshing = undefined;
   }
 
   private pump(): void {
@@ -140,12 +148,8 @@ export class RangeLoader<T, M = unknown> {
         this.total = total;
         this.metadata = metadata;
         this.accept?.(items);
-        if (this.refreshing.has(offset)) {
-          const remaining = new Map(this.refreshing);
-          remaining.delete(offset);
-          this.refreshing = remaining;
-        }
         this.pages = this.trim(new Map(this.pages).set(offset, items));
+        this.publishRefresh();
         return items;
       })
       .catch((error: unknown) => {
@@ -168,7 +172,7 @@ export class RangeLoader<T, M = unknown> {
     return task;
   }
 
-  private viewportNeedsPage(): boolean {
+  private viewportNeedsPage(pages = this.pages): boolean {
     const { start, end } = this.viewport;
     if (this.total === null || this.total === 0) return false;
     for (
@@ -176,7 +180,7 @@ export class RangeLoader<T, M = unknown> {
       index < Math.min(end, this.total);
       index += this.size
     ) {
-      if (!this.pages.has(index)) return true;
+      if (!pages.has(index)) return true;
     }
     return false;
   }

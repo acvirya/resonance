@@ -141,3 +141,21 @@ it('keeps visible rows mounted across refreshes while explicit reads await fresh
   expect(loader.get(200)).toBeUndefined();
   loader.stop();
 });
+
+it('publishes adjacent visible pages together when a deletion shifts their row IDs', async () => {
+  const loader = new RangeLoader<number>(2);
+  loader.reset(async (offset) => ({ items: [offset, offset + 1], total: 8 }), 0);
+  loader.request(1, 3);
+  await loader.read(1, 3);
+  let finish!: () => void;
+  loader.reset(async (offset) => {
+    if (offset === 2) await new Promise<void>((resolve) => (finish = resolve));
+    return { items: [offset + 1, offset + 2], total: 7 };
+  });
+  expect(await loader.read(1, 2)).toEqual([2]);
+  expect([loader.get(1), loader.get(2)]).toEqual([1, 2]);
+  finish();
+  await loader.read(2, 3);
+  expect([loader.get(1), loader.get(2)]).toEqual([2, 3]);
+  loader.stop();
+});
