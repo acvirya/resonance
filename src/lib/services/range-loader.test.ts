@@ -107,6 +107,22 @@ it('continues loading if the user scrolls away from a failed range', async () =>
   loader.stop();
 });
 
+it('retains every visible page even when the viewport exceeds the cache budget', async () => {
+  const loader = new RangeLoader<number>(200, 2);
+  const query = vi.fn(async (offset: number) => {
+    if (query.mock.calls.length > 3) throw new Error('Duplicate visible request');
+    return rows(offset);
+  });
+  loader.reset(query, 0);
+  loader.request(0, 450);
+  await vi.waitFor(() => expect(loader.get(449)).toBe(449));
+  expect([loader.get(0), loader.get(200)]).toEqual([0, 200]);
+  expect(query.mock.calls.flat()).toEqual([0, 200, 400]);
+  loader.request(400, 450);
+  expect(loader.get(0)).toBeUndefined();
+  loader.stop();
+});
+
 it('keeps visible rows mounted across refreshes while explicit reads await fresh data', async () => {
   const loader = new RangeLoader<number>(200);
   loader.reset(async (offset) => rows(offset), 200);

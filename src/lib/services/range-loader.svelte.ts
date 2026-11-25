@@ -68,6 +68,7 @@ export class RangeLoader<T, M = unknown> {
   request(start: number, end: number): void {
     if (end <= start) return;
     this.viewport = { start, end };
+    if (this.pages.size > this.maxPages) this.pages = this.trim(new Map(this.pages));
     if (this.failedOffset !== undefined && !this.isVisible(this.failedOffset)) {
       this.failedOffset = undefined;
       this.error = '';
@@ -85,6 +86,16 @@ export class RangeLoader<T, M = unknown> {
     const { start, end } = this.viewport;
     const lastIndex = (this.total ?? end) - 1;
     return offset < Math.min(end, lastIndex + 1) && offset + this.size > Math.min(start, lastIndex);
+  }
+
+  private trim(pages: Map<number, T[]>): Map<number, T[]> {
+    if (pages.size <= this.maxPages) return pages;
+    const center = this.offset(this.viewport.start);
+    const offscreen = [...pages.keys()]
+      .filter((offset) => !this.isVisible(offset))
+      .sort((a, b) => Math.abs(b - center) - Math.abs(a - center));
+    for (const offset of offscreen.slice(0, pages.size - this.maxPages)) pages.delete(offset);
+    return pages;
   }
 
   private pump(): void {
@@ -134,15 +145,7 @@ export class RangeLoader<T, M = unknown> {
           remaining.delete(offset);
           this.refreshing = remaining;
         }
-        const pages = new Map(this.pages).set(offset, items);
-        // Favor pages near the current viewport, including when a Shift selection reads offscreen.
-        const center = this.offset(this.viewport.start);
-        const farthest = [...pages.keys()].sort(
-          (a, b) => Math.abs(b - center) - Math.abs(a - center),
-        );
-        for (const key of farthest.slice(0, Math.max(0, pages.size - this.maxPages)))
-          pages.delete(key);
-        this.pages = pages;
+        this.pages = this.trim(new Map(this.pages).set(offset, items));
         return items;
       })
       .catch((error: unknown) => {
