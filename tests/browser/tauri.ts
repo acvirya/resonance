@@ -19,6 +19,7 @@ export async function installTauriFixture(
     metadataArtist?: string;
     metadataRetryAt?: number;
     metadataReady?: boolean;
+    metadataListCount?: number;
     metadataBatch?: boolean;
     remoteCoverUrl?: string;
     playbackError?: string;
@@ -86,6 +87,7 @@ export async function installTauriFixture(
       metadataArtist,
       metadataRetryAt,
       metadataReady,
+      metadataListCount,
       metadataBatch,
       remoteCoverUrl,
       playbackError,
@@ -336,6 +338,32 @@ export async function installTauriFixture(
                 return 1;
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
+                if (track && metadataListCount && args.category === 'confirmation') {
+                  const offset = Number(args.offset ?? 0);
+                  return {
+                    total: metadataListCount,
+                    actionable: metadataListCount,
+                    items: Array.from(
+                      { length: Math.min(30, metadataListCount - offset) },
+                      (_, i) => {
+                        const index = offset + i;
+                        const youtubeId = String(200000 + index).padStart(11, '0');
+                        return {
+                          track: {
+                            ...track,
+                            id: `youtube:${youtubeId}`,
+                            youtubeId,
+                            title: `Review request ${index}`,
+                          },
+                          editState: 'new',
+                          token: `token-${index}`,
+                          status: 'ready',
+                          proposal,
+                        };
+                      },
+                    ),
+                  };
+                }
                 const current =
                   ((metadataState === 'queued' || metadataState === 'submitted') &&
                     args.category === 'queue') ||
@@ -441,6 +469,26 @@ export async function installTauriFixture(
                   cachedTokens: 40,
                   cost: 0.00018,
                 };
+                if (metadataListCount) {
+                  const offset = Number(args.offset ?? 0);
+                  return {
+                    total: metadataListCount,
+                    totals,
+                    items: Array.from(
+                      { length: Math.min(30, metadataListCount - offset) },
+                      (_, i) => ({
+                        ...totals,
+                        id: offset + i,
+                        youtubeId: base[0].youtubeId,
+                        title: `Usage request ${offset + i}`,
+                        model: metadataConfig.model,
+                        provider: metadataConfig.provider,
+                        status: 'completed',
+                        created: Date.now(),
+                      }),
+                    ),
+                  };
+                }
                 if (metadataState === 'none')
                   return { total: 0, items: [], totals: { ...totals, cost: null } };
                 return {
@@ -1025,6 +1073,7 @@ export async function installTauriFixture(
       metadataArtist: options.metadataArtist,
       metadataRetryAt: options.metadataRetryAt,
       metadataReady: options.metadataReady ?? false,
+      metadataListCount: options.metadataListCount ?? 0,
       metadataBatch: options.metadataBatch ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
       playbackError: options.playbackError,

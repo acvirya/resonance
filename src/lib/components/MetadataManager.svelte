@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { metadataAi, metadataChanged, metadataPageSize } from '$lib/services/metadata-ai';
+  import { RangeLoader } from '$lib/services/range-loader.svelte';
+  import Drawer from './Drawer.svelte';
+  import VirtualList from './VirtualList.svelte';
   import { jobErrorMessage } from '$lib/services/job-error';
   import { refreshCatalogue, replaceCatalogueTrack } from '$lib/services/catalogue';
   import { library } from '$lib/stores/library.svelte';
@@ -15,11 +18,9 @@
     MetadataCategory,
     MetadataEdits,
     MetadataJob,
-    MetadataJobPage,
     MetadataSettings,
   } from '$lib/types/metadata-ai';
   import MetadataModelSettings from './MetadataModelSettings.svelte';
-  import MetadataPagination from './MetadataPagination.svelte';
   import MetadataProposal from './MetadataProposal.svelte';
   import MetadataReview from './MetadataReview.svelte';
   import MetadataUsageHistory from './MetadataUsageHistory.svelte';
@@ -49,13 +50,13 @@
   let trackId = $derived(page.url.searchParams.get('track'));
   let view = $derived(pageMemory.get(`metadata:${category.id}`));
   let settings = $state<MetadataSettings>();
-  let loaded = $state<{ category: MetadataCategory; page: MetadataJobPage }>();
-  let jobs = $derived(loaded?.category === category.id ? loaded.page : undefined);
-  let error = $state('');
-  let busy = $state(false);
+  const rowHeight = 112;
+  const jobs = new RangeLoader<MetadataJob, number>(metadataPageSize);
+  let resultKey = $state('');
+  let initialScroll = $state(0);
   let mutation = $state('');
   let bulkAction = $state<'clear' | 'confirm' | null>(null);
-  let expanded = $state<string | null>(null);
+  let reviewJob = $state.raw<MetadataJob>();
   let revision = $state(0);
   let clock = $state(Date.now());
   let retryAt = $derived(settings?.retryAt && settings.retryAt > clock ? settings.retryAt : null);
@@ -104,46 +105,43 @@
   $effect(() => {
     if (!native || usage) return;
     const search = view.search;
-    const offset = view.offset;
     const group = category.id;
-    const state = view;
+    const route = page.url.pathname + page.url.search;
+    const key = JSON.stringify([group, search]);
     revision;
     library.revision;
-    let current = true;
-    busy = true;
     const timer = setTimeout(() => {
-      void metadataAi
-        .jobs(group, search, offset)
-        .then((result) => {
-          if (!current) return;
-          if (offset && offset >= result.total) {
-            state.offset = Math.max(
-              0,
-              Math.floor((result.total - 1) / metadataPageSize) * metadataPageSize,
-            );
-            return;
-          }
-          loaded = { category: group, page: result };
-          error = '';
-        })
-        .catch((failure) => {
-          if (current) error = String(failure);
-        })
-        .finally(() => {
-          if (current) busy = false;
-        });
+      const changed = key !== resultKey;
+      if (changed) {
+        initialScroll = pageMemory.get(route).scroll;
+        resultKey = key;
+        reviewJob = undefined;
+      }
+      jobs.reset(
+        async (offset) => {
+          const result = await metadataAi.jobs(group, search, offset);
+          return { items: result.items, total: result.total, metadata: result.actionable };
+        },
+        changed ? Math.floor(initialScroll / rowHeight) : undefined,
+      );
     }, 125);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
+    return () => clearTimeout(timer);
   });
+  $effect(() => {
+    if (usage) {
+      resultKey = '';
+      reviewJob = undefined;
+      untrack(() => jobs.stop());
+    }
+  });
+  onDestroy(() => jobs.stop());
 
   async function act(key: string, action: () => Promise<void>) {
     if (mutation) return;
     mutation = key;
     try {
       await action();
+      if (reviewJob?.track.youtubeId === key) reviewJob = undefined;
       revision++;
       void loadSettings();
     } catch (failure) {
@@ -262,7 +260,10 @@
               () => view.search,
               (search) => {
                 view.search = search;
-                view.offset = 0;
+                const route = page.url.pathname + page.url.search;
+                const scroll = pageMemory.get(route);
+                scroll.scroll = 0;
+                document.querySelector('main')?.scrollTo({ top: 0 });
               }
             }
             label="Search metadata tracks"
@@ -273,110 +274,104 @@
           <button
             type="button"
             class="button-secondary shrink-0"
-            disabled={!!mutation || !jobs?.actionable}
+            disabled={!!mutation || !jobs.metadata}
             onclick={() => (bulkAction = category.id === 'queue' ? 'clear' : 'confirm')}
             >{category.id === 'queue' ? 'Clear queue' : 'Confirm all'}</button
           >
         {/if}
       </div>
-      {#if error}<p role="status" class="text-sm text-amber-300">{error}</p>{/if}
-      <section class="min-w-0 space-y-2" aria-label={category.name} aria-busy={busy}>
-        {#each jobs?.items ?? [] as job (job.track.id)}
-          {@const id = job.track.youtubeId}
-          {@const token = job.token}
-          {@const proposal = job.proposal}
-          {@const editSource = { new: 'New', youtube: 'YouTube', ai: 'AI', user: 'User' }[
-            job.editState
-          ]}
-          {@const detailsId = `${category.id}:${job.track.id}:${token ?? ''}`}
-          <article class="min-w-0 space-y-3 rounded-xl border border-zinc-800 p-3">
-            <div class="flex min-w-0 flex-wrap items-center gap-3">
-              <TrackCover track={job.track} size="md" />
-              <div class="min-w-0 flex-[1_1_9rem]">
-                <p class="text-sm font-medium wrap-anywhere">{job.track.title}</p>
-                <p class="text-xs wrap-anywhere text-zinc-400">
-                  {job.track.artist || 'Unknown Artist'} · {job.status === 'queued' && job.error
-                    ? 'Waiting to retry'
-                    : labels[job.status]} · {editSource}
-                </p>
-                {#if job.error}<p class="mt-1 text-xs wrap-anywhere text-amber-300">
-                    {jobErrorMessage(job.error)}
-                  </p>{/if}
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <button class="button-secondary" onclick={() => navigate(category.id, true, id)}
-                  >Track usage</button
-                >
-                {#if id && job.status === 'failed'}
-                  <button
-                    class="button-secondary"
-                    disabled={!!mutation}
-                    onclick={() => void act(id, () => metadataAi.enqueue(id, job.replaceEdits))}
-                    >Retry</button
-                  >
-                {/if}
-                {#if id && token && (job.status === 'queued' || job.status === 'failed')}
-                  <button
-                    class="button-secondary"
-                    disabled={!!mutation}
-                    onclick={() => void act(id, () => metadataAi.removeJob(id, token))}
-                    >Remove from queue</button
-                  >
-                {/if}
-              </div>
-            </div>
-            {#if (proposal && job.status === 'ready') || (job.track.metadata && job.status === 'extracted')}
-              <details
-                class="space-y-3 rounded-lg border border-zinc-800 p-3 text-sm"
-                open={expanded === detailsId}
-                ontoggle={(event) => {
-                  if (event.currentTarget.open) expanded = detailsId;
-                  else if (expanded === detailsId) expanded = null;
-                }}
-              >
-                <summary class="cursor-pointer font-medium"
-                  >{job.status === 'ready'
-                    ? 'Review suggested metadata'
-                    : 'View extracted metadata'}</summary
-                >
-                {#if expanded === detailsId}
-                  {@render currentMetadata(job)}
-                  {#if id && token && proposal && job.status === 'ready'}
-                    {#key token}
-                      <MetadataReview
-                        {proposal}
-                        busy={!!mutation}
-                        onapply={(edits) =>
-                          void act(id, () => approve(id, token, job.replaceEdits, edits))}
-                        ondismiss={() => void act(id, () => metadataAi.dismiss(id, token))}
-                        onreextract={() =>
-                          void act(id, () => metadataAi.enqueue(id, job.replaceEdits))}
-                      />
-                    {/key}
-                  {:else if job.track.metadata}
-                    <MetadataProposal fields={job.track.metadata} />
-                  {/if}
-                {/if}
-              </details>
-            {/if}
-          </article>
-        {:else}
-          {#if !error}<p role="status" class="text-sm text-zinc-400">
-              {busy ? 'Loading tracks…' : view.search ? 'No matching tracks.' : category.empty}
-            </p>{/if}
-        {/each}
-      </section>
-      {#if jobs}
-        <MetadataPagination
-          offset={view.offset}
-          total={jobs.total}
-          {busy}
-          onchange={(offset) => {
-            view.offset = offset;
-            document.querySelector('main')?.scrollTo({ top: 0 });
-          }}
-        />
+      {#if jobs.error}
+        <div
+          class="sticky top-[var(--page-header-height,0px)] z-20 flex flex-wrap items-center gap-3 bg-zinc-950 py-2"
+          role="status"
+        >
+          <p class="text-sm text-amber-300">{jobs.error}</p>
+          <button class="button-secondary" onclick={() => jobs.retry()}>Retry loading tracks</button
+          >
+        </div>
       {/if}
+      <section class="min-w-0" aria-label={category.name} aria-busy={jobs.pending}>
+        {#if jobs.total}
+          <VirtualList
+            source={jobs}
+            {rowHeight}
+            {initialScroll}
+            pageScroll
+            label={`${category.name} tracks`}
+            getKey={(job) => job.track.id}
+          >
+            {#snippet children(job)}
+              {@const id = job.track.youtubeId}
+              {@const token = job.token}
+              {@const editSource = { new: 'New', youtube: 'YouTube', ai: 'AI', user: 'User' }[
+                job.editState
+              ]}
+              <article
+                class="flex h-[calc(100%-0.375rem)] min-w-0 flex-col justify-center gap-1 rounded-xl border border-zinc-800 px-2 sm:flex-row sm:items-center sm:gap-3 sm:px-3"
+              >
+                <div class="flex min-w-0 flex-1 items-center gap-2">
+                  <TrackCover track={job.track} size="sm" />
+                  <div class="min-w-0">
+                    <p class="truncate text-sm font-medium" title={job.track.title}>
+                      {job.track.title}
+                    </p>
+                    <p class="truncate text-xs text-zinc-400">
+                      {job.track.artist || 'Unknown Artist'} · {job.status === 'queued' && job.error
+                        ? 'Waiting to retry'
+                        : labels[job.status]} · {editSource}
+                    </p>
+                    {#if job.error}
+                      {@const message = jobErrorMessage(job.error)}
+                      <p class="truncate text-xs text-amber-300" title={message}>{message}</p>
+                    {/if}
+                  </div>
+                </div>
+                <div class="flex min-w-0 shrink-0 flex-wrap items-center gap-1 sm:gap-2">
+                  {#if (job.proposal && job.status === 'ready') || (job.track.metadata && job.status === 'extracted')}
+                    <button
+                      class="button-secondary min-h-9 px-2 text-xs sm:px-3"
+                      data-row-focus
+                      onclick={() => (reviewJob = job)}
+                    >
+                      {job.status === 'ready'
+                        ? 'Review suggested metadata'
+                        : 'View extracted metadata'}
+                    </button>
+                  {/if}
+                  <button
+                    class="button-secondary min-h-9 px-2 text-xs sm:px-3"
+                    onclick={() => navigate(category.id, true, id)}>Track usage</button
+                  >
+                  {#if id && job.status === 'failed'}
+                    <button
+                      class="button-secondary min-h-9 px-2 text-xs sm:px-3"
+                      disabled={!!mutation}
+                      onclick={() => void act(id, () => metadataAi.enqueue(id, job.replaceEdits))}
+                      >Retry</button
+                    >
+                  {/if}
+                  {#if id && token && (job.status === 'queued' || job.status === 'failed')}
+                    <button
+                      class="button-secondary min-h-9 px-2 text-xs sm:px-3"
+                      disabled={!!mutation}
+                      onclick={() => void act(id, () => metadataAi.removeJob(id, token))}
+                      >Remove from queue</button
+                    >
+                  {/if}
+                </div>
+              </article>
+            {/snippet}
+          </VirtualList>
+        {:else if !jobs.error}
+          <p role="status" class="text-sm text-zinc-400">
+            {jobs.total === null
+              ? 'Loading tracks…'
+              : view.search
+                ? 'No matching tracks.'
+                : category.empty}
+          </p>
+        {/if}
+      </section>
     {/if}
   </div>
 {:else}
@@ -413,4 +408,36 @@
       >
     </div>
   </Modal>
+{/if}
+
+{#if reviewJob}
+  {@const job = reviewJob}
+  {@const id = job.track.youtubeId}
+  {@const token = job.token}
+  {@const proposal = job.proposal}
+  {@const heading = job.status === 'ready' ? 'Review suggested metadata' : 'Extracted metadata'}
+  <Drawer
+    label={heading}
+    {heading}
+    busy={!!mutation}
+    onclose={() => (reviewJob = undefined)}
+    fallbackFocus='[aria-label="Search metadata tracks"]'
+  >
+    <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      {@render currentMetadata(job)}
+      {#if id && token && proposal && job.status === 'ready'}
+        {#key token}
+          <MetadataReview
+            {proposal}
+            busy={!!mutation}
+            onapply={(edits) => void act(id, () => approve(id, token, job.replaceEdits, edits))}
+            ondismiss={() => void act(id, () => metadataAi.dismiss(id, token))}
+            onreextract={() => void act(id, () => metadataAi.enqueue(id, job.replaceEdits))}
+          />
+        {/key}
+      {:else if job.track.metadata}
+        <MetadataProposal fields={job.track.metadata} />
+      {/if}
+    </div>
+  </Drawer>
 {/if}

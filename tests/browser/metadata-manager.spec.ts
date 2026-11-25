@@ -1,6 +1,52 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('jumps through metadata review and usage ranges without loading the intervening pages', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { metadataListCount: 1510 });
+  await page.goto('/collections?tab=metadata&filter=confirmation');
+  const main = page.locator('main');
+  const reviews = page.getByRole('list', { name: 'Need Confirmation tracks' });
+  await expect(reviews.getByText('Review request 0', { exact: true })).toBeVisible();
+  await main.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  const last = reviews.getByRole('listitem').filter({ hasText: 'Review request 1509' });
+  await expect(last).toBeInViewport();
+  expect(await reviews.getByRole('listitem').count()).toBeLessThan(30);
+  await last.getByRole('button', { name: 'Review suggested metadata' }).click();
+  await expect(page.getByRole('dialog', { name: 'Review suggested metadata' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Review suggested metadata' })).toHaveCount(0);
+  await expect(last).toBeInViewport();
+
+  await page.getByRole('button', { name: 'Usage History' }).click();
+  const usage = page.getByRole('list', { name: 'Extraction requests' });
+  await expect(usage.getByText('Usage request 0', { exact: true })).toBeVisible();
+  await main.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(usage.getByText('Usage request 1509', { exact: true })).toBeInViewport();
+  expect(await usage.getByRole('listitem').count()).toBeLessThan(30);
+
+  const offsets = await page.evaluate(() => {
+    const { __calls } = window as unknown as {
+      __calls: { command: string; args: { offset: number } }[];
+    };
+    return Object.fromEntries(
+      ['metadata_jobs', 'metadata_usage'].map((command) => [
+        command,
+        __calls.filter((call) => call.command === command).map((call) => call.args.offset),
+      ]),
+    );
+  });
+  for (const pages of Object.values(offsets)) {
+    expect(pages).toEqual(expect.arrayContaining([0, 1500]));
+    expect(pages.filter((offset) => ![0, 30, 1470, 1500].includes(offset))).toEqual([]);
+  }
+});
+
 test('shows a scheduled provider retry on the existing queue job', async ({ page }) => {
   const retryAt = Date.now() + 60_000;
   await installTauriFixture(page, { metadataRetryAt: retryAt });

@@ -27,10 +27,10 @@
   const mobile = $derived(width < 768);
   onMount(() => {
     const previous = document.activeElement;
-    (
-      surface.querySelector<HTMLElement>('[data-drawer-focus]') ??
-      surface.querySelector<HTMLElement>('input, button')
-    )?.focus({ preventScroll: true });
+    const preferred = surface.querySelector<HTMLElement>('[data-drawer-focus]');
+    (preferred?.getClientRects().length ? preferred : (focusableControls()[0] ?? surface)).focus({
+      preventScroll: true,
+    });
     return () => {
       contextMenu.closeWithin(surface);
       void tick().then(() => {
@@ -51,6 +51,14 @@
     if (!busy) onclose();
   }
 
+  function focusableControls() {
+    return [
+      ...surface.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]',
+      ),
+    ].filter((element) => element.getClientRects().length);
+  }
+
   function keydown(event: KeyboardEvent) {
     if (contextMenu.isOpen) return;
     if (event.key === 'Escape') {
@@ -58,11 +66,7 @@
       dismiss();
     }
     if (event.key !== 'Tab') return;
-    const controls = [
-      ...surface.querySelectorAll<HTMLElement>(
-        'button:not(:disabled), input:not(:disabled), a[href], [tabindex="0"]',
-      ),
-    ].filter((element) => element.getClientRects().length);
+    const controls = focusableControls();
     const first = controls[0],
       last = controls.at(-1);
     if (event.shiftKey && document.activeElement === first) {

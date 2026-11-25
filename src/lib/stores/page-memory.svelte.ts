@@ -1,13 +1,11 @@
 /** Bounded navigation state, separate from catalogue/audio and manual Undo. */
 export class PageView {
   search = $state('');
-  offset = $state(0);
   sortKey = $state('');
   scroll = 0;
   snapshot() {
     return {
       search: this.search,
-      offset: this.offset,
       sortKey: this.sortKey,
       scroll: this.scroll,
     };
@@ -30,8 +28,6 @@ export class PageMemory {
               continue;
             const view = new PageView();
             view.search = typeof value.search === 'string' ? value.search.slice(0, 500) : '';
-            view.offset =
-              Number.isSafeInteger(value.offset) && value.offset >= 0 ? value.offset : 0;
             view.sortKey = typeof value.sortKey === 'string' ? value.sortKey.slice(0, 100) : '';
             view.scroll = Number.isFinite(value.scroll) && value.scroll >= 0 ? value.scroll : 0;
             this.entries.set(key, view);

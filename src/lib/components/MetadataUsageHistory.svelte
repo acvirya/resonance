@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import { page } from '$app/state';
   import { metadataAi, metadataPageSize, metadataPrice } from '$lib/services/metadata-ai';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
-  import type { MetadataUsagePage } from '$lib/types/metadata-ai';
-  import MetadataPagination from './MetadataPagination.svelte';
+  import type { MetadataUsage, MetadataUsageRow } from '$lib/types/metadata-ai';
+  import { RangeLoader } from '$lib/services/range-loader.svelte';
+  import VirtualList from './VirtualList.svelte';
 
   let {
     revision,
@@ -14,101 +16,110 @@
     trackId: string | null;
     ontrack: (youtubeId: string | null) => void;
   } = $props();
-  const view = untrack(() => pageMemory.get(`metadata:usage:${trackId ?? 'global'}`));
-  let result = $state<MetadataUsagePage>();
-  let error = $state('');
-  let busy = $state(true);
-  let title = $derived(result?.items[0]?.title ?? trackId);
+  const rowHeight = 116;
+  const result = new RangeLoader<MetadataUsageRow, MetadataUsage>(metadataPageSize);
+  let initialized = false;
+  let initialScroll = $state(0);
+  let title = $state<string>();
   const count = new Intl.NumberFormat('en-US');
   const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 
-  $effect(() => pageMemory.save(view));
   $effect(() => {
     revision;
     const id = trackId;
-    const start = view.offset;
-    let current = true;
-    busy = true;
-    void metadataAi
-      .usage(id, start)
-      .then((page) => {
-        if (!current) return;
-        if (start && start >= page.total) {
-          view.offset = Math.max(
-            0,
-            Math.floor((page.total - 1) / metadataPageSize) * metadataPageSize,
-          );
-          return;
-        }
-        result = page;
-        error = '';
-      })
-      .catch((failure) => {
-        if (current) error = String(failure);
-      })
-      .finally(() => {
-        if (current) busy = false;
-      });
-    return () => {
-      current = false;
-    };
+    const route = page.url.pathname + page.url.search;
+    untrack(() => {
+      if (!initialized) initialScroll = pageMemory.get(route).scroll;
+      result.reset(
+        async (offset) => {
+          const { items, total, totals } = await metadataAi.usage(id, offset);
+          return { items, total, metadata: totals };
+        },
+        initialized ? undefined : Math.floor(initialScroll / rowHeight),
+      );
+      initialized = true;
+    });
   });
+  $effect(() => {
+    if (trackId && !title && result.total) {
+      const index = Math.min(result.total - 1, Math.floor(initialScroll / rowHeight));
+      title = result.get(index)?.title ?? result.get(0)?.title;
+    }
+  });
+  onDestroy(() => result.stop());
 </script>
 
-<section class="min-w-0 space-y-3" aria-label="Metadata usage history" aria-busy={busy}>
+<section class="min-w-0 space-y-3" aria-label="Metadata usage history" aria-busy={result.pending}>
   {#if trackId}
     <div class="flex flex-wrap items-center gap-3">
       <button class="button-secondary" onclick={() => ontrack(null)}>All tracks</button>
-      <h3 class="min-w-0 text-sm font-medium wrap-anywhere">{title}</h3>
+      <h3 class="min-w-0 text-sm font-medium wrap-anywhere">{title ?? trackId}</h3>
     </div>
   {/if}
-  {#if error}<p role="status" class="text-sm text-amber-300">{error}</p>{/if}
-  {#if result}
+  {#if result.error}
+    <div
+      class="sticky top-[var(--page-header-height,0px)] z-20 flex flex-wrap items-center gap-3 bg-zinc-950 py-2"
+      role="status"
+    >
+      <p class="text-sm text-amber-300">{result.error}</p>
+      <button class="button-secondary" onclick={() => result.retry()}>Retry loading usage</button>
+    </div>
+  {/if}
+  {#if result.metadata}
+    {@const totals = result.metadata}
     <dl class="panel grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 xl:grid-cols-4">
-      {#each [['OpenRouter cost reported', metadataPrice(result.totals.cost)], ['Input tokens', count.format(result.totals.promptTokens)], ['Output tokens', count.format(result.totals.completionTokens)], ['Cached input tokens', count.format(result.totals.cachedTokens)]] as [label, value] (label)}
+      {#each [['OpenRouter cost reported', metadataPrice(totals.cost)], ['Input tokens', count.format(totals.promptTokens)], ['Output tokens', count.format(totals.completionTokens)], ['Cached input tokens', count.format(totals.cachedTokens)]] as [label, value] (label)}
         <div class="min-w-0">
           <dt class="text-xs text-zinc-400">{label}</dt>
           <dd class="mt-1 font-medium wrap-anywhere tabular-nums">{value}</dd>
         </div>
       {/each}
     </dl>
-    {#each result.items as item (item.id)}
-      <article
-        class="grid min-w-0 gap-2 rounded-xl border border-zinc-800 p-3 sm:grid-cols-[minmax(0,1fr)_auto]"
-      >
-        <div class="min-w-0">
-          {#if trackId}
-            <p class="text-sm font-medium wrap-anywhere">{item.title}</p>
-          {:else}
-            <button
-              class="min-h-9 text-left text-sm font-medium wrap-anywhere text-emerald-300 hover:underline"
-              onclick={() => ontrack(item.youtubeId)}>{item.title}</button
-            >
-          {/if}
-          <p class="text-xs wrap-anywhere text-zinc-400">{item.model} · {item.provider}</p>
-          <p class="mt-1 text-xs text-zinc-400">{date.format(item.created)} · {item.status}</p>
-        </div>
-        <div class="text-xs text-zinc-400 tabular-nums sm:text-right">
-          <p class="font-medium text-zinc-200">
-            {metadataPrice(item.cost)}
-          </p>
-          <p class="mt-1">
-            {count.format(item.promptTokens)} in · {count.format(item.completionTokens)} out · {count.format(
-              item.cachedTokens,
-            )} cached
-          </p>
-        </div>
-      </article>
-    {:else}
-      <p class="text-sm text-zinc-400">No extraction requests recorded.</p>
-    {/each}
-    <MetadataPagination
-      offset={view.offset}
-      total={result.total}
-      {busy}
-      onchange={(next) => (view.offset = next)}
-    />
-  {:else if !error}
-    <p role="status" class="text-sm text-zinc-400">Loading usage…</p>
+  {/if}
+  {#if result.total}
+    <VirtualList
+      source={result}
+      {rowHeight}
+      {initialScroll}
+      pageScroll
+      label="Extraction requests"
+      getKey={(item) => item.id}
+    >
+      {#snippet children(item)}
+        <article
+          class="grid h-[calc(100%-0.375rem)] min-w-0 content-center gap-1 rounded-xl border border-zinc-800 p-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-3 sm:px-3"
+        >
+          <div class="min-w-0">
+            {#if trackId}
+              <p class="truncate text-sm font-medium" title={item.title}>{item.title}</p>
+            {:else}
+              <button
+                class="block w-full truncate text-left text-sm font-medium text-emerald-300 hover:underline"
+                title={item.title}
+                onclick={() => ontrack(item.youtubeId)}>{item.title}</button
+              >
+            {/if}
+            <p class="truncate text-xs text-zinc-400" title={`${item.model} · ${item.provider}`}>
+              {item.model} · {item.provider}
+            </p>
+            <p class="mt-1 text-xs text-zinc-400">{date.format(item.created)} · {item.status}</p>
+          </div>
+          <div class="text-xs text-zinc-400 tabular-nums sm:text-right">
+            <p class="font-medium text-zinc-200">
+              {metadataPrice(item.cost)}
+            </p>
+            <p class="mt-1">
+              {count.format(item.promptTokens)} in · {count.format(item.completionTokens)} out · {count.format(
+                item.cachedTokens,
+              )} cached
+            </p>
+          </div>
+        </article>
+      {/snippet}
+    </VirtualList>
+  {:else if !result.error}
+    <p role="status" class="text-sm text-zinc-400">
+      {result.total === null ? 'Loading usage…' : 'No extraction requests recorded.'}
+    </p>
   {/if}
 </section>
