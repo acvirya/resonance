@@ -14,3 +14,9 @@ it('clamps stale scroll positions after filtering, including empty results', () 
   expect(virtualRange(2, 640_000, 480, 64)).toEqual({ start: 0, end: 2, offset: 0, total: 128 });
   expect(virtualRange(0, 640_000, 480, 64)).toEqual({ start: 0, end: 0, offset: 0, total: 0 });
 });
+
+it('includes both partially visible rows before adding overscan', () => {
+  expect(virtualRange(100, 64.5, 128, 64, 0)).toMatchObject({ start: 1, end: 4 });
+  expect(virtualRange(100, 64, 128, 64, 0)).toMatchObject({ start: 1, end: 3 });
+  expect(virtualRange(100, 64.5, 128, 64, 1)).toMatchObject({ start: 0, end: 5 });
+});
