@@ -80,9 +80,13 @@
     const observer = new ResizeObserver(() => {
       measure();
     });
-    observer.observe(element);
+    // When controls above the list grow, its origin moves inside the page even
+    // though neither the list height nor the scroller height has changed.
+    for (let box: HTMLElement | null = element; box; box = box.parentElement) {
+      observer.observe(box, { box: 'border-box' });
+      if (box === scrollHost) break;
+    }
     if (scrollHost !== element) {
-      observer.observe(scrollHost);
       scrollHost.addEventListener('scroll', syncScroll, { passive: true });
     }
     return () => {
