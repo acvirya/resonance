@@ -76,13 +76,16 @@ export function connectNavigationMemory(): void {
       if (event.target === document.querySelector('main')) capture();
     };
     document.addEventListener('scroll', onScroll, true);
-    window.addEventListener('pagehide', capture);
-    return () => {
+    const persist = () => {
       capture();
-      stop();
       pageMemory.flush();
+    };
+    window.addEventListener('pagehide', persist);
+    return () => {
+      persist();
+      stop();
       document.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('pagehide', capture);
+      window.removeEventListener('pagehide', persist);
     };
   });
 }

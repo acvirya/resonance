@@ -1,6 +1,23 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('flushes the last scroll position on pagehide even before the next scroll event', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 1500 });
+  await page.goto('/collections');
+  await expect(page.getByRole('row').first()).toBeVisible();
+  const saved = await page.locator('main').evaluate((main) => {
+    main.scrollTop = 12345;
+    window.dispatchEvent(new PageTransitionEvent('pagehide'));
+    const entries: [string, { scroll: number }][] = JSON.parse(
+      sessionStorage.getItem('resonance.navigation.v1') ?? '[]',
+    );
+    return entries.find(([key]) => key === '/collections')?.[1].scroll;
+  });
+  expect(saved).toBe(12345);
+});
+
 test('restores collection query and virtual scroll after navigation and Back', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 1500 });
   await page.goto('/collections');
