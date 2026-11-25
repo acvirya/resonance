@@ -130,7 +130,9 @@
     const inset = stickyHeader
       ? stickyHeader.getBoundingClientRect().height +
         (Number.parseFloat(getComputedStyle(stickyHeader).top) || 0)
-      : 0;
+      : pageScroll
+        ? Number.parseFloat(getComputedStyle(element).getPropertyValue('--page-header-height')) || 0
+        : 0;
     const page = Math.max(1, Math.floor((height - inset) / rowHeight));
     const target = {
       ArrowDown: index + 1,

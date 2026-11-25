@@ -1,6 +1,21 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('keyboard jumps keep the focused review below the sticky page header', async ({ page }) => {
+  await installTauriFixture(page, { metadataListCount: 1500 });
+  await page.goto('/collections?tab=metadata&filter=confirmation');
+  const reviews = page.getByRole('list', { name: 'Need Confirmation tracks' });
+  const first = reviews.locator('[data-virtual-index="0"]');
+  const action = first.getByRole('button', { name: 'Review suggested metadata' });
+  await action.focus();
+  await page.keyboard.press('End');
+  await expect(reviews.locator('[data-virtual-index="1499"] [data-row-focus]')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(action).toBeFocused();
+  const header = await page.locator('main .page-header').boundingBox();
+  expect((await first.boundingBox())!.y).toBeGreaterThanOrEqual(header!.y + header!.height - 1);
+});
+
 test('jumps through metadata review and usage ranges without loading the intervening pages', async ({
   page,
 }) => {
