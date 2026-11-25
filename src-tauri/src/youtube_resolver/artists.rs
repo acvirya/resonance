@@ -70,7 +70,6 @@ impl YoutubeResolver {
         cursor: Option<ArtistCursor>,
     ) -> Result<ArtistPage, String> {
         let query = search_query(query)?;
-        let initial = cursor.is_none();
         let cursor = cursor.unwrap_or(ArtistCursor {
             music_offset: Some(0),
             channels_offset: Some(0),
@@ -117,8 +116,8 @@ impl YoutubeResolver {
                     );
                     next
                 }
-                Err(_) if !initial => offset,
-                _ => None,
+                Err(_) => offset,
+                Ok(None) => None,
             };
         let next = ArtistCursor {
             music_offset: collect(music, cursor.music_offset),

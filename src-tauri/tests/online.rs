@@ -114,13 +114,18 @@ async fn artist_search_uses_both_filters_and_keeps_available_results() {
         Some("https://yt3.googleusercontent.com/avatar")
     );
     assert_eq!(artists[1].name, "Fixture Channel");
-    let partial = tools.search_artists("partial", None).await.unwrap().artists;
-    assert_eq!(partial.len(), 2);
+    let partial = tools.search_artists("partial", None).await.unwrap();
+    assert_eq!(partial.artists.len(), 2);
     assert!(
         partial
+            .artists
             .iter()
             .all(|artist| artist.source == ArtistSource::Youtube)
     );
+    let retry = partial.next.unwrap();
+    assert_eq!(retry.music_offset, Some(0));
+    assert_eq!(retry.channels_offset, None);
+    assert!(tools.search_artists("partial", Some(retry)).await.is_err());
     assert!(tools.search_artists("bothfail", None).await.is_err());
     assert!(tools.search_artists(" ", None).await.is_err());
 }
