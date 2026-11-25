@@ -2,6 +2,24 @@ import { navigate } from './navigation';
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('keeps keyboard navigation responsive while a distant catalogue row loads', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 1500, scanDelay: 700 });
+  await page.goto('/collections');
+  const first = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+  const last = page.getByRole('row', { name: 'Play Song 01499', exact: true });
+  await first.focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Home');
+  await expect(first).toBeFocused();
+  await page.keyboard.press('End');
+  const search = page.getByRole('searchbox', { name: 'Search tracks' });
+  await search.focus();
+  await expect(last).toBeInViewport();
+  await expect(search).toBeFocused();
+});
+
 test('keeps a 100,000 track catalogue bounded, searchable and navigable', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 100_000 });
   await page.goto('/collections');

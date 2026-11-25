@@ -49,6 +49,7 @@
     }),
   );
   let navigation = 0;
+  let keyboardIndex = -1;
   function offset(): number {
     if (!viewport || !scrollHost || viewport === scrollHost) return 0;
     return (
@@ -106,6 +107,8 @@
     const key = resetKey;
     if (key !== undefined && key !== previousResetKey && viewport) {
       previousResetKey = key;
+      keyboardIndex = -1;
+      navigation++;
       if (scrollHost) scrollHost.scrollTop = 0;
       scrollTop = 0;
     }
@@ -120,10 +123,10 @@
   });
   async function navigate(event: KeyboardEvent) {
     const element = viewport;
-    if (!mounted || !element || !scrollHost) return;
+    if (!mounted || !element || !scrollHost || !count || event.defaultPrevented) return;
     const row = (event.target as HTMLElement).closest<HTMLElement>('[data-virtual-index]');
-    if (!row) return;
-    const index = Number(row.dataset.virtualIndex);
+    if (!row && (event.target !== element || keyboardIndex < 0)) return;
+    const index = row ? Number(row.dataset.virtualIndex) : keyboardIndex;
     const inset = stickyHeader
       ? stickyHeader.getBoundingClientRect().height +
         (Number.parseFloat(getComputedStyle(stickyHeader).top) || 0)
@@ -141,6 +144,10 @@
     event.preventDefault();
     const next = Math.min(count - 1, Math.max(0, target));
     const request = ++navigation;
+    // The focused row can unmount as soon as we scroll. Keep subsequent keys
+    // on the list while its destination loads, and respect focus moving away.
+    keyboardIndex = next;
+    element.focus({ preventScroll: true });
     const start = offset();
     if (start + next * rowHeight < scrollHost.scrollTop + inset)
       scrollHost.scrollTop = start + next * rowHeight - inset;
@@ -149,11 +156,14 @@
     measure();
     if (source && source.get(next) === undefined) await source.read(next, next + 1);
     await tick();
-    if (!mounted || viewport !== element || navigation !== request) return;
+    if (!mounted || document.activeElement !== element || navigation !== request) return;
     const targetRow = element.querySelector<HTMLElement>(`[data-virtual-index="${next}"]`);
-    targetRow
-      ?.querySelector<HTMLElement>('[data-row-focus], [tabindex="0"], button')
-      ?.focus({ preventScroll: true });
+    if (!targetRow) return;
+    const control = targetRow.querySelector<HTMLElement>(
+      ':is([data-row-focus], [tabindex="0"], button):not(:disabled)',
+    );
+    if (!control) targetRow.tabIndex = -1;
+    (control ?? targetRow).focus({ preventScroll: true });
   }
 </script>
 
@@ -161,6 +171,7 @@
 <div
   bind:this={viewport}
   role="list"
+  tabindex="-1"
   aria-label={label}
   onscroll={syncScroll}
   onkeydown={navigate}
