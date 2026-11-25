@@ -42,6 +42,25 @@ test('wheel input cancels restoration while the catalogue is loading', async ({ 
   await expect.poll(() => main.evaluate((node) => node.scrollTop)).toBe(0);
 });
 
+test('reload retains the saved destination while its catalogue range is still pending', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 1500, scanDelay: 700 });
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('resonance.navigation.v1'))
+      sessionStorage.setItem(
+        'resonance.navigation.v1',
+        JSON.stringify([['/collections', { scroll: 40800 }]]),
+      );
+  });
+  await page.goto('/collections');
+  await expect(page.getByText('Loading collections…', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('row', { name: 'Play Song 00639', exact: true })).toBeInViewport({
+    timeout: 6000,
+  });
+});
+
 test('restores collection query and virtual scroll after navigation and Back', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 1500 });
   await page.goto('/collections');

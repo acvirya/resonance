@@ -4,6 +4,7 @@ import { pageMemory } from '$lib/stores/page-memory.svelte';
 import { pendingPageScroll, restorePageScroll } from './page-scroll';
 
 const routeKey = (url: URL) => url.pathname + url.search;
+
 /** Restore the actual main scroller after asynchronous/virtual content arrives. */
 export function connectNavigationMemory(): void {
   let key = '';
@@ -16,9 +17,10 @@ export function connectNavigationMemory(): void {
       pageMemory.save(view);
     }
   };
-  beforeNavigate(() => {
+  beforeNavigate(({ willUnload }) => {
     capture();
-    pendingPageScroll?.cancel();
+    // pagehide still needs the pending destination when a reload interrupts loading.
+    if (!willUnload) pendingPageScroll?.cancel();
   });
   afterNavigate(({ to }) => {
     pendingPageScroll?.cancel();
