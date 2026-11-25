@@ -25,7 +25,7 @@ public final class ResonanceBridge {
     public static void main(String[] args) {
         try {
             if (args.length == 1 && args[0].equals("version")) {
-                OUTPUT.println("NewPipeExtractor 0.27.1 / Resonance bridge 5"); return;
+                OUTPUT.println("NewPipeExtractor 0.27.1 / Resonance bridge 6"); return;
             }
             if (args.length < 2) throw new IllegalArgumentException("Missing operation/input");
             NewPipe.init(new Downloader() {
@@ -46,7 +46,7 @@ public final class ResonanceBridge {
             });
             switch (args[0]) {
                 case "search": search(decodeQuery(args[1]), args[2].equals("music"), Long.parseLong(args[3]), Integer.parseInt(args[4])); break;
-                case "search-artists": searchArtists(decodeQuery(args[1]), args[2].equals("music")); break;
+                case "search-artists": searchArtists(decodeQuery(args[1]), args[2].equals("music"), Long.parseLong(args[3])); break;
                 case "channel-videos": channelVideos(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3])); break;
                 case "resolve": resolve(args[1]); break;
                 case "metadata": metadata(args[1]); break;
@@ -79,20 +79,18 @@ public final class ResonanceBridge {
     private static String thumbnail(InfoItem item) {
         return item.getThumbnails().isEmpty() ? null : item.getThumbnails().get(0).getUrl();
     }
-    private static void searchArtists(String query, boolean music) throws Exception {
+    private static void searchArtists(String query, boolean music, long offset) throws Exception {
+        if (offset < 0 || offset > 30000 || offset % 20 != 0)
+            throw new IllegalArgumentException("Invalid artist search page");
         var extractor = ServiceList.YouTube.getSearchExtractor(query,
             List.of(music ? YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS : YoutubeSearchQueryHandlerFactory.CHANNELS), "");
-        extractor.fetchPage();
-        List<Map<String,Object>> entries = new ArrayList<>();
-        for (var item : extractor.getInitialPage().getItems()) {
-            if (!(item instanceof ChannelInfoItem channel)) continue;
+        var entries = itemPage(extractor, offset, 20, ChannelInfoItem.class, channel -> {
             Map<String,Object> entry = new LinkedHashMap<>();
             entry.put("name", channel.getName());
             entry.put("url", channel.getUrl());
             entry.put("thumbnail", thumbnail(channel));
-            entries.add(entry);
-            if (entries.size() == 20) break;
-        }
+            return entry;
+        });
         OUTPUT.println(JsonWriter.string(Map.of("entries", entries)));
     }
     private static void channelVideos(String id, long offset, int limit) throws Exception {
@@ -110,6 +108,13 @@ public final class ResonanceBridge {
         OUTPUT.println(JsonWriter.string(Map.of("channel_id", id, "channel", channel.getName(), "entries", entries)));
     }
     private static List<Map<String,Object>> videoPage(ListExtractor<? extends InfoItem> extractor, long offset, int limit) throws Exception {
+        return itemPage(extractor, offset, limit, StreamInfoItem.class, ResonanceBridge::videoEntry);
+    }
+    @FunctionalInterface
+    private interface EntryMapper<T> { Map<String,Object> map(T item) throws Exception; }
+    private static <T extends InfoItem> List<Map<String,Object>> itemPage(
+            ListExtractor<? extends InfoItem> extractor, long offset, int limit,
+            Class<T> type, EntryMapper<T> mapper) throws Exception {
         extractor.fetchPage();
         var page = extractor.getInitialPage();
         List<Map<String,Object>> entries = new ArrayList<>();
@@ -117,8 +122,8 @@ public final class ResonanceBridge {
         Set<String> continuations = new HashSet<>();
         while (true) {
             for (var item : page.getItems()) {
-                if (!(item instanceof StreamInfoItem stream) || skipped++ < offset) continue;
-                entries.add(videoEntry(stream));
+                if (!type.isInstance(item) || skipped++ < offset) continue;
+                entries.add(mapper.map(type.cast(item)));
                 if (entries.size() > limit) return entries;
             }
             if (!page.hasNextPage()) return entries;

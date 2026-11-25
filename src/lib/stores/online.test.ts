@@ -54,7 +54,11 @@ it('enriches search results before playback with bounded concurrency and ignores
 it('keeps a catalogue edit made while the same search result is being enriched', async () => {
   const store = new OnlineStore();
   const track: Track = {
-    id: 'youtube:abcdefghijk', youtubeId: 'abcdefghijk', source: 'youtube', title: 'Video', duration: 10,
+    id: 'youtube:abcdefghijk',
+    youtubeId: 'abcdefghijk',
+    source: 'youtube',
+    title: 'Video',
+    duration: 10,
   };
   let finish!: (value: Track) => void;
   vi.mocked(invoke)
@@ -84,7 +88,7 @@ it('discards stale search responses and keeps the newest query', async () => {
   await old;
   expect(store.results[0].id).toBe('new');
   expect(store.loading).toBe(false);
-  expect(store.nextOffset).toBeNull();
+  expect(store.next).toBeNull();
 });
 it('clears loading after failure and permits retry', async () => {
   const store = new OnlineStore();
@@ -104,7 +108,7 @@ it('submits both-catalog searches without a provider flag and clears empty queri
   expect(invoke).toHaveBeenLastCalledWith('search_online', { query: 'artist' });
   await store.search(' ');
   expect(store.results).toEqual([]);
-  expect(store.searched).toBe(false);
+  expect(store.query).toBe('');
 });
 
 it('looks up Music even for complete video snapshots, and keeps missing artist empty', async () => {
@@ -140,25 +144,74 @@ it('looks up Music even for complete video snapshots, and keeps missing artist e
   expect(store.results[0].artist).toBeNull();
 });
 
-it('keeps navigation when a later page repeats every result and resets it for a fresh keyword', async () => {
+it('appends distinct results, continues duplicate-only batches, and resets for a fresh search', async () => {
   const store = new OnlineStore();
   const earlier = { id: 'earlier' } as Track;
   const later = { id: 'later' } as Track;
   vi.mocked(invoke)
     .mockResolvedValueOnce(searchPage([earlier], 20))
-    .mockResolvedValueOnce(searchPage([earlier], 40, 0))
-    .mockResolvedValueOnce(searchPage([later], null, 20))
+    .mockResolvedValueOnce(searchPage([earlier], 40))
+    .mockResolvedValueOnce(searchPage([earlier, later]))
     .mockResolvedValueOnce(searchPage([earlier]));
   await store.search('song');
-  await store.search('song', store.nextOffset!);
+  const version = store.resultVersion;
+  await store.loadMore();
   expect(invoke).toHaveBeenLastCalledWith('search_online', { query: 'song', offset: 20 });
-  expect(store.results).toEqual([]);
-  expect(store.previousOffset).toBe(0);
-  await store.search('song', store.nextOffset!);
-  expect(store.results).toEqual([later]);
-  expect(store.nextOffset).toBeNull();
+  expect(store.results).toEqual([earlier]);
+  await store.loadMore();
+  expect(store.results).toEqual([earlier, later]);
+  expect(store.resultVersion).toBe(version);
+  expect(store.next).toBeNull();
   await store.search('new');
   expect(store.results).toEqual([earlier]);
-  expect(store.offset).toBe(0);
-  expect(store.previousOffset).toBeNull();
+  expect(store.resultVersion).not.toBe(version);
+});
+
+it('preserves the current rows and cursor after a failed append and rejects repeated clicks', async () => {
+  const store = new OnlineStore();
+  const first = { id: 'first' } as Track;
+  const second = { id: 'second' } as Track;
+  let fail!: (error: string) => void;
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(searchPage([first], 20))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    )
+    .mockResolvedValueOnce(searchPage([first, second], 20));
+  await store.search('song');
+  const pending = store.loadMore();
+  await store.loadMore();
+  expect(store.loadingMore).toBe(true);
+  fail('Try again later');
+  await pending;
+  expect(store.error).toBe('');
+  expect(store.moreError).toBe('Try again later');
+  expect(store.results).toEqual([first]);
+  expect(store.next).toBe(20);
+  await store.loadMore();
+  expect(store.results).toEqual([first, second]);
+  expect(store.next).toBeNull();
+});
+
+it('ignores a late append after switching the search', async () => {
+  const store = new OnlineStore();
+  let finish!: (page: unknown) => void;
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(searchPage([{ id: 'first' } as Track], 20))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(searchPage([{ id: 'new' } as Track]));
+  await store.search('old');
+  const pending = store.loadMore();
+  await store.search('new');
+  finish(searchPage([{ id: 'late' } as Track]));
+  await pending;
+  expect(store.results.map((track) => track.id)).toEqual(['new']);
 });

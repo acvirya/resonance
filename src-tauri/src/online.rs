@@ -4,7 +4,7 @@ use crate::{
     models::Track,
     youtube_resolver::{
         ToolStatus, TrackSearchPage, YoutubeResolver,
-        artists::{Artist, ArtistSearchMode, ArtistSource, ArtistTracks},
+        artists::{ArtistCursor, ArtistPage, ArtistSearchMode, ArtistSource, ArtistTracks},
         radio::RadioPage,
     },
 };
@@ -27,8 +27,9 @@ pub async fn search_online(
 pub async fn search_online_artists(
     resolver: tauri::State<'_, YoutubeResolver>,
     query: String,
-) -> Result<Vec<Artist>, String> {
-    resolver.search_artists(&query).await
+    cursor: Option<ArtistCursor>,
+) -> Result<ArtistPage, String> {
+    resolver.search_artists(&query, cursor).await
 }
 
 #[tauri::command]

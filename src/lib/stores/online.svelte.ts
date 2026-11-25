@@ -1,98 +1,68 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
-import { connectivity } from './connectivity.svelte';
+import { AppendResults } from '$lib/services/append-results.svelte';
 
 interface TrackSearchPage {
   tracks: Track[];
   nextOffset: number | null;
-  previousOffset: number | null;
 }
 
-export class OnlineStore {
-  results = $state.raw<Track[]>([]);
-  loading = $state(false);
-  error = $state('');
-  searched = $state(false);
-  resultVersion = $state(0);
+export class OnlineStore extends AppendResults<Track, number> {
   query = $state('');
-  offset = $state(0);
-  nextOffset = $state<number | null>(null);
-  previousOffset = $state<number | null>(null);
-  private revision = 0;
-  private firstSeenOffsets = new Map<string, number>();
+  private enrichment: Track[] = [];
+  private workers = 0;
+
   replaceTrack(track: Track): void {
     this.results = this.results.map((item) =>
       item.id === track.id && item.youtubeId === track.youtubeId ? { ...item, ...track } : item,
     );
   }
-  private async enrich(results: Track[], revision: number): Promise<void> {
-    const pending = results.filter((t) => t.youtubeId && !t.musicMetadata);
-    let index = 0;
-    await Promise.all(
-      Array.from({ length: Math.min(3, pending.length) }, async () => {
-        while (revision === this.revision && index < pending.length) {
-          const track = pending[index++];
-          try {
-            const updated = await invoke<Track>('online_metadata', { youtubeId: track.youtubeId });
-            if (
-              revision === this.revision &&
-              this.results.includes(track) &&
-              updated?.id === track.id &&
-              updated.youtubeId === track.youtubeId
-            )
-              this.replaceTrack(updated);
-          } catch {
-            /* A failed metadata lookup leaves the playable search snapshot intact. */
-          }
-        }
-      }),
-    );
+
+  protected appended(items: Track[]): void {
+    this.enrichment.push(...items.filter((track) => track.youtubeId && !track.musicMetadata));
+    while (this.workers < 3 && this.enrichment.length) void this.enrich();
   }
-  async search(query: string, offset = 0): Promise<void> {
-    const revision = ++this.revision;
-    query = query.trim();
-    if (query !== this.query) this.firstSeenOffsets.clear();
-    this.query = query;
-    this.offset = offset;
-    this.nextOffset = null;
-    this.previousOffset = null;
-    this.results = [];
-    if (!this.query) {
-      this.error = '';
-      this.loading = false;
-      this.searched = false;
-      return;
-    }
-    this.loading = true;
-    this.error = '';
-    this.searched = true;
+
+  private async enrich(): Promise<void> {
+    this.workers++;
     try {
+      while (this.enrichment.length) {
+        const track = this.enrichment.shift()!;
+        const generation = this.generation;
+        try {
+          const updated = await invoke<Track>('online_metadata', { youtubeId: track.youtubeId });
+          if (
+            generation === this.generation &&
+            this.results.includes(track) &&
+            updated?.id === track.id &&
+            updated.youtubeId === track.youtubeId
+          )
+            this.replaceTrack(updated);
+        } catch {
+          // The original result stays playable if metadata lookup fails.
+        }
+      }
+    } finally {
+      this.workers--;
+    }
+  }
+
+  search(query: string): Promise<void> {
+    query = query.trim();
+    this.query = query;
+    this.enrichment = [];
+    if (!query) return this.start();
+    return this.start(async (offset) => {
       const page = await invoke<TrackSearchPage>('search_online', {
         query,
         ...(offset ? { offset } : {}),
       });
-      if (revision === this.revision) {
-        connectivity.succeeded();
-        const results = page.tracks.filter((track) => {
-          const earlier = this.firstSeenOffsets.get(track.id);
-          if (earlier !== undefined && earlier < offset) return false;
-          this.firstSeenOffsets.set(track.id, offset);
-          return true;
-        });
-        this.resultVersion = revision;
-        this.results = results;
-        this.nextOffset = page.nextOffset;
-        this.previousOffset = page.previousOffset;
-        void this.enrich(results, revision);
-      }
-    } catch (e) {
-      if (revision === this.revision) {
-        connectivity.failed(e);
-        this.error = String(e);
-      }
-    } finally {
-      if (revision === this.revision) this.loading = false;
-    }
+      return {
+        items: page.tracks,
+        next: page.nextOffset !== null && page.nextOffset > (offset ?? 0) ? page.nextOffset : null,
+      };
+    });
   }
 }
+
 export const online = new OnlineStore();

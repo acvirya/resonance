@@ -34,6 +34,20 @@ fn main() {
                     eprintln!("Artist search unavailable");
                     std::process::exit(1);
                 }
+                let offset: usize = args[index + 4].parse().unwrap();
+                if query == "artist pages" && music {
+                    let entries: Vec<_> = (offset..(offset + 21).min(23))
+                        .map(|n| {
+                            serde_json::json!({
+                                "name": format!("Artist {n}"),
+                                "url": format!("https://music.youtube.com/browse/UC{n:022}"),
+                            })
+                        })
+                        .collect();
+                    println!("{}", serde_json::json!({"entries":entries}));
+                    return;
+                }
+                assert_eq!(offset, 0, "exhausted providers should not be queried again");
                 let entries = if music {
                     serde_json::json!([{"name":"Fixture Artist","url":format!("https://music.youtube.com/browse/{ARTIST}"),"thumbnail":"https://yt3.googleusercontent.com/avatar"}])
                 } else {

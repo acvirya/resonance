@@ -24,9 +24,9 @@ test('switches Explore results, opens an artist catalogue, and returns to the sa
   await expect(page.getByRole('heading', { name: 'Fixture Artist' })).toBeVisible();
   await page.getByRole('row', { name: 'Play Online Fixture' }).click();
   await expect(page.getByRole('row', { name: 'Pause Online Fixture' })).toBeVisible();
-  await page.getByRole('link', { name: 'Next' }).click();
+  await page.getByRole('button', { name: 'Load more' }).click();
   await expect(page.getByRole('row', { name: 'Play Second catalogue page' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Previous' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Pause Online Fixture' })).toBeVisible();
   await page.getByRole('link', { name: 'Back to artists' }).click();
   await expect(search).toHaveValue('fixture artist');
   await expect(artists).toHaveAttribute('aria-selected', 'true');
@@ -70,15 +70,13 @@ test('opens Artists directly and keeps the search and catalogue within a 320px v
   await page.goBack();
   await expect(channel).toBeVisible();
   await channel.click();
-  await expect(page.getByText('No videos', { exact: true })).toBeVisible();
+  await expect(page.getByText('No tracks found', { exact: true })).toBeVisible();
   expect(await overflow()).toBe(0);
   await page.goBack();
   await expect(channel).toBeVisible();
 });
 
-test('searches the open artist and preserves the keyword across pages and Back', async ({
-  page,
-}) => {
+test('appends artist track matches and restores the search on Back', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await installTauriFixture(page);
   await page.goto('/explore/artist/UC1234567890123456789012?source=music');
@@ -90,12 +88,10 @@ test('searches the open artist and preserves the keyword across pages and Back',
   await submit.click();
   await expect(page.getByRole('row', { name: 'Play First matching upload' })).toBeVisible();
   await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toHaveCount(0);
-  const next = page
-    .getByRole('navigation', { name: 'Artist search pages' })
-    .getByRole('link', { name: 'Next' });
+  const next = page.getByRole('button', { name: 'Load more' });
   await next.click();
   await expect(page.getByRole('row', { name: 'Play Older matching upload' })).toBeVisible();
-  await expect(page.getByRole('row', { name: 'Play First matching upload' })).toHaveCount(0);
+  await expect(page.getByRole('row', { name: 'Play First matching upload' })).toHaveCount(1);
   await expect(search).toHaveValue('唱 & Live?');
   const calls = await page.evaluate(
     () => (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls,
@@ -110,8 +106,12 @@ test('searches the open artist and preserves the keyword across pages and Back',
       searchMode: 'youtube',
     },
   });
+  await page.getByRole('link', { name: 'Back to artists' }).click();
+  await expect(page).toHaveURL(/\/explore\?tab=artists$/);
   await page.goBack();
+  await expect(page).toHaveURL(/\/explore\/artist\/[^?]+\?source=music&q=/);
   await expect(page.getByRole('row', { name: 'Play First matching upload' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Play Older matching upload' })).toBeVisible();
   expect(await page.locator('main').evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(
     0,
   );
@@ -129,39 +129,49 @@ test('continues an empty backup search page and reports a completed empty search
   const search = page.getByRole('searchbox', { name: 'Search artist tracks' });
   await search.fill('rare cover');
   await search.press('Enter');
-  await expect(page.getByText('No matches on this page', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Continue searching' }).click();
+  await expect(page.getByText('No matches yet', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Load more' }).click();
   await expect(page.getByRole('row', { name: 'Play Older matching upload' })).toBeVisible();
-  await expect(page).toHaveURL(/mode=newpipe&offset=30$/);
+  await expect(page).toHaveURL(/\?q=rare\+cover$/);
   await search.fill('no tracks');
   await search.press('Enter');
   await expect(page.getByText('No matching tracks', { exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Artist search pages' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
 });
 
-test('paginates track search at 320px and keeps the current page across Explore tabs', async ({
-  page,
-}) => {
+test('appends tracks at 320px and preserves them across Explore tabs', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await installTauriFixture(page);
   await page.goto('/explore');
   const search = page.getByRole('searchbox', { name: 'Search online' });
   await search.fill('paginated tracks');
   await search.press('Enter');
-  await expect(page.getByRole('row', { name: 'Play First search page' })).toBeVisible();
-  const nav = page.getByRole('navigation', { name: 'Track search pages' });
-  await expect(nav.getByRole('button', { name: 'Previous' })).toHaveCount(0);
-  await nav.getByRole('button', { name: 'Next' }).click();
-  await expect(page.getByRole('row', { name: 'Play Last search page' })).toBeVisible();
-  await expect(page.getByRole('row', { name: 'Play First search page' })).toHaveCount(0);
-  await expect(nav.getByRole('button', { name: 'Next' })).toHaveCount(0);
+  const first = page.getByRole('row', { name: 'Play First search page' });
+  const last = page.getByRole('row', { name: 'Play Last search page' });
+  await expect(first).toBeVisible();
+  await page.getByRole('button', { name: 'Load more' }).click();
+  await expect(last).toBeVisible();
+  await expect(first).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Artists' }).click();
-  await expect(nav).toHaveCount(0);
   await page.getByRole('tab', { name: 'Tracks' }).click();
-  await expect(page.getByRole('row', { name: 'Play Last search page' })).toBeVisible();
-  await nav.getByRole('button', { name: 'Previous' }).click();
-  await expect(page.getByRole('row', { name: 'Play First search page' })).toBeVisible();
+  await expect(last).toBeVisible();
+  await expect(first).toBeVisible();
   await expect(search).toHaveValue('paginated tracks');
+});
+
+test('appends additional artist results and keeps the existing cards', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/explore?tab=artists');
+  const search = page.getByRole('searchbox', { name: 'Search online' });
+  await search.fill('paged artists');
+  await search.press('Enter');
+  const first = page.getByRole('link', { name: 'Fixture Artist YouTube Music' });
+  await expect(first).toBeVisible();
+  await page.getByRole('button', { name: 'Load more' }).click();
+  await expect(page.getByRole('link', { name: 'Another Artist YouTube Music' })).toBeVisible();
+  await expect(first).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
 });
 
 test('searches Music, plays real browser audio, favorites and downloads into the library', async ({

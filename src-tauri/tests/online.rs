@@ -105,7 +105,7 @@ fn bundled_resolver() -> (tempfile::TempDir, YoutubeResolver) {
 #[tokio::test]
 async fn artist_search_uses_both_filters_and_keeps_available_results() {
     let (_bundle, tools) = bundled_resolver();
-    let artists = tools.search_artists("fixture").await.unwrap();
+    let artists = tools.search_artists("fixture", None).await.unwrap().artists;
     assert_eq!(artists.len(), 2);
     assert_eq!(artists[0].name, "Fixture Artist");
     assert_eq!(artists[0].source, ArtistSource::YoutubeMusic);
@@ -114,15 +114,47 @@ async fn artist_search_uses_both_filters_and_keeps_available_results() {
         Some("https://yt3.googleusercontent.com/avatar")
     );
     assert_eq!(artists[1].name, "Fixture Channel");
-    let partial = tools.search_artists("partial").await.unwrap();
+    let partial = tools.search_artists("partial", None).await.unwrap().artists;
     assert_eq!(partial.len(), 2);
     assert!(
         partial
             .iter()
             .all(|artist| artist.source == ArtistSource::Youtube)
     );
-    assert!(tools.search_artists("bothfail").await.is_err());
-    assert!(tools.search_artists(" ").await.is_err());
+    assert!(tools.search_artists("bothfail", None).await.is_err());
+    assert!(tools.search_artists(" ", None).await.is_err());
+}
+
+#[tokio::test]
+async fn artist_search_continues_each_provider_independently() {
+    use tauri_app_lib::youtube_resolver::artists::ArtistCursor;
+    let (_bundle, tools) = bundled_resolver();
+    let first = tools.search_artists("artist pages", None).await.unwrap();
+    let next = first.next.unwrap();
+    assert_eq!(first.artists.len(), 21);
+    assert_eq!(first.artists[0].name, "Artist 0");
+    assert_eq!(next.music_offset, Some(20));
+    assert_eq!(next.channels_offset, None);
+
+    let second = tools
+        .search_artists("artist pages", Some(next))
+        .await
+        .unwrap();
+    assert_eq!(second.artists.len(), 3);
+    assert_eq!(second.artists[0].name, "Artist 20");
+    assert!(second.next.is_none());
+    assert!(
+        tools
+            .search_artists(
+                "artist pages",
+                Some(ArtistCursor {
+                    music_offset: None,
+                    channels_offset: Some(3),
+                })
+            )
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

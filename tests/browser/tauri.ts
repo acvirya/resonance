@@ -801,14 +801,31 @@ export async function installTauriFixture(
                 };
               case 'search_online_artists':
                 if (args.query === 'offline') throw 'Artist catalogue network unavailable';
-                return [
-                  {
-                    id: 'UC1234567890123456789012',
-                    name: 'Fixture Artist',
-                    source: 'youtubeMusic',
-                  },
-                  { id: 'UC0000000000000000000000', name: 'Fixture Channel', source: 'youtube' },
-                ];
+                if (args.cursor)
+                  return {
+                    artists: [
+                      {
+                        id: 'UC1111111111111111111111',
+                        name: 'Another Artist',
+                        source: 'youtubeMusic',
+                      },
+                    ],
+                    next: null,
+                  };
+                return {
+                  artists: [
+                    {
+                      id: 'UC1234567890123456789012',
+                      name: 'Fixture Artist',
+                      source: 'youtubeMusic',
+                    },
+                    { id: 'UC0000000000000000000000', name: 'Fixture Channel', source: 'youtube' },
+                  ],
+                  next:
+                    args.query === 'paged artists'
+                      ? { musicOffset: 20, channelsOffset: null }
+                      : null,
+                };
               case 'online_artist_tracks':
                 if (args.query) {
                   const backup = args.query === 'rare cover';

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 const PAGE_SIZE: usize = 30;
 const MAX_OFFSET: usize = 30_000;
+const ARTIST_PAGE_SIZE: usize = 20;
 
 mod music;
 
@@ -19,6 +20,19 @@ pub struct Artist {
     pub name: String,
     pub avatar_url: Option<String>,
     pub source: ArtistSource,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistCursor {
+    pub music_offset: Option<usize>,
+    pub channels_offset: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ArtistPage {
+    pub artists: Vec<Artist>,
+    pub next: Option<ArtistCursor>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -50,40 +64,87 @@ pub struct ArtistTracks {
 }
 
 impl YoutubeResolver {
-    pub async fn search_artists(&self, query: &str) -> Result<Vec<Artist>, String> {
+    pub async fn search_artists(
+        &self,
+        query: &str,
+        cursor: Option<ArtistCursor>,
+    ) -> Result<ArtistPage, String> {
         let query = search_query(query)?;
-        let (music, channels) = tokio::join!(
-            self.search_artist_source(query, ArtistSource::YoutubeMusic),
-            self.search_artist_source(query, ArtistSource::Youtube),
-        );
-        match (music, channels) {
-            (Err(music), Err(channels)) => {
-                Err(format!("YouTube Music: {music}\nYouTube: {channels}"))
-            }
-            (music, channels) => {
-                let mut seen = HashSet::new();
-                Ok(music
-                    .unwrap_or_default()
-                    .into_iter()
-                    .chain(channels.unwrap_or_default())
-                    .filter(|artist| seen.insert(artist.id.clone()))
-                    .collect())
-            }
+        let initial = cursor.is_none();
+        let cursor = cursor.unwrap_or(ArtistCursor {
+            music_offset: Some(0),
+            channels_offset: Some(0),
+        });
+        let offsets = [cursor.music_offset, cursor.channels_offset];
+        if offsets.iter().all(Option::is_none)
+            || offsets
+                .into_iter()
+                .flatten()
+                .any(|offset| offset > MAX_OFFSET || !offset.is_multiple_of(ARTIST_PAGE_SIZE))
+        {
+            return Err("Invalid artist search page".into());
         }
+        let search = |offset, source| async move {
+            match offset {
+                Some(offset) => self
+                    .search_artist_source(query, source, offset)
+                    .await
+                    .map(Some),
+                None => Ok(None),
+            }
+        };
+        let (music, channels) = tokio::join!(
+            search(cursor.music_offset, ArtistSource::YoutubeMusic),
+            search(cursor.channels_offset, ArtistSource::Youtube),
+        );
+        if !matches!(&music, Ok(Some(_))) && !matches!(&channels, Ok(Some(_))) {
+            let errors = [("YouTube Music", music.err()), ("YouTube", channels.err())];
+            return Err(errors
+                .into_iter()
+                .filter_map(|(name, error)| error.map(|error| format!("{name}: {error}")))
+                .collect::<Vec<_>>()
+                .join("\n"));
+        }
+        let mut artists = Vec::new();
+        let mut seen = HashSet::new();
+        let mut collect =
+            |result: Result<Option<(Vec<Artist>, Option<usize>)>, String>, offset| match result {
+                Ok(Some((found, next))) => {
+                    artists.extend(
+                        found
+                            .into_iter()
+                            .filter(|artist| seen.insert(artist.id.clone())),
+                    );
+                    next
+                }
+                Err(_) if !initial => offset,
+                _ => None,
+            };
+        let next = ArtistCursor {
+            music_offset: collect(music, cursor.music_offset),
+            channels_offset: collect(channels, cursor.channels_offset),
+        };
+        Ok(ArtistPage {
+            artists,
+            next: (next.music_offset.is_some() || next.channels_offset.is_some()).then_some(next),
+        })
     }
 
     async fn search_artist_source(
         &self,
         query: &str,
         source: ArtistSource,
-    ) -> Result<Vec<Artist>, String> {
+        offset: usize,
+    ) -> Result<(Vec<Artist>, Option<usize>), String> {
         let (mode, metric) = match source {
             ArtistSource::YoutubeMusic => ("music", "search-music-artists"),
             ArtistSource::Youtube => ("channels", "search-channels"),
         };
         diagnostics::measured(Provider::Newpipe.name(), metric, async {
-            let json = self.bridge("search-artists", &[query, mode]).await?;
-            parse_artists(&json, source)
+            let json = self
+                .bridge("search-artists", &[query, mode, &offset.to_string()])
+                .await?;
+            parse_artists(&json, source, offset)
         })
         .await
     }
@@ -303,14 +364,20 @@ fn channel_id(url: &str) -> Option<String> {
     valid_channel_id(id).then(|| id.into())
 }
 
-fn parse_artists(json: &str, source: ArtistSource) -> Result<Vec<Artist>, String> {
+fn parse_artists(
+    json: &str,
+    source: ArtistSource,
+    offset: usize,
+) -> Result<(Vec<Artist>, Option<usize>), String> {
     let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
     let entries = value["entries"]
         .as_array()
         .ok_or("The artist response contains no entries")?;
-    Ok(entries
+    let next = (entries.len() > ARTIST_PAGE_SIZE && offset < MAX_OFFSET)
+        .then_some(offset + ARTIST_PAGE_SIZE);
+    let artists = entries
         .iter()
-        .take(20)
+        .take(ARTIST_PAGE_SIZE)
         .filter_map(|entry| {
             let id = channel_id(entry["url"].as_str()?)?;
             let name = entry["name"].as_str()?.trim();
@@ -340,7 +407,8 @@ fn parse_artists(json: &str, source: ArtistSource) -> Result<Vec<Artist>, String
                 source,
             })
         })
-        .collect())
+        .collect();
+    Ok((artists, next))
 }
 
 fn parse_artist_tracks(

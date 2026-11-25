@@ -10,7 +10,7 @@ use tauri_app_lib::{
 async fn newpipe_artist_search_preserves_unicode_in_queries_and_results() {
     let tools = YoutubeResolver::new(Tools::default());
     for query in ["Minato Aqua", "湊あくあ"] {
-        let artists = tools.search_artists(query).await.unwrap();
+        let artists = tools.search_artists(query, None).await.unwrap().artists;
         assert!(
             artists.iter().any(|artist| {
                 artist.id == "UC1opHUrw8rvnsadT-iGp7Cg" && artist.name.contains("湊あくあ")
@@ -26,7 +26,7 @@ async fn searches_artists_and_opens_real_channel_and_music_topic_catalogues() {
     use tauri_app_lib::youtube_resolver::artists::ArtistSource;
     let tools = YoutubeResolver::new(Tools::default());
 
-    let artists = tools.search_artists("Ado").await.unwrap();
+    let artists = tools.search_artists("Ado", None).await.unwrap().artists;
     for (id, source) in [
         ("UC5DHwv9N4OQ9AWtKr8YSefw", ArtistSource::YoutubeMusic),
         ("UCln9P4Qm3-EAY4aiEPmRwEA", ArtistSource::Youtube),
