@@ -12,7 +12,15 @@
     selection,
     tracks,
     playlistId,
-  }: { selection: TrackSelection; tracks: Track[]; playlistId?: string } = $props();
+    onselectall,
+    selectLabel,
+  }: {
+    selection: TrackSelection;
+    tracks: Track[];
+    playlistId?: string;
+    onselectall: () => void;
+    selectLabel: string;
+  } = $props();
   let selected = $derived(tracks.filter((track) => selection.ids.has(track.id)));
   let confirming = $state(false),
     saving = $state(false);
@@ -73,11 +81,11 @@
   <div class="flex items-center gap-1">
     <button
       class="button-secondary px-3 sm:px-4"
-      aria-label="Select this page"
-      title="Select this page"
+      aria-label={selectLabel}
+      title={selectLabel}
       disabled={saving}
-      onclick={() => selection.all(tracks.map((t) => t.id))}
-      ><CheckCheck class="h-4 w-4" /><span class="hidden text-xs sm:inline">Select this page</span
+      onclick={onselectall}
+      ><CheckCheck class="h-4 w-4" /><span class="hidden text-xs sm:inline">{selectLabel}</span
       ></button
     >
     <button

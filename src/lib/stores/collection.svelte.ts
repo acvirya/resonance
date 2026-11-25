@@ -2,66 +2,23 @@ import type { Track } from '$lib/types/music';
 import {
   cataloguePageSize,
   queryCatalogue,
-  type SortField,
-  type SortOrder,
+  type CatalogueQuery,
 } from '$lib/services/catalogue-query';
+import { RangeLoader } from '$lib/services/range-loader.svelte';
 import { library } from './library.svelte';
 
 export type CollectionScope = 'library' | 'favorites' | 'downloaded';
+export const trackRowHeight = 64;
 
-export class CollectionStore {
-  tracks = $state.raw<Track[]>([]);
-  total = $state(0);
-  queryKey = $state('');
-  offset = $state(0);
-  busy = $state(false);
-  error = $state('');
-  readonly pageSize = cataloguePageSize;
-  private revision = 0;
-  async load(
-    scope: CollectionScope,
-    search: string,
-    sort: SortField,
-    order: SortOrder,
-    offset = 0,
-  ): Promise<void> {
-    const revision = ++this.revision;
-    this.busy = true;
-    this.error = '';
-    try {
-      const page = await queryCatalogue({
-        scope: scope === 'downloaded' ? 'library' : scope,
-        search,
-        sort,
-        descending: order === 'desc',
-        offset,
-        limit: this.pageSize,
-        offlineOnly: scope === 'downloaded',
-      });
-      if (revision !== this.revision || !page) return;
-      if (offset > 0 && offset >= page.total) {
-        await this.load(
-          scope,
-          search,
-          sort,
-          order,
-          Math.max(0, Math.floor((page.total - 1) / this.pageSize) * this.pageSize),
-        );
-        return;
-      }
-      this.queryKey = JSON.stringify([scope, search, sort, order, page.offset]);
-      this.tracks = page.tracks;
-      this.total = page.total;
-      this.offset = page.offset;
-      for (const track of this.tracks) library.remember(track);
-    } catch (e) {
-      if (revision === this.revision) this.error = String(e);
-    } finally {
-      if (revision === this.revision) this.busy = false;
-    }
+export class CollectionStore extends RangeLoader<Track> {
+  constructor() {
+    super(cataloguePageSize, 8, (tracks) => tracks.forEach((track) => library.remember(track)));
   }
-  cancel(): void {
-    this.revision++;
-    this.busy = false;
+
+  configure(query: CatalogueQuery, initial?: number): void {
+    this.reset(async (offset) => {
+      const result = await queryCatalogue({ ...query, offset, limit: cataloguePageSize });
+      return { items: result.tracks, total: result.total };
+    }, initial);
   }
 }

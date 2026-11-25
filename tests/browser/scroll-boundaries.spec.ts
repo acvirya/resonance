@@ -28,17 +28,6 @@ for (const width of [320, 375, 768, 1024, 1920]) {
         await page.getByRole('button', { name: 'Search', exact: true }).click();
       }
       await expect(page.getByRole('row').first()).toBeVisible();
-      if (['/collections', '/favorites', '/playlists/bulk'].includes(route)) {
-        for (let i = 0; i < 7; i++) {
-          const next = page.getByRole('button', { name: 'Next page', exact: true });
-          await expect(next).toBeEnabled();
-          await next.click();
-          await expect(page.getByRole('row').first()).toHaveAttribute(
-            'aria-label',
-            `Play Song ${String((i + 1) * 200).padStart(5, '0')}`,
-          );
-        }
-      }
       const main = page.locator('main');
       await main.evaluate((element) => {
         element.scrollTop = element.scrollHeight;

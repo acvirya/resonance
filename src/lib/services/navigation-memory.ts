@@ -28,6 +28,10 @@ export function connectNavigationMemory(): void {
     const main = document.querySelector('main');
     if (!main) return;
     const target = pageMemory.get(key).scroll;
+    if (target === 0) {
+      main.scrollTop = 0;
+      return;
+    }
     restoring = true;
     let frame = 0;
     let done = false;
@@ -54,13 +58,9 @@ export function connectNavigationMemory(): void {
           });
       });
     };
-    const observer = new MutationObserver(restore);
-    observer.observe(main, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['style'],
-    });
+    const observer = new ResizeObserver(restore);
+    observer.observe(main);
+    if (main.firstElementChild) observer.observe(main.firstElementChild);
     const timeout = setTimeout(() => {
       main.scrollTop = target;
       finish();

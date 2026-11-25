@@ -7,7 +7,7 @@ export type CatalogueScope = 'library' | 'favorites' | 'recent';
 
 export const cataloguePageSize = 200;
 
-interface CatalogueQuery {
+export interface CatalogueQuery {
   scope?: CatalogueScope;
   playlistId?: string;
   search?: string;

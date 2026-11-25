@@ -1,9 +1,11 @@
 <script lang="ts" generics="T">
-  import { onMount, tick, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { virtualRange } from '$lib/services/virtual-range';
 
   let {
-    items,
+    items = [],
+    source,
+    initialScroll,
     rowHeight,
     children,
     getKey,
@@ -14,7 +16,14 @@
     pageScroll = false,
     stickyHeader,
   }: {
-    items: T[];
+    items?: T[];
+    source?: {
+      total: number | null;
+      get(index: number): T | undefined;
+      request(start: number, end: number): void;
+      read(start: number, end: number): Promise<T[] | undefined>;
+    };
+    initialScroll?: number;
     rowHeight: number;
     children: Snippet<[T, number]>;
     getKey: (item: T, index: number) => string | number;
@@ -29,11 +38,18 @@
   let scrollTop = $state(0);
   let height = $state(480);
   let frame = 0;
-  let mounted = false;
+  let mounted = $state(false);
   let scrollHost: HTMLElement | undefined;
   let previousResetKey: string | number | undefined;
-  const range = $derived(virtualRange(items.length, scrollTop, height, rowHeight));
-  const visible = $derived(items.slice(range.start, range.end));
+  const count = $derived(source ? (source.total ?? 0) : items.length);
+  const range = $derived(virtualRange(count, scrollTop, height, rowHeight));
+  const visible = $derived(
+    Array.from({ length: range.end - range.start }, (_, offset) => {
+      const index = range.start + offset;
+      return { index, item: source ? source.get(index) : items[index] };
+    }),
+  );
+  let navigation = 0;
   function offset(): number {
     if (!viewport || !scrollHost || viewport === scrollHost) return 0;
     return (
@@ -58,6 +74,8 @@
   onMount(() => {
     const element = viewport!;
     scrollHost = pageScroll ? (element.closest('main') ?? element) : element;
+    if (initialScroll !== undefined) scrollHost.scrollTop = initialScroll;
+    previousResetKey = resetKey;
     mounted = true;
     measure();
     const observer = new ResizeObserver(() => {
@@ -75,6 +93,10 @@
       cancelAnimationFrame(frame);
       frame = 0;
     };
+  });
+  $effect(() => {
+    const { start, end } = range;
+    if (mounted && source && start < end) untrack(() => source?.request(start, end));
   });
   $effect(() => {
     // Reset only for explicit navigation, never for refreshed track snapshots.
@@ -108,21 +130,23 @@
       ArrowDown: index + 1,
       ArrowUp: index - 1,
       Home: 0,
-      End: items.length - 1,
+      End: count - 1,
       PageDown: index + page,
       PageUp: index - page,
     }[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    const next = Math.min(items.length - 1, Math.max(0, target));
+    const next = Math.min(count - 1, Math.max(0, target));
+    const request = ++navigation;
     const start = offset();
     if (start + next * rowHeight < scrollHost.scrollTop + inset)
       scrollHost.scrollTop = start + next * rowHeight - inset;
     else if (start + (next + 1) * rowHeight > scrollHost.scrollTop + height)
       scrollHost.scrollTop = start + (next + 1) * rowHeight - height;
     measure();
+    if (source && source.get(next) === undefined) await source.read(next, next + 1);
     await tick();
-    if (!mounted || viewport !== element) return;
+    if (!mounted || viewport !== element || navigation !== request) return;
     const targetRow = element.querySelector<HTMLElement>(`[data-virtual-index="${next}"]`);
     targetRow
       ?.querySelector<HTMLElement>('[data-row-focus], [tabindex="0"], button')
@@ -143,15 +167,25 @@
 >
   <div class="relative" style:height={`${range.total}px`}>
     <div class="absolute inset-x-0 top-0" style:transform={`translateY(${range.offset}px)`}>
-      {#each visible as item, offset (getKey(item, range.start + offset))}
+      {#each visible as { item, index } (item === undefined ? `placeholder:${index}` : getKey(item, index))}
         <div
-          role="listitem"
-          aria-setsize={items.length}
-          aria-posinset={range.start + offset + 1}
-          data-virtual-index={range.start + offset}
+          role={item === undefined ? 'presentation' : 'listitem'}
+          aria-setsize={item === undefined ? undefined : count}
+          aria-posinset={item === undefined ? undefined : index + 1}
+          data-virtual-index={item === undefined ? undefined : index}
           style:height={`${rowHeight}px`}
         >
-          {@render children(item, range.start + offset)}
+          {#if item !== undefined}
+            {@render children(item, index)}
+          {:else}
+            <div
+              aria-hidden="true"
+              class="mx-2 flex h-full items-center gap-3 border-b border-zinc-900/50"
+            >
+              <span class="size-9 shrink-0 rounded-lg bg-zinc-900"></span>
+              <span class="h-2 w-1/4 rounded bg-zinc-900"></span>
+            </div>
+          {/if}
         </div>
       {/each}
     </div>

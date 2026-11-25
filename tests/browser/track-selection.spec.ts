@@ -22,7 +22,7 @@ test('adding selected artist tracks updates every badge on the same page', async
   await expect(collected).toHaveCount(0);
 
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Add selected to Collections', exact: true }).click();
 
@@ -38,7 +38,7 @@ test('batch downloads update badges and selection actions without leaving Explor
   await page.getByLabel('Search online').fill('fixture');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
   const selectionMenu = page.getByLabel('Actions for selected tracks');
   await selectionMenu.click();
   const download = page.getByRole('menuitem', { name: 'Download selected', exact: true });
@@ -121,7 +121,7 @@ test('batch deletion explains impact, cancels safely and uses one native command
   await installTauriFixture(page, { trackCount: 5 });
   await page.goto('/collections');
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page
     .getByRole('menuitem', { name: 'Remove selected from Collections', exact: true })
@@ -150,7 +150,7 @@ test('deleting a selection stops active and waiting downloads before changing Co
   await installTauriFixture(page, { trackCount: 5, downloadDelay: 60_000 });
   await page.goto('/collections');
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Download selected', exact: true }).click();
   await expect
@@ -263,7 +263,7 @@ test('creates a playlist containing the selection with one native transaction', 
   await installTauriFixture(page, { trackCount: 4 });
   await page.goto('/collections');
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: 'Select this page' }).click();
+  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Add selected to playlist', exact: true }).click();
   const picker = page.getByRole('menu', { name: 'Add to playlist', exact: true });

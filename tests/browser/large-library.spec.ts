@@ -5,13 +5,29 @@ import { installTauriFixture } from './tauri';
 test('keeps a 100,000 track catalogue bounded, searchable and navigable', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 100_000 });
   await page.goto('/collections');
-  await expect(page.getByRole('navigation', { name: 'Collection pages' })).toContainText(
-    '1–200 / 100000',
-  );
   const list = page.getByRole('list', { name: 'Track list', exact: true });
+  await expect(list.getByRole('row').first()).toHaveAttribute('aria-label', 'Play Song 00000');
+  const main = page.locator('main');
+  await main.evaluate((node) => {
+    node.scrollTop = 5008 * 64;
+  });
+  await expect(list.getByRole('row', { name: 'Play Song 05008', exact: true })).toBeInViewport();
+  await main.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(list.getByRole('row', { name: 'Play Song 99999', exact: true })).toBeInViewport({
+    ratio: 1,
+  });
   expect(await list.getByRole('row').count()).toBeLessThan(30);
-  await page.getByRole('button', { name: 'Next page', exact: true }).click();
-  await expect(page.getByRole('row').first()).toHaveAttribute('aria-label', 'Play Song 00200');
+  const offsets = await page.evaluate(() =>
+    (
+      window as unknown as { __calls: { command: string; args: { query: { offset: number } } }[] }
+    ).__calls
+      .filter((call) => call.command === 'library_query')
+      .map((call) => call.args.query.offset),
+  );
+  expect(offsets).toEqual(expect.arrayContaining([0, 5000, 99800]));
+  expect(offsets.filter((offset) => ![0, 4800, 5000, 99600, 99800].includes(offset))).toEqual([]);
   await page.getByLabel('Search tracks').fill('Needle');
   await expect(page.getByRole('row', { name: 'Play Song 99999', exact: true })).toBeVisible();
   await page.getByLabel('Search tracks').fill('absent');
@@ -63,8 +79,8 @@ test('virtualizes a large playlist and queue while preserving removal, playback 
   expect(await list.getByRole('listitem').count()).toBeLessThan(30);
   await list.getByRole('row').first().focus();
   await page.keyboard.press('End');
-  const playlistEnd = page.getByRole('row', { name: 'Play Playlist 199', exact: true });
-  await playlistEnd.scrollIntoViewIfNeeded();
+  const playlistEnd = page.getByRole('row', { name: 'Play Playlist 4999', exact: true });
+  await expect(playlistEnd).toBeFocused();
   await expect(playlistEnd).toBeInViewport();
   await playlistEnd.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Remove from playlist', exact: true }).click();
@@ -83,8 +99,31 @@ test('virtualizes a large playlist and queue while preserving removal, playback 
   await expect(queue.getByRole('button').first()).toHaveAttribute('aria-label', 'Play Playlist 1');
   await queue.getByRole('button').first().focus();
   await page.keyboard.press('End');
-  const last = queue.getByRole('button', { name: 'Play Playlist 4999', exact: true });
+  const last = queue.getByRole('button', { name: 'Play Playlist 4998', exact: true });
   await expect(last).toBeFocused();
   await last.click();
   await expect(last).toHaveAttribute('data-current', 'true');
+});
+
+test('keeps selection across ranges and supports Shift selection over an unloaded range', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 1500 });
+  await page.goto('/collections');
+  const row = (title: string) => page.getByRole('row', { name: `Play Song ${title}`, exact: true });
+  await row('00000').click({ modifiers: ['Control'] });
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  const main = page.locator('main');
+  await main.evaluate((node) => {
+    node.scrollTop = 405 * 64;
+  });
+  await expect(row('00408')).toBeInViewport();
+  await row('00408').click({ modifiers: ['Shift'] });
+  await expect(page.getByText('409 selected', { exact: true })).toBeVisible();
+  await main.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(row('01499')).toBeInViewport();
+  await row('01499').click({ modifiers: ['Control'] });
+  await expect(page.getByText('410 selected', { exact: true })).toBeVisible();
 });

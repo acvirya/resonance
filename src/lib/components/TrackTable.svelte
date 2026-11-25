@@ -1,6 +1,9 @@
 <script lang="ts">
   import { preferences } from '$lib/stores/preferences.svelte';
   import { onDestroy, type Snippet } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import type { RangeLoader } from '$lib/services/range-loader.svelte';
+  import { trackRowHeight } from '$lib/stores/collection.svelte';
   import { TrackSelection } from '$lib/stores/track-selection.svelte';
   import TrackSelectionBar from './TrackSelectionBar.svelte';
   import { MoreHorizontal, Heart, Pause, Check } from 'lucide-svelte';
@@ -19,24 +22,41 @@
 
   let {
     tracks = [],
+    source,
+    initialScroll,
     onRemove,
     onDownload = (track: Track) => void downloads.start(track).catch((error) => toasts.show(error)),
-    indexOffset = 0,
     resetKey,
     playlistId,
     controls,
   }: {
     playlistId?: string;
-    indexOffset?: number;
     resetKey?: string | number;
     tracks?: Track[];
-    onRemove?: (index: number) => void;
+    source?: RangeLoader<Track>;
+    initialScroll?: number;
+    onRemove?: (track: Track) => void;
     onDownload?: (track: Track) => void;
     controls?: Snippet;
   } = $props();
 
   const selection = new TrackSelection();
   const order = $derived(tracks.map((track) => track.id));
+  const selectedRows = new SvelteMap<string, { track: Track; index: number }>();
+  const selectedTracks = $derived(
+    source
+      ? [...selection.ids]
+          .flatMap((id) => {
+            const entry = selectedRows.get(id);
+            return entry ? [entry] : [];
+          })
+          .sort((a, b) => a.index - b.index)
+          .map(({ track }) => library.snapshot(track))
+      : tracks,
+  );
+  const count = $derived(source ? (source.total ?? 0) : tracks.length);
+  let anchor = -1;
+  let selectionRequest = 0;
   let stickyHeader = $state<HTMLDivElement>();
   let selectionBar = $state<TrackSelectionBar>();
   let list = $state<HTMLDivElement>();
@@ -56,20 +76,81 @@
   $effect(() => {
     resetKey;
     cancelPress();
-    selection.clear();
+    clearSelection();
   });
   $effect(() => {
-    selection.retain(order);
+    if (!source) selection.retain(order);
+  });
+  $effect(() => {
+    if (!selection.active) {
+      selectedRows.clear();
+      anchor = -1;
+      selectionRequest++;
+    }
   });
   onDestroy(cancelPress);
-  function clickTrack(event: MouseEvent, track: Track) {
+  function clearSelection() {
+    selectionRequest++;
+    anchor = -1;
+    selection.clear();
+    selectedRows.clear();
+  }
+  function remember(track: Track, index: number) {
+    selectedRows.set(track.id, { track, index });
+  }
+  function include(track: Track, index: number) {
+    if (source) {
+      anchor = index;
+      remember(track, index);
+    }
+    selection.include(track.id, source ? [track.id] : order);
+  }
+  async function selectRange(from: number, to: number, additive: boolean) {
+    const start = Math.min(from, to);
+    const end = Math.max(from, to) + 1;
+    const request = ++selectionRequest;
+    const rows = await source?.read(start, end);
+    if (!rows || selectionRequest !== request || !selection.active) return;
+    if (!additive) {
+      selection.ids.clear();
+      selectedRows.clear();
+    }
+    rows.forEach((track, index) => remember(track, start + index));
+    selection.all(rows.map((track) => track.id));
+  }
+  function selectAll() {
+    if (!source) {
+      selection.all(order);
+      return;
+    }
+    const rows = list?.querySelectorAll<HTMLElement>('[data-virtual-index]') ?? [];
+    const host = list?.closest('main')?.getBoundingClientRect();
+    const top = stickyHeader?.getBoundingClientRect().bottom ?? host?.top ?? 0;
+    for (const row of rows) {
+      const bounds = row.getBoundingClientRect();
+      if (bounds.bottom <= top || bounds.top >= (host?.bottom ?? window.innerHeight)) continue;
+      const index = Number(row.dataset.virtualIndex);
+      const track = source.get(index);
+      if (track) include(track, index);
+    }
+  }
+  function clickTrack(event: MouseEvent, track: Track, index: number) {
     if (suppressClick && event.detail > 0) {
       suppressClick = false;
       event.preventDefault();
       return;
     }
     if (selection.active || event.ctrlKey || event.metaKey || event.shiftKey) {
-      selection.select(track.id, order, event.shiftKey, event.ctrlKey || event.metaKey);
+      const additive = event.ctrlKey || event.metaKey;
+      if (!source) selection.select(track.id, order, event.shiftKey, additive);
+      else if (event.shiftKey && anchor >= 0) void selectRange(anchor, index, additive);
+      else {
+        selectionRequest++;
+        anchor = index;
+        selection.select(track.id, [track.id]);
+        if (selection.ids.has(track.id)) remember(track, index);
+        else selectedRows.delete(track.id);
+      }
     } else handlePlay(track);
   }
   function cancelPress(event?: PointerEvent) {
@@ -80,7 +161,15 @@
   function startSelection(index: number) {
     if (!press || press.order !== order) return;
     clearTimeout(press.timer);
-    selection.includeRange(order, press.lastIndex, index);
+    if (source) {
+      const start = Math.min(press.lastIndex, index);
+      const end = Math.max(press.lastIndex, index);
+      for (let i = start; i <= end; i++) {
+        const row = source.get(i);
+        if (row) include(row, i);
+      }
+      anchor = index;
+    } else selection.includeRange(order, press.lastIndex, index);
     press.lastIndex = index;
     press.selecting = true;
     suppressClick = true;
@@ -135,11 +224,11 @@
     if (event.key === 'Escape' && selection.active) {
       event.stopPropagation();
       cancelPress();
-      selection.clear();
+      clearSelection();
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && selection.active) {
       event.preventDefault();
-      selection.all(order);
+      selectAll();
     }
   }
   // Identitas tetap sama setelah audio online tersedia secara offline.
@@ -171,8 +260,8 @@
   function handleContextMenu(event: MouseEvent, track: Track, index: number): void {
     trackMenu(event, track, {
       onDownload,
-      onRemove: onRemove ? () => onRemove?.(index) : undefined,
-      onSelect: () => selection.include(track.id, order),
+      onRemove: onRemove ? () => onRemove?.(track) : undefined,
+      onSelect: () => include(track, index),
     });
   }
   function rightClick(event: MouseEvent, track: Track, index: number) {
@@ -183,7 +272,7 @@
     }
     cancelPress();
     if (selection.active) {
-      if (!selection.ids.size) selection.include(track.id, order);
+      if (!selection.ids.size) include(track, index);
       selectionBar?.openActions(event);
     } else handleContextMenu(event, track, index);
   }
@@ -200,10 +289,25 @@
 <div class="w-full min-w-0 select-none" onkeydown={selectionKey}>
   <div bind:this={stickyHeader} class="track-table-header sticky z-20 bg-zinc-950">
     {#if controls}<div class="pb-2">{@render controls()}</div>{/if}
-    {#if tracks.length}
+    {#if source?.error}
+      <div class="flex flex-wrap items-center gap-3 py-2" role="status">
+        <p class="text-sm text-amber-300">{source.error}</p>
+        <button class="button-secondary" onclick={() => source?.retry()}
+          >Retry loading tracks</button
+        >
+      </div>
+    {/if}
+    {#if count}
       <div class="border-b border-zinc-800">
         {#if selection.active}
-          <TrackSelectionBar bind:this={selectionBar} {selection} {tracks} {playlistId} />
+          <TrackSelectionBar
+            bind:this={selectionBar}
+            {selection}
+            tracks={selectedTracks}
+            {playlistId}
+            onselectall={selectAll}
+            selectLabel={source ? 'Select visible tracks' : 'Select loaded tracks'}
+          />
         {:else}
           <div
             role="group"
@@ -218,12 +322,18 @@
       </div>
     {/if}
   </div>
-  {#if tracks.length}
-    <div bind:this={list} use:preserveTouchDrag aria-busy={player.isLoading || queue.isNavigating}>
+  {#if count}
+    <div
+      bind:this={list}
+      use:preserveTouchDrag
+      aria-busy={source?.pending || player.isLoading || queue.isNavigating}
+    >
       <VirtualList
         {resetKey}
         items={tracks}
-        rowHeight={64}
+        {source}
+        {initialScroll}
+        rowHeight={trackRowHeight}
         getKey={(track) => track.id}
         label="Track list"
         pageScroll
@@ -255,7 +365,7 @@
               role="row"
               data-row-focus
               type="button"
-              onclick={(e) => clickTrack(e, track)}
+              onclick={(e) => clickTrack(e, track, index)}
               onpointerdown={(e) => startPress(e, index)}
               aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
               aria-label={playable ? playLabel : `Cannot play ${name}`}
@@ -271,7 +381,7 @@
                   />{:else}<span class="h-4 w-4 rounded border border-zinc-600"
                   ></span>{/if}{:else if playing}<Pause
                   class="h-4 w-4 text-emerald-400"
-                />{:else}<span>{indexOffset + index + 1}</span>{/if}
+                />{:else}<span>{index + 1}</span>{/if}
             </div>
             <div
               class="pointer-events-none relative z-10 flex min-w-0 items-center gap-2.5 sm:gap-3"

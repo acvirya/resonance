@@ -2,8 +2,8 @@
   import { page } from '$app/state';
   import { playlists, playlistIcons, playlistColors } from '$lib/stores/playlists.svelte';
   import { isTauri } from '@tauri-apps/api/core';
-  import { cataloguePageSize, queryCatalogue } from '$lib/services/catalogue-query';
-  import type { Track } from '$lib/types/music';
+  import { CollectionStore, trackRowHeight } from '$lib/stores/collection.svelte';
+  import { onDestroy } from 'svelte';
   import { library } from '$lib/stores/library.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { playlistDuration, playlistMenu } from '$lib/services/playlist-actions';
@@ -12,8 +12,6 @@
   import TrackTable from '$lib/components/TrackTable.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
-  const view = $derived(pageMemory.get(`/playlists/${page.params.id}`));
-  $effect(() => pageMemory.save(view));
   import {
     ArrowLeft,
     Download,
@@ -31,47 +29,28 @@
     Flame,
   } from 'lucide-svelte';
   const playlist = $derived(playlists.items.find((p) => p.id === page.params.id));
-  let tracks = $state.raw<Track[]>([]),
-    total = $state(0);
+  const tracks = new CollectionStore();
+  const native = isTauri();
   let resultKey = $state('');
-  let request = 0;
+  let initialScroll = $state(0);
   $effect(() => {
     const id = playlist?.id;
-    const start = view.offset;
+    const path = page.url.pathname + page.url.search;
     playlists.revision;
     library.revision;
-    const revision = ++request;
-    if (!id) {
-      tracks = [];
-      return;
-    }
-    if (!isTauri()) {
-      tracks = playlist?.tracks ?? [];
-      total = tracks.length;
-      return;
-    }
-    void queryCatalogue({
-      playlistId: id,
-      offset: start,
-      limit: cataloguePageSize,
-    })
-      .then((page) => {
-        if (revision !== request) return;
-        resultKey = `${id}:${start}`;
-        tracks = page.tracks;
-        total = page.total;
-        tracks.forEach((track) => library.remember(track));
-        if (start > 0 && start >= total)
-          view.offset = Math.max(
-            0,
-            Math.floor((total - 1) / cataloguePageSize) * cataloguePageSize,
-          );
-      })
-      .catch((error) => toasts.show(error));
-    return () => {
-      request++;
-    };
+    const timer = setTimeout(() => {
+      if (!native || !id) return;
+      const changed = id !== resultKey;
+      if (changed) initialScroll = pageMemory.get(path).scroll;
+      resultKey = id;
+      tracks.configure(
+        { playlistId: id },
+        changed ? Math.floor(initialScroll / trackRowHeight) : undefined,
+      );
+    }, 100);
+    return () => clearTimeout(timer);
   });
+  onDestroy(() => tracks.stop());
   const icons = {
     music: Music,
     heart: Heart,
@@ -192,35 +171,29 @@
         >
       </section>
     {/if}
-    {#if tracks.length}<TrackTable
-        playlistId={playlist.id}
-        resetKey={resultKey}
-        {tracks}
-        indexOffset={view.offset}
-        onRemove={(index) => void playlists.changeTracks([tracks[index]], 'playlist-remove', playlist.id).catch((error) => toasts.show(error))}
-      />{:else}<EmptyState
+    {#if !native || resultKey === playlist.id}
+      {@const playlistId = playlist.id}
+      {#key playlistId}
+        <TrackTable
+          {playlistId}
+          source={native ? tracks : undefined}
+          tracks={native ? undefined : playlist.tracks}
+          {initialScroll}
+          onRemove={(track) =>
+            void playlists
+              .changeTracks([track], 'playlist-remove', playlistId)
+              .catch((error) => toasts.show(error))}
+        />
+      {/key}
+    {/if}
+    {#if native && (resultKey !== playlist.id || (tracks.total === null && !tracks.error))}
+      <p role="status" class="text-sm text-zinc-400">Loading tracks…</p>
+    {:else if (native ? tracks.total : playlist.tracks.length) === 0}
+      <EmptyState
         title="This playlist is empty"
         description="Use Add to playlist on a track in Collections or Explore."
-      />{/if}
-    {#if total > cataloguePageSize}<nav
-        aria-label="Playlist pages"
-        class="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400"
-      >
-        <span>{view.offset + 1}–{Math.min(view.offset + tracks.length, total)} / {total}</span>
-        <div class="flex gap-2">
-          <button
-            class="button-secondary"
-            disabled={view.offset === 0}
-            onclick={() => (view.offset = Math.max(0, view.offset - cataloguePageSize))}
-            >Previous page</button
-          >
-          <button
-            class="button-secondary"
-            disabled={view.offset + cataloguePageSize >= total}
-            onclick={() => (view.offset += cataloguePageSize)}>Next page</button
-          >
-        </div>
-      </nav>{/if}
+      />
+    {/if}
   {:else}<EmptyState
       title="Playlist not found"
       description="This playlist may have been deleted."

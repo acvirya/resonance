@@ -1,56 +1,63 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import { page } from '$app/state';
   import TrackTable from './TrackTable.svelte';
   import PageHeader from './PageHeader.svelte';
   import SearchField from './SearchField.svelte';
   import EmptyState from './EmptyState.svelte';
   import { library } from '$lib/stores/library.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
-  import { CollectionStore, type CollectionScope } from '$lib/stores/collection.svelte';
-  import { toasts } from '$lib/stores/toasts.svelte';
+  import {
+    CollectionStore,
+    trackRowHeight,
+    type CollectionScope,
+  } from '$lib/stores/collection.svelte';
+  import { pageMemory } from '$lib/stores/page-memory.svelte';
+
   let { scope = 'library', embedded = false }: { scope?: CollectionScope; embedded?: boolean } =
     $props();
-  import { pageMemory } from '$lib/stores/page-memory.svelte';
   const collection = new CollectionStore();
   const view = pageMemory.get(untrack(() => `collection:${scope}`));
-  $effect(() => pageMemory.save(view));
-  let previousSearch = view.search;
-  $effect(() => {
-    const search = view.search;
-    if (search !== previousSearch) view.offset = 0;
-    previousSearch = search;
-  });
-  let title = $derived(
+  let initialScroll = $state(0);
+  let resultKey = $state('');
+  const title = $derived(
     scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
   );
-  $effect(() => {
-    const sort = `${preferences.value.sortField}:${preferences.value.sortOrder}`;
-    if (view.sortKey && view.sortKey !== sort) view.offset = 0;
-    view.sortKey = sort;
-  });
+  $effect(() => pageMemory.save(view));
   $effect(() => {
     const ready = library.ready;
     library.revision;
-    const query = view.search;
-    const start = view.offset;
-    const { sortField, sortOrder } = preferences.value;
+    const search = view.search;
+    const { sortField: sort, sortOrder } = preferences.value;
+    const sortKey = `${sort}:${sortOrder}`;
+    const key = JSON.stringify([scope, search, sortKey]);
+    const route = page.url.pathname + page.url.search;
+    const currentScope = scope;
     const timer = setTimeout(() => {
-      if (ready) untrack(() => void collection.load(scope, query, sortField, sortOrder, start));
+      if (!ready) return;
+      const changed = key !== resultKey;
+      if (changed) {
+        const saved = pageMemory.get(route).scroll;
+        initialScroll = !resultKey && (!view.sortKey || view.sortKey === sortKey) ? saved : 0;
+        if (resultKey || (saved && !initialScroll))
+          document.querySelector('main')?.scrollTo({ top: 0 });
+      }
+      resultKey = key;
+      view.sortKey = sortKey;
+      collection.configure(
+        {
+          scope: currentScope === 'downloaded' ? 'library' : currentScope,
+          search,
+          sort,
+          descending: sortOrder === 'desc',
+          offlineOnly: currentScope === 'downloaded',
+        },
+        changed ? Math.floor(initialScroll / trackRowHeight) : undefined,
+      );
     }, 150);
-    return () => {
-      clearTimeout(timer);
-      collection.cancel();
-    };
+    return () => clearTimeout(timer);
   });
-  $effect(() => {
-    if (collection.error) toasts.show(collection.error);
-  });
-  onDestroy(() => collection.cancel());
-  function page(start: number) {
-    view.offset = start;
-    document.querySelector('main')?.scrollTo({ top: 0 });
-  }
+  onDestroy(() => collection.stop());
 </script>
 
 {#snippet search()}
@@ -67,21 +74,17 @@
 
 <div class={embedded ? 'min-w-0 space-y-4' : 'page-content'}>
   {#if !embedded}<PageHeader {title}>{@render search()}</PageHeader>{/if}
-  {#if embedded || collection.tracks.length}
-    <TrackTable
-      tracks={collection.tracks}
-      indexOffset={collection.offset}
-      resetKey={collection.queryKey}
-      controls={embedded ? search : undefined}
-    />
-  {/if}
-  {#if !library.ready || collection.busy}<p
-      role="status"
-      class={collection.tracks.length ? 'sr-only' : 'text-sm text-zinc-400'}
-    >
+  <TrackTable
+    source={collection}
+    {initialScroll}
+    resetKey={resultKey}
+    controls={embedded ? search : undefined}
+  />
+  {#if !collection.error && (!library.ready || collection.total === null)}
+    <p role="status" class="text-sm text-zinc-400">
       {library.ready ? 'Loading collections…' : 'Preparing collections…'}
-    </p>{/if}
-  {#if !collection.tracks.length && library.ready && !collection.busy}
+    </p>
+  {:else if collection.total === 0}
     <EmptyState
       title={view.search
         ? 'No matching tracks'
@@ -98,31 +101,5 @@
     >
       <a class="button-secondary" href="/explore">Find music</a>
     </EmptyState>
-  {/if}
-  {#if collection.total > collection.pageSize}
-    <nav
-      aria-label={scope === 'downloaded' ? 'Downloaded pages' : 'Collection pages'}
-      class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 pt-4 text-xs text-zinc-400"
-    >
-      <span
-        >{collection.offset + 1}–{Math.min(
-          collection.offset + collection.tracks.length,
-          collection.total,
-        )} / {collection.total}</span
-      >
-      <div class="flex gap-2">
-        <button
-          class="button-secondary"
-          disabled={collection.offset === 0 || collection.busy}
-          onclick={() => page(Math.max(0, collection.offset - collection.pageSize))}
-          >Previous page</button
-        >
-        <button
-          class="button-secondary"
-          disabled={collection.offset + collection.pageSize >= collection.total || collection.busy}
-          onclick={() => page(collection.offset + collection.pageSize)}>Next page</button
-        >
-      </div>
-    </nav>
   {/if}
 </div>
