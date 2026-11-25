@@ -12,6 +12,7 @@ test('measure 100k catalogue UI readiness, input-to-paint, long tasks and memory
   );
   test.setTimeout(180_000);
   const readiness: number[] = [],
+    jump: number[] = [],
     search: number[] = [],
     click: number[] = [];
   const memory: number[] = [],
@@ -36,10 +37,9 @@ test('measure 100k catalogue UI readiness, input-to-paint, long tasks and memory
     await profile.send('Profiler.enable');
     await profile.send('Profiler.start');
     await page.goto('/collections');
-    await expect(page.getByRole('navigation', { name: 'Collection pages' })).toContainText(
-      '1–200 / 100000',
-    );
-    await page.getByRole('row', { name: 'Play Song 00000', exact: true }).waitFor();
+    const list = page.getByRole('list', { name: 'Track list', exact: true });
+    await expect(list.getByRole('listitem').first()).toHaveAttribute('aria-setsize', '100000');
+    await expect(list.getByRole('row', { name: 'Play Song 00000', exact: true })).toBeInViewport();
     readiness.push(await page.evaluate(() => performance.now()));
     const times = await page.evaluate(async () => {
       const nextPaint = () =>
@@ -55,6 +55,12 @@ test('measure 100k catalogue UI readiness, input-to-paint, long tasks and memory
           });
           observer.observe(document.body, { subtree: true, childList: true, attributes: true });
         });
+      const main = document.querySelector('main')!;
+      const beforeJump = performance.now();
+      main.scrollTop = 5008 * 64;
+      await wait(() => !!document.querySelector('[aria-label="Play Song 05008"]'));
+      await nextPaint();
+      const jump = performance.now() - beforeJump;
       const input = document.querySelector<HTMLInputElement>('[aria-label="Search tracks"]')!;
       const beforeSearch = performance.now();
       input.value = 'Song 00001';
@@ -73,8 +79,9 @@ test('measure 100k catalogue UI readiness, input-to-paint, long tasks and memory
       button.click();
       await wait(() => !!document.querySelector('[aria-label="Remove Song 00001 from favorites"]'));
       await nextPaint();
-      return { search, click: performance.now() - beforeClick };
+      return { jump, search, click: performance.now() - beforeClick };
     });
+    jump.push(times.jump);
     search.push(times.search);
     click.push(times.click);
     const { profile: cpuProfile } = await profile.send('Profiler.stop');
@@ -113,6 +120,7 @@ test('measure 100k catalogue UI readiness, input-to-paint, long tasks and memory
     scope:
       'Chromium 1024x800; Vite primed; fresh browser contexts; synthetic IPC catalogue includes 100k fixture tracks in JS memory; excludes real Tauri/native startup and network',
     readinessMs: distribution(readiness),
+    scrollbarJumpToPaintMs: distribution(jump),
     searchInputToPaintMs: distribution(search),
     favoriteClickToPaintMs: distribution(click),
     heapUsedMiB: distribution(memory),

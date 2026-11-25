@@ -32,8 +32,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await page.goto('/playlists/badges');
     const list = page.getByRole('list', { name: 'Track list', exact: true });
     for (let i = 0; i < titles.length; i++) {
-      const item = list.getByRole('listitem').nth(i);
-      await item.scrollIntoViewIfNeeded();
+      const item = list.getByRole('listitem').filter({ hasText: titles[i] });
       await expectTitleBadge(
         item.getByRole('img', { name: 'In Collections', exact: true }),
         i === 1,

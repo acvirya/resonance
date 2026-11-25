@@ -71,7 +71,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     const searchY = (await search.boundingBox())!.y;
     await first.focus();
     await page.keyboard.press('End');
-    const last = list.getByRole('row', { name: 'Play Song 00199', exact: true });
+    const last = list.getByRole('row', { name: 'Play Song 00219', exact: true });
     await expect(last).toBeFocused();
     await expect(last).toBeInViewport({ ratio: 1 });
     await expect(first).toHaveCount(0);
