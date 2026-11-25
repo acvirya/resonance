@@ -6,8 +6,18 @@ use crate::{
         ToolStatus, TrackSearchPage, YoutubeResolver,
         artists::{ArtistCursor, ArtistPage, ArtistSearchMode, ArtistSource, ArtistTracks},
         radio::RadioPage,
+        video_url,
     },
 };
+use tauri_plugin_opener::OpenerExt;
+
+#[tauri::command]
+pub async fn open_youtube_track(app: tauri::AppHandle, youtube_id: String) -> Result<(), String> {
+    let url = video_url(&youtube_id)?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| format!("Could not open YouTube: {error}"))
+}
 
 #[tauri::command]
 pub async fn search_online(

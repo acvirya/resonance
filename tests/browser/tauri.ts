@@ -536,6 +536,8 @@ export async function installTauriFixture(
                 return;
               case 'desktop_status':
                 return { mini: sessionStorage.getItem('fixture-mini') === 'true', shortcutErrors: [] };
+              case 'open_youtube_track':
+                return;
               case 'toggle_mini_player': {
                 const mini = sessionStorage.getItem('fixture-mini') !== 'true';
                 sessionStorage.setItem('fixture-mini', String(mini));

@@ -3,6 +3,7 @@
   import { X, Trash2, GripVertical, Volume2, Search, ListMusic } from 'lucide-svelte';
   import { queue } from './queue.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
+  import { youtubeLinkItems } from '$lib/services/track-actions';
   import TrackCover from '$lib/components/TrackCover.svelte';
   import TrackAvailability from '$lib/components/TrackAvailability.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
@@ -129,8 +130,8 @@
     void queue.playTrack(track);
   }
 
-  function handleContextMenu(event: MouseEvent, index: number): void {
-    const entryId = queue.queue[index]?.queueEntryId;
+  function handleContextMenu(event: MouseEvent, track: Track): void {
+    const entryId = track.queueEntryId;
     contextMenu.open(event, [
       {
         label: 'Remove from Queue',
@@ -140,6 +141,7 @@
           if (entryId) queue.removeFromQueue(entryId);
         },
       },
+      ...youtubeLinkItems(track),
     ]);
   }
 
@@ -227,7 +229,7 @@
                 void queue.playTrack(track);
               }
             }}
-            oncontextmenu={(e) => handleContextMenu(e, i)}
+            oncontextmenu={(e) => handleContextMenu(e, track)}
             role="button"
             tabindex="0"
             aria-label={`Play ${preferences.displayTitle(track)}`}

@@ -37,6 +37,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .manage(desktop::DesktopState::default())
         .manage(updates::Updates::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -160,6 +165,7 @@ pub fn run() {
             playback::cancel_prepared_stream,
             playback::consume_prepared_stream,
             online::online_metadata,
+            online::open_youtube_track,
             online::online_status,
             downloads::download_track,
             downloads::cancel_download,

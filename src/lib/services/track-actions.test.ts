@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { trackMenu } from './track-actions';
+import { trackMenu, youtubeLinkItems } from './track-actions';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { editor } from '$lib/stores/editor.svelte';
@@ -73,4 +73,23 @@ it('queues the selected track and rejects invalid sources', () => {
   contextMenu.close();
   trackMenu(new MouseEvent('click'), { ...track, youtubeId: undefined });
   expect(contextMenu.isOpen).toBe(false);
+});
+
+it('opens a downloaded track’s YouTube source from the last action in web preview', () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  trackMenu(new MouseEvent('click'), { ...track, downloaded: true });
+  const item = contextMenu.items.at(-1)!;
+  expect(item.label).toBe('Open in YouTube');
+  item.action();
+  expect(open).toHaveBeenCalledExactlyOnceWith(
+    'https://www.youtube.com/watch?v=actions0001',
+    '_blank',
+    'noopener,noreferrer',
+  );
+});
+
+it('offers no YouTube action for a track without a valid YouTube source', () => {
+  expect(youtubeLinkItems({ ...track, youtubeId: undefined })).toEqual([]);
+  expect(youtubeLinkItems({ ...track, youtubeId: 'actions0001&list=1' })).toEqual([]);
+  expect(youtubeLinkItems({ ...track, source: 'local' })).toEqual([]);
 });

@@ -2,6 +2,41 @@ import { navigate } from './navigation';
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('opens the same YouTube source from Explore, Now Playing, and the queue', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await installTauriFixture(page);
+  await page.goto('/explore');
+  const search = page.getByRole('searchbox', { name: 'Search online' });
+  await search.fill('fixture');
+  await search.press('Enter');
+  const openSource = async () => {
+    const action = page.getByRole('menu').getByRole('menuitem').last();
+    await expect(action).toHaveText('Open in YouTube');
+    await action.click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  };
+
+  await page.getByRole('button', { name: 'Actions for Online Fixture' }).click();
+  await openSource();
+  await page.getByRole('row', { name: 'Play Online Fixture' }).click();
+  await expect(page.getByRole('row', { name: 'Pause Online Fixture' })).toBeVisible();
+  await page.getByRole('button', { name: 'Track actions', exact: true }).click();
+  await openSource();
+  await page.getByRole('button', { name: 'Toggle Queue' }).click();
+  await page
+    .getByRole('list', { name: 'Playing queue', exact: true })
+    .getByRole('button', { name: 'Play Online Fixture', exact: true })
+    .click({ button: 'right' });
+  await openSource();
+
+  const calls = await page.evaluate(
+    () => (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls,
+  );
+  const open = { command: 'open_youtube_track', args: { youtubeId: 'abcdefghijk' } };
+  expect(calls.filter(({ command }) => command === open.command)).toEqual([open, open, open]);
+  await expect(page).toHaveURL(/\/explore(?:\?|$)/);
+});
+
 test('switches Explore results, opens an artist catalogue, and returns to the same search', async ({
   page,
 }) => {

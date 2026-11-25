@@ -1,5 +1,14 @@
-import { CornerDownRight, Download, Library, ListChecks, ListPlus, Trash2 } from 'lucide-svelte';
-import { contextMenu } from '$lib/stores/contextMenu.svelte';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import {
+  CornerDownRight,
+  Download,
+  ExternalLink,
+  Library,
+  ListChecks,
+  ListPlus,
+  Trash2,
+} from 'lucide-svelte';
+import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import { downloads } from '$lib/downloads/downloads.svelte';
 import { editor } from '$lib/stores/editor.svelte';
@@ -7,6 +16,28 @@ import { library } from '$lib/stores/library.svelte';
 import { queue } from '$lib/playback/queue.svelte';
 import type { Track } from '$lib/types/music';
 import { isPlayable } from './tracks';
+
+export function youtubeLinkItems(track: Track): ContextMenuItem[] {
+  if (!isPlayable(track) || !track.youtubeId) return [];
+  const youtubeId = track.youtubeId;
+  return [
+    {
+      label: 'Open in YouTube',
+      icon: ExternalLink,
+      action: () => {
+        if (isTauri()) {
+          void invoke('open_youtube_track', { youtubeId }).catch((error) => toasts.show(error));
+        } else {
+          window.open(
+            `https://www.youtube.com/watch?v=${youtubeId}`,
+            '_blank',
+            'noopener,noreferrer',
+          );
+        }
+      },
+    },
+  ];
+}
 
 /** Shared track actions for lists and Now Playing, with the same membership rules. */
 export function trackMenu(
@@ -68,5 +99,6 @@ export function trackMenu(
     { label: 'Add to playlist', playlistTracks: [track], action: () => {} },
     { label: 'Queue Next', icon: CornerDownRight, action: () => queue.queueNext(track) },
     { label: 'Queue Last', icon: ListPlus, action: () => queue.queueLast(track) },
+    ...youtubeLinkItems(track),
   ]);
 }

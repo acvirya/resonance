@@ -329,7 +329,11 @@ async fn provider_policy_is_bounded_and_retries_a_failed_stream_probe() {
 #[test]
 fn validates_identifiers_hosts_and_command_arguments() {
     assert!(video_url("abc; rm -rf").is_err());
-    assert!(video_url("abcdefghijk").is_ok());
+    assert_eq!(
+        video_url("ab-Cd_12345").unwrap(),
+        "https://www.youtube.com/watch?v=ab-Cd_12345"
+    );
+    assert!(video_url("abcdefghijk&list=other").is_err());
     for url in [
         "http://rr1.googlevideo.com/x",
         "https://googlevideo.com.evil.test/x",
