@@ -1,5 +1,6 @@
 pub mod catalogue;
 pub mod catalogue_actions;
+#[cfg(desktop)]
 pub mod desktop;
 pub mod diagnostics;
 pub mod downloads;
@@ -12,8 +13,14 @@ mod persistence;
 pub mod playback;
 mod profile;
 mod recovery_test;
+#[cfg(desktop)]
 pub mod updates;
 pub mod youtube_resolver;
+
+#[tauri::command]
+fn app_platform() -> &'static str {
+    std::env::consts::OS
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -34,17 +41,31 @@ pub fn run() {
         }
         context
     };
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
                 .build(),
-        )
+        );
+    #[cfg(desktop)]
+    let builder = builder
         .manage(desktop::DesktopState::default())
         .manage(updates::Updates::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<desktop::DesktopState>().hide_on_close() && window.hide().is_ok()
+                {
+                    api.prevent_close();
+                } else {
+                    window.app_handle().exit(0);
+                }
+            }
+        });
+    builder
         .setup(|app| {
             use tauri::Manager;
             let root = app.path().app_local_data_dir()?.join("music-library");
@@ -83,6 +104,7 @@ pub fn run() {
                     .map_err(std::io::Error::other)?,
             );
             app.manage(downloads::Downloads::new(resolver, catalogue));
+            #[cfg(desktop)]
             desktop::setup(app)?;
             // Open the WebView only after native state and the profile are ready.
             let window = app
@@ -93,21 +115,12 @@ pub fn run() {
                 .find(|window| window.label == "main")
                 .ok_or_else(|| std::io::Error::other("Missing main window configuration"))?;
             tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.build()?;
+            #[cfg(desktop)]
             updates::start_checks(app.handle().clone());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            use tauri::Manager;
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.state::<desktop::DesktopState>().hide_on_close() && window.hide().is_ok()
-                {
-                    api.prevent_close();
-                } else {
-                    window.app_handle().exit(0);
-                }
-            }
-        })
         .invoke_handler(tauri::generate_handler![
+            app_platform,
             llm_metadata::metadata_settings,
             llm_metadata::metadata_set_key,
             llm_metadata::metadata_set_auto,
@@ -126,8 +139,11 @@ pub fn run() {
             llm_metadata::metadata_reset,
             llm_metadata::metadata_usage,
             online::diagnostics_export,
+            #[cfg(desktop)]
             updates::update_status,
+            #[cfg(desktop)]
             updates::update_check,
+            #[cfg(desktop)]
             updates::update_install,
             catalogue_actions::track_batch,
             catalogue::batch::playlist_memberships_many,
@@ -152,9 +168,13 @@ pub fn run() {
             media_storage::commands::library_cover,
             catalogue::commands::library_migrate_playlist,
             catalogue::commands::library_migration,
+            #[cfg(desktop)]
             desktop::desktop_status,
+            #[cfg(desktop)]
             desktop::set_close_behavior,
+            #[cfg(desktop)]
             desktop::toggle_mini_player,
+            #[cfg(desktop)]
             desktop::notify_track,
             online::search_online,
             online::search_online_artists,

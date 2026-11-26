@@ -1,0 +1,64 @@
+import { expect, test } from '@playwright/test';
+import { installTauriFixture } from './tauri';
+import { swipe } from './swipe';
+
+test.use({ hasTouch: true });
+
+for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
+  test(`${platform} keeps bottom navigation and the mobile player at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await installTauriFixture(page, { platform });
+    await page.goto('/collections');
+
+    const navigation = page.getByRole('navigation', { name: 'Bottom navigation' });
+    const player = page.getByRole('contentinfo', { name: 'Music player' });
+    const fullPlayer = page.getByRole('dialog', { name: 'Now playing' });
+    await expect(navigation.getByRole('link')).toHaveCount(4);
+    await expect(navigation.getByRole('link', { name: 'Library' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(page.getByLabel('Title bar')).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
+
+    await expect(page.getByRole('button', { name: 'Actions for YouTube Fixture' })).toBeVisible();
+    await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).tap();
+    await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+    await expect(player.getByRole('button', { name: 'Add to favorites', exact: true })).toBeVisible();
+    await expect(player.getByRole('button')).toHaveCount(3);
+    await expect(player.getByRole('slider')).toHaveCount(0);
+
+    await player.getByRole('button', { name: 'Open full player' }).tap();
+    await expect(fullPlayer).toBeVisible();
+    expect((await fullPlayer.boundingBox())!.y).toBe(0);
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await expect(fullPlayer).toBeVisible();
+    await fullPlayer.getByRole('button', { name: 'Toggle Queue' }).tap();
+    const drawer = page.getByRole('dialog', { name: 'Playing tracks' });
+    const handle = drawer.getByRole('button', { name: 'Close playing tracks' });
+    await expect(handle).toBeVisible();
+    await expect.poll(async () => (await drawer.boundingBox())?.width).toBe(1100);
+    await drawer.getByRole('button', { name: 'Clear Queue' }).tap();
+    await expect(drawer.getByText(/The queue is empty/)).toBeVisible();
+    await swipe(page, handle, 0, 120);
+    await expect(drawer).toHaveCount(0);
+    await navigation.getByRole('link', { name: 'Settings' }).tap();
+    const undo = page.getByRole('region', { name: 'Undo changes' });
+    await undo.getByRole('button', { name: 'Undo Clear queue' }).tap();
+    await expect(undo.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+    await expect(player.getByText('YouTube Fixture', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Window preferences' })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1100);
+    const desktopCalls = await page.evaluate(() =>
+      (window as unknown as { __calls: { command: string }[] }).__calls.filter(({ command }) =>
+        ['desktop_status', 'notify_track', 'set_close_behavior', 'update_status'].includes(command),
+      ),
+    );
+    expect(desktopCalls).toHaveLength(0);
+
+    await swipe(page, player, 0, -100);
+    await expect(fullPlayer).toBeVisible();
+    await page.goBack();
+    await expect(player).toBeVisible();
+  });
+}

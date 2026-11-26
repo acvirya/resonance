@@ -29,6 +29,7 @@
   import { verticalSwipe } from '$lib/services/vertical-swipe';
   import { trackMenu } from '$lib/services/track-actions';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
+  import { getUiPlatform } from '$lib/platform';
 
   let {
     expanded = false,
@@ -40,12 +41,12 @@
     onclose?: () => void | Promise<void>;
   } = $props();
   let width = $state(1280);
-  const compact = $derived(width < 768 && !desktop.mini);
-  const expandable = $derived(width < 768 && !desktop.mini);
+  const mobile = getUiPlatform() === 'mobile';
+  const compact = $derived((mobile || width < 768) && !desktop.mini);
   let panel: HTMLElement;
 
   $effect(() => {
-    if (expanded && (!expandable || !queue.currentTrack)) void onclose();
+    if (expanded && (!compact || !queue.currentTrack)) void onclose();
   });
   $effect(() => {
     if (!expanded) return;
@@ -367,7 +368,7 @@
   aria-label={expanded ? 'Now playing' : 'Music player'}
   onkeydown={panelKeydown}
   use:verticalSwipe={{
-    enabled: expandable,
+    enabled: compact,
     onUp: expanded
       ? undefined
       : () => {
@@ -378,7 +379,7 @@
   }}
   onscroll={() => contextMenu.closeIfAnchorMoved()}
   class:compact
-  class:expandable
+  class:mobile
   class:expanded
   class="player-bar shrink-0 border-t border-zinc-800 bg-zinc-950 px-3 py-2 select-none sm:px-5"
 >
@@ -397,7 +398,7 @@
       {@render trackTitle()}
     {:else}
       <div class="player-track relative flex min-w-0 items-center gap-3">
-        {#if expandable && !expanded}
+        {#if compact}
           <button
             data-player-opener
             aria-label="Open full player"
@@ -522,12 +523,18 @@
       display: inline-flex;
     }
   }
-  .expandable:not(.expanded) {
+  .mobile.compact:not(.expanded) {
+    padding-bottom: 8px;
+  }
+  .mobile.compact:not(.expanded) .player-favorite {
+    display: inline-flex;
+  }
+  .compact:not(.expanded) {
     touch-action: pan-x;
   }
   .expanded {
     position: fixed;
-    inset: 44px 0 0;
+    inset: var(--chrome-top, 44px) 0 0;
     /* Keep the player below drawers (40) and action menus/dialogs (50). */
     z-index: 30;
     overflow-y: auto;

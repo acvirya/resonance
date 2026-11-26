@@ -10,6 +10,7 @@ import type {
 export async function installTauriFixture(
   page: Page,
   options: {
+    platform?: 'windows' | 'linux' | 'macos' | 'android' | 'ios';
     trackCount?: number;
     scanDelay?: number;
     auditDelay?: number;
@@ -78,6 +79,7 @@ export async function installTauriFixture(
   await page.route('**/broken-audio', (route) => route.fulfill({ status: 403, body: 'Forbidden' }));
   await page.addInitScript(
     ({
+      platform,
       trackCount,
       scanDelay,
       auditDelay,
@@ -536,6 +538,8 @@ export async function installTauriFixture(
                 return;
               case 'desktop_status':
                 return { mini: sessionStorage.getItem('fixture-mini') === 'true', shortcutErrors: [] };
+              case 'app_platform':
+                return platform;
               case 'open_youtube_track':
                 return;
               case 'toggle_mini_player': {
@@ -1066,6 +1070,7 @@ export async function installTauriFixture(
       updateConfigured: options.updateConfigured ?? false,
       updateInstallFailure: options.updateInstallFailure ?? false,
       radioPages: options.radioPages ?? [],
+      platform: options.platform,
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,
       auditDelay: options.auditDelay ?? 0,

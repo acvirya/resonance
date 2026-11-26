@@ -1,3 +1,5 @@
+#![cfg(desktop)]
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tauri_plugin_updater::UpdaterExt;
 // Public throwaway vector from tauri-plugin-updater's MIT/Apache-2.0 offline tests.

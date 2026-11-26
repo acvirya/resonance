@@ -5,6 +5,7 @@
   import { verticalSwipe } from '$lib/services/vertical-swipe';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
   import { browser } from '$app/environment';
+  import { getUiPlatform } from '$lib/platform';
 
   let {
     label,
@@ -24,7 +25,8 @@
   let width = $state(1280);
   let surface: HTMLElement;
   const reducedMotion = browser && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const mobile = $derived(width < 768);
+  const platform = getUiPlatform();
+  const sheet = $derived(platform === 'mobile' || width < 768);
   onMount(() => {
     const previous = document.activeElement;
     const preferred = surface.querySelector<HTMLElement>('[data-drawer-focus]');
@@ -81,7 +83,9 @@
 
 <svelte:window bind:innerWidth={width} />
 <div
-  class="drawer-layer fixed inset-x-0 top-11 bottom-0 z-40 flex items-end md:items-stretch md:justify-end"
+  class="drawer-layer fixed inset-x-0 top-[var(--chrome-top,44px)] bottom-0 z-40 flex {sheet
+    ? 'items-end'
+    : 'items-stretch justify-end'}"
 >
   <button
     aria-label={`Dismiss ${label.toLowerCase()}`}
@@ -98,22 +102,23 @@
     aria-label={label}
     tabindex="-1"
     onkeydown={keydown}
-    class="drawer-surface relative flex min-h-0 w-full flex-col overflow-hidden rounded-t-3xl border border-zinc-800 bg-zinc-950 shadow-2xl md:w-96 md:rounded-none md:border-y-0 md:border-r-0"
-    transition:fly={{ x: mobile ? 0 : 32, y: mobile ? 32 : 0, duration: reducedMotion ? 0 : 160 }}
+    class="relative flex min-h-0 flex-col overflow-hidden border border-zinc-800 bg-zinc-950 shadow-2xl {sheet
+      ? 'drawer-sheet w-full rounded-t-3xl'
+      : 'h-full w-96 border-y-0 border-r-0'}"
+    transition:fly={{ x: sheet ? 0 : 32, y: sheet ? 32 : 0, duration: reducedMotion ? 0 : 160 }}
   >
-    <div
-      class="shrink-0 md:hidden"
-      use:verticalSwipe={{ enabled: mobile && !busy, onDown: dismiss }}
-    >
-      <button
-        class="flex h-7 w-full touch-pan-x items-center justify-center"
-        aria-label={`Close ${label.toLowerCase()}`}
-        disabled={busy}
-        onclick={dismiss}><span class="h-1 w-10 rounded-full bg-zinc-600"></span></button
-      >
-    </div>
+    {#if sheet}
+      <div class="shrink-0" use:verticalSwipe={{ enabled: !busy, onDown: dismiss }}>
+        <button
+          class="flex h-7 w-full touch-pan-x items-center justify-center"
+          aria-label={`Close ${label.toLowerCase()}`}
+          disabled={busy}
+          onclick={dismiss}><span class="h-1 w-10 rounded-full bg-zinc-600"></span></button
+        >
+      </div>
+    {/if}
     {#if heading}
-      <header class="flex shrink-0 items-start justify-between gap-2 px-5 pt-2 pb-1 md:pt-4">
+      <header class="flex shrink-0 items-start justify-between gap-2 px-5 pb-1 {sheet ? 'pt-2' : 'pt-4'}">
         <h2 class="min-w-0 py-2 text-xl font-semibold wrap-anywhere">{heading}</h2>
         <button
           type="button"
@@ -129,12 +134,8 @@
 </div>
 
 <style>
-  .drawer-surface {
+  .drawer-sheet {
     height: min(82dvh, calc(100% - 24px));
-  }
-  @media (min-width: 768px) {
-    .drawer-surface {
-      height: 100%;
-    }
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
 </style>

@@ -20,6 +20,9 @@
   import { listen } from '@tauri-apps/api/event';
   import Drawer from '$lib/components/Drawer.svelte';
   import AppUpdates from '$lib/components/AppUpdates.svelte';
+  import { getUiPlatform } from '$lib/platform';
+
+  const mobile = getUiPlatform() === 'mobile';
   type RestorePreview = {
     tracks: number;
     playlists: number;
@@ -221,26 +224,28 @@
     </p>
   </section>
 
-  <section class="panel space-y-4" aria-label="Window preferences">
-    <h3 class="text-sm font-semibold">Application window</h3>
-    <div class="max-w-sm space-y-2">
-      <p class="text-xs text-zinc-400">When you click Close or press Alt+F4</p>
-      <SelectField
-        label="Close behavior"
-        value={preferences.value.closeBehavior}
-        options={[
-          { value: 'tray', label: 'Hide to Tray' },
-          { value: 'quit', label: 'Quit application' },
-        ]}
-        onchange={(value) => preferences.update({ closeBehavior: value as 'tray' | 'quit' })}
-      />
-    </div>
-    <p class="text-sm text-zinc-400">
-      {preferences.value.closeBehavior === 'tray'
-        ? 'Playback continues in the background. Use the tray icon to reopen Resonance.'
-        : 'Closes the application and stops playback.'}
-    </p>
-  </section>
+  {#if !mobile}
+    <section class="panel space-y-4" aria-label="Window preferences">
+      <h3 class="text-sm font-semibold">Application window</h3>
+      <div class="max-w-sm space-y-2">
+        <p class="text-xs text-zinc-400">When you click Close or press Alt+F4</p>
+        <SelectField
+          label="Close behavior"
+          value={preferences.value.closeBehavior}
+          options={[
+            { value: 'tray', label: 'Hide to Tray' },
+            { value: 'quit', label: 'Quit application' },
+          ]}
+          onchange={(value) => preferences.update({ closeBehavior: value as 'tray' | 'quit' })}
+        />
+      </div>
+      <p class="text-sm text-zinc-400">
+        {preferences.value.closeBehavior === 'tray'
+          ? 'Playback continues in the background. Use the tray icon to reopen Resonance.'
+          : 'Closes the application and stops playback.'}
+      </p>
+    </section>
+  {/if}
   <section class="panel space-y-4" aria-label="Collection preferences">
     <h3 class="text-sm font-semibold">Collection sorting</h3>
     <div class="grid gap-4 sm:grid-cols-2">
@@ -589,7 +594,7 @@
     </div>
   </section>
 
-  <AppUpdates />
+  {#if !mobile}<AppUpdates />{/if}
   <!-- Section 3: About -->
   <section class="panel space-y-3">
     <div class="flex items-center gap-3">

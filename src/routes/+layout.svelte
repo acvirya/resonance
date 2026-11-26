@@ -28,10 +28,14 @@
   import { connectPlaybackPreparation } from '$lib/playback/playback-preparation.svelte';
   import { trackIdentity } from '$lib/services/tracks';
   import { downloads } from '$lib/downloads/downloads.svelte';
+  import { setUiPlatform } from '$lib/platform';
 
   import { connectNavigationMemory } from '$lib/services/navigation-memory';
   connectNavigationMemory();
-  let { children } = $props();
+  let { children, data } = $props();
+  const platform = untrack(() => data.platform);
+  setUiPlatform(platform);
+  const mobile = platform === 'mobile';
   let preferencesReady = $state(false);
   const playerExpanded = $derived(page.state.playerExpanded === true);
   let closingPlayer: Promise<void> | null = null;
@@ -68,7 +72,7 @@
   });
   $effect(() => {
     const behavior = preferences.value.closeBehavior;
-    if (preferencesReady && isTauri())
+    if (preferencesReady && isTauri() && !mobile)
       void invoke('set_close_behavior', { behavior }).catch((error) => toasts.show(error));
   });
   $effect(() => {
@@ -106,15 +110,17 @@
     void restoreApplicationData();
     let disposed = false;
     let release = () => {};
-    void desktop
-      .connect()
-      .then((stop) => {
-        if (disposed) stop();
-        else release = stop;
-      })
-      .catch((e) => {
-        desktop.error = String(e);
-      });
+    if (!mobile) {
+      void desktop
+        .connect()
+        .then((stop) => {
+          if (disposed) stop();
+          else release = stop;
+        })
+        .catch((e) => {
+          desktop.error = String(e);
+        });
+    }
     return () => {
       releasePlayback();
       releaseRadio();
@@ -128,7 +134,7 @@
   });
   $effect(() => {
     const track = queue.currentTrack;
-    if (track && isTauri())
+    if (track && isTauri() && !mobile)
       void invoke('notify_track', {
         title: preferences.displayTitle(track),
         artist: track.artist?.trim() || 'Unknown Artist',
@@ -156,13 +162,19 @@
 
 <div
   class="flex h-dvh w-full min-w-0 flex-col overflow-hidden bg-zinc-950 font-sans text-zinc-100 antialiased selection:bg-emerald-500/30"
+  style:--chrome-top={mobile ? 'env(safe-area-inset-top, 0px)' : '44px'}
+  style:padding-top={mobile ? 'var(--chrome-top)' : undefined}
+  style:padding-left={mobile ? 'env(safe-area-inset-left)' : undefined}
+  style:padding-right={mobile ? 'env(safe-area-inset-right)' : undefined}
 >
-  <div inert={playerExpanded && !editor.track && !library.pendingRemoval}><TitleBar /></div>
+  {#if !mobile}
+    <div inert={playerExpanded && !editor.track && !library.pendingRemoval}><TitleBar /></div>
+  {/if}
   {#if !desktop.mini}<div
       inert={playerExpanded || queue.isDrawerOpen}
       class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
     >
-      <Sidebar />
+      {#if !mobile}<Sidebar />{/if}
 
       <main
         class="min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto bg-zinc-950 px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8"

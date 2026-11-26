@@ -4,7 +4,7 @@
 </script>
 
 <div
-  class="pointer-events-none fixed top-16 right-4 z-[100] flex w-96 max-w-[calc(100vw-32px)] flex-col gap-2"
+  class="pointer-events-none fixed top-[calc(var(--chrome-top,44px)+20px)] right-4 z-[100] flex w-96 max-w-[calc(100vw-32px)] flex-col gap-2"
   aria-label="Notifications"
 >
   {#each toasts.items as toast (toast.id)}

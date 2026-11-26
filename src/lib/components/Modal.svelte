@@ -59,7 +59,7 @@
   }
 </script>
 
-<div class="fixed inset-x-0 top-11 bottom-0 z-50 flex items-center justify-center p-3 sm:p-6">
+<div class="fixed inset-x-0 top-[var(--chrome-top,44px)] bottom-0 z-50 flex items-center justify-center p-3 sm:p-6">
   <button
     type="button"
     class="absolute inset-0 bg-black/70 backdrop-blur-sm"

@@ -1,11 +1,14 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { primaryNavigation, isNavigationActive } from '$lib/navigation';
+  import { getUiPlatform } from '$lib/platform';
+
+  const mobile = getUiPlatform() === 'mobile';
 </script>
 
 <nav
   aria-label="Bottom navigation"
-  class="grid shrink-0 grid-cols-4 border-t border-zinc-800 bg-zinc-950 px-2 pt-1 pb-[max(4px,env(safe-area-inset-bottom))] md:hidden"
+  class="grid shrink-0 grid-cols-4 border-t border-zinc-800 bg-zinc-950 px-2 pt-1 pb-[max(4px,env(safe-area-inset-bottom))] {mobile ? '' : 'md:hidden'}"
 >
   {#each primaryNavigation as link}
     {@const active = isNavigationActive(page.url.pathname, link.href)}
