@@ -74,6 +74,13 @@ it('preserves membership and favorite state when removal fails', async () => {
   expect(store.isInLibrary(track)).toBe(true);
   expect(store.isFavorite(track)).toBe(true);
 });
+it('rejects oversized catalogue selections before touching downloads or native state', async () => {
+  const withCancelledSources = vi.fn();
+  const store = new LibraryStore({ withCancelledSources });
+  await expect(store.batch(Array(10_001).fill(track), 'remove')).rejects.toThrow('10,000');
+  expect(withCancelledSources).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalled();
+});
 it('waits for a pending favorite before removing so it cannot restore deleted membership', async () => {
   const store = new LibraryStore(new DownloadStore());
   let finish!: (value: typeof track & { inLibrary: boolean; isFavorite: boolean }) => void;

@@ -14,6 +14,9 @@ export interface TrackBatchResult {
   tracks: Track[];
 }
 
+// Match the native track_batch limit before any download jobs are cancelled.
+const maxBatchTracks = 10_000;
+
 /** A bounded view of the native catalogue. SQLite owns membership and metadata. */
 export class LibraryStore {
   recentTracks = $state.raw<Track[]>([]);
@@ -30,6 +33,8 @@ export class LibraryStore {
     playlistId?: string,
     newPlaylistName?: string,
   ): Promise<TrackBatchResult> {
+    if (tracks.length > maxBatchTracks)
+      return Promise.reject(new Error('Select up to 10,000 tracks per catalogue action.'));
     const result = this.tail
       .catch(() => {})
       .then(async () => {
