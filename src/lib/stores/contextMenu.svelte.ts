@@ -1,5 +1,6 @@
 import type { Component, ComponentType } from 'svelte';
 import type { Track } from '$lib/types/music';
+import { toasts } from './toasts.svelte';
 
 export interface ContextMenuItem {
   label: string;
@@ -18,8 +19,11 @@ export class ContextMenuStore {
   private anchor: HTMLElement | null = null;
   private anchorTop = 0;
   private anchorLeft = 0;
+  private pending?: AbortController;
 
   open(event: MouseEvent, items: ContextMenuItem[]): void {
+    this.pending?.abort();
+    this.pending = undefined;
     event.preventDefault();
     event.stopPropagation();
 
@@ -38,7 +42,30 @@ export class ContextMenuStore {
     this.isOpen = true;
   }
 
+  async openDeferred(
+    event: MouseEvent,
+    load: (signal: AbortSignal) => Promise<ContextMenuItem[] | undefined>,
+  ): Promise<void> {
+    this.open(event, [{ label: 'Loading selected tracks…', disabled: true, action: () => {} }]);
+    const pending = new AbortController();
+    this.pending = pending;
+    try {
+      const items = await load(pending.signal);
+      if (pending.signal.aborted) return;
+      if (items?.length) this.items = items;
+      else this.close();
+    } catch (error) {
+      if (pending.signal.aborted) return;
+      this.close();
+      toasts.show(error);
+    } finally {
+      if (this.pending === pending) this.pending = undefined;
+    }
+  }
+
   close(): void {
+    this.pending?.abort();
+    this.pending = undefined;
     this.isOpen = false;
     this.items = [];
     this.anchor = null;

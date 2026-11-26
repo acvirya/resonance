@@ -90,6 +90,25 @@ it('reads explicitly selected offscreen rows in order and refreshes an empty dat
   loader.stop();
 });
 
+it('stops fetching an explicit range after its reader is cancelled', async () => {
+  const loader = new RangeLoader<number>(200);
+  const abort = new AbortController();
+  let finish!: () => void;
+  const query = vi.fn(async (offset: number) => {
+    if (offset === 200) await new Promise<void>((resolve) => (finish = resolve));
+    return rows(offset);
+  });
+  loader.reset(query, 0);
+  await loader.read(0, 1);
+  const pending = loader.read(0, 10_000, abort.signal);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  abort.abort();
+  finish();
+  expect(await pending).toBeUndefined();
+  expect(query.mock.calls.flat()).toEqual([0, 200]);
+  loader.stop();
+});
+
 it('continues loading if the user scrolls away from a failed range', async () => {
   const loader = new RangeLoader<number>(200);
   const query = vi.fn(async (offset: number) => {

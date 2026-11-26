@@ -26,7 +26,6 @@
     if (!contextMenu.isOpen || !menuElement) return;
     const menu = menuElement;
     const previous = document.activeElement;
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
     return () => {
       const active = document.activeElement;
       if (
@@ -36,6 +35,11 @@
       )
         previous.focus({ preventScroll: true });
     };
+  });
+  $effect(() => {
+    if (!contextMenu.items.length || !menuElement) return;
+    const first = menuElement.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    (first ?? menuElement).focus({ preventScroll: true });
   });
   function keydown(event: KeyboardEvent) {
     event.stopPropagation();
@@ -74,7 +78,7 @@
 
   // Koreksi posisi agar menu tidak pernah terpotong di tepi kanan/bawah layar
   $effect(() => {
-    if (contextMenu.isOpen && menuElement) {
+    if (contextMenu.items.length && menuElement) {
       const rect = menuElement.getBoundingClientRect();
       const padding = 8;
       let newX = contextMenu.x;

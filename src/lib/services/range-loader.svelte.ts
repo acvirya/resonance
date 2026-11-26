@@ -35,6 +35,10 @@ export class RangeLoader<T, M = unknown> {
     return (this.refreshing ?? this.pages).get(offset)?.[index - offset];
   }
 
+  get revision(): number {
+    return this.generation;
+  }
+
   reset(fetch: (offset: number) => Promise<RangePage<T, M>>, initial?: number): void {
     this.stop();
     this.fetch = fetch;
@@ -185,8 +189,10 @@ export class RangeLoader<T, M = unknown> {
     return false;
   }
 
-  async read(start: number, end: number): Promise<T[] | undefined> {
+  async read(start: number, end: number, signal?: AbortSignal): Promise<T[] | undefined> {
     const generation = this.generation;
+    const interrupted = () => signal?.aborted || generation !== this.generation;
+    if (interrupted()) return;
     const rows: T[] = [];
     for (
       let offset = this.offset(start);
@@ -195,10 +201,10 @@ export class RangeLoader<T, M = unknown> {
     ) {
       while (!this.pages.has(offset) && !this.flights.has(offset) && this.active.size >= 2) {
         await Promise.race(this.active);
-        if (generation !== this.generation) return;
+        if (interrupted()) return;
       }
       const page = await this.load(offset, true);
-      if (!page || generation !== this.generation) return;
+      if (!page || interrupted()) return;
       rows.push(...page.slice(Math.max(0, start - offset), end - offset));
     }
     return rows;

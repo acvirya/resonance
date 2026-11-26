@@ -20,11 +20,15 @@ test('keeps keyboard navigation responsive while a distant catalogue row loads',
   await expect(search).toBeFocused();
 });
 
-test('keeps a 100,000 track catalogue bounded, searchable and navigable', async ({ page }) => {
-  await installTauriFixture(page, { trackCount: 100_000 });
+test('keeps a 100,000 track catalogue bounded, selectable, searchable and navigable', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 100_000, platform: 'windows' });
   await page.goto('/collections');
   const list = page.getByRole('list', { name: 'Track list', exact: true });
   await expect(list.getByRole('row').first()).toHaveAttribute('aria-label', 'Play Song 00000');
+  await list.getByRole('row').first().press('Control+a');
+  await expect(list.getByRole('row').first()).toHaveAttribute('aria-selected', 'true');
   const main = page.locator('main');
   await main.evaluate((node) => {
     node.scrollTop = 5008 * 64;
@@ -33,9 +37,9 @@ test('keeps a 100,000 track catalogue bounded, searchable and navigable', async 
   await main.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
-  await expect(list.getByRole('row', { name: 'Play Song 99999', exact: true })).toBeInViewport({
-    ratio: 1,
-  });
+  const last = list.getByRole('row', { name: 'Play Song 99999', exact: true });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(last).toHaveAttribute('aria-selected', 'true');
   expect(await list.getByRole('row').count()).toBeLessThan(30);
   const offsets = await page.evaluate(() =>
     (
@@ -47,7 +51,8 @@ test('keeps a 100,000 track catalogue bounded, searchable and navigable', async 
   expect(offsets).toEqual(expect.arrayContaining([0, 5000, 99800]));
   expect(offsets.filter((offset) => ![0, 4800, 5000, 99600, 99800].includes(offset))).toEqual([]);
   await page.getByLabel('Search tracks').fill('Needle');
-  await expect(page.getByRole('row', { name: 'Play Song 99999', exact: true })).toBeVisible();
+  await expect(last).toBeVisible();
+  await expect(last).toHaveAttribute('aria-selected', 'false');
   await page.getByLabel('Search tracks').fill('absent');
   await page.getByLabel('Search tracks').fill('Song 00001');
   await expect(page.getByRole('row', { name: 'Play Song 00001', exact: true })).toBeVisible();

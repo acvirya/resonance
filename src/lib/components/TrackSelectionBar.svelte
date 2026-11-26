@@ -10,28 +10,29 @@
   import { trackBatch, type SelectionAction } from '$lib/services/track-batch';
   let {
     selection,
+    selectedCount,
     tracks,
+    resolveAll,
     playlistId,
     onselectall,
-    selectLabel,
     showControls,
   }: {
     selection: TrackSelection;
+    selectedCount: number;
     tracks: Track[];
+    resolveAll?: (signal: AbortSignal) => Promise<Track[] | undefined>;
     playlistId?: string;
     onselectall: () => void;
-    selectLabel: string;
     showControls: boolean;
   } = $props();
-  let selected = $derived(tracks.filter((track) => selection.ids.has(track.id)));
-  let confirming = $state(false),
-    saving = $state(false);
-  async function apply(action: SelectionAction) {
+  let confirming = $state.raw<Track[]>();
+  let saving = $state(false);
+  async function apply(action: SelectionAction, selected: Track[]) {
     saving = true;
     try {
       await trackBatch(selected, action, playlistId);
       selection.clear();
-      confirming = false;
+      confirming = undefined;
     } catch (error) {
       toasts.show(error);
     } finally {
@@ -39,8 +40,19 @@
     }
   }
   export function openActions(event: MouseEvent) {
-    if (!selected.length || saving) return;
-    contextMenu.open(event, [
+    if (!selectedCount || saving) return;
+    const resolve = resolveAll;
+    if (resolve) {
+      void contextMenu.openDeferred(event, async (signal) => {
+        const selected = await resolve(signal);
+        return selected?.length ? actions(selected) : undefined;
+      });
+    } else {
+      contextMenu.open(event, actions(tracks.filter((track) => selection.has(track.id))));
+    }
+  }
+  function actions(selected: Track[]) {
+    return [
       {
         label: 'Download selected',
         action: () => void downloads.startSelection(selected).catch((e) => toasts.show(e)),
@@ -48,7 +60,7 @@
           return !selected.some((track) => !library.snapshot(track).downloaded);
         },
       },
-      { label: 'Add selected to Collections', action: () => void apply('add') },
+      { label: 'Add selected to Collections', action: () => void apply('add', selected) },
       { label: 'Add selected to playlist', playlistTracks: selected, action: () => {} },
       { label: 'Queue selected next', action: () => queue.queueMany(selected, 'next') },
       { label: 'Queue selected last', action: () => queue.queueMany(selected, 'last') },
@@ -57,7 +69,7 @@
             {
               label: 'Remove selected from playlist',
               danger: true,
-              action: () => void apply('playlist-remove'),
+              action: () => void apply('playlist-remove', selected),
             },
           ]
         : []),
@@ -67,34 +79,29 @@
         get disabled() {
           return !selected.some((track) => library.snapshot(track).downloaded);
         },
-        action: () => void apply('delete-download'),
+        action: () => void apply('delete-download', selected),
       },
       {
         label: 'Remove selected from Collections',
         danger: true,
-        action: () => (confirming = true),
+        action: () => (confirming = selected),
       },
-    ]);
+    ];
   }
 </script>
 
 {#if showControls}
   <div class="flex h-11 min-w-0 items-center justify-between gap-2 text-xs">
-    <span role="status" class="font-medium text-emerald-300">{selected.length} selected</span>
+    <span role="status" class="font-medium text-emerald-300">{selectedCount} selected</span>
     <div class="flex items-center gap-1">
-      <button
-        class="button-secondary px-3 sm:px-4"
-        aria-label={selectLabel}
-        title={selectLabel}
-        disabled={saving}
-        onclick={onselectall}
-        ><CheckCheck class="h-4 w-4" /><span class="hidden text-xs sm:inline">{selectLabel}</span
+      <button class="button-secondary px-3 sm:px-4" disabled={saving} onclick={onselectall}
+        ><CheckCheck class="h-4 w-4" /><span class="text-xs whitespace-nowrap">Select All</span
         ></button
       >
       <button
         class="icon-button"
         aria-label="Actions for selected tracks"
-        disabled={!selected.length || saving}
+        disabled={!selectedCount || saving}
         onclick={openActions}><MoreHorizontal class="h-5 w-5" /></button
       >
       <button
@@ -113,20 +120,20 @@
     aria-modal="false"
     aria-label="Remove selected tracks"
   >
-    <p class="text-sm font-medium">Remove {selected.length} tracks from Collections?</p>
+    <p class="text-sm font-medium">Remove {confirming.length} tracks from Collections?</p>
     <p class="text-xs leading-relaxed text-zinc-400">
       Selected tracks are also removed from Favorites, all playlists, downloads, and the cache.
       Playback history is preserved. One Undo restores the selection. Audio that exceeds the Undo
       storage limit must be downloaded again.
     </p>
     <div class="flex flex-wrap gap-2">
-      <button class="button-secondary" disabled={saving} onclick={() => (confirming = false)}
+      <button class="button-secondary" disabled={saving} onclick={() => (confirming = undefined)}
         >Cancel</button
       >
       <button
         class="button-secondary text-rose-400"
-        disabled={saving || !selected.length}
-        onclick={() => void apply('remove')}
+        disabled={saving}
+        onclick={() => confirming && void apply('remove', confirming)}
         >{saving ? 'Removing...' : 'Remove selected tracks'}</button
       >
     </div>

@@ -55,6 +55,7 @@
       : tracks,
   );
   const count = $derived(source ? (source.total ?? 0) : tracks.length);
+  const selectedCount = $derived(selection.count(count));
   let anchor = -1;
   let selectionRequest = 0;
   let stickyHeader = $state<HTMLDivElement>();
@@ -103,7 +104,7 @@
   function include(track: Track, index: number) {
     if (source) {
       anchor = index;
-      remember(track, index);
+      if (!selection.allResults) remember(track, index);
     }
     selection.include(track.id, source ? [track.id] : order);
   }
@@ -122,30 +123,41 @@
     const request = ++selectionRequest;
     const rows = await source?.read(start, end);
     if (!rows || selectionRequest !== request || !selection.active) return;
-    if (!additive) {
-      selection.ids.clear();
-      selectedRows.clear();
-    }
-    rows.forEach((track, index) => remember(track, start + index));
-    selection.all(rows.map((track) => track.id));
+    if (!additive) selectedRows.clear();
+    selection.all(
+      rows.map((track) => track.id),
+      !additive,
+    );
+    if (!selection.allResults) rows.forEach((track, index) => remember(track, start + index));
   }
   function selectAll() {
-    if (!source && !desktop) {
-      selection.all(order);
-      return;
+    if (!count) return;
+    selectionRequest++;
+    if (!source) return selection.all(order);
+    selectedRows.clear();
+    selection.selectAllResults();
+  }
+  async function readSelectedResults(signal: AbortSignal): Promise<Track[] | undefined> {
+    const request = selectionRequest;
+    const results = source;
+    if (!results) return;
+    // A catalogue refresh can race the read even when the filter and selection stay the same.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const revision = results.revision;
+      const rows = await results.read(0, Infinity, signal);
+      if (
+        signal.aborted ||
+        request !== selectionRequest ||
+        !selection.allResults ||
+        results !== source
+      )
+        return;
+      if (revision !== results.revision) continue;
+      if (rows && rows.length === results.total)
+        return rows.filter((track) => selection.has(track.id));
+      break;
     }
-    if (!list) return;
-    const rows = list.querySelectorAll<HTMLElement>('[data-virtual-index]');
-    const host = list.closest('main')?.getBoundingClientRect();
-    const top = Math.max(host?.top ?? 0, stickyHeader?.getBoundingClientRect().bottom ?? 0);
-    if (desktop) clearSelection();
-    for (const row of rows) {
-      const bounds = row.getBoundingClientRect();
-      if (bounds.bottom <= top || bounds.top >= (host?.bottom ?? window.innerHeight)) continue;
-      const index = Number(row.dataset.virtualIndex);
-      const track = source ? source.get(index) : tracks[index];
-      if (track) include(track, index);
-    }
+    throw new Error('Could not load all selected tracks. Please try again.');
   }
   function clickTrack(event: MouseEvent, track: Track, index: number) {
     if (suppressClick && event.detail > 0) {
@@ -163,7 +175,7 @@
     if (desktop && event.detail === 0 && !additive && !event.shiftKey) handlePlay(track);
     else if (selection.active || additive || event.shiftKey) {
       selectTrack(track, index, event.shiftKey, additive);
-      if (desktopMouse && !event.shiftKey && !selection.ids.size) clearSelection();
+      if (desktopMouse && !event.shiftKey && !selectedCount) clearSelection();
     } else handlePlay(track);
   }
   function doubleClickTrack(event: MouseEvent, track: Track) {
@@ -177,8 +189,10 @@
       selectionRequest++;
       anchor = index;
       selection.select(track.id, [track.id]);
-      if (selection.ids.has(track.id)) remember(track, index);
-      else selectedRows.delete(track.id);
+      if (!selection.allResults) {
+        if (selection.has(track.id)) remember(track, index);
+        else selectedRows.delete(track.id);
+      }
     }
   }
   function rowKey(event: KeyboardEvent, track: Track, index: number) {
@@ -188,7 +202,7 @@
     if (event.key === ' ') {
       event.preventDefault();
       selectTrack(track, index, event.shiftKey, event.ctrlKey || event.metaKey);
-      if (!event.shiftKey && !selection.ids.size) clearSelection();
+      if (!event.shiftKey && !selectedCount) clearSelection();
     }
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
     event.preventDefault();
@@ -331,11 +345,11 @@
     }
     cancelPress();
     if (desktop) {
-      if (!selection.ids.has(track.id)) selectOnly(track, index);
-      if (selection.ids.size > 1) selectionBar?.openActions(event);
+      if (!selection.has(track.id)) selectOnly(track, index);
+      if (selectedCount > 1) selectionBar?.openActions(event);
       else handleContextMenu(event, track, index);
     } else if (selection.active) {
-      if (!selection.ids.size) include(track, index);
+      if (!selectedCount) include(track, index);
       selectionBar?.openActions(event);
     } else handleContextMenu(event, track, index);
   }
@@ -379,10 +393,11 @@
           <TrackSelectionBar
             bind:this={selectionBar}
             {selection}
+            {selectedCount}
             tracks={selectedTracks}
+            resolveAll={selection.allResults ? readSelectedResults : undefined}
             {playlistId}
             onselectall={selectAll}
-            selectLabel={source ? 'Select visible tracks' : 'Select loaded tracks'}
             showControls={!desktop}
           />
         {/if}
@@ -410,7 +425,7 @@
           {@const playing = current && player.isPlaying && player.isLoaded(track)}
           {@const playable = isPlayable(track)}
           {@const favorite = library.isFavorite(track)}
-          {@const selected = selection.ids.has(track.id)}
+          {@const selected = selection.has(track.id)}
           {@const name = preferences.displayTitle(track)?.trim() || 'Untitled track'}
           {@const playLabel = current
             ? playing

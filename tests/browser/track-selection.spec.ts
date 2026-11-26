@@ -22,7 +22,7 @@ test('adding selected artist tracks updates every badge on the same page', async
   await expect(collected).toHaveCount(0);
 
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
+  await page.getByRole('button', { name: 'Select All', exact: true }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Add selected to Collections', exact: true }).click();
 
@@ -38,7 +38,7 @@ test('batch downloads update badges and selection actions without leaving Explor
   await page.getByLabel('Search online').fill('fixture');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
+  await page.getByRole('button', { name: 'Select All', exact: true }).click();
   const selectionMenu = page.getByLabel('Actions for selected tracks');
   await selectionMenu.click();
   const download = page.getByRole('menuitem', { name: 'Download selected', exact: true });
@@ -121,7 +121,7 @@ test('batch deletion explains impact, cancels safely and uses one native command
   await installTauriFixture(page, { trackCount: 5 });
   await page.goto('/collections');
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
+  await page.getByRole('button', { name: 'Select All', exact: true }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page
     .getByRole('menuitem', { name: 'Remove selected from Collections', exact: true })
@@ -150,7 +150,7 @@ test('deleting a selection stops active and waiting downloads before changing Co
   await installTauriFixture(page, { trackCount: 5, downloadDelay: 60_000 });
   await page.goto('/collections');
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
+  await page.getByRole('button', { name: 'Select All', exact: true }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Download selected', exact: true }).click();
   await expect
@@ -263,7 +263,7 @@ test('creates a playlist containing the selection with one native transaction', 
   await installTauriFixture(page, { trackCount: 4 });
   await page.goto('/collections');
   await selectFirstTrack(page);
-  await page.getByRole('button', { name: /Select (visible|loaded) tracks/ }).click();
+  await page.getByRole('button', { name: 'Select All', exact: true }).click();
   await page.getByLabel('Actions for selected tracks').click();
   await page.getByRole('menuitem', { name: 'Add selected to playlist', exact: true }).click();
   const picker = page.getByRole('menu', { name: 'Add to playlist', exact: true });
@@ -423,7 +423,7 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await expect(first.locator('..').getByText('1', { exact: true })).toBeVisible();
   await expect(first.locator('..')).toHaveClass(/bg-emerald-400\/10/);
   await expect(page.getByRole('status').filter({ hasText: /^\d+ selected$/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /Select (visible|loaded) tracks/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Select All', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Actions for selected tracks' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Clear track selection' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Actions for Song 00000' })).toHaveCount(0);
@@ -473,56 +473,101 @@ test('desktop track rows keep a visible outline for keyboard focus', async ({ pa
   await expect(trackRow(page, 1)).toHaveCSS('outline-style', 'solid');
 });
 
-for (const { path, platform, modifier } of [
-  { path: '/collections', platform: 'linux', modifier: 'Control' },
-  { path: '/explore', platform: 'macos', modifier: 'Meta' },
-] as const) {
-  test(`${modifier}+A on desktop selects only visible tracks in ${path}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1200, height: 620 });
-    await installTauriFixture(page, { trackCount: 60, remoteCount: 30, platform });
-    await page.goto(path);
-    if (path === '/explore') {
-      await page.getByLabel('Search online').fill('fixture');
-      await page.getByRole('button', { name: 'Search', exact: true }).click();
-    }
-    const list = page.getByRole('list', { name: 'Track list', exact: true });
-    const main = page.getByRole('main');
-    const selected = list.getByRole('row', { selected: true });
-    const first = trackRow(page, 0);
-    const compareVisibleRows = async () => {
-      const header = await page.getByRole('group', { name: 'Track columns' }).boundingBox();
-      const pane = await main.boundingBox();
-      const visible = await list.getByRole('row').evaluateAll(
-        (rows, { top, bottom }) =>
-          rows
-            .filter((row) => {
-              const bounds = row.getBoundingClientRect();
-              return bounds.bottom > top && bounds.top < bottom;
-            })
-            .map((row) => row.getAttribute('aria-label')),
-        { top: header!.y + header!.height + 1, bottom: pane!.y + pane!.height },
-      );
-      expect(visible.length).toBeGreaterThan(1);
-      expect(await list.getByRole('row').count()).toBeGreaterThan(visible.length);
-      expect(
-        await selected.evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))),
-      ).toEqual(visible);
-    };
-    await expect(first).toHaveAttribute('aria-selected', 'false');
-    await first.press(`${modifier}+a`);
-    await compareVisibleRows();
+test('desktop Select All includes unloaded catalogue tracks and honors Ctrl-click exclusions', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 620 });
+  await installTauriFixture(page, { trackCount: 650, platform: 'linux' });
+  await page.goto('/collections');
+  const first = trackRow(page, 0);
+  await first.press('Control+a');
+  await expect(first).toHaveAttribute('aria-selected', 'true');
+  await trackRow(page, 1).click({ modifiers: ['Control'] });
+  await expect(trackRow(page, 1)).toHaveAttribute('aria-selected', 'false');
+  await first.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Remove selected from Collections' }).click();
+  const confirmation = page.getByRole('alertdialog', { name: 'Remove selected tracks' });
+  await expect(confirmation).toContainText('Remove 649 tracks from Collections?');
+  await confirmation.getByRole('button', { name: 'Remove selected tracks' }).click();
+  await expect(trackRow(page, 1)).toBeVisible();
+  await expect(first).toHaveCount(0);
+  const ids = await page.evaluate(() =>
+    (window as any).__calls
+      .find((c: any) => c.command === 'track_batch')
+      .args.tracks.map((track: any) => track.youtubeId),
+  );
+  expect(ids).toHaveLength(649);
+  expect(ids).toContain('00000000649');
+  expect(ids).not.toContain('00000000001');
+});
 
-    await main.evaluate((element) => {
-      element.scrollTop = 640;
-    });
-    await trackRow(page, 12).press(`${modifier}+a`);
-    await compareVisibleRows();
-    await main.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    await expect(first).toHaveAttribute('aria-selected', 'false');
-    await first.press('Escape');
-    await expect(selected).toHaveCount(0);
+test('mobile Select All uses the entire filtered catalogue at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await installTauriFixture(page, { trackCount: 1500, platform: 'android' });
+  await page.goto('/collections');
+  await page.getByRole('searchbox', { name: 'Search tracks' }).fill('Test Artist');
+  const list = page.getByRole('list', { name: 'Track list' });
+  await expect(list.getByRole('listitem').first()).toHaveAttribute('aria-setsize', '1499');
+  await selectFirstTrack(page);
+  const selectAll = page.getByRole('button', { name: 'Select All', exact: true });
+  await expect(selectAll.getByText('Select All')).toBeVisible();
+  await selectAll.click();
+  await expect(page.getByText('1499 selected', { exact: true })).toBeVisible();
+  await page.getByRole('main').evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(trackRow(page, 1498)).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Clear track selection' }).click();
+  await expect(page.getByText('1499 selected', { exact: true })).toHaveCount(0);
+});
+
+test('Escape closes the pending selection menu without changing the selection', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 650, scanDelay: 350, platform: 'windows' });
+  await page.goto('/collections');
+  const first = trackRow(page, 0);
+  await first.press('Control+a');
+  await first.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Loading selected tracks…' })).toBeDisabled();
+  await expect(page.getByRole('menu')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(first).toBeFocused();
+  await expect(first).toHaveAttribute('aria-selected', 'true');
+  await first.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Queue selected last' })).toBeVisible();
+});
+
+for (const platform of ['macos', 'android'] as const) {
+  test(`${platform} Select All only includes Explore tracks returned so far`, async ({ page }) => {
+    await installTauriFixture(page, { platform });
+    await page.goto('/explore');
+    await page.getByLabel('Search online').fill('paginated tracks');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const first = page.getByRole('row', { name: 'Play First search page', exact: true });
+    const last = page.getByRole('row', { name: 'Play Last search page', exact: true });
+    const selectAll = () =>
+      platform === 'macos'
+        ? first.press('Meta+a')
+        : page.getByRole('button', { name: 'Select All', exact: true }).click();
+    if (platform === 'android') {
+      await page.getByRole('button', { name: 'Actions for First search page' }).click();
+      await page.getByRole('menuitem', { name: 'Select track', exact: true }).click();
+    }
+    await selectAll();
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    const loadMore = page.getByRole('button', { name: 'Load more', exact: true });
+    await expect(loadMore).toBeVisible();
+    const requests = await page.evaluate(
+      () => (window as any).__calls.filter((call: any) => call.command === 'search_online').length,
+    );
+    expect(requests).toBe(1);
+    await loadMore.click();
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    await expect(last).toHaveAttribute('aria-selected', 'false');
+    await selectAll();
+    await expect(last).toHaveAttribute('aria-selected', 'true');
   });
 }
 

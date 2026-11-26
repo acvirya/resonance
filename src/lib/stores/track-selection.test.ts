@@ -60,3 +60,27 @@ it('adds every crossed row without clearing earlier selections or toggling revis
   selection.select('f', order, true);
   expect([...selection.ids]).toEqual(['d', 'e', 'f']);
 });
+
+it('selects the entire query without storing IDs and supports individual exclusions', () => {
+  const selection = new TrackSelection();
+  selection.selectOnly('first');
+  selection.selectAllResults();
+  expect(selection.ids.size).toBe(0);
+  expect(selection.count(100_000)).toBe(100_000);
+  expect(selection.has('never-loaded')).toBe(true);
+  selection.select('first', ['first']);
+  expect(selection.has('first')).toBe(false);
+  expect(selection.count(100_000)).toBe(99_999);
+  selection.all(['first']);
+  expect(selection.has('first')).toBe(true);
+  selection.select('first', ['first']);
+  selection.selectAllResults();
+  expect(selection.has('first')).toBe(true);
+  selection.all(['third', 'fourth'], true);
+  expect(selection.count(100_000)).toBe(2);
+  expect(selection.has('never-loaded')).toBe(false);
+  expect(selection.has('third')).toBe(true);
+  selection.selectAllResults();
+  selection.clear();
+  expect(selection.count(100_000)).toBe(0);
+});
