@@ -1,5 +1,18 @@
 import { expect, it } from 'vitest';
 import { TrackSelection } from './track-selection.svelte';
+
+it('replaces the whole selection and anchors the next range to the clicked row', () => {
+  const selection = new TrackSelection();
+  const order = ['a', 'b', 'c', 'd', 'e'];
+  selection.all(['b', 'e']);
+  selection.selectOnly('c');
+  selection.selectOnly('c');
+  expect(selection.active).toBe(true);
+  expect([...selection.ids]).toEqual(['c']);
+  selection.select('a', order, true);
+  expect([...selection.ids]).toEqual(['a', 'b', 'c']);
+});
+
 it('supports disjoint toggles and inclusive ranges in either direction', () => {
   const s = new TrackSelection(),
     order = ['a', 'b', 'c', 'd', 'e'];

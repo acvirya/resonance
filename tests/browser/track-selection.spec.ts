@@ -385,7 +385,7 @@ test('native touch drag selects after the first hold and immediately in selectio
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 800 });
-  await installTauriFixture(page, { trackCount: 5 });
+  await installTauriFixture(page, { trackCount: 5, platform: 'android' });
   await page.goto('/collections');
   const [first, third, fourth, fifth] = await Promise.all(
     [0, 2, 3, 4].map((index) => trackPoint(page, index)),
@@ -404,4 +404,71 @@ test('native touch drag selects after the first hold and immediately in selectio
   await expect(page.getByText('5 selected', { exact: true })).toBeVisible();
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
+});
+
+test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and double-clicks to play', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await installTauriFixture(page, { trackCount: 8, platform: 'windows' });
+  await page.goto('/collections');
+  const first = trackRow(page, 0);
+  await expect(first).toBeVisible();
+  const initialY = (await first.boundingBox())!.y;
+  await first.click();
+  await expect(first).toHaveAttribute('aria-selected', 'true');
+  expect((await first.boundingBox())!.y).toBe(initialY);
+  await expect(page.getByRole('button', { name: 'Actions for Song 00000' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add Song 00000 to favorites' })).toBeVisible();
+  await trackRow(page, 1).click({ modifiers: ['Control'] });
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await trackRow(page, 4).click({ modifiers: ['Shift'] });
+  await expect(page.getByText('4 selected', { exact: true })).toBeVisible();
+  await expect(first).toHaveAttribute('aria-selected', 'false');
+  await expect(trackRow(page, 3)).toHaveAttribute('aria-selected', 'true');
+
+  await trackRow(page, 3).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Queue selected last' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await trackRow(page, 6).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Edit Metadata' })).toBeVisible();
+  await expect(trackRow(page, 6)).toHaveAttribute('aria-selected', 'true');
+  await expect(trackRow(page, 3)).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('Escape');
+
+  await first.click();
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
+  await trackRow(page, 5).dblclick({ position: { x: 80, y: 8 } });
+  const playing = page.getByRole('row', { name: 'Pause Song 00005', exact: true });
+  await expect(playing).toHaveAttribute('aria-selected', 'true');
+  await playing.click();
+  await expect(playing).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Track actions', exact: true })).toBeEnabled();
+  await playing.press('Shift+F10');
+  await expect(page.getByRole('menuitem', { name: 'Open in YouTube' })).toBeVisible();
+});
+
+test('desktop supports Command-click, keyboard playback, and a single tap on a touch display', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 5, platform: 'macos' });
+  await page.goto('/collections');
+  await trackRow(page, 1).click();
+  await trackRow(page, 2).click({ modifiers: ['Meta'] });
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await trackRow(page, 2).press('Space');
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await trackRow(page, 1).press('Enter');
+  await expect(page.getByRole('row', { name: 'Pause Song 00001', exact: true })).toBeVisible();
+  await page.getByLabel('Clear track selection').click();
+
+  const point = await trackPoint(page, 3);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+  await expect(page.getByRole('row', { name: 'Pause Song 00003', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Clear track selection')).toHaveCount(0);
 });

@@ -19,6 +19,7 @@
   import { library } from '$lib/stores/library.svelte';
   import { player } from '$lib/playback/player.svelte';
   import { queue } from '$lib/playback/queue.svelte';
+  import { getUiPlatform } from '$lib/platform';
 
   let {
     tracks = [],
@@ -38,6 +39,7 @@
     controls?: Snippet;
   } = $props();
 
+  const desktop = getUiPlatform() === 'desktop';
   const selection = new TrackSelection();
   const order = $derived(tracks.map((track) => track.id));
   const selectedRows = new SvelteMap<string, { track: Track; index: number }>();
@@ -71,6 +73,7 @@
       }
     | undefined;
   let suppressClick = false;
+  let pointerType = 'mouse';
   $effect(() => {
     resetKey;
     cancelPress();
@@ -102,6 +105,15 @@
       remember(track, index);
     }
     selection.include(track.id, source ? [track.id] : order);
+  }
+  function selectOnly(track: Track, index: number) {
+    selectionRequest++;
+    if (source) {
+      anchor = index;
+      selectedRows.clear();
+      remember(track, index);
+    }
+    selection.selectOnly(track.id);
   }
   async function selectRange(from: number, to: number, additive: boolean) {
     const start = Math.min(from, to);
@@ -138,18 +150,53 @@
       event.preventDefault();
       return;
     }
-    if (selection.active || event.ctrlKey || event.metaKey || event.shiftKey) {
-      const additive = event.ctrlKey || event.metaKey;
-      if (!source) selection.select(track.id, order, event.shiftKey, additive);
-      else if (event.shiftKey && anchor >= 0) void selectRange(anchor, index, additive);
-      else {
-        selectionRequest++;
-        anchor = index;
-        selection.select(track.id, [track.id]);
-        if (selection.ids.has(track.id)) remember(track, index);
-        else selectedRows.delete(track.id);
-      }
+    const additive = event.ctrlKey || event.metaKey;
+    const input = (event instanceof PointerEvent && event.pointerType) || pointerType;
+    const desktopMouse = desktop && event.detail > 0 && input === 'mouse';
+    if (desktopMouse && !additive && !event.shiftKey) {
+      selectOnly(track, index);
+      return;
+    }
+    if (desktop && event.detail === 0 && !additive && !event.shiftKey) handlePlay(track);
+    else if (selection.active || additive || event.shiftKey) {
+      selectTrack(track, index, event.shiftKey, additive);
+      if (desktopMouse && !event.shiftKey && !selection.ids.size) clearSelection();
     } else handlePlay(track);
+  }
+  function doubleClickTrack(event: MouseEvent, track: Track) {
+    if (desktop && pointerType === 'mouse' && !event.ctrlKey && !event.metaKey && !event.shiftKey)
+      handlePlay(track);
+  }
+  function selectTrack(track: Track, index: number, range: boolean, additive: boolean) {
+    if (!source) selection.select(track.id, order, range, additive);
+    else if (range && anchor >= 0) void selectRange(anchor, index, additive);
+    else {
+      selectionRequest++;
+      anchor = index;
+      selection.select(track.id, [track.id]);
+      if (selection.ids.has(track.id)) remember(track, index);
+      else selectedRows.delete(track.id);
+    }
+  }
+  function rowKey(event: KeyboardEvent, track: Track, index: number) {
+    if (!desktop) return;
+    if (event.key === ' ') {
+      event.preventDefault();
+      selectTrack(track, index, event.shiftKey, event.ctrlKey || event.metaKey);
+      if (!event.shiftKey && !selection.ids.size) clearSelection();
+    }
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    event.preventDefault();
+    const row = event.currentTarget as HTMLButtonElement;
+    const bounds = row.getBoundingClientRect();
+    row.dispatchEvent(
+      new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: bounds.left,
+        clientY: bounds.bottom,
+      }),
+    );
   }
   function cancelPress(event?: PointerEvent) {
     if (!press || (event && event.pointerId !== press.pointerId)) return;
@@ -176,6 +223,8 @@
     if (!event.isPrimary || event.button !== 0) return;
     cancelPress();
     suppressClick = false;
+    pointerType = event.pointerType || 'mouse';
+    if (desktop && pointerType === 'mouse') return;
     press = {
       pointerId: event.pointerId,
       touch: event.pointerType === 'touch',
@@ -259,7 +308,7 @@
     trackMenu(event, track, {
       onDownload,
       onRemove: onRemove ? () => onRemove?.(track) : undefined,
-      onSelect: () => include(track, index),
+      onSelect: desktop ? undefined : () => include(track, index),
     });
   }
   function rightClick(event: MouseEvent, track: Track, index: number) {
@@ -269,7 +318,11 @@
       return;
     }
     cancelPress();
-    if (selection.active) {
+    if (desktop) {
+      if (!selection.ids.has(track.id)) selectOnly(track, index);
+      if (selection.ids.size > 1) selectionBar?.openActions(event);
+      else handleContextMenu(event, track, index);
+    } else if (selection.active) {
       if (!selection.ids.size) include(track, index);
       selectionBar?.openActions(event);
     } else handleContextMenu(event, track, index);
@@ -284,7 +337,7 @@
 />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="w-full min-w-0 select-none" onkeydown={selectionKey}>
+<div class="w-full min-w-0 select-none" class:desktop onkeydown={selectionKey}>
   <div bind:this={stickyHeader} class="track-table-header sticky z-20 bg-zinc-950">
     {#if controls}<div class="pb-2">{@render controls()}</div>{/if}
     {#if source?.error}
@@ -310,11 +363,13 @@
           <div
             role="group"
             aria-label="Track columns"
-            class="track-grid h-8 items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
+            class="track-grid items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3 {desktop ? 'h-11' : 'h-8'}"
           >
             <span class="hidden text-center sm:block">#</span><span>Title</span><span
               class="hidden lg:block">Album</span
-            ><span class="text-right">Actions</span>
+            >{#if desktop}<span class="hidden pr-14 text-right sm:block">Duration</span>{:else}<span
+                class="text-right">Actions</span
+              >{/if}
           </div>
         {/if}
       </div>
@@ -363,10 +418,13 @@
               data-row-focus
               type="button"
               onclick={(e) => clickTrack(e, track, index)}
+              ondblclick={(e) => doubleClickTrack(e, track)}
               onpointerdown={(e) => startPress(e, index)}
+              onkeydown={(e) => rowKey(e, track, index)}
               aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
+              aria-keyshortcuts={desktop ? 'Enter Space Shift+F10' : undefined}
               aria-label={playable ? playLabel : `Cannot play ${name}`}
-              title={playLabel}
+              title={desktop ? `${playLabel} (double-click)` : playLabel}
               class="absolute inset-0 z-0 rounded-xl"
             ></button>
             <div
@@ -407,7 +465,7 @@
             >
               {track.album?.trim() || '—'}
             </div>
-            <div class="relative z-10 flex shrink-0 items-center justify-end">
+            <div class="pointer-events-none relative z-10 flex shrink-0 items-center justify-end">
               <span
                 class="pointer-events-none mr-3 hidden w-10 text-right font-mono text-[11px] text-zinc-500 sm:block"
                 >{formatTime(track.duration)}</span
@@ -418,18 +476,18 @@
                 aria-label={favorite ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
                 aria-pressed={favorite}
                 title="Favorite"
-                class="icon-button"
+                class="icon-button pointer-events-auto"
                 class:text-emerald-400={favorite}
                 ><Heart class="h-4 w-4" fill={favorite ? 'currentColor' : 'none'} /></button
               >
-              <button
-                type="button"
-                onclick={(e) => handleContextMenu(e, track, index)}
-                aria-label={`Actions for ${name}`}
-                aria-haspopup="menu"
-                title="Track actions"
-                class="icon-button"><MoreHorizontal class="h-5 w-5" /></button
-              >
+              {#if !desktop}<button
+                  type="button"
+                  onclick={(e) => handleContextMenu(e, track, index)}
+                  aria-label={`Actions for ${name}`}
+                  aria-haspopup="menu"
+                  title="Track actions"
+                  class="icon-button pointer-events-auto"><MoreHorizontal class="h-5 w-5" /></button
+                >{/if}
             </div>
           </div>
         {/snippet}
@@ -453,18 +511,24 @@
   }
   .track-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 88px;
+    grid-template-columns: minmax(0, 1fr) var(--track-action-width, 88px);
     gap: 8px;
   }
+  .desktop {
+    --track-action-width: 44px;
+  }
   @media (min-width: 640px) {
+    .desktop {
+      --track-action-width: 96px;
+    }
     .track-grid {
-      grid-template-columns: 28px minmax(0, 1fr) 140px;
+      grid-template-columns: 28px minmax(0, 1fr) var(--track-action-width, 140px);
       gap: 12px;
     }
   }
   @media (min-width: 1024px) {
     .track-grid {
-      grid-template-columns: 28px minmax(0, 2fr) minmax(0, 1fr) 140px;
+      grid-template-columns: 28px minmax(0, 2fr) minmax(0, 1fr) var(--track-action-width, 140px);
     }
   }
 </style>

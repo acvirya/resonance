@@ -9,6 +9,12 @@ export class TrackSelection {
     this.active = false;
     this.anchor = null;
   }
+  selectOnly(id: string): void {
+    this.ids.clear();
+    this.ids.add(id);
+    this.active = true;
+    this.anchor = id;
+  }
   include(id: string, order: string[]): void {
     if (!order.includes(id)) return;
     this.active = true;
