@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
-test('queue duplicate occurrences retain one active row and clear/remove can be undone from the title bar', async ({
+test('duplicate queue entries retain one active row and share Undo between the title bar and Settings', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1024, height: 800 });
@@ -33,8 +33,10 @@ test('queue duplicate occurrences retain one active row and clear/remove can be 
   await page
     .getByRole('button', { name: 'Dismiss playing tracks' })
     .click({ position: { x: 5, y: 5 } });
-  await page.getByRole('button', { name: 'Resonance menu', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Undo Clear queue', exact: true }).click();
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  const undo = page.getByRole('region', { name: 'Undo changes' });
+  await undo.getByRole('button', { name: 'Undo Clear queue', exact: true }).click();
+  await expect(undo.getByRole('button', { name: 'Undo Clear queue', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Toggle Queue', exact: true }).click();
   await expect(drawer.locator('[data-queue-index]')).toHaveCount(3);
   await expect(drawer.locator('[data-current=true]')).toHaveCount(1);

@@ -10,7 +10,7 @@
   import SelectField from '$lib/components/SelectField.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import type { SortField, SortOrder } from '$lib/services/catalogue-query';
-  import { Volume2, Info, Trash2, LoaderCircle } from 'lucide-svelte';
+  import { Volume2, Info, Trash2, LoaderCircle, Undo2 } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/playback/player.svelte';
   import { open, save } from '@tauri-apps/plugin-dialog';
@@ -204,6 +204,23 @@
 <div class="page-content">
   <PageHeader title="Settings" />
 
+  <section class="panel space-y-3" aria-label="Undo changes">
+    <h3 class="text-sm font-semibold">Undo changes</h3>
+    <button
+      type="button"
+      class="button-secondary max-w-full text-left"
+      disabled={!undo.latest || undo.busy}
+      onclick={() => void undo.undo()}
+    >
+      <Undo2 class="size-4 shrink-0" aria-hidden="true" />
+      <span class="min-w-0 wrap-anywhere">{undo.latest ? `Undo ${undo.latest.label}` : 'Undo'}</span>
+    </button>
+    <p class="text-xs leading-relaxed text-zinc-400">
+      Undo is available for up to 50 changes within 24 hours. Catalogue history survives a restart.
+      Queue and settings history lasts for the session.
+    </p>
+  </section>
+
   <section class="panel space-y-4" aria-label="Window preferences">
     <h3 class="text-sm font-semibold">Application window</h3>
     <div class="max-w-sm space-y-2">
@@ -344,11 +361,6 @@
         >Preview restore</button
       >
     {/if}
-    <p class="text-xs leading-relaxed text-zinc-500">
-      Use Undo in the Resonance menu for up to 50 changes within 24 hours. Catalogue history
-      survives a restart. Queue and settings history lasts for the session. Removed audio is kept
-      temporarily until Undo expires. Playback controls and automatic changes are excluded.
-    </p>
   </section>
   <section class="panel space-y-4" aria-label="Storage consistency">
     <h3 class="text-sm font-semibold">Storage integrity</h3>

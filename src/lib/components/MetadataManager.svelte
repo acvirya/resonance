@@ -153,7 +153,7 @@
     const updated = await metadataAi.approve(id, token, replace, edits);
     replaceCatalogueTrack(updated);
     void undo.refresh();
-    toasts.show('AI metadata applied. You can undo this change from the Resonance menu.', 'info');
+    toasts.show('AI metadata applied. You can undo this change in Settings.', 'info');
   }
 
   async function applyBulkAction() {
@@ -384,7 +384,7 @@
       {clear
         ? 'Remove all queued jobs, including jobs outside your search. Any current Collections scan will stop adding jobs. Extractions in progress will continue.'
         : 'Apply every suggestion awaiting confirmation, including tracks outside your search. Suggested values may replace previous manual edits.'}
-      You can undo this from the Resonance menu.
+      You can undo this in Settings.
     </p>
     <div class="mt-4 flex flex-wrap justify-end gap-2">
       <button
