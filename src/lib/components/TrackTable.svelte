@@ -74,6 +74,7 @@
     | undefined;
   let suppressClick = false;
   let pointerType = 'mouse';
+  let pointerFocusedTrack = $state<string>();
   $effect(() => {
     resetKey;
     cancelPress();
@@ -182,6 +183,8 @@
   }
   function rowKey(event: KeyboardEvent, track: Track, index: number) {
     if (!desktop) return;
+    if (event.key !== 'Control' && event.key !== 'Meta' && event.key !== 'Shift')
+      pointerFocusedTrack = undefined;
     if (event.key === ' ') {
       event.preventDefault();
       selectTrack(track, index, event.shiftKey, event.ctrlKey || event.metaKey);
@@ -221,12 +224,15 @@
     press.selecting = true;
     suppressClick = true;
   }
-  function startPress(event: PointerEvent, index: number) {
+  function startPress(event: PointerEvent, index: number, id: string) {
     if (!event.isPrimary || event.button !== 0) return;
     cancelPress();
     suppressClick = false;
     pointerType = event.pointerType || 'mouse';
-    if (desktop && pointerType === 'mouse') return;
+    if (desktop && pointerType === 'mouse') {
+      pointerFocusedTrack = id;
+      return;
+    }
     press = {
       pointerId: event.pointerId,
       touch: event.pointerType === 'touch',
@@ -428,13 +434,17 @@
               type="button"
               onclick={(e) => clickTrack(e, track, index)}
               ondblclick={(e) => doubleClickTrack(e, track)}
-              onpointerdown={(e) => startPress(e, index)}
+              onpointerdown={(e) => startPress(e, index, track.id)}
+              onblur={() => {
+                if (pointerFocusedTrack === track.id) pointerFocusedTrack = undefined;
+              }}
               onkeydown={(e) => rowKey(e, track, index)}
               aria-selected={desktop || selection.active ? selected : undefined}
               aria-keyshortcuts={desktop ? 'Enter Space Shift+F10 Control+A Meta+A' : undefined}
               aria-label={playable ? playLabel : `Cannot play ${name}`}
               title={desktop ? `${playLabel} (double-click)` : playLabel}
               class="absolute inset-0 z-0 rounded-xl"
+              class:pointer-focus={pointerFocusedTrack === track.id}
             ></button>
             <div
               class="pointer-events-none relative z-10 hidden items-center justify-center font-mono text-xs text-zinc-500 sm:flex"
@@ -506,6 +516,9 @@
 </div>
 
 <style>
+  .pointer-focus:focus-visible {
+    outline: none;
+  }
   .track-table-header {
     top: var(--page-header-height, 0px);
   }

@@ -431,6 +431,7 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   const selectedRows = page.getByRole('row', { selected: true });
   await trackRow(page, 1).click({ modifiers: ['Control'] });
   await expect(selectedRows).toHaveCount(2);
+  await expect(trackRow(page, 1)).toHaveCSS('outline-style', 'none');
   await trackRow(page, 4).click({ modifiers: ['Shift'] });
   await expect(selectedRows).toHaveCount(4);
   await expect(first).toHaveAttribute('aria-selected', 'false');
@@ -460,6 +461,16 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await expect(page.getByRole('button', { name: 'Track actions', exact: true })).toBeEnabled();
   await playing.press('Shift+F10');
   await expect(page.getByRole('menuitem', { name: 'Open in YouTube' })).toBeVisible();
+});
+
+test('desktop track rows keep a visible outline for keyboard focus', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 5, platform: 'windows' });
+  await page.goto('/collections');
+  await trackRow(page, 0).click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(trackRow(page, 1)).toBeFocused();
+  await expect(trackRow(page, 1)).toHaveCSS('outline-style', 'solid');
 });
 
 for (const { path, platform, modifier } of [
