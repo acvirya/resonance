@@ -1,6 +1,6 @@
 //! Loopback-only streaming bridge: forwards ranges and extractor headers without buffering a file.
 use crate::media_storage::cache::{AudioCache, CachedAudio};
-use crate::youtube_resolver::{StreamInfo, stream_redirect_policy};
+use crate::youtube_resolver::{StreamInfo, full_content_range_length, stream_redirect_policy};
 use axum::{
     Router,
     body::Body,
@@ -266,7 +266,8 @@ async fn stream(
                 .headers()
                 .get("content-range")
                 .and_then(|v| v.to_str().ok())
-                .is_some_and(|value| full_content_range(value, length));
+                .and_then(full_content_range_length)
+                == Some(length);
     let writer = if complete && status.is_success() {
         if let Some((cache, id)) = target.cache {
             cache.begin(&id, &content_type, length).await
@@ -433,16 +434,6 @@ async fn prepared_response(
         .ok()
 }
 
-fn full_content_range(value: &str, length: u64) -> bool {
-    let Some(value) = value.strip_prefix("bytes 0-") else {
-        return false;
-    };
-    let Some((end, total)) = value.split_once('/') else {
-        return false;
-    };
-    end.parse::<u64>().ok().and_then(|end| end.checked_add(1)) == Some(length)
-        && total.parse::<u64>().ok() == Some(length)
-}
 async fn cached_response(audio: CachedAudio, headers: &HeaderMap) -> Response {
     let mut file = match tokio::fs::File::open(&audio.path).await {
         Ok(file) => file,
@@ -607,10 +598,7 @@ mod tests {
         server.abort();
     }
     #[test]
-    fn validates_complete_objects_and_single_byte_ranges() {
-        assert!(full_content_range("bytes 0-9/10", 10));
-        assert!(!full_content_range("bytes 0-4/10", 5));
-        assert!(!full_content_range("bytes 3-9/10", 7));
+    fn validates_single_byte_ranges() {
         assert_eq!(byte_range(Some("bytes=2-5"), 10), Some((2, 5)));
         assert_eq!(byte_range(Some("bytes=-3"), 10), Some((7, 9)));
         assert_eq!(byte_range(Some("bytes=7-"), 10), Some((7, 9)));

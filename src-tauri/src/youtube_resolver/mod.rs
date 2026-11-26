@@ -439,6 +439,16 @@ pub(crate) fn stream_redirect_policy() -> reqwest::redirect::Policy {
     })
 }
 
+pub(crate) fn full_content_range_length(value: &str) -> Option<u64> {
+    let (unit, span) = value.split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (end, total) = span.strip_prefix("0-")?.split_once('/')?;
+    let length = end.parse::<u64>().ok()?.checked_add(1)?;
+    (total.parse::<u64>().ok()? == length).then_some(length)
+}
+
 async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .redirect(stream_redirect_policy())
