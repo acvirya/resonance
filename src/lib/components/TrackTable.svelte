@@ -129,18 +129,20 @@
     selection.all(rows.map((track) => track.id));
   }
   function selectAll() {
-    if (!source) {
+    if (!source && !desktop) {
       selection.all(order);
       return;
     }
-    const rows = list?.querySelectorAll<HTMLElement>('[data-virtual-index]') ?? [];
-    const host = list?.closest('main')?.getBoundingClientRect();
-    const top = stickyHeader?.getBoundingClientRect().bottom ?? host?.top ?? 0;
+    if (!list) return;
+    const rows = list.querySelectorAll<HTMLElement>('[data-virtual-index]');
+    const host = list.closest('main')?.getBoundingClientRect();
+    const top = Math.max(host?.top ?? 0, stickyHeader?.getBoundingClientRect().bottom ?? 0);
+    if (desktop) clearSelection();
     for (const row of rows) {
       const bounds = row.getBoundingClientRect();
       if (bounds.bottom <= top || bounds.top >= (host?.bottom ?? window.innerHeight)) continue;
       const index = Number(row.dataset.virtualIndex);
-      const track = source.get(index);
+      const track = source ? source.get(index) : tracks[index];
       if (track) include(track, index);
     }
   }
@@ -273,7 +275,11 @@
       cancelPress();
       clearSelection();
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && selection.active) {
+    if (
+      (desktop || selection.active) &&
+      (event.ctrlKey || event.metaKey) &&
+      event.key.toLowerCase() === 'a'
+    ) {
       event.preventDefault();
       selectAll();
     }
@@ -350,6 +356,19 @@
     {/if}
     {#if count}
       <div class="border-b border-zinc-800">
+        {#if desktop || !selection.active}
+          <div
+            role="group"
+            aria-label="Track columns"
+            class="track-grid h-8 items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
+          >
+            <span class="hidden text-center sm:block">#</span><span>Title</span><span
+              class="hidden lg:block">Album</span
+            >{#if desktop}<span class="hidden pr-14 text-right sm:block">Duration</span>{:else}<span
+                class="text-right">Actions</span
+              >{/if}
+          </div>
+        {/if}
         {#if selection.active}
           <TrackSelectionBar
             bind:this={selectionBar}
@@ -358,19 +377,8 @@
             {playlistId}
             onselectall={selectAll}
             selectLabel={source ? 'Select visible tracks' : 'Select loaded tracks'}
+            showControls={!desktop}
           />
-        {:else}
-          <div
-            role="group"
-            aria-label="Track columns"
-            class="track-grid items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3 {desktop ? 'h-11' : 'h-8'}"
-          >
-            <span class="hidden text-center sm:block">#</span><span>Title</span><span
-              class="hidden lg:block">Album</span
-            >{#if desktop}<span class="hidden pr-14 text-right sm:block">Duration</span>{:else}<span
-                class="text-right">Actions</span
-              >{/if}
-          </div>
         {/if}
       </div>
     {/if}
@@ -396,6 +404,7 @@
           {@const playing = current && player.isPlaying && player.isLoaded(track)}
           {@const playable = isPlayable(track)}
           {@const favorite = library.isFavorite(track)}
+          {@const selected = selection.ids.has(track.id)}
           {@const name = preferences.displayTitle(track)?.trim() || 'Untitled track'}
           {@const playLabel = current
             ? playing
@@ -405,10 +414,10 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             oncontextmenu={(event) => rightClick(event, track, index)}
-            class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selection.ids.has(
-              track.id,
-            )
-              ? 'bg-emerald-400/10 ring-1 ring-emerald-400/30 ring-inset'
+            class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selected
+              ? desktop
+                ? 'bg-emerald-400/10'
+                : 'bg-emerald-400/10 ring-1 ring-emerald-400/30 ring-inset'
               : current
                 ? 'bg-emerald-400/5'
                 : 'hover:bg-zinc-900/70'}"
@@ -421,8 +430,8 @@
               ondblclick={(e) => doubleClickTrack(e, track)}
               onpointerdown={(e) => startPress(e, index)}
               onkeydown={(e) => rowKey(e, track, index)}
-              aria-selected={selection.active ? selection.ids.has(track.id) : undefined}
-              aria-keyshortcuts={desktop ? 'Enter Space Shift+F10' : undefined}
+              aria-selected={desktop || selection.active ? selected : undefined}
+              aria-keyshortcuts={desktop ? 'Enter Space Shift+F10 Control+A Meta+A' : undefined}
               aria-label={playable ? playLabel : `Cannot play ${name}`}
               title={desktop ? `${playLabel} (double-click)` : playLabel}
               class="absolute inset-0 z-0 rounded-xl"
@@ -431,7 +440,7 @@
               class="pointer-events-none relative z-10 hidden items-center justify-center font-mono text-xs text-zinc-500 sm:flex"
               aria-hidden="true"
             >
-              {#if selection.active}{#if selection.ids.has(track.id)}<Check
+              {#if !desktop && selection.active}{#if selected}<Check
                     class="h-4 w-4 text-emerald-400"
                   />{:else}<span class="h-4 w-4 rounded border border-zinc-600"
                   ></span>{/if}{:else if playing}<Pause

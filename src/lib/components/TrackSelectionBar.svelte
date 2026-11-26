@@ -14,12 +14,14 @@
     playlistId,
     onselectall,
     selectLabel,
+    showControls,
   }: {
     selection: TrackSelection;
     tracks: Track[];
     playlistId?: string;
     onselectall: () => void;
     selectLabel: string;
+    showControls: boolean;
   } = $props();
   let selected = $derived(tracks.filter((track) => selection.ids.has(track.id)));
   let confirming = $state(false),
@@ -76,32 +78,34 @@
   }
 </script>
 
-<div class="flex h-11 min-w-0 items-center justify-between gap-2 text-xs">
-  <span role="status" class="font-medium text-emerald-300">{selected.length} selected</span>
-  <div class="flex items-center gap-1">
-    <button
-      class="button-secondary px-3 sm:px-4"
-      aria-label={selectLabel}
-      title={selectLabel}
-      disabled={saving}
-      onclick={onselectall}
-      ><CheckCheck class="h-4 w-4" /><span class="hidden text-xs sm:inline">{selectLabel}</span
-      ></button
-    >
-    <button
-      class="icon-button"
-      aria-label="Actions for selected tracks"
-      disabled={!selected.length || saving}
-      onclick={openActions}><MoreHorizontal class="h-5 w-5" /></button
-    >
-    <button
-      class="icon-button"
-      aria-label="Clear track selection"
-      disabled={saving}
-      onclick={() => selection.clear()}><X class="h-4 w-4" /></button
-    >
+{#if showControls}
+  <div class="flex h-11 min-w-0 items-center justify-between gap-2 text-xs">
+    <span role="status" class="font-medium text-emerald-300">{selected.length} selected</span>
+    <div class="flex items-center gap-1">
+      <button
+        class="button-secondary px-3 sm:px-4"
+        aria-label={selectLabel}
+        title={selectLabel}
+        disabled={saving}
+        onclick={onselectall}
+        ><CheckCheck class="h-4 w-4" /><span class="hidden text-xs sm:inline">{selectLabel}</span
+        ></button
+      >
+      <button
+        class="icon-button"
+        aria-label="Actions for selected tracks"
+        disabled={!selected.length || saving}
+        onclick={openActions}><MoreHorizontal class="h-5 w-5" /></button
+      >
+      <button
+        class="icon-button"
+        aria-label="Clear track selection"
+        disabled={saving}
+        onclick={() => selection.clear()}><X class="h-4 w-4" /></button
+      >
+    </div>
   </div>
-</div>
+{/if}
 {#if confirming}
   <div
     class="my-2 space-y-3 rounded-xl border border-rose-900 bg-zinc-900 p-4"

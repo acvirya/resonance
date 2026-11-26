@@ -418,18 +418,31 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await first.click();
   await expect(first).toHaveAttribute('aria-selected', 'true');
   expect((await first.boundingBox())!.y).toBe(initialY);
+  const columns = page.getByRole('group', { name: 'Track columns' });
+  await expect(columns.getByText('Title', { exact: true })).toBeVisible();
+  await expect(first.locator('..').getByText('1', { exact: true })).toBeVisible();
+  await expect(first.locator('..')).toHaveClass(/bg-emerald-400\/10/);
+  await expect(page.getByRole('status').filter({ hasText: /^\d+ selected$/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Select (visible|loaded) tracks/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Actions for selected tracks' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Clear track selection' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Actions for Song 00000' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Add Song 00000 to favorites' })).toBeVisible();
+  const selectedRows = page.getByRole('row', { selected: true });
   await trackRow(page, 1).click({ modifiers: ['Control'] });
-  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await expect(selectedRows).toHaveCount(2);
   await trackRow(page, 4).click({ modifiers: ['Shift'] });
-  await expect(page.getByText('4 selected', { exact: true })).toBeVisible();
+  await expect(selectedRows).toHaveCount(4);
   await expect(first).toHaveAttribute('aria-selected', 'false');
   await expect(trackRow(page, 3)).toHaveAttribute('aria-selected', 'true');
 
   await trackRow(page, 3).click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Queue selected last' })).toBeVisible();
-  await page.keyboard.press('Escape');
+  await page.getByRole('menuitem', { name: 'Remove selected from Collections' }).click();
+  const confirmation = page.getByRole('alertdialog', { name: 'Remove selected tracks' });
+  await expect(confirmation.getByText('Remove 4 tracks from Collections?')).toBeVisible();
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(selectedRows).toHaveCount(4);
   await trackRow(page, 6).click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Edit Metadata' })).toBeVisible();
   await expect(trackRow(page, 6)).toHaveAttribute('aria-selected', 'true');
@@ -437,7 +450,7 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await page.keyboard.press('Escape');
 
   await first.click();
-  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await expect(selectedRows).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
   await trackRow(page, 5).dblclick({ position: { x: 80, y: 8 } });
   const playing = page.getByRole('row', { name: 'Pause Song 00005', exact: true });
@@ -449,6 +462,59 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await expect(page.getByRole('menuitem', { name: 'Open in YouTube' })).toBeVisible();
 });
 
+for (const { path, platform, modifier } of [
+  { path: '/collections', platform: 'linux', modifier: 'Control' },
+  { path: '/explore', platform: 'macos', modifier: 'Meta' },
+] as const) {
+  test(`${modifier}+A on desktop selects only visible tracks in ${path}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 620 });
+    await installTauriFixture(page, { trackCount: 60, remoteCount: 30, platform });
+    await page.goto(path);
+    if (path === '/explore') {
+      await page.getByLabel('Search online').fill('fixture');
+      await page.getByRole('button', { name: 'Search', exact: true }).click();
+    }
+    const list = page.getByRole('list', { name: 'Track list', exact: true });
+    const main = page.getByRole('main');
+    const selected = list.getByRole('row', { selected: true });
+    const first = trackRow(page, 0);
+    const compareVisibleRows = async () => {
+      const header = await page.getByRole('group', { name: 'Track columns' }).boundingBox();
+      const pane = await main.boundingBox();
+      const visible = await list.getByRole('row').evaluateAll(
+        (rows, { top, bottom }) =>
+          rows
+            .filter((row) => {
+              const bounds = row.getBoundingClientRect();
+              return bounds.bottom > top && bounds.top < bottom;
+            })
+            .map((row) => row.getAttribute('aria-label')),
+        { top: header!.y + header!.height + 1, bottom: pane!.y + pane!.height },
+      );
+      expect(visible.length).toBeGreaterThan(1);
+      expect(await list.getByRole('row').count()).toBeGreaterThan(visible.length);
+      expect(
+        await selected.evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))),
+      ).toEqual(visible);
+    };
+    await expect(first).toHaveAttribute('aria-selected', 'false');
+    await first.press(`${modifier}+a`);
+    await compareVisibleRows();
+
+    await main.evaluate((element) => {
+      element.scrollTop = 640;
+    });
+    await trackRow(page, 12).press(`${modifier}+a`);
+    await compareVisibleRows();
+    await main.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await expect(first).toHaveAttribute('aria-selected', 'false');
+    await first.press('Escape');
+    await expect(selected).toHaveCount(0);
+  });
+}
+
 test('desktop supports Command-click, keyboard playback, and a single tap on a touch display', async ({
   page,
 }) => {
@@ -456,12 +522,14 @@ test('desktop supports Command-click, keyboard playback, and a single tap on a t
   await page.goto('/collections');
   await trackRow(page, 1).click();
   await trackRow(page, 2).click({ modifiers: ['Meta'] });
-  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  const selectedRows = page.getByRole('row', { selected: true });
+  await expect(selectedRows).toHaveCount(2);
   await trackRow(page, 2).press('Space');
-  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await expect(selectedRows).toHaveCount(1);
   await trackRow(page, 1).press('Enter');
   await expect(page.getByRole('row', { name: 'Pause Song 00001', exact: true })).toBeVisible();
-  await page.getByLabel('Clear track selection').click();
+  await page.keyboard.press('Escape');
+  await expect(selectedRows).toHaveCount(0);
 
   const point = await trackPoint(page, 3);
   const cdp = await page.context().newCDPSession(page);
