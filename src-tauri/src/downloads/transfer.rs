@@ -1,12 +1,13 @@
+mod ranges;
+
 use crate::{
     media_storage::{Asset, MediaStorage, cache::audio_extension},
     youtube_resolver::{
         StreamInfo, YoutubeResolver, full_content_range_length, stream_redirect_policy,
     },
 };
-use futures_util::StreamExt;
 use reqwest::{
-    Client, Response, StatusCode,
+    Client, IntoUrl, RequestBuilder, Response, StatusCode,
     header::{ACCEPT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, IF_RANGE, RANGE},
 };
 use std::{
@@ -14,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::io::{AsyncWriteExt, BufWriter};
+
+use self::ranges::{RANGE_BYTES, RangeDownload};
 
 pub(super) struct Audio {
     pub(super) staging: Option<tempfile::NamedTempFile>,
@@ -48,13 +51,15 @@ pub(super) async fn obtain_audio(
     download_audio(storage, &client, &stream, progress).await
 }
 
-async fn request_audio(
-    client: &Client,
-    stream: &StreamInfo,
-) -> Result<(Response, Option<u64>), String> {
-    let send = |use_range| {
-        let mut request = client.get(&stream.url).header(ACCEPT_ENCODING, "identity");
-        for (name, value) in &stream.headers {
+struct AudioRequests<'a> {
+    client: &'a Client,
+    stream: &'a StreamInfo,
+}
+
+impl AudioRequests<'_> {
+    fn get(&self, url: impl IntoUrl) -> RequestBuilder {
+        let mut request = self.client.get(url).header(ACCEPT_ENCODING, "identity");
+        for (name, value) in &self.stream.headers {
             if ![RANGE, IF_RANGE, ACCEPT_ENCODING]
                 .iter()
                 .any(|header| header.as_str().eq_ignore_ascii_case(name))
@@ -62,30 +67,38 @@ async fn request_audio(
                 request = request.header(name, value);
             }
         }
-        if use_range {
-            request = request.header(RANGE, "bytes=0-");
-        }
-        request.send()
-    };
+        request
+    }
+}
 
-    // YouTube can serve the same audio faster with a Range request. An open-ended
-    // range transfers the full object without adding parallel requests per track.
-    let response = send(true).await.map_err(|e| e.to_string())?;
+async fn request_audio(requests: &AudioRequests<'_>) -> Result<(Response, Option<u64>), String> {
+    let response = requests
+        .get(&requests.stream.url)
+        .header(RANGE, "bytes=0-")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     match full_audio_size(&response) {
         Ok(size) => Ok((response, size)),
-        Err(_)
-            if matches!(
-                response.status(),
-                StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE
-            ) =>
-        {
+        Err(_) if can_retry_range(response.status()) => {
             drop(response);
-            let response = send(false).await.map_err(|e| e.to_string())?;
+            let response = requests
+                .get(&requests.stream.url)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
             let size = full_audio_size(&response)?;
             Ok((response, size))
         }
         Err(error) => Err(error),
     }
+}
+
+fn can_retry_range(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE
+    )
 }
 
 fn full_audio_size(response: &Response) -> Result<Option<u64>, String> {
@@ -113,8 +126,63 @@ async fn download_audio(
     stream: &StreamInfo,
     progress: impl Fn(Option<f64>),
 ) -> Result<Audio, String> {
+    let requests = AudioRequests { client, stream };
+    // An open-ended range can still be paced by the CDN for long recordings.
+    let response = requests
+        .get(&stream.url)
+        .header(RANGE, format!("bytes=0-{}", RANGE_BYTES - 1))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let response = if let Some(ranges) = RangeDownload::from_first_response(&response) {
+        match write_audio(
+            storage,
+            response,
+            Some(ranges.total()),
+            Some(ranges),
+            &requests,
+            &progress,
+        )
+        .await?
+        {
+            WrittenAudio::Complete(audio) => return Ok(audio),
+            WrittenAudio::RangeRejected(response) => {
+                progress(None);
+                response
+            }
+        }
+    } else {
+        response
+    };
+    // A failed If-Range can return a complete new object. Use it from byte zero.
+    let (response, expected) = match full_audio_size(&response) {
+        Ok(size) => (response, size),
+        Err(_) if can_retry_range(response.status()) => {
+            drop(response);
+            request_audio(&requests).await?
+        }
+        Err(error) => return Err(error),
+    };
+    match write_audio(storage, response, expected, None, &requests, &progress).await? {
+        WrittenAudio::Complete(audio) => Ok(audio),
+        WrittenAudio::RangeRejected(_) => unreachable!("no follow-up ranges requested"),
+    }
+}
+
+enum WrittenAudio {
+    Complete(Audio),
+    RangeRejected(Response),
+}
+
+async fn write_audio(
+    storage: &MediaStorage,
+    mut response: Response,
+    expected: Option<u64>,
+    ranges: Option<RangeDownload>,
+    requests: &AudioRequests<'_>,
+    progress: &impl Fn(Option<f64>),
+) -> Result<WrittenAudio, String> {
     const SPACE_CHECK_BYTES: u64 = 8 * 1024 * 1024;
-    let (response, expected) = request_audio(client, stream).await?;
     storage.ensure_space(expected.unwrap_or(SPACE_CHECK_BYTES).saturating_mul(2))?;
     let mime = response
         .headers()
@@ -128,46 +196,61 @@ async fn download_audio(
     let staging = storage.run(|media| media.stage()).await?;
     let file = tokio::fs::File::from_std(staging.reopen().map_err(|e| e.to_string())?);
     let mut file = BufWriter::with_capacity(128 * 1024, file);
-    let mut chunks = response.bytes_stream();
     let mut written = 0u64;
     let mut last_progress = Instant::now() - Duration::from_secs(1);
-    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(30), chunks.next())
-        .await
-        .map_err(|_| "The download connection is not responding")?
-    {
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        let total = written + chunk.len() as u64;
-        if expected.is_some_and(|size| total > size) {
-            return Err("The audio download exceeds the expected size".into());
+    loop {
+        let part_end = ranges
+            .as_ref()
+            .map_or(expected, |ranges| Some(ranges.end(written)));
+        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(30), response.chunk())
+            .await
+            .map_err(|_| "The download connection is not responding")?
+            .map_err(|e| e.to_string())?
+        {
+            let total = written + chunk.len() as u64;
+            if part_end.is_some_and(|end| total > end) {
+                return Err("The audio download exceeds the expected size".into());
+            }
+            if written / SPACE_CHECK_BYTES != total / SPACE_CHECK_BYTES {
+                storage.ensure_space(chunk.len() as u64)?;
+            }
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            written = total;
+            if last_progress.elapsed() >= Duration::from_millis(200) {
+                progress(
+                    expected
+                        .filter(|n| *n > 0)
+                        .map(|n| (written as f64 / n as f64 * 100.).min(99.)),
+                );
+                last_progress = Instant::now();
+            }
         }
-        if written / SPACE_CHECK_BYTES != total / SPACE_CHECK_BYTES {
-            storage.ensure_space(chunk.len() as u64)?;
+        if written == 0 || part_end.is_some_and(|end| written != end) {
+            return Err("The audio download is incomplete".into());
         }
-        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        written = total;
-        if last_progress.elapsed() >= Duration::from_millis(200) {
-            progress(
-                expected
-                    .filter(|n| *n > 0)
-                    .map(|n| (written as f64 / n as f64 * 100.).min(99.)),
-            );
-            last_progress = Instant::now();
+        let Some(ranges) = ranges.as_ref().filter(|r| written < r.total()) else {
+            break;
+        };
+        response = ranges.request(requests, written).await?;
+        match response.status() {
+            StatusCode::PARTIAL_CONTENT if ranges.matches(&response, written) => (),
+            StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE => {
+                return Ok(WrittenAudio::RangeRejected(response));
+            }
+            status => return Err(format!("The audio server returned HTTP {status}")),
         }
-    }
-    if written == 0 || expected.is_some_and(|n| n != written) {
-        return Err("The audio download is incomplete".into());
     }
     file.flush().await.map_err(|e| e.to_string())?;
     file.into_inner()
         .sync_all()
         .await
         .map_err(|e| e.to_string())?;
-    Ok(Audio {
+    Ok(WrittenAudio::Complete(Audio {
         path: staging.path().to_owned(),
         staging: Some(staging),
         extension,
         mime,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -244,7 +327,7 @@ mod tests {
     async fn downloads_a_complete_chunked_range_with_original_audio_bytes() {
         let (stream, server) = serve(|headers| {
             assert_eq!(headers.get_all(RANGE).iter().count(), 1);
-            assert_eq!(headers[RANGE], "bytes=0-");
+            assert_eq!(headers[RANGE], format!("bytes=0-{}", RANGE_BYTES - 1));
             assert_eq!(headers[ACCEPT_ENCODING], "identity");
             assert_eq!(headers["user-agent"], "Resonance test");
             assert!(!headers.contains_key(IF_RANGE));
@@ -294,7 +377,11 @@ mod tests {
                 HttpResponse::new(Body::from("complete"))
             })
             .await;
-            let (response, size) = request_audio(&Client::new(), &stream).await.unwrap();
+            let requests = AudioRequests {
+                client: &Client::new(),
+                stream: &stream,
+            };
+            let (response, size) = request_audio(&requests).await.unwrap();
             assert_eq!(size, Some(8));
             assert_eq!(response.bytes().await.unwrap(), "complete");
             assert_eq!(count.load(Ordering::Relaxed), expected_requests);
@@ -323,6 +410,123 @@ mod tests {
             .await;
             let result = download_audio(catalogue.storage(), &Client::new(), &stream, |_| {}).await;
             assert_eq!(result.err().as_deref(), Some(message));
+            assert_eq!(
+                std::fs::read_dir(root.path().join("staging"))
+                    .unwrap()
+                    .count(),
+                0
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn writes_consecutive_ranges_with_the_same_validator_and_a_short_final_part() {
+        use reqwest::header::{DATE, LAST_MODIFIED};
+        const MODIFIED: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
+        const TOTAL: u64 = 2 * RANGE_BYTES + 3;
+
+        let count = Arc::new(AtomicUsize::new(0));
+        let requests = count.clone();
+        let (stream, server) = serve(move |headers| {
+            let index = requests.fetch_add(1, Ordering::Relaxed) as u64;
+            assert!(index < 3);
+            let start = index * RANGE_BYTES;
+            let end = (start + RANGE_BYTES).min(TOTAL) - 1;
+            assert_eq!(headers[RANGE], format!("bytes={start}-{end}"));
+            if index > 0 {
+                assert_eq!(headers[IF_RANGE], MODIFIED);
+            }
+            HttpResponse::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(CONTENT_RANGE, format!("bytes {start}-{end}/{TOTAL}"))
+                .header(CONTENT_TYPE, "audio/mp4")
+                .header(LAST_MODIFIED, MODIFIED)
+                .header(DATE, "Tue, 02 Jan 2024 00:00:00 GMT")
+                .body(Body::from(vec![index as u8; (end + 1 - start) as usize]))
+                .unwrap()
+        })
+        .await;
+
+        let root = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(root.path()).unwrap();
+        let audio = download_audio(catalogue.storage(), &Client::new(), &stream, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(count.load(Ordering::Relaxed), 3);
+        let bytes = std::fs::read(audio.path).unwrap();
+        assert_eq!(bytes.len() as u64, TOTAL);
+        assert!(
+            bytes
+                .chunks(RANGE_BYTES as usize)
+                .enumerate()
+                .all(|(index, chunk)| { chunk.iter().all(|byte| *byte == index as u8) })
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn restarts_safely_if_a_later_range_changes_or_returns_a_complete_object() {
+        use reqwest::header::ETAG;
+        let total = RANGE_BYTES + 3;
+        for replacement_is_complete in [false, true] {
+            let count = Arc::new(AtomicUsize::new(0));
+            let requests = count.clone();
+            let (stream, server) = serve(move |headers| {
+                let index = requests.fetch_add(1, Ordering::Relaxed);
+                let builder = HttpResponse::builder().header(CONTENT_TYPE, "audio/mp4");
+                match index {
+                    0 => builder
+                        .status(StatusCode::PARTIAL_CONTENT)
+                        .header(
+                            CONTENT_RANGE,
+                            format!("bytes 0-{}/{total}", RANGE_BYTES - 1),
+                        )
+                        .header(ETAG, "\"original\"")
+                        .body(Body::from(vec![0; RANGE_BYTES as usize]))
+                        .unwrap(),
+                    1 => {
+                        assert_eq!(headers[RANGE], format!("bytes={RANGE_BYTES}-{}", total - 1));
+                        assert_eq!(headers[IF_RANGE], "\"original\"");
+                        if replacement_is_complete {
+                            return builder.body(Body::from("replacement")).unwrap();
+                        }
+                        builder
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header(
+                                CONTENT_RANGE,
+                                format!("bytes {RANGE_BYTES}-{}/{total}", total - 1),
+                            )
+                            .header(ETAG, "\"changed\"")
+                            .body(Body::from("new"))
+                            .unwrap()
+                    }
+                    2 if !replacement_is_complete => {
+                        assert_eq!(headers[RANGE], "bytes=0-");
+                        assert!(!headers.contains_key(IF_RANGE));
+                        builder.body(Body::from("replacement")).unwrap()
+                    }
+                    _ => panic!("Unexpected request"),
+                }
+            })
+            .await;
+            let root = tempfile::tempdir().unwrap();
+            let catalogue = Catalogue::new(root.path()).unwrap();
+            let audio = download_audio(catalogue.storage(), &Client::new(), &stream, |_| {})
+                .await
+                .unwrap();
+            assert_eq!(std::fs::read(&audio.path).unwrap(), b"replacement");
+            assert_eq!(
+                count.load(Ordering::Relaxed),
+                if replacement_is_complete { 2 } else { 3 }
+            );
+            assert_eq!(
+                std::fs::read_dir(root.path().join("staging"))
+                    .unwrap()
+                    .count(),
+                1
+            );
+            drop(audio);
             assert_eq!(
                 std::fs::read_dir(root.path().join("staging"))
                     .unwrap()

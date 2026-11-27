@@ -440,13 +440,30 @@ pub(crate) fn stream_redirect_policy() -> reqwest::redirect::Policy {
 }
 
 pub(crate) fn full_content_range_length(value: &str) -> Option<u64> {
-    let (unit, span) = value.split_once(' ')?;
-    if !unit.eq_ignore_ascii_case("bytes") {
-        return None;
+    let range = ContentRange::parse(value)?;
+    (range.start == 0 && range.end + 1 == range.total).then_some(range.total)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ContentRange {
+    pub start: u64,
+    pub end: u64,
+    pub total: u64,
+}
+
+impl ContentRange {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        let (unit, span) = value.split_once(' ')?;
+        if !unit.eq_ignore_ascii_case("bytes") {
+            return None;
+        }
+        let (offsets, total) = span.split_once('/')?;
+        let (start, end) = offsets.split_once('-')?;
+        let start = start.parse().ok()?;
+        let end = end.parse().ok()?;
+        let total = total.parse().ok()?;
+        (start <= end && end < total).then_some(Self { start, end, total })
     }
-    let (end, total) = span.strip_prefix("0-")?.split_once('/')?;
-    let length = end.parse::<u64>().ok()?.checked_add(1)?;
-    (total.parse::<u64>().ok()? == length).then_some(length)
 }
 
 async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
