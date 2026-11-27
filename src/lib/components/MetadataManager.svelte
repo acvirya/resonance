@@ -4,7 +4,12 @@
   import { listen } from '@tauri-apps/api/event';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { metadataAi, metadataChanged, metadataPageSize } from '$lib/services/metadata-ai';
+  import {
+    metadataAi,
+    metadataChanged,
+    metadataConnectionMessage,
+    metadataPageSize,
+  } from '$lib/services/metadata-ai';
   import { RangeLoader } from '$lib/services/range-loader.svelte';
   import Drawer from './Drawer.svelte';
   import VirtualList from './VirtualList.svelte';
@@ -61,6 +66,7 @@
   let clock = $state(Date.now());
   let retryAt = $derived(settings?.retryAt && settings.retryAt > clock ? settings.retryAt : null);
   let settingsRequest = 0;
+  let connectionMessage = $derived(settings ? metadataConnectionMessage(settings) : null);
 
   function navigate(filter: MetadataCategory, history = false, track: string | null = null) {
     const url = new URL(page.url);
@@ -201,18 +207,18 @@
 {#if native}
   <div class="min-w-0 space-y-4">
     {#if settings}
-      <MetadataModelSettings
-        configuration={settings.configuration}
-        onsaved={() => void loadSettings()}
-      />
-      {#if settings.credentialError || !settings.openRouterKeySaved || settings.paused}
+      {#key settings.configuration.openAiAuth}
+        <MetadataModelSettings
+          configuration={settings.configuration}
+          onsaved={() => void loadSettings()}
+        />
+      {/key}
+      {#if connectionMessage}
         <div
           class="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200"
           role="status"
         >
-          {settings.credentialError ??
-            settings.paused ??
-            'Add an OpenRouter API key to start extraction.'}
+          {connectionMessage}
           {#if settings.paused}
             <button
               class="button-secondary"
@@ -247,6 +253,7 @@
         <MetadataUsageHistory
           {revision}
           {trackId}
+          chatGptConnected={settings?.chatGpt.connected ?? false}
           ontrack={(id) => navigate(category.id, true, id)}
         />
       {/key}
@@ -415,7 +422,7 @@
     {heading}
     busy={!!mutation}
     onclose={() => (reviewJob = undefined)}
-    fallbackFocus='[aria-label="Search metadata tracks"]'
+    fallbackFocus={'[aria-label="Search metadata tracks"]'}
   >
     <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
       {@render currentMetadata(job)}

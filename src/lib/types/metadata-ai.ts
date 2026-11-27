@@ -1,11 +1,15 @@
 import type { Track } from './music';
 
 export type MetadataCategory = 'queue' | 'confirmation' | 'extracted';
-export type MetadataKey = 'openRouter';
+export type MetadataService = 'openrouter' | 'openai';
+export type MetadataKey = 'openRouter' | 'openAi';
+export type OpenAiAuth = 'apiKey' | 'chatGpt';
 
 export interface MetadataConfiguration {
   autoExtract: boolean;
   overrideYoutubeMusic: boolean;
+  service: MetadataService;
+  openAiAuth: OpenAiAuth;
   model: string;
   provider: string;
   reasoning: string;
@@ -14,6 +18,8 @@ export interface MetadataConfiguration {
 export interface MetadataSettings {
   configuration: MetadataConfiguration;
   openRouterKeySaved: boolean;
+  openAiKeySaved: boolean;
+  chatGpt: { connected: boolean; email: string | null };
   credentialError: string | null;
   paused: string | null;
   retryAt: number | null;

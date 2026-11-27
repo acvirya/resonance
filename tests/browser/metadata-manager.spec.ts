@@ -148,7 +148,7 @@ test('saves model, provider and valid reasoning automatically across tabs and re
 }) => {
   await installTauriFixture(page);
   await page.goto('/collections?tab=metadata');
-  const model = page.getByRole('button', { name: 'Choose OpenRouter model' });
+  const model = page.getByRole('button', { name: 'Choose extraction model' });
   await model.click();
   await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill('gpt-oss-20b');
   await page.getByRole('button', { name: /GPT OSS 20B/ }).click();
@@ -189,7 +189,7 @@ test('shows the Batch wait and retention and protects a submitted job from dupli
 }) => {
   await installTauriFixture(page, { metadataBatch: true });
   await page.goto('/collections?tab=metadata');
-  const model = page.getByRole('button', { name: 'Choose OpenRouter model' });
+  const model = page.getByRole('button', { name: 'Choose extraction model' });
   await model.click();
   await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill(':batch');
   await page.getByRole('button', { name: /Plain Text/ }).click();
@@ -197,6 +197,49 @@ test('shows the Batch wait and retention and protects a submitted job from dupli
   await expect(page.getByText('Saving model settings…')).toBeHidden();
   await expect(page.getByText(/Waiting for OpenRouter Batch/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+});
+
+test('keeps OpenAI connection modes and model catalogues separate across reloads', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.goto('/settings');
+  const connection = page.getByRole('button', { name: 'OpenAI connection' });
+  const key = page.getByLabel('OpenAI API key', { exact: true });
+  await expect(key).toBeVisible();
+  await connection.click();
+  await page.getByRole('option', { name: 'ChatGPT sign-in' }).click();
+  await expect(key).toHaveCount(0);
+  await page.getByRole('button', { name: 'Continue with ChatGPT' }).click();
+  const welcome = page.getByRole('alertdialog', { name: 'You’re using your ChatGPT plan' });
+  await expect(welcome).toBeVisible();
+  await welcome.getByRole('button', { name: 'Got it' }).click();
+  await expect(page.getByText('Signed in as resonance@example.test')).toBeVisible();
+  await page.reload();
+  await expect(connection).toHaveText('ChatGPT sign-in');
+  await expect(key).toHaveCount(0);
+
+  await page.goto('/collections?tab=metadata');
+  const model = page.getByRole('button', { name: 'Choose extraction model' });
+  await model.click();
+  const catalogue = page.getByRole('region', { name: 'Model catalogue' });
+  await expect(catalogue.getByText('openrouter/z-ai/glm-5.3-flash')).toBeVisible();
+  await catalogue.getByRole('button', { name: 'OpenAI', exact: true }).click();
+  await expect(catalogue.getByText('openrouter/z-ai/glm-5.3-flash')).toHaveCount(0);
+  await catalogue.getByRole('button', { name: /GPT-6.2 Sol/ }).click();
+  await expect(model).toHaveAttribute('title', 'openai/openai/gpt-6.2-sol');
+  await expect(page.getByText('Using ChatGPT plan')).toBeVisible();
+  await expect(page.getByText(/USD per 1M tokens/)).toHaveCount(0);
+  await page.reload();
+  await expect(model).toHaveText('GPT-6.2 Sol');
+
+  await page.goto('/settings');
+  await connection.click();
+  await page.getByRole('option', { name: 'API key', exact: true }).click();
+  await expect(key).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Disconnect ChatGPT' })).toHaveCount(0);
+  await page.goto('/collections?tab=metadata');
+  await expect(model).toHaveText('Choose a model');
 });
 
 test('confirms both scan scopes and retains override when automatic extraction is paused', async ({
@@ -331,7 +374,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(page.getByText('Reviewed fixture title', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Usage History' }).click();
-  await expect(page.getByText('OpenRouter cost reported')).toBeVisible();
+  await expect(page.getByText('Reported cost')).toBeVisible();
   await expect(page.getByRole('definition').filter({ hasText: '$0.00018' })).toBeVisible();
   await page.getByRole('button', { name: 'YouTube Fixture', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'YouTube Fixture', exact: true })).toBeVisible();

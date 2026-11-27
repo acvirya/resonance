@@ -294,7 +294,7 @@ fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime
     }
 }
 
-fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
+pub(super) fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
     let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
     value
         .parse::<u64>()

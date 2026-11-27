@@ -4618,6 +4618,7 @@ dependencies = [
  "keyring",
  "lofty",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

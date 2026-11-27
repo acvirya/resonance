@@ -39,6 +39,7 @@ rusqlite = { version = "0.38", features = ["bundled"] }
 sha2 = "0.10"
 fs2 = "0.4"
 zeroize = "1"
+ring = "0.17"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 keyring = "4.2"

@@ -8,6 +8,9 @@ use zeroize::Zeroizing;
 #[serde(rename_all = "camelCase")]
 pub enum ProviderKey {
     OpenRouter,
+    OpenAi,
+    #[serde(skip_deserializing)]
+    ChatGptVault,
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -15,6 +18,8 @@ fn entry(root: &Path, provider: ProviderKey) -> Result<keyring::Entry> {
     let profile = source_key(&root.to_string_lossy());
     let account = match provider {
         ProviderKey::OpenRouter => "openrouter",
+        ProviderKey::OpenAi => "openai",
+        ProviderKey::ChatGptVault => "chatgpt-vault",
     };
     keyring::Entry::new(&format!("com.virya.resonance.metadata.{profile}"), account)
         .map_err(|_| "The system credential store is unavailable".into())
@@ -25,7 +30,7 @@ pub(super) fn get(root: &Path, provider: ProviderKey) -> Result<Option<Zeroizing
     match entry(root, provider)?.get_password() {
         Ok(password) => Ok(Some(Zeroizing::new(password))),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("Could not read the API key from the system credential store".into()),
+        Err(_) => Err("Could not read the credential from the system credential store".into()),
     }
 }
 
@@ -51,7 +56,7 @@ pub(super) fn set(
             outcome => outcome,
         },
     }
-    .map_err(|_| "Could not save the API key to the system credential store".into())
+    .map_err(|_| "Could not save the credential to the system credential store".into())
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]

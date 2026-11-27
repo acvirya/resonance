@@ -1,4 +1,4 @@
-use super::{Proposal, Result, err};
+use super::{OpenAiAuth, Proposal, Result, Service, err};
 use crate::{
     catalogue::{Catalogue, metadata::MetadataEditState},
     history,
@@ -15,6 +15,10 @@ pub struct Configuration {
     pub auto_extract: bool,
     #[serde(default)]
     pub override_youtube_music: bool,
+    #[serde(default)]
+    pub service: Service,
+    #[serde(default)]
+    pub open_ai_auth: OpenAiAuth,
     pub model: String,
     pub provider: String,
     pub reasoning: String,
@@ -25,10 +29,22 @@ impl Default for Configuration {
         Self {
             auto_extract: false,
             override_youtube_music: false,
+            service: Service::default(),
+            open_ai_auth: OpenAiAuth::default(),
             model: "z-ai/glm-5.3-flash".into(),
             provider: String::new(),
             reasoning: "default".into(),
         }
+    }
+}
+
+impl Configuration {
+    pub(super) fn same_route(&self, other: &Self) -> bool {
+        self.service == other.service
+            && self.model == other.model
+            && self.provider == other.provider
+            && self.reasoning == other.reasoning
+            && (self.service != Service::OpenAi || self.open_ai_auth == other.open_ai_auth)
     }
 }
 
@@ -91,6 +107,7 @@ pub struct Outcome {
     pub result: std::result::Result<Proposal, Failure>,
 }
 
+#[derive(Debug)]
 pub struct Failure {
     pub message: String,
     pub retry: bool,
@@ -192,9 +209,9 @@ impl MetadataStore {
             configuration.auto_extract,
             configuration.override_youtube_music,
         );
-        let old_route = (configuration.model.clone(), configuration.provider.clone());
+        let old_route = configuration.clone();
         update(&mut configuration);
-        if old_route.0 != configuration.model || old_route.1 != configuration.provider {
+        if !configuration.same_route(&old_route) {
             tx.execute("DELETE FROM settings WHERE key='metadata_retry_at'", [])
                 .map_err(err)?;
         }
@@ -335,6 +352,15 @@ impl MetadataStore {
     }
 
     pub fn claim_metadata(&self) -> Result<Option<Work>> {
+        self.claim_available_metadata(true, true, None)
+    }
+
+    pub(super) fn claim_available_metadata(
+        &self,
+        submitted: bool,
+        queued: bool,
+        expected: Option<&Configuration>,
+    ) -> Result<Option<Work>> {
         let mut db = self.connect()?;
         // Read-only fast path while the catalogue is idle.
         let priority = if has_setting(&db, "metadata_auto")? {
@@ -344,7 +370,11 @@ impl MetadataStore {
         };
         let batch = configuration(&db)?.model.ends_with(":batch");
         let exists = db
-            .query_row(CLAIM_QUERY, params![now(), priority, batch], |_| Ok(()))
+            .query_row(
+                CLAIM_QUERY,
+                params![now(), priority, batch, submitted, queued],
+                |_| Ok(()),
+            )
             .optional()
             .map_err(err)?
             .is_some();
@@ -359,18 +389,26 @@ impl MetadataStore {
         } else {
             1
         };
-        let batch = configuration(&tx)?.model.ends_with(":batch");
+        let active = configuration(&tx)?;
+        if expected.is_some_and(|expected| !active.same_route(expected)) {
+            return Ok(None);
+        }
+        let batch = active.model.ends_with(":batch");
         let item = tx
-            .query_row(CLAIM_QUERY, params![now(), priority, batch], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, u32>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                ))
-            })
+            .query_row(
+                CLAIM_QUERY,
+                params![now(), priority, batch, submitted, queued],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, u32>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                    ))
+                },
+            )
             .optional()
             .map_err(err)?;
         let Some((id, token, attempt, json, remote_id, batch_configuration)) = item else {
@@ -498,7 +536,7 @@ impl MetadataStore {
         tx.execute(
             "INSERT INTO metadata_usage(youtube_id,title,model,provider,created,status,prompt_tokens,completion_tokens,cached_tokens,cost)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![id, work.track.title, usage.actual_model.as_deref().unwrap_or(&config.model),
+            params![id, work.track.title, config.service.model_id(usage.actual_model.as_deref().unwrap_or(&config.model)),
                 usage.actual_provider.as_deref().unwrap_or(if config.provider.is_empty() { "Automatic" } else { &config.provider }), now(), usage_status, usage.prompt_tokens,
                 usage.completion_tokens, usage.cached_tokens, usage.cost]
         ).map_err(err)?;
@@ -507,8 +545,7 @@ impl MetadataStore {
                 && let Some(delay) = failure.retry_after
             {
                 let active_config = configuration(&tx)?;
-                if active_config.model == config.model && active_config.provider == config.provider
-                {
+                if active_config.same_route(config) {
                     tx.execute(
                         "INSERT INTO settings(key,value) VALUES('metadata_retry_at',?1)
                          ON CONFLICT(key) DO UPDATE SET value=max(CAST(settings.value AS INTEGER),?1)",
@@ -740,10 +777,10 @@ const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_
     FROM metadata_jobs m JOIN tracks t USING(youtube_id)
     WHERE m.youtube_id=coalesce(
         (SELECT job.youtube_id FROM metadata_jobs job JOIN tracks member USING(youtube_id)
-         WHERE job.status='submitted' AND job.due<=?1 AND member.in_library=1
+         WHERE ?4 AND job.status='submitted' AND job.due<=?1 AND member.in_library=1
          ORDER BY job.manual DESC,job.due,job.created,job.youtube_id LIMIT 1),
         (SELECT job.youtube_id FROM metadata_jobs job JOIN tracks member USING(youtube_id)
-         WHERE job.status='queued' AND job.due<=?1 AND member.in_library=1
+         WHERE ?5 AND job.status='queued' AND job.due<=?1 AND member.in_library=1
            AND COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='metadata_retry_at'),0)<=?1
            AND job.manual>=?2
            AND (job.manual=1 OR EXISTS(SELECT 1 FROM metadata_auto_tracks i WHERE i.youtube_id=job.youtube_id))
@@ -760,10 +797,14 @@ impl MetadataStore {
             1
         };
         let batch = configuration(&db)?.model.ends_with(":batch");
-        db.query_row(CLAIM_QUERY, params![now(), priority, batch], |_| Ok(()))
-            .optional()
-            .map(|result| result.is_some())
-            .map_err(err)
+        db.query_row(
+            CLAIM_QUERY,
+            params![now(), priority, batch, true, true],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|result| result.is_some())
+        .map_err(err)
     }
 }
 

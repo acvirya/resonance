@@ -1,7 +1,11 @@
 use super::{
-    CHANGED, Configuration, Failure, MetadataStore, Outcome, Result, Usage, Work, credentials,
+    CHANGED, Configuration, Failure, MetadataStore, OpenAiAuth, Outcome, Result, Service, Usage,
+    Work,
+    chatgpt::ChatGpt,
+    credentials,
     credentials::ProviderKey,
     err,
+    openai::OpenAi,
     providers::{BatchPoll, Providers},
 };
 use crate::youtube_resolver::YoutubeResolver;
@@ -14,6 +18,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
+use zeroize::Zeroizing;
 
 const BATCH_POLL_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -45,6 +50,8 @@ impl Step {
 #[derive(Clone)]
 pub struct MetadataExtractor {
     pub(super) providers: Providers,
+    pub(super) openai: OpenAi,
+    pub(super) chatgpt: ChatGpt,
     pub(super) resolver: YoutubeResolver,
     pub(super) pause: Arc<Mutex<Option<String>>>,
     revision: Arc<AtomicU64>,
@@ -56,6 +63,8 @@ impl MetadataExtractor {
     pub(crate) fn new(resolver: YoutubeResolver) -> Result<Self> {
         Ok(Self {
             providers: Providers::new()?,
+            openai: OpenAi::new()?,
+            chatgpt: ChatGpt::new()?,
             resolver,
             pause: Arc::default(),
             revision: Arc::default(),
@@ -128,23 +137,49 @@ impl MetadataExtractor {
     }
 
     async fn process_one(&self, app: &AppHandle, store: &MetadataStore) {
-        if self.pause.lock().is_ok_and(|pause| pause.is_some()) {
-            return;
-        }
+        let paused = self.pause.lock().is_ok_and(|pause| pause.is_some());
         let revision = self.revision.load(Ordering::Relaxed);
-        let Ok(Some((config, openrouter, work))) = store
-            .run(|store| {
+        let Ok(Some((config, key, work))) = store
+            .run(move |store| {
                 if !store.has_due_metadata()? {
                     return Ok(None);
                 }
-                let Some(openrouter) = credentials::get(store.root(), ProviderKey::OpenRouter)?
-                else {
-                    return Ok(None);
-                };
                 let config = store.metadata_configuration()?;
+                if paused && config.service == Service::OpenRouter {
+                    return Ok(None);
+                }
+                let openrouter = credentials::get(store.root(), ProviderKey::OpenRouter)
+                    .ok()
+                    .flatten();
+                let (openai, ready) = match (config.service, config.open_ai_auth) {
+                    _ if paused => (None, false),
+                    (Service::OpenRouter, _) => (None, openrouter.is_some()),
+                    (Service::OpenAi, OpenAiAuth::ApiKey) => {
+                        let key = credentials::get(store.root(), ProviderKey::OpenAi)
+                            .ok()
+                            .flatten();
+                        let ready = key.is_some();
+                        (key, ready)
+                    }
+                    (Service::OpenAi, OpenAiAuth::ChatGpt) => (
+                        None,
+                        ChatGpt::status(store.root()).is_ok_and(|status| status.connected),
+                    ),
+                };
                 Ok(store
-                    .claim_metadata()?
-                    .map(|work| (config, openrouter, work)))
+                    .claim_available_metadata(
+                        openrouter.is_some(),
+                        ready && !config.model.is_empty(),
+                        Some(&config),
+                    )?
+                    .map(|work| {
+                        let key = if work.batch.is_some() || config.service == Service::OpenRouter {
+                            openrouter
+                        } else {
+                            openai
+                        };
+                        (config, key, work)
+                    }))
             })
             .await
         else {
@@ -152,14 +187,15 @@ impl MetadataExtractor {
         };
         let _ = app.emit(CHANGED, ());
         let work = Arc::new(work);
+        let active = config;
         let config = work
             .batch
             .as_ref()
-            .map_or(config, |batch| batch.configuration.clone());
-        let step = self.run_step(store, &work, &config, &openrouter).await;
-        drop(openrouter);
+            .map_or_else(|| active.clone(), |batch| batch.configuration.clone());
+        let step = self.run_step(store, &work, &config, key).await;
         if let (Some(failure), Ok(mut pause)) = (step.failure(), self.pause.lock())
             && failure.pause
+            && active.same_route(&config)
             && revision == self.revision.load(Ordering::Relaxed)
         {
             *pause = Some(failure.message.clone());
@@ -195,8 +231,31 @@ impl MetadataExtractor {
         store: &MetadataStore,
         work: &Arc<Work>,
         config: &Configuration,
-        key: &str,
+        key: Option<Zeroizing<String>>,
     ) -> Step {
+        if config.service == Service::OpenAi {
+            let mut usage = Usage {
+                actual_provider: Some(super::openai::label(config.open_ai_auth).into()),
+                ..Usage::default()
+            };
+            let result = async {
+                let text = self.providers.video_text(&self.resolver, work).await?;
+                let key = match config.open_ai_auth {
+                    OpenAiAuth::ApiKey => key.ok_or_else(|| {
+                        Failure::paused("Add an OpenAI API key in Settings".into())
+                    })?,
+                    OpenAiAuth::ChatGpt => self.chatgpt.access(store.root()).await?,
+                };
+                self.openai.extract(&text, config, &key, &mut usage).await
+            }
+            .await;
+            return Step::Finished(Outcome { usage, result });
+        }
+        let Some(key) = key.as_deref() else {
+            return Step::failed(Failure::paused(
+                "Add an OpenRouter API key in Settings".into(),
+            ));
+        };
         if let Some(batch) = &work.batch {
             return match self.providers.poll_batch(&batch.id, &work.token, key).await {
                 Ok(BatchPoll::Finished(outcome)) => Step::Finished(outcome),

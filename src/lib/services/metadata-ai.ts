@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
+import { toasts } from '$lib/stores/toasts.svelte';
 import type {
   MetadataCategory,
   MetadataConfiguration,
@@ -9,12 +10,18 @@ import type {
   MetadataModel,
   MetadataReasoning,
   MetadataRoute,
+  MetadataService,
   MetadataSettings,
   MetadataUsagePage,
+  OpenAiAuth,
 } from '$lib/types/metadata-ai';
 
 export const metadataPageSize = 30;
 export const metadataChanged = 'metadata-manager-changed';
+
+export function openChatGptUsage() {
+  return invoke<void>('metadata_chatgpt_usage').catch((error) => toasts.show(String(error)));
+}
 
 type ModelSelection = Pick<MetadataConfiguration, 'model' | 'provider' | 'reasoning'>;
 let modelWrites = Promise.resolve();
@@ -23,10 +30,14 @@ export const metadataAi = {
   settings: () => modelWrites.then(() => invoke<MetadataSettings>('metadata_settings')),
   setKey: (provider: MetadataKey, value: string | null) =>
     invoke<void>('metadata_set_key', { provider, value }),
+  setOpenAiAuth: (auth: OpenAiAuth) => invoke<void>('metadata_set_openai_auth', { auth }),
+  connectChatGpt: () => invoke<boolean>('metadata_chatgpt_connect'),
+  disconnectChatGpt: () => invoke<string | null>('metadata_chatgpt_disconnect'),
   setAuto: (enabled: boolean) => invoke<void>('metadata_set_auto', { enabled }),
   setOverrideYoutubeMusic: (overrideYoutubeMusic: boolean) =>
     invoke<void>('metadata_set_auto', { overrideYoutubeMusic }),
-  models: (refresh = false) => invoke<MetadataModel[]>('metadata_models', { refresh }),
+  models: (service: MetadataService, refresh = false) =>
+    invoke<MetadataModel[]>('metadata_models', { service, refresh }),
   routes: (model: string, refresh = false) =>
     invoke<MetadataRoute[]>('metadata_model_routes', { model, refresh }),
   setModel: ({ model, provider, reasoning }: ModelSelection) => {
@@ -56,6 +67,32 @@ export const metadataAi = {
   usage: (youtubeId: string | null, offset: number) =>
     invoke<MetadataUsagePage>('metadata_usage', { youtubeId, offset }),
 };
+
+const prefixes: Record<MetadataService, string> = {
+  openrouter: 'openrouter/',
+  openai: 'openai/openai/',
+};
+
+export function metadataModelId({ model, service }: MetadataConfiguration): string {
+  return model ? prefixes[service] + model : '';
+}
+
+export function metadataModelSelection(id: string, service: MetadataService): string {
+  return id.slice(prefixes[service].length);
+}
+
+export function metadataConnectionMessage(settings: MetadataSettings): string | null {
+  if (settings.credentialError) return settings.credentialError;
+  if (settings.paused) return settings.paused;
+  const { service, openAiAuth, model } = settings.configuration;
+  if (service === 'openrouter')
+    return settings.openRouterKeySaved ? null : 'Add an OpenRouter API key in Settings.';
+  if (openAiAuth === 'apiKey' && !settings.openAiKeySaved)
+    return 'Add an OpenAI API key in Settings.';
+  if (openAiAuth === 'chatGpt' && !settings.chatGpt.connected)
+    return 'Sign in with ChatGPT in Settings.';
+  return model ? null : 'Choose an OpenAI model for the selected connection to start extraction.';
+}
 
 function effortLabel(value: string): string {
   if (value === 'xhigh') return 'Extra high';

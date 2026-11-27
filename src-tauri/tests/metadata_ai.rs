@@ -1,7 +1,9 @@
 use serde_json::json;
 use tauri_app_lib::{
     catalogue::{Catalogue, Query, metadata::MetadataEditState},
-    llm_metadata::{Category, Failure, MetadataStore, Outcome, Proposal, Usage},
+    llm_metadata::{
+        Category, Failure, MetadataStore, OpenAiAuth, Outcome, Proposal, Service, Usage,
+    },
     models::Track,
 };
 
@@ -1339,13 +1341,19 @@ fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
     let store = MetadataStore::new(&db);
     store.recover_metadata_jobs().unwrap();
     store
-        .configure_metadata(|config| config.model = "provider/replacement".into())
+        .configure_metadata(|config| {
+            config.service = Service::OpenAi;
+            config.open_ai_auth = OpenAiAuth::ChatGpt;
+            config.model = "gpt-6.2-sol".into();
+            config.provider.clear();
+        })
         .unwrap();
     let resumed = store.claim_metadata().unwrap().unwrap();
     let batch = resumed.batch.as_ref().unwrap();
     assert_eq!(resumed.token, interrupted_poll.token);
     assert_eq!(resumed.attempt, 1);
     assert_eq!(batch.id, "batch-0");
+    assert_eq!(batch.configuration.service, Service::OpenRouter);
     assert_eq!(batch.configuration.model, original.model);
     assert_eq!(batch.configuration.provider, original.provider);
     store
@@ -1362,8 +1370,22 @@ fn submitted_batches_survive_restart_and_keep_their_original_configuration() {
     assert_eq!(usage.total, 1);
     assert_eq!(
         serde_json::to_value(&usage.items[0]).unwrap()["model"],
-        original.model
+        format!("openrouter/{}", original.model)
     );
+    let active = store.metadata_configuration().unwrap();
+    assert_eq!(active.open_ai_auth, OpenAiAuth::ChatGpt);
+    let queued = store.claim_metadata().unwrap().unwrap();
+    assert!(queued.batch.is_none());
+    let mut outcome = success();
+    outcome.usage.actual_provider = Some("ChatGPT plan".into());
+    outcome.usage.actual_model = Some("gpt-6.2-sol".into());
+    store.finish_metadata(&queued, &active, &outcome).unwrap();
+    let usage = store.metadata_usage(None, 0).unwrap();
+    assert_eq!(usage.total, 2);
+    let rows = serde_json::to_value(usage.items).unwrap();
+    assert!(rows.as_array().unwrap().iter().any(|row| {
+        row["model"] == "openai/openai/gpt-6.2-sol" && row["provider"] == "ChatGPT plan"
+    }));
 }
 
 #[test]

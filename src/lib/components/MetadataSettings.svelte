@@ -1,17 +1,22 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
-  import { metadataAi } from '$lib/services/metadata-ai';
+  import { metadataAi, openChatGptUsage } from '$lib/services/metadata-ai';
   import { toasts } from '$lib/stores/toasts.svelte';
-  import type { MetadataSettings } from '$lib/types/metadata-ai';
+  import type { MetadataKey, MetadataSettings, OpenAiAuth } from '$lib/types/metadata-ai';
   import Modal from './Modal.svelte';
+  import SelectField from './SelectField.svelte';
 
   type ScanSetting = 'autoExtract' | 'overrideYoutubeMusic';
   let settings = $state<MetadataSettings>();
   let busy = $state(false);
   let error = $state('');
   let pendingScan = $state<ScanSetting>();
-  const scanDescriptionId = $props.id();
+  let connecting = $state(false);
+  let planWelcome = $state(false);
+  const id = $props.id();
+  const welcomeDescriptionId = `${id}-welcome`;
+  const scanDescriptionId = `${id}-scan`;
   const native = isTauri();
 
   async function load() {
@@ -37,12 +42,31 @@
     }
   }
 
-  function saveKey(event: SubmitEvent) {
+  function saveKey(event: SubmitEvent, provider: MetadataKey) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const value = String(new FormData(form).get('api-key') ?? '').trim();
     form.reset();
-    if (value) void change(() => metadataAi.setKey('openRouter', value));
+    if (value) void change(() => metadataAi.setKey(provider, value));
+  }
+
+  async function connectChatGpt() {
+    if (busy) return;
+    connecting = true;
+    try {
+      await change(async () => {
+        planWelcome = await metadataAi.connectChatGpt();
+      });
+    } finally {
+      connecting = false;
+    }
+  }
+
+  function disconnectChatGpt() {
+    void change(async () => {
+      const warning = await metadataAi.disconnectChatGpt();
+      if (warning) toasts.show(warning);
+    });
   }
 
   function writeScanSetting(setting: ScanSetting, enabled: boolean) {
@@ -67,6 +91,39 @@
     pendingScan = undefined;
   }
 </script>
+
+{#snippet apiKey(provider: MetadataKey, name: string, saved: boolean)}
+  <form class="min-w-0 space-y-2" autocomplete="off" onsubmit={(event) => saveKey(event, provider)}>
+    <label class="block text-sm font-medium" for={`metadata-key-${provider}`}>
+      {name} API key
+    </label>
+    <input
+      id={`metadata-key-${provider}`}
+      name="api-key"
+      type="password"
+      autocomplete="new-password"
+      autocapitalize="none"
+      spellcheck="false"
+      maxlength="512"
+      class="field text-sm"
+      placeholder={saved ? 'Key saved' : 'Enter API key'}
+      required
+      disabled={busy}
+    />
+    <div class="flex flex-wrap gap-2">
+      <button class="button-secondary" disabled={busy}>Save {name} key</button>
+      {#if saved}
+        <button
+          type="button"
+          class="button-secondary"
+          disabled={busy}
+          onclick={() => void change(() => metadataAi.setKey(provider, null))}
+          >Remove {name} key</button
+        >
+      {/if}
+    </div>
+  </form>
+{/snippet}
 
 <section class="panel space-y-4" aria-labelledby="metadata-settings-title">
   <h2 id="metadata-settings-title" class="text-lg font-semibold">AI metadata</h2>
@@ -106,39 +163,65 @@
       </span>
     </label>
     <p class="text-sm text-zinc-400">
-      OpenRouter receives the title and description of the linked YouTube video. The API key is
-      stored in the operating system’s credential store.
+      The selected model service receives the title and description of the linked YouTube video. API
+      keys are saved in your operating system’s credential store.
     </p>
-    <form class="min-w-0 space-y-2" autocomplete="off" onsubmit={saveKey}>
-      <label class="block text-sm font-medium" for="metadata-key-openRouter">
-        OpenRouter API key
-      </label>
-      <input
-        id="metadata-key-openRouter"
-        name="api-key"
-        type="password"
-        autocomplete="new-password"
-        autocapitalize="none"
-        spellcheck="false"
-        maxlength="512"
-        class="field text-sm"
-        placeholder={settings.openRouterKeySaved ? 'Key saved' : 'Enter API key'}
-        required
-        disabled={busy}
-      />
-      <div class="flex flex-wrap gap-2">
-        <button class="button-secondary" disabled={busy}>Save OpenRouter key</button>
-        {#if settings.openRouterKeySaved}
+    {@render apiKey('openRouter', 'OpenRouter', settings.openRouterKeySaved)}
+    <div class="space-y-3 border-t border-zinc-800 pt-4">
+      <h3 class="text-sm font-semibold">OpenAI</h3>
+      <div class="max-w-sm">
+        <SelectField
+          value={settings.configuration.openAiAuth}
+          label="OpenAI connection"
+          options={[
+            { value: 'apiKey', label: 'API key' },
+            { value: 'chatGpt', label: 'ChatGPT sign-in' },
+          ]}
+          onchange={(auth) => {
+            if (auth !== settings?.configuration.openAiAuth)
+              void change(() => metadataAi.setOpenAiAuth(auth as OpenAiAuth));
+          }}
+        />
+      </div>
+      {#if settings.configuration.openAiAuth === 'apiKey'}
+        <p class="text-sm text-zinc-400">Extraction is billed to your OpenAI API account.</p>
+        {@render apiKey('openAi', 'OpenAI', settings.openAiKeySaved)}
+      {:else}
+        <p class="text-sm text-zinc-400">Eligible extraction uses your ChatGPT plan allowance.</p>
+        {#if settings.chatGpt.connected}
+          <p class="text-sm wrap-anywhere">
+            {settings.chatGpt.email
+              ? `Signed in as ${settings.chatGpt.email}`
+              : 'Signed in to ChatGPT'}
+          </p>
+        {/if}
+        <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
             class="button-secondary"
             disabled={busy}
-            onclick={() => void change(() => metadataAi.setKey('openRouter', null))}
-            >Remove OpenRouter key</button
+            onclick={() => void connectChatGpt()}
+            >{settings.chatGpt.connected ? 'Reconnect ChatGPT' : 'Continue with ChatGPT'}</button
           >
+          {#if settings.chatGpt.connected}
+            <button
+              type="button"
+              class="button-secondary"
+              disabled={busy}
+              onclick={disconnectChatGpt}
+            >
+              Disconnect ChatGPT
+            </button>
+            <button type="button" class="text-sm underline" onclick={openChatGptUsage}>
+              Manage usage
+            </button>
+          {/if}
+        </div>
+        {#if connecting}
+          <p role="status" class="text-sm text-zinc-400">Complete sign-in in your browser.</p>
         {/if}
-      </div>
-    </form>
+      {/if}
+    </div>
   {:else if !error}
     <p role="status" class="text-sm text-zinc-400">Loading AI metadata settings…</p>
   {/if}
@@ -160,8 +243,8 @@
         {pendingScan === 'overrideYoutubeMusic' || settings?.configuration.overrideYoutubeMusic
           ? 'This includes tracks that already have a YouTube Music title and artist.'
           : 'This includes tracks missing a music title or artist.'}
-        Eligible tracks removed from the queue can be queued again.
-        Processing the queue can use OpenRouter credits.
+        Eligible tracks removed from the queue can be queued again. Processing the queue uses the allowance
+        or credits of your selected model service.
       </p>
       <div class="flex flex-wrap justify-end gap-2">
         <button
@@ -177,6 +260,33 @@
           disabled={busy}
           onclick={() => void confirmScan()}>Enable and scan</button
         >
+      </div>
+    </div>
+  </Modal>
+{/if}
+
+{#if planWelcome}
+  <Modal
+    title="You’re using your ChatGPT plan"
+    descriptionId={welcomeDescriptionId}
+    onclose={() => (planWelcome = false)}
+  >
+    <div class="space-y-4">
+      <p id={welcomeDescriptionId} class="text-sm text-zinc-300">
+        Eligible OpenAI extraction uses your ChatGPT plan when you select an OpenAI model.
+      </p>
+      <div class="flex flex-wrap items-center justify-end gap-3">
+        <button type="button" class="text-sm underline" onclick={openChatGptUsage}>
+          Manage usage
+        </button>
+        <button
+          type="button"
+          class="button-primary"
+          data-initial-focus
+          onclick={() => (planWelcome = false)}
+        >
+          Got it
+        </button>
       </div>
     </div>
   </Modal>

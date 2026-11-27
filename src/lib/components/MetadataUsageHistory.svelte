@@ -1,7 +1,12 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { page } from '$app/state';
-  import { metadataAi, metadataPageSize, metadataPrice } from '$lib/services/metadata-ai';
+  import {
+    metadataAi,
+    metadataPageSize,
+    metadataPrice,
+    openChatGptUsage,
+  } from '$lib/services/metadata-ai';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
   import type { MetadataUsage, MetadataUsageRow } from '$lib/types/metadata-ai';
   import { RangeLoader } from '$lib/services/range-loader.svelte';
@@ -10,10 +15,12 @@
   let {
     revision,
     trackId,
+    chatGptConnected,
     ontrack,
   }: {
     revision: number;
     trackId: string | null;
+    chatGptConnected: boolean;
     ontrack: (youtubeId: string | null) => void;
   } = $props();
   const rowHeight = 116;
@@ -68,13 +75,18 @@
   {#if result.metadata}
     {@const totals = result.metadata}
     <dl class="panel grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 xl:grid-cols-4">
-      {#each [['OpenRouter cost reported', metadataPrice(totals.cost)], ['Input tokens', count.format(totals.promptTokens)], ['Output tokens', count.format(totals.completionTokens)], ['Cached input tokens', count.format(totals.cachedTokens)]] as [label, value] (label)}
+      {#each [['Reported cost', metadataPrice(totals.cost)], ['Input tokens', count.format(totals.promptTokens)], ['Output tokens', count.format(totals.completionTokens)], ['Cached input tokens', count.format(totals.cachedTokens)]] as [label, value] (label)}
         <div class="min-w-0">
           <dt class="text-xs text-zinc-400">{label}</dt>
           <dd class="mt-1 font-medium wrap-anywhere tabular-nums">{value}</dd>
         </div>
       {/each}
     </dl>
+  {/if}
+  {#if chatGptConnected}
+    <button type="button" class="text-sm text-zinc-300 underline" onclick={openChatGptUsage}>
+      Manage ChatGPT usage
+    </button>
   {/if}
   {#if result.total}
     <VirtualList

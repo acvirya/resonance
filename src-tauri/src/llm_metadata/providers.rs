@@ -1,6 +1,7 @@
 use super::{Configuration, Failure, Outcome, Proposal, Result, Usage, Work};
 use super::{
-    openrouter_catalogue::{Catalogue, Model, RequestSettings, ResponseFormat, Route},
+    model_catalogue::Route,
+    openrouter_catalogue::{Catalogue, Model, RequestSettings, ResponseFormat},
     provider_http,
 };
 use crate::catalogue::metadata::{
@@ -293,9 +294,7 @@ fn chat_body(text: &VideoText, config: &Configuration, settings: RequestSettings
         "max_tokens": settings.max_tokens,
         "messages": [
             {"role":"system","content":include_str!("prompt.txt")},
-            {"role":"user","content":json!({
-                "raw_title":text.title, "video_description":text.description
-            }).to_string()}
+            {"role":"user","content":video_input(text)}
         ]
     });
     let mut routing = serde_json::Map::new();
@@ -321,25 +320,33 @@ fn chat_body(text: &VideoText, config: &Configuration, settings: RequestSettings
                 "json_schema": {
                     "name":"music_metadata",
                     "strict":true,
-                    "schema": {
-                        "type":"object",
-                        "additionalProperties":false,
-                        "required":["titles","artists","context_description"],
-                        "properties":{
-                            "titles":{"type":"array","items":{
-                                "type":"object","additionalProperties":false,
-                                "required":["text_language","name"],
-                                "properties":{"text_language":{"type":"string"},"name":{"type":"string"}}
-                            }},
-                            "artists":{"type":"array","items":{"type":"string"}},
-                            "context_description":{"type":"string"}
-                        }
-                    }
+                    "schema": metadata_schema()
                 }
             })
         }
     }
     body
+}
+
+pub(super) fn metadata_schema() -> Value {
+    json!({
+        "type":"object",
+        "additionalProperties":false,
+        "required":["titles","artists","context_description"],
+        "properties":{
+            "titles":{"type":"array","items":{
+                "type":"object","additionalProperties":false,
+                "required":["text_language","name"],
+                "properties":{"text_language":{"type":"string"},"name":{"type":"string"}}
+            }},
+            "artists":{"type":"array","items":{"type":"string"}},
+            "context_description":{"type":"string"}
+        }
+    })
+}
+
+pub(super) fn video_input(text: &VideoText) -> String {
+    json!({"raw_title": text.title, "video_description": text.description}).to_string()
 }
 
 #[derive(Deserialize)]
@@ -350,7 +357,7 @@ struct VideoExtraction {
     context_description: String,
 }
 
-fn parse_video_proposal(content: &str) -> ProviderResult<Proposal> {
+pub(super) fn parse_video_proposal(content: &str) -> ProviderResult<Proposal> {
     let trimmed = content.trim();
     let content = trimmed
         .strip_prefix("```json")
@@ -379,7 +386,7 @@ fn parse_video_proposal(content: &str) -> ProviderResult<Proposal> {
     })
 }
 
-fn read_count(value: &Value) -> i64 {
+pub(super) fn read_count(value: &Value) -> i64 {
     value
         .as_i64()
         .filter(|count| (0..=1_000_000_000).contains(count))

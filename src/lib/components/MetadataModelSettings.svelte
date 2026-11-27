@@ -1,7 +1,19 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { metadataAi, metadataPrice, reasoningOptions } from '$lib/services/metadata-ai';
-  import type { MetadataConfiguration, MetadataModel, MetadataRoute } from '$lib/types/metadata-ai';
+  import {
+    metadataAi,
+    metadataModelId,
+    metadataModelSelection,
+    metadataPrice,
+    openChatGptUsage,
+    reasoningOptions,
+  } from '$lib/services/metadata-ai';
+  import type {
+    MetadataConfiguration,
+    MetadataModel,
+    MetadataRoute,
+    MetadataService,
+  } from '$lib/types/metadata-ai';
   import SearchField from './SearchField.svelte';
   import SelectField from './SelectField.svelte';
 
@@ -13,7 +25,14 @@
     onsaved: () => void;
   } = $props();
   let draft = $state<MetadataConfiguration>();
-  let models = $state<MetadataModel[]>([]);
+  const services = [
+    { id: 'openrouter', name: 'OpenRouter' },
+    { id: 'openai', name: 'OpenAI' },
+  ] as const;
+  let service = $state<MetadataService>('openrouter');
+  let catalogue = $state<Partial<Record<MetadataService, MetadataModel[]>>>({});
+  let models = $derived(catalogue[service] ?? []);
+  let modelRequest = 0;
   let routes = $state<{ model: string; items: MetadataRoute[] }>();
   let modelError = $state('');
   let routeError = $state('');
@@ -30,8 +49,11 @@
   let modelChooser = $state<HTMLButtonElement>();
   let chooser = $state<HTMLElement>();
   let selection = $derived(draft ?? configuration);
-  let selected = $derived(models.find((item) => item.id === selection.model));
-  let modelRoutes = $derived(routes?.model === selection.model ? routes.items : []);
+  let selectedId = $derived(metadataModelId(selection));
+  let selected = $derived(catalogue[selection.service]?.find((item) => item.id === selectedId));
+  let modelRoutes = $derived(routes?.model === selectedId ? routes.items : []);
+  let plan = $derived(selection.service === 'openai' && selection.openAiAuth === 'chatGpt');
+  let visibleService = $derived(services.find((item) => item.id === service)!.name);
   let route = $derived(modelRoutes.find((item) => item.id === selection.provider));
   let normalEfforts = $derived(route ? reasoningOptions(route.reasoning) : []);
   let efforts = $derived(
@@ -54,21 +76,40 @@
   });
 
   async function loadModels(refresh = false) {
-    modelsLoading = true;
+    const target = service;
+    const request = ++modelRequest;
     modelError = '';
-    try {
-      models = await metadataAi.models(refresh);
-      if (refresh) refreshRoutes++;
-    } catch (error) {
-      modelError = String(error);
-    } finally {
+    if (!refresh && catalogue[target]) {
       modelsLoading = false;
+      return;
+    }
+    modelsLoading = true;
+    try {
+      const items = await metadataAi.models(target, refresh);
+      if (request !== modelRequest) return;
+      catalogue[target] = items;
+      if (refresh && target === selection.service) refreshRoutes++;
+    } catch (error) {
+      if (request === modelRequest) modelError = String(error);
+    } finally {
+      if (request === modelRequest) modelsLoading = false;
     }
   }
-  onMount(() => void loadModels());
+
+  onMount(() => {
+    service = configuration.service;
+    void loadModels();
+  });
+
+  function browse(target: MetadataService) {
+    service = target;
+    visibleModels = 20;
+    modelSearch = '';
+    void loadModels();
+  }
 
   $effect(() => {
-    const model = selected?.id;
+    const model = selectedId;
     const refresh = refreshRoutes !== appliedRefresh;
     appliedRefresh = refreshRoutes;
     let active = true;
@@ -116,8 +157,14 @@
   }
 
   function chooseModel(id: string) {
-    if (selection.model !== id)
-      void save({ ...selection, model: id, provider: '', reasoning: 'default' });
+    if (selectedId !== id)
+      void save({
+        ...selection,
+        service,
+        model: metadataModelSelection(id, service),
+        provider: '',
+        reasoning: 'default',
+      });
     choosing = false;
     modelChooser?.focus();
   }
@@ -128,7 +175,11 @@
     saving = true;
     saveError = '';
     try {
-      await metadataAi.setModel(next);
+      await metadataAi.setModel({
+        model: metadataModelId(next),
+        provider: next.provider,
+        reasoning: next.reasoning,
+      });
       if (request === saveRequest) onsaved();
     } catch (error) {
       if (request === saveRequest) saveError = String(error);
@@ -146,16 +197,15 @@
         type="button"
         bind:this={modelChooser}
         class="field min-w-0 text-left text-sm hover:border-zinc-500"
-        aria-label="Choose OpenRouter model"
+        aria-label="Choose extraction model"
+        title={selectedId}
         aria-expanded={choosing}
-        disabled={!models.length}
         onclick={() => void toggleChooser()}
-        ><span class="block truncate" title={selection.model}
-          >{selected?.name ?? selection.model}</span
+        ><span class="block truncate">{selected?.name ?? (selectedId || 'Choose a model')}</span
         ></button
       >
     </div>
-    {#if modelRoutes.length}
+    {#if modelRoutes.length && selection.service === 'openrouter'}
       <div class="grid min-w-0 content-start gap-1.5">
         <span class="text-xs text-zinc-400">Provider</span>
         <SelectField
@@ -167,6 +217,12 @@
               void save({ ...selection, provider: value, reasoning: 'default' });
           }}
         />
+      </div>
+    {/if}
+    {#if route && selection.service === 'openai'}
+      <div class="grid min-w-0 content-start gap-1.5">
+        <span class="text-xs text-zinc-400">Connection</span>
+        <p class="text-sm">{route.name}</p>
       </div>
     {/if}
     {#if route && (efforts.length > 1 || !validEffort)}
@@ -217,9 +273,21 @@
   {#if choosing}
     <section
       class="space-y-2 rounded-lg border border-zinc-800 p-2"
-      aria-label="OpenRouter models"
+      aria-label="Model catalogue"
       bind:this={chooser}
     >
+      <div class="flex flex-wrap gap-2" role="group" aria-label="Model service">
+        {#each services as item (item.id)}
+          <button
+            type="button"
+            class="min-h-10 rounded-full border px-3 text-sm {service === item.id
+              ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+              : 'border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-white'}"
+            aria-pressed={service === item.id}
+            onclick={() => browse(item.id)}>{item.name}</button
+          >
+        {/each}
+      </div>
       <SearchField
         bind:value={
           () => modelSearch,
@@ -228,7 +296,7 @@
             visibleModels = 20;
           }
         }
-        label="Search OpenRouter models"
+        label={`Search ${visibleService} models`}
         maxlength={256}
       />
       <div class="max-h-56 overflow-y-auto">
@@ -236,14 +304,18 @@
           <button
             type="button"
             class="block min-h-11 w-full rounded-md p-2 text-left hover:bg-zinc-800 focus:bg-zinc-800"
-            aria-current={selection.model === model.id ? 'true' : undefined}
+            aria-current={selectedId === model.id ? 'true' : undefined}
             onclick={() => chooseModel(model.id)}
           >
             <span class="block text-sm wrap-anywhere text-zinc-100">{model.name}</span>
             <span class="block text-xs wrap-anywhere text-zinc-400">{model.id}</span>
           </button>
         {:else}
-          <p class="p-2 text-sm text-zinc-400" role="status">No matching text models.</p>
+          {#if modelsLoading}
+            <p class="p-2 text-sm text-zinc-400" role="status">Loading models…</p>
+          {:else if !modelError}
+            <p class="p-2 text-sm text-zinc-400" role="status">No matching text models.</p>
+          {/if}
         {/each}
         {#if matches.length > visibleModels}
           <button
@@ -263,7 +335,7 @@
     <p class="text-sm wrap-anywhere text-amber-300" role="status">{modelError || routeError}</p>
   {:else if routesLoading}
     <p class="text-xs text-zinc-400" role="status">Loading providers and capabilities…</p>
-  {:else if models.length && !selected}
+  {:else if selectedId && catalogue[selection.service] && !selected}
     <p class="text-xs text-amber-300" role="status">
       The saved model is unavailable. Choose another text model.
     </p>
@@ -285,10 +357,15 @@
     </p>
   {/if}
   <div class="flex flex-wrap items-center justify-between gap-3">
-    {#if route}
+    {#if plan && selectedId}
+      <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+        <p>Using ChatGPT plan</p>
+        <button type="button" class="underline" onclick={openChatGptUsage}>Manage usage</button>
+      </div>
+    {:else if route}
       <div class="min-w-0 space-y-1 text-xs text-zinc-400">
         <p>
-          {route.id
+          {route.id || selection.service === 'openai'
             ? 'Base pricing · USD per 1M tokens'
             : 'Indicative model pricing · USD per 1M tokens'}
         </p>

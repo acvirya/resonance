@@ -1,3 +1,4 @@
+use super::model_catalogue::{ModelOption, Prices, ReasoningOptions, Route, Service};
 use super::{Configuration, Failure, provider_http};
 use reqwest::Client;
 use serde::Serialize;
@@ -54,13 +55,14 @@ pub struct Model {
     max_tokens: Option<u64>,
 }
 
-#[derive(Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Prices {
-    prompt_price: Option<f64>,
-    completion_price: Option<f64>,
-    cache_read_price: Option<f64>,
-    cache_write_price: Option<f64>,
+impl From<Model> for ModelOption {
+    fn from(model: Model) -> Self {
+        Self {
+            id: Service::OpenRouter.model_id(&model.id),
+            name: model.name,
+            batch: model.batch,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -89,27 +91,6 @@ impl Endpoint {
     fn reasoning(&self) -> bool {
         self.supports("reasoning") || self.supports("reasoning_effort")
     }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReasoningOptions {
-    efforts: Vec<String>,
-    default_effort: Option<String>,
-    default_enabled: Option<bool>,
-    mandatory: bool,
-    can_disable: bool,
-    max_budget: Option<u64>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Route {
-    id: String,
-    name: String,
-    prices: Prices,
-    max_completion_tokens: Option<u64>,
-    reasoning: ReasoningOptions,
 }
 
 pub(super) struct RequestSettings {

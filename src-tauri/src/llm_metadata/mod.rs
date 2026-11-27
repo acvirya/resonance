@@ -1,6 +1,9 @@
-//! YouTube text enrichment, OpenRouter requests, extraction jobs, and proposal review.
+//! YouTube text enrichment, model services, extraction jobs, and proposal review.
+mod chatgpt;
 mod commands;
 mod credentials;
+mod model_catalogue;
+mod openai;
 mod openrouter_catalogue;
 mod provider_http;
 mod providers;
@@ -9,6 +12,7 @@ mod store;
 mod worker;
 
 pub use commands::*;
+pub use model_catalogue::{OpenAiAuth, Service};
 pub use store::*;
 pub use worker::MetadataExtractor;
 

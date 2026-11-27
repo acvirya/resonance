@@ -208,6 +208,8 @@ export async function installTauriFixture(
       const completedScans: string[] = [];
       const metadataKeys = new Set(metadataRetryAt ? ['openRouter'] : []);
       const metadataConfig: MetadataConfiguration = {
+        service: 'openrouter',
+        openAiAuth: 'apiKey',
         autoExtract: false,
         overrideYoutubeMusic: false,
         model: 'z-ai/glm-5.3-flash',
@@ -215,6 +217,9 @@ export async function installTauriFixture(
         reasoning: 'low',
         ...JSON.parse(localStorage.getItem('__fixture_metadata_configuration') ?? '{}'),
       };
+      let chatGptConnected = localStorage.getItem('__fixture_chatgpt') === 'connected';
+      const saveMetadataConfig = () =>
+        localStorage.setItem('__fixture_metadata_configuration', JSON.stringify(metadataConfig));
       let metadataState: 'none' | 'queued' | 'ready' | 'submitted' | 'extracted' = metadataRetryAt
         ? 'queued'
         : metadataBatch
@@ -261,6 +266,11 @@ export async function installTauriFixture(
                 return {
                   configuration: { ...metadataConfig },
                   openRouterKeySaved: metadataKeys.has('openRouter'),
+                  openAiKeySaved: metadataKeys.has('openAi'),
+                  chatGpt: {
+                    connected: chatGptConnected,
+                    email: chatGptConnected ? 'resonance@example.test' : null,
+                  },
                   credentialError: null,
                   paused: null,
                   retryAt: metadataRetryAt ?? null,
@@ -268,6 +278,27 @@ export async function installTauriFixture(
               case 'metadata_set_key':
                 if (args.value) metadataKeys.add(String(args.provider));
                 else metadataKeys.delete(String(args.provider));
+                return;
+              case 'metadata_set_openai_auth':
+                if (metadataConfig.openAiAuth !== args.auth) {
+                  metadataConfig.openAiAuth = args.auth === 'chatGpt' ? 'chatGpt' : 'apiKey';
+                  if (metadataConfig.service === 'openai') {
+                    metadataConfig.model = '';
+                    metadataConfig.provider = '';
+                    metadataConfig.reasoning = 'default';
+                  }
+                  saveMetadataConfig();
+                }
+                return;
+              case 'metadata_chatgpt_connect':
+                chatGptConnected = true;
+                localStorage.setItem('__fixture_chatgpt', 'connected');
+                return true;
+              case 'metadata_chatgpt_disconnect':
+                chatGptConnected = false;
+                localStorage.removeItem('__fixture_chatgpt');
+                return null;
+              case 'metadata_chatgpt_usage':
                 return;
               case 'metadata_set_auto':
                 if (typeof args.enabled === 'boolean') metadataConfig.autoExtract = args.enabled;
@@ -279,15 +310,28 @@ export async function installTauriFixture(
                 );
                 return;
               case 'metadata_models':
+                if (args.service === 'openai') {
+                  return [{ id: 'openai/openai/gpt-6.2-sol', name: 'GPT-6.2 Sol', batch: false }];
+                }
                 return [
-                  { id: 'z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash', batch: false },
-                  { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B', batch: false },
-                  { id: 'fixture/plain-text:free', name: 'Plain Text (free)', batch: false },
-                  { id: 'fixture/plain-text:batch', name: 'Plain Text (batch)', batch: true },
+                  { id: 'openrouter/z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash', batch: false },
+                  { id: 'openrouter/openai/gpt-oss-20b', name: 'GPT OSS 20B', batch: false },
+                  {
+                    id: 'openrouter/fixture/plain-text:free',
+                    name: 'Plain Text (free)',
+                    batch: false,
+                  },
+                  {
+                    id: 'openrouter/fixture/plain-text:batch',
+                    name: 'Plain Text (batch)',
+                    batch: true,
+                  },
                 ];
               case 'metadata_model_routes': {
-                const plain = String(args.model).startsWith('fixture/plain-text:');
-                const required = args.model === 'openai/gpt-oss-20b';
+                const openAi = String(args.model).startsWith('openai/openai/');
+                const plan = openAi && metadataConfig.openAiAuth === 'chatGpt';
+                const plain = String(args.model).startsWith('openrouter/fixture/plain-text:');
+                const required = args.model === 'openrouter/openai/gpt-oss-20b';
                 const prices = {
                   promptPrice: plain ? 0 : 0.12,
                   completionPrice: plain ? 0 : 0.5,
@@ -302,6 +346,24 @@ export async function installTauriFixture(
                   canDisable: !plain && !required,
                   maxBudget: required ? 4095 : null,
                 };
+                if (openAi) {
+                  return [
+                    {
+                      id: '',
+                      name: plan ? 'ChatGPT plan' : 'OpenAI API',
+                      prices: plan
+                        ? {
+                            promptPrice: null,
+                            completionPrice: null,
+                            cacheReadPrice: null,
+                            cacheWritePrice: null,
+                          }
+                        : prices,
+                      maxCompletionTokens: plan ? null : 16384,
+                      reasoning,
+                    },
+                  ];
+                }
                 return [
                   {
                     id: '',
@@ -319,8 +381,10 @@ export async function installTauriFixture(
                   },
                 ];
               }
-              case 'metadata_set_model':
-                metadataConfig.model = String(args.model);
+              case 'metadata_set_model': {
+                const id = String(args.model);
+                metadataConfig.service = id.startsWith('openai/openai/') ? 'openai' : 'openrouter';
+                metadataConfig.model = id.replace(/^(openai\/openai|openrouter)\//, '');
                 metadataConfig.provider = String(args.provider);
                 metadataConfig.reasoning = String(args.reasoning);
                 localStorage.setItem(
@@ -328,6 +392,7 @@ export async function installTauriFixture(
                   JSON.stringify(metadataConfig),
                 );
                 return;
+              }
               case 'metadata_enqueue':
                 metadataState = 'ready';
                 return;
@@ -537,7 +602,10 @@ export async function installTauriFixture(
                   callbacks.get(id)?.({ event: args.event, id, payload: args.payload });
                 return;
               case 'desktop_status':
-                return { mini: sessionStorage.getItem('fixture-mini') === 'true', shortcutErrors: [] };
+                return {
+                  mini: sessionStorage.getItem('fixture-mini') === 'true',
+                  shortcutErrors: [],
+                };
               case 'app_platform':
                 return platform;
               case 'open_youtube_track':
@@ -702,7 +770,8 @@ export async function installTauriFixture(
                   case 'delete':
                     db.playlists = db.playlists.filter((p: any) => p.id !== args.id);
                     break;
-                  default: throw new Error('Invalid playlist action');
+                  default:
+                    throw new Error('Invalid playlist action');
                 }
                 persist();
                 return catalogue();
@@ -792,12 +861,16 @@ export async function installTauriFixture(
               }
               case 'automatic_download_candidates':
                 return all()
-                  .filter((track) =>
-                    track.inLibrary && !track.downloaded &&
-                    (args.scope !== 'favorites' || track.isFavorite) &&
-                    track.youtubeId > String(args.after ?? ''),
+                  .filter(
+                    (track) =>
+                      track.inLibrary &&
+                      !track.downloaded &&
+                      (args.scope !== 'favorites' || track.isFavorite) &&
+                      track.youtubeId > String(args.after ?? ''),
                   )
-                  .sort((a, b) => a.youtubeId < b.youtubeId ? -1 : a.youtubeId === b.youtubeId ? 0 : 1)
+                  .sort((a, b) =>
+                    a.youtubeId < b.youtubeId ? -1 : a.youtubeId === b.youtubeId ? 0 : 1,
+                  )
                   .slice(0, 100);
               case 'available_audio_ids':
                 return all()
@@ -950,7 +1023,9 @@ export async function installTauriFixture(
               case 'online_radio': {
                 const index = Number(args.continuation ?? 0);
                 return {
-                  tracks: (radioPages[index] ?? []).map((title) => radioTracks[radioTitles.indexOf(title)]),
+                  tracks: (radioPages[index] ?? []).map(
+                    (title) => radioTracks[radioTitles.indexOf(title)],
+                  ),
                   continuation: index + 1 < radioPages.length ? String(index + 1) : null,
                 };
               }

@@ -1,8 +1,11 @@
 use super::{
-    CHANGED, Category, Configuration, JobPage, MetadataExtractor, MetadataStore, Result, UsagePage,
+    CHANGED, Category, Configuration, JobPage, MetadataExtractor, MetadataStore, OpenAiAuth,
+    Result, Service, UsagePage,
+    chatgpt::{ChatGpt, Status as ChatGptStatus},
     credentials::{self, ProviderKey},
     err,
-    openrouter_catalogue::{Model, Route},
+    model_catalogue::{ModelOption, Route},
+    openai,
 };
 use crate::{
     catalogue::{Catalogue, metadata::MetadataEdits},
@@ -10,6 +13,7 @@ use crate::{
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
 #[derive(Serialize)]
@@ -17,6 +21,8 @@ use zeroize::Zeroizing;
 pub struct Settings {
     configuration: Configuration,
     open_router_key_saved: bool,
+    open_ai_key_saved: bool,
+    chat_gpt: ChatGptStatus,
     credential_error: Option<String>,
     paused: Option<String>,
     retry_at: Option<i64>,
@@ -30,11 +36,22 @@ pub async fn metadata_settings(
     let paused = ai.pause.lock().map_err(err)?.clone();
     store
         .run(move |store| {
+            let configuration = store.metadata_configuration()?;
             let openrouter = credentials::get(store.root(), ProviderKey::OpenRouter);
+            let openai = credentials::get(store.root(), ProviderKey::OpenAi);
+            let chatgpt = ChatGpt::status(store.root());
+            let credential_error = match (configuration.service, configuration.open_ai_auth) {
+                (Service::OpenRouter, _) => openrouter.as_ref().err(),
+                (Service::OpenAi, OpenAiAuth::ApiKey) => openai.as_ref().err(),
+                (Service::OpenAi, OpenAiAuth::ChatGpt) => chatgpt.as_ref().err(),
+            }
+            .cloned();
             Ok(Settings {
-                configuration: store.metadata_configuration()?,
+                configuration,
                 open_router_key_saved: openrouter.as_ref().is_ok_and(Option::is_some),
-                credential_error: openrouter.err(),
+                open_ai_key_saved: openai.as_ref().is_ok_and(Option::is_some),
+                chat_gpt: chatgpt.unwrap_or_default(),
+                credential_error,
                 paused,
                 retry_at: store.metadata_retry_at()?,
             })
@@ -43,7 +60,73 @@ pub async fn metadata_settings(
 }
 
 #[tauri::command]
+pub async fn metadata_set_openai_auth(
+    app: AppHandle,
+    store: State<'_, MetadataStore>,
+    ai: State<'_, MetadataExtractor>,
+    auth: OpenAiAuth,
+) -> Result<()> {
+    store
+        .run(move |store| {
+            store.configure_metadata(|config| {
+                if config.open_ai_auth != auth && config.service == Service::OpenAi {
+                    // Models and billing depend on the selected connection.
+                    config.model.clear();
+                    config.reasoning = "default".into();
+                }
+                config.open_ai_auth = auth;
+            })
+        })
+        .await?;
+    ai.resume()?;
+    let _ = app.emit(CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn metadata_chatgpt_connect(
+    app: AppHandle,
+    store: State<'_, MetadataStore>,
+    ai: State<'_, MetadataExtractor>,
+) -> Result<bool> {
+    if openai_auth(&store).await? != OpenAiAuth::ChatGpt {
+        return Err("Choose ChatGPT sign-in in Settings first".into());
+    }
+    let first = ai
+        .chatgpt
+        .connect(store.root(), |url| {
+            app.opener()
+                .open_url(url.as_str(), None::<&str>)
+                .map_err(|_| "Could not open the ChatGPT sign-in page".into())
+        })
+        .await?;
+    ai.resume()?;
+    let _ = app.emit(CHANGED, ());
+    Ok(first)
+}
+
+#[tauri::command]
+pub async fn metadata_chatgpt_disconnect(
+    app: AppHandle,
+    store: State<'_, MetadataStore>,
+    ai: State<'_, MetadataExtractor>,
+) -> Result<Option<String>> {
+    let warning = ai.chatgpt.disconnect(store.root()).await?;
+    ai.resume()?;
+    let _ = app.emit(CHANGED, ());
+    Ok(warning)
+}
+
+#[tauri::command]
+pub fn metadata_chatgpt_usage(app: AppHandle) -> Result<()> {
+    app.opener()
+        .open_url("https://chatgpt.com/settings/usage", None::<&str>)
+        .map_err(|_| "Could not open ChatGPT usage settings".into())
+}
+
+#[tauri::command]
 pub async fn metadata_set_key(
+    app: AppHandle,
     store: State<'_, MetadataStore>,
     ai: State<'_, MetadataExtractor>,
     provider: ProviderKey,
@@ -53,7 +136,9 @@ pub async fn metadata_set_key(
     store
         .run(move |store| credentials::set(store.root(), provider, value))
         .await?;
-    ai.resume()
+    ai.resume()?;
+    let _ = app.emit(CHANGED, ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -90,22 +175,50 @@ pub async fn metadata_set_model(
     provider: String,
     reasoning: String,
 ) -> Result<()> {
-    ai.providers
-        .settings(&Configuration {
-            model: model.clone(),
-            provider: provider.clone(),
-            reasoning: reasoning.clone(),
-            ..Configuration::default()
-        })
-        .await
-        .map_err(|error| error.message)?;
+    let (service, model) = Service::parse_model(&model)?;
+    let selection = Configuration {
+        service,
+        model: model.into(),
+        provider,
+        reasoning,
+        open_ai_auth: openai_auth(&store).await?,
+        ..Configuration::default()
+    };
+    match service {
+        Service::OpenRouter => {
+            ai.providers
+                .settings(&selection)
+                .await
+                .map_err(|error| error.message)?;
+        }
+        Service::OpenAi => {
+            let token = openai_token(&store, &ai, selection.open_ai_auth).await?;
+            ai.openai
+                .validate_selection(&selection, &token)
+                .await
+                .map_err(|error| error.message)?;
+        }
+    }
     store
         .run(move |store| {
+            let mut changed_connection = false;
             store.configure_metadata(|config| {
-                config.model = model;
-                config.provider = provider;
-                config.reasoning = reasoning;
-            })
+                if service == Service::OpenAi && config.open_ai_auth != selection.open_ai_auth {
+                    changed_connection = true;
+                    return;
+                }
+                config.service = service;
+                config.model = selection.model;
+                config.provider = selection.provider;
+                config.reasoning = selection.reasoning;
+            })?;
+            if changed_connection {
+                return Err(
+                    "The OpenAI connection changed. Refresh the catalogue and choose a model."
+                        .into(),
+                );
+            }
+            Ok(())
         })
         .await?;
     ai.resume()
@@ -113,25 +226,69 @@ pub async fn metadata_set_model(
 
 #[tauri::command]
 pub async fn metadata_models(
+    store: State<'_, MetadataStore>,
     ai: State<'_, MetadataExtractor>,
+    service: Service,
     refresh: Option<bool>,
-) -> Result<Vec<Model>> {
-    ai.providers
-        .models(refresh.unwrap_or(false))
-        .await
-        .map_err(|error| error.message)
+) -> Result<Vec<ModelOption>> {
+    match service {
+        Service::OpenRouter => ai
+            .providers
+            .models(refresh.unwrap_or(false))
+            .await
+            .map(|models| models.into_iter().map(Into::into).collect())
+            .map_err(|error| error.message),
+        Service::OpenAi => {
+            let auth = openai_auth(&store).await?;
+            let token = openai_token(&store, &ai, auth).await?;
+            ai.openai
+                .models(auth, &token)
+                .await
+                .map_err(|error| error.message)
+        }
+    }
 }
 
 #[tauri::command]
 pub async fn metadata_model_routes(
+    store: State<'_, MetadataStore>,
     ai: State<'_, MetadataExtractor>,
     model: String,
     refresh: Option<bool>,
 ) -> Result<Vec<Route>> {
-    ai.providers
-        .routes(&model, refresh.unwrap_or(false))
+    let (service, model) = Service::parse_model(&model)?;
+    match service {
+        Service::OpenRouter => ai
+            .providers
+            .routes(model, refresh.unwrap_or(false))
+            .await
+            .map_err(|error| error.message),
+        Service::OpenAi => Ok(vec![openai::route(model, openai_auth(&store).await?)]),
+    }
+}
+
+async fn openai_auth(store: &MetadataStore) -> Result<OpenAiAuth> {
+    store
+        .run(|store| Ok(store.metadata_configuration()?.open_ai_auth))
         .await
-        .map_err(|error| error.message)
+}
+
+async fn openai_token(
+    store: &MetadataStore,
+    ai: &MetadataExtractor,
+    auth: OpenAiAuth,
+) -> Result<Zeroizing<String>> {
+    match auth {
+        OpenAiAuth::ApiKey => store
+            .run(|store| credentials::get(store.root(), ProviderKey::OpenAi))
+            .await?
+            .ok_or_else(|| "Add an OpenAI API key in Settings".into()),
+        OpenAiAuth::ChatGpt => ai
+            .chatgpt
+            .access(store.root())
+            .await
+            .map_err(|error| error.message),
+    }
 }
 
 #[tauri::command]
