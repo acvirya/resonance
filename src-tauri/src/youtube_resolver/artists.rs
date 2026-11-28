@@ -35,6 +35,11 @@ pub struct ArtistPage {
     pub next: Option<ArtistCursor>,
 }
 
+struct ArtistSourcePage {
+    artists: Vec<Artist>,
+    next: Option<usize>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ArtistSource {
@@ -106,19 +111,18 @@ impl YoutubeResolver {
         }
         let mut artists = Vec::new();
         let mut seen = HashSet::new();
-        let mut collect =
-            |result: Result<Option<(Vec<Artist>, Option<usize>)>, String>, offset| match result {
-                Ok(Some((found, next))) => {
-                    artists.extend(
-                        found
-                            .into_iter()
-                            .filter(|artist| seen.insert(artist.id.clone())),
-                    );
-                    next
-                }
-                Err(_) => offset,
-                Ok(None) => None,
-            };
+        let mut collect = |result: Result<Option<ArtistSourcePage>, String>, offset| match result {
+            Ok(Some(page)) => {
+                artists.extend(
+                    page.artists
+                        .into_iter()
+                        .filter(|artist| seen.insert(artist.id.clone())),
+                );
+                page.next
+            }
+            Err(_) => offset,
+            Ok(None) => None,
+        };
         let next = ArtistCursor {
             music_offset: collect(music, cursor.music_offset),
             channels_offset: collect(channels, cursor.channels_offset),
@@ -134,7 +138,7 @@ impl YoutubeResolver {
         query: &str,
         source: ArtistSource,
         offset: usize,
-    ) -> Result<(Vec<Artist>, Option<usize>), String> {
+    ) -> Result<ArtistSourcePage, String> {
         let (mode, metric) = match source {
             ArtistSource::YoutubeMusic => ("music", "search-music-artists"),
             ArtistSource::Youtube => ("channels", "search-channels"),
@@ -367,7 +371,7 @@ fn parse_artists(
     json: &str,
     source: ArtistSource,
     offset: usize,
-) -> Result<(Vec<Artist>, Option<usize>), String> {
+) -> Result<ArtistSourcePage, String> {
     let value: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
     let entries = value["entries"]
         .as_array()
@@ -407,7 +411,7 @@ fn parse_artists(
             })
         })
         .collect();
-    Ok((artists, next))
+    Ok(ArtistSourcePage { artists, next })
 }
 
 fn parse_artist_tracks(
