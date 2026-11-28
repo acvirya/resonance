@@ -203,23 +203,21 @@ export async function savePlaybackQueue(
       const patched = await patchPlaybackQueue(db, tracks, changed, previous, latestCheckpoint);
       if (patched) return { ...patched, tracks };
     }
-    for (let i = 0; i < chunks; i++) {
-      const transaction = db.transaction('chunks', 'readwrite');
-      transaction.objectStore('chunks').put(storedChunk(tracks, i), `${revision}:${i}`);
-      await complete(transaction);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    const checkpoint = checkpointFor(latestCheckpoint(), { revision });
-    // Publish queue and checkpoint together once all chunks are durable.
+    // IndexedDB serializes full replacements across windows and rolls back the clear on failure.
     const transaction = db.transaction(['state', 'chunks'], 'readwrite');
-    transaction.objectStore('state').put({ revision, chunks, checkpoint }, 'queue');
-    const request = transaction.objectStore('chunks').openCursor();
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) return;
-      if (!String(cursor.key).startsWith(`${revision}:`)) cursor.delete();
-      cursor.continue();
+    const store = transaction.objectStore('chunks');
+    let index = 0;
+    const writeNext = () => {
+      if (index < chunks) {
+        const request = store.put(storedChunk(tracks, index), `${revision}:${index}`);
+        index++;
+        request.onsuccess = writeNext;
+      } else {
+        const checkpoint = checkpointFor(latestCheckpoint(), { revision });
+        transaction.objectStore('state').put({ revision, chunks, checkpoint }, 'queue');
+      }
     };
+    store.clear().onsuccess = writeNext;
     await complete(transaction);
     return { tracks, revision };
   } finally {

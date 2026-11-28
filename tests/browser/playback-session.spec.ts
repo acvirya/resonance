@@ -190,6 +190,51 @@ test('saves and restores a 5000-track queue without serializing it to localStora
   await expect(queue.getByRole('button', { name: 'Play Session 4999', exact: true })).toBeFocused();
 });
 
+test('concurrent full queue saves publish a complete revision', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/');
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('resonance.v1.playback')))
+    .toContain('queueRevision');
+  const complete = await page.evaluate(async () => {
+    const path = '/src/lib/playback/playback-session.ts';
+    const { savePlaybackQueue, readPlaybackSnapshot } = await import(/* @vite-ignore */ path);
+    const save = (length: number, title: string) => {
+      const tracks = Array.from({ length }, (_, i) => ({
+        source: 'youtube',
+        id: 'youtube:abcdefghijk',
+        youtubeId: 'abcdefghijk',
+        queueEntryId: `entry-${i}`,
+        title,
+        duration: 1,
+      }));
+      return savePlaybackQueue(tracks, () => ({
+        currentTrack: tracks[0],
+        currentTime: 0,
+        volume: 50,
+        isShuffled: false,
+        repeatMode: 'off',
+        history: [],
+        wasPlaying: false,
+      }));
+    };
+    const writes = await Promise.all([save(401, 'Short'), save(2001, 'Long')]);
+    const snapshot = await readPlaybackSnapshot();
+    const winner = writes.find((value) => value.revision === snapshot?.revision);
+    return (
+      !!winner &&
+      snapshot.tracks.length === winner.tracks.length &&
+      snapshot.checkpoint.currentTrack.title === winner.tracks[0].title &&
+      snapshot.tracks.every(
+        (track: { title: string; queueEntryId: string }, i: number) =>
+          track.title === winner.tracks[i].title &&
+          track.queueEntryId === winner.tracks[i].queueEntryId,
+      )
+    );
+  });
+  expect(complete).toBe(true);
+});
+
 test('commits only affected chunks and recovers the old snapshot after an aborted metadata write', async ({
   page,
 }) => {
