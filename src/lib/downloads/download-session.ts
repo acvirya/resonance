@@ -180,7 +180,9 @@ export const downloadRepository: DownloadRepository = {
       for (const id of remove) entries.delete(id);
       const counter = tx.objectStore('state').get('nextOrder');
       counter.onsuccess = () => {
-        let next = Number.isSafeInteger(counter.result) ? counter.result : 0;
+        const first = Number.isSafeInteger(counter.result) ? counter.result : 0;
+        let next = first;
+        let remaining = upsert.length;
         for (const job of upsert) {
           const existing = entries.get(job.jobId);
           existing.onsuccess = () => {
@@ -189,10 +191,8 @@ export const downloadRepository: DownloadRepository = {
               order: existing.result?.order ?? next++,
               job: portableJob(job),
             });
-            try {
+            if (--remaining === 0 && next !== first) {
               tx.objectStore('state').put(next, 'nextOrder');
-            } catch {
-              /* complete(tx) reports an aborted transaction. */
             }
           };
         }

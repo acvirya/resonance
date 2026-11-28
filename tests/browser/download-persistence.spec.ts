@@ -47,14 +47,17 @@ test('upgrades the published IndexedDB v1 snapshot atomically and persists only 
     await done(tx);
     legacy.close();
     const migrated = await repo.read();
-    await repo.apply({ upsert: Array.from({ length: 5000 }, (_, i) => job(i)), remove: [] });
     let puts = 0;
+    const counterWrites: number[] = [];
     const original = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args: Parameters<typeof original>) {
       if (this.name === 'entries') puts++;
+      if (this.name === 'state' && args[1] === 'nextOrder') counterWrites.push(args[0]);
       return original.apply(this, args);
     };
     try {
+      await repo.apply({ upsert: Array.from({ length: 5000 }, (_, i) => job(i)), remove: [] });
+      puts = 0;
       await repo.apply({ upsert: [{ ...job(2300), stage: 'completed' }], remove: ['job-4'] });
     } finally {
       IDBObjectStore.prototype.put = original;
@@ -63,6 +66,7 @@ test('upgrades the published IndexedDB v1 snapshot atomically and persists only 
     return {
       migrated: migrated.map((j: any) => j.jobId),
       puts,
+      counterWrites,
       count: jobs.length,
       changed: jobs.find((j: any) => j.jobId === 'job-2300')?.stage,
       first: jobs[0].jobId,
@@ -72,6 +76,7 @@ test('upgrades the published IndexedDB v1 snapshot atomically and persists only 
   expect(result).toEqual({
     migrated: ['job-0', 'job-1', 'job-2'],
     puts: 1,
+    counterWrites: [5000],
     count: 4999,
     changed: 'completed',
     first: 'job-0',
