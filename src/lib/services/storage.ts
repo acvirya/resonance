@@ -1,8 +1,15 @@
-/** Versioned, recoverable UI preferences. Never persist signed stream URLs. */
+/** A missing key is normal. A migration must distinguish it from unreadable data. */
+export function readStored<T>(key: string, fallback: T, valid: (value: unknown) => value is T): T {
+  const raw = localStorage.getItem(`resonance.v1.${key}`);
+  if (raw === null) return fallback;
+  const value: unknown = JSON.parse(raw);
+  if (!valid(value)) throw new Error(`Invalid stored data for ${key}`);
+  return value;
+}
+
 export function readSaved<T>(key: string, fallback: T, valid: (value: unknown) => value is T): T {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(`resonance.v1.${key}`) ?? 'null');
-    return valid(value) ? value : fallback;
+    return readStored(key, fallback, valid);
   } catch {
     return fallback;
   }

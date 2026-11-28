@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { downloadDir } from '@tauri-apps/api/path';
 import type { Track } from '$lib/types/music';
-import { readSaved, isStringList } from './storage';
+import { readStored, isStringList } from './storage';
 import { queryCatalogue } from './catalogue-query';
 import { readFolderSnapshots } from './library-snapshots';
 import { library } from '$lib/stores/library.svelte';
@@ -35,21 +35,21 @@ export function migrateTrack(value: Track, downloadRoots: string[] = []): Track 
   };
 }
 const tracks = (key: string) =>
-  readSaved<Track[]>(key, [], (v): v is Track[] => Array.isArray(v) && v.every(isTrack));
+  readStored<Track[]>(key, [], (v): v is Track[] => Array.isArray(v) && v.every(isTrack));
 export async function migrateLibrary(): Promise<void> {
   if (await invoke<boolean>('library_migration')) return;
-  const oldPreferences = readSaved<{ downloadFolder?: string }>(
+  const oldPreferences = readStored<{ downloadFolder?: string }>(
     'preferences',
     {},
     (v): v is { downloadFolder?: string } => !!v && typeof v === 'object',
   );
   const roots = [oldPreferences.downloadFolder || (await downloadDir())];
-  const favoriteIds = new Set(readSaved('favorites', [], isStringList));
+  const favoriteIds = new Set(readStored('favorites', [], isStringList));
   const online = tracks('online-favorites');
   const onlineIds = new Set(online.map((t) => t.youtubeId));
   const recent = tracks('recent');
-  const oldPlaylists = readStoredPlaylists();
-  const snapshots = await readFolderSnapshots(readSaved('folders', [], isStringList));
+  const oldPlaylists = readStoredPlaylists(readStored);
+  const snapshots = await readFolderSnapshots(readStored('folders', [], isStringList));
   type Entry = { track: Track; library: boolean; favorite: boolean; recent: number | null };
   const batch = new Map<string, Entry>();
   const assets = new Map<string, Track>();

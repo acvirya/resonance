@@ -68,3 +68,25 @@ it('does not mark a partial migration complete and skips replay after success', 
   await migrateLibrary();
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+it('retries legacy reads before committing the migration marker', async () => {
+  const key = 'resonance.v1.playlists';
+  vi.mocked(invoke).mockResolvedValue(false);
+  localStorage.setItem(key, '{broken');
+  await expect(migrateLibrary()).rejects.toThrow();
+  expect(invoke).not.toHaveBeenCalledWith('library_migration', { complete: true });
+  expect(localStorage.getItem(key)).toBe('{broken');
+
+  localStorage.setItem(key, '[]');
+  const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+    throw new Error('Storage unavailable');
+  });
+  try {
+    await expect(migrateLibrary()).rejects.toThrow('Storage unavailable');
+    expect(invoke).not.toHaveBeenCalledWith('library_migration', { complete: true });
+  } finally {
+    get.mockRestore();
+  }
+  await migrateLibrary();
+  expect(invoke).toHaveBeenCalledWith('library_migration', { complete: true });
+});

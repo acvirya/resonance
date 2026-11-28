@@ -37,8 +37,8 @@ export const playlistColors = [
   '#713f12',
   '#27272a',
 ] as const;
-export function readStoredPlaylists(): Playlist[] {
-  return readSaved(
+export function readStoredPlaylists(read = readSaved): Playlist[] {
+  return read(
     'playlists',
     [],
     (v): v is Playlist[] =>
