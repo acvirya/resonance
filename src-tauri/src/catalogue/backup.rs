@@ -7,8 +7,14 @@ use crate::{
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, fs, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    io::{BufWriter, Read, Write},
+    path::Path,
+};
 type Result<T> = std::result::Result<T, String>;
+const MAX_BACKUP_BYTES: u64 = 512 * 1024 * 1024;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -145,9 +151,12 @@ impl Catalogue {
             return Err("Save the backup outside Resonance's internal storage".into());
         }
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
-        serde_json::to_writer(&mut temp, &backup).map_err(err)?;
-        temp.as_file().sync_all().map_err(err)?;
-        temp.persist(path).map_err(err)?;
+        {
+            let mut writer = BufWriter::new(temp.as_file_mut());
+            serde_json::to_writer(&mut writer, &backup).map_err(err)?;
+            writer.flush().map_err(err)?;
+        }
+        publish_backup(temp, path)?;
         Ok(summary)
     }
     pub fn import_catalogue(&self, path: &Path) -> Result<Summary> {
@@ -239,20 +248,28 @@ pub struct RestorePreview {
     pub updated: usize,
     pub digest: String,
 }
-fn read_backup(path: &Path) -> Result<(Backup, String)> {
-    if fs::metadata(path).map_err(err)?.len() > 512 * 1024 * 1024 {
-        return Err("The backup exceeds 512 MB".into());
+fn check_backup_size(bytes: u64) -> Result<()> {
+    if bytes > MAX_BACKUP_BYTES {
+        return Err("The backup exceeds 512 MiB".into());
     }
-    use std::io::Read;
+    Ok(())
+}
+
+fn publish_backup(temp: tempfile::NamedTempFile, path: &Path) -> Result<()> {
+    check_backup_size(temp.as_file().metadata().map_err(err)?.len())?;
+    temp.as_file().sync_all().map_err(err)?;
+    temp.persist(path).map_err(err)?;
+    Ok(())
+}
+
+fn read_backup(path: &Path) -> Result<(Backup, String)> {
+    let file = fs::File::open(path).map_err(err)?;
+    check_backup_size(file.metadata().map_err(err)?.len())?;
     let mut bytes = Vec::new();
-    fs::File::open(path)
-        .map_err(err)?
-        .take(512 * 1024 * 1024 + 1)
+    file.take(MAX_BACKUP_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(err)?;
-    if bytes.len() > 512 * 1024 * 1024 {
-        return Err("The backup is too large".into());
-    }
+    check_backup_size(bytes.len() as u64)?;
     let digest = format!("{:x}", Sha256::digest(&bytes));
     let mut document: serde_json::Value = serde_json::from_slice(&bytes).map_err(err)?;
     if document["format"] != "resonance-catalogue"
@@ -336,4 +353,21 @@ pub async fn catalogue_preview(
     state
         .run(move |db| db.preview_catalogue(Path::new(&path)))
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_export_preserves_the_previous_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup.json");
+        fs::write(&path, b"previous").unwrap();
+        let temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        temp.as_file().set_len(MAX_BACKUP_BYTES + 1).unwrap();
+        assert!(publish_backup(temp, &path).unwrap_err().contains("512 MiB"));
+        assert_eq!(fs::read(path).unwrap(), b"previous");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }
