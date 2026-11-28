@@ -48,6 +48,30 @@ fn daily_snapshots_are_bounded_and_skip_until_next_day() {
 }
 
 #[test]
+fn scheduling_and_retention_only_consider_managed_backup_names() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let dir = root.path().join("data/backups");
+    std::fs::create_dir_all(&dir).unwrap();
+    let foreign = [
+        "daily-my-copy.json",
+        "daily-123-93467974-63e3-4b64-a407-b30d22854d58.sqlite",
+        "pre-migration-123-my-copy.sqlite",
+    ];
+    for name in foreign {
+        std::fs::write(dir.join(name), b"keep").unwrap();
+    }
+    assert!(db.automatic_backup("daily", false).unwrap());
+    for _ in 0..7 {
+        db.automatic_backup("daily", true).unwrap();
+    }
+    assert_eq!(db.local_backups().unwrap().len(), 7);
+    for name in foreign {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"keep");
+    }
+}
+
+#[test]
 fn clock_rollback_preserves_the_new_daily_backup_even_at_the_retention_limit() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();

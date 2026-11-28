@@ -29,6 +29,24 @@ pub struct LocalBackup {
     pub created: u64,
     pub kind: String,
 }
+
+fn backup_kind(name: &str) -> Option<&'static str> {
+    let kind = ["daily", "before-restore", "pre-migration", "before-update"]
+        .into_iter()
+        .find(|kind| name.starts_with(kind))?;
+    let suffix = name.strip_prefix(kind)?.strip_prefix('-')?;
+    let (timestamp, rest) = suffix.split_once('-')?;
+    timestamp.parse::<u64>().ok()?;
+    let id = if kind == "pre-migration" {
+        let (version, id) = rest.strip_prefix('v')?.split_once('-')?;
+        version.parse::<u32>().ok()?;
+        id.strip_suffix(".sqlite")?
+    } else {
+        rest.strip_suffix(".json")?
+    };
+    (uuid::Uuid::parse_str(id).ok()?.to_string() == id).then_some(kind)
+}
+
 fn list(root: &Path) -> Result<Vec<LocalBackup>> {
     let dir = directory(root);
     if !dir.exists() {
@@ -37,19 +55,14 @@ fn list(root: &Path) -> Result<Vec<LocalBackup>> {
     let mut backups = Vec::new();
     for entry in fs::read_dir(dir).map_err(err)? {
         let entry = entry.map_err(err)?;
-        let meta = entry.metadata().map_err(err)?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !entry.file_type().map_err(err)?.is_file()
-            || !(name.ends_with(".json") || name.ends_with(".sqlite"))
-        {
-            continue;
-        }
-        let Some(kind) = ["daily", "before-restore", "pre-migration", "before-update"]
-            .into_iter()
-            .find(|kind| name.starts_with(&format!("{kind}-")))
-        else {
+        let Some(kind) = backup_kind(&name) else {
             continue;
         };
+        if !entry.file_type().map_err(err)?.is_file() {
+            continue;
+        }
+        let meta = entry.metadata().map_err(err)?;
         let modified = meta.modified().map_err(err)?;
         backups.push((
             modified,
