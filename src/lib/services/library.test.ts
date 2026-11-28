@@ -69,6 +69,23 @@ it('does not mark a partial migration complete and skips replay after success', 
   expect(invoke).toHaveBeenCalledTimes(1);
 });
 
+it('preserves an online favorite whose legacy track only stores its ID in the primary key', async () => {
+  const remote = { id: 'youtube:abcdefghijk', title: 'Song', source: 'youtube', duration: 1 };
+  localStorage.setItem('resonance.v1.online-favorites', JSON.stringify([remote]));
+  localStorage.setItem('resonance.v1.recent', JSON.stringify([track]));
+  vi.mocked(invoke).mockResolvedValue(false);
+  await migrateLibrary();
+  expect(invoke).toHaveBeenCalledWith('library_import', {
+    tracks: [
+      expect.objectContaining({
+        track: expect.objectContaining({ youtubeId: 'abcdefghijk' }),
+        library: true,
+        favorite: true,
+      }),
+    ],
+  });
+});
+
 it('retries legacy reads before committing the migration marker', async () => {
   const key = 'resonance.v1.playlists';
   vi.mocked(invoke).mockResolvedValue(false);

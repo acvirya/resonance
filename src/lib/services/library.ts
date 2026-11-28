@@ -46,7 +46,7 @@ export async function migrateLibrary(): Promise<void> {
   const roots = [oldPreferences.downloadFolder || (await downloadDir())];
   const favoriteIds = new Set(readStored('favorites', [], isStringList));
   const online = tracks('online-favorites');
-  const onlineIds = new Set(online.map((t) => t.youtubeId));
+  for (const track of online) favoriteIds.add(track.id);
   const recent = tracks('recent');
   const oldPlaylists = readStoredPlaylists(readStored);
   const snapshots = await readFolderSnapshots(readStored('folders', [], isStringList));
@@ -60,8 +60,7 @@ export async function migrateLibrary(): Promise<void> {
     batch.set(track.id, {
       track,
       library: member || previous?.library || false,
-      favorite:
-        favoriteIds.has(old.id) || onlineIds.has(track.youtubeId) || previous?.favorite || false,
+      favorite: favoriteIds.has(old.id) || previous?.favorite || false,
       recent: Math.max(played ?? 0, previous?.recent ?? 0) || null,
     });
     if (old.filePath) assets.set(track.id, track);
