@@ -211,12 +211,31 @@ Tahap ranking dapat menghitung skor audio serta komponen preferensi dan hubungan
 
 | Milestone | Status | Hasil yang dapat diverifikasi |
 | --- | --- | --- |
-| **M1 · Reproduksi pipeline** | Direncanakan | Ekspor MERT ke ONNX FP16 untuk GPU dan FP32 untuk CPU, serta siapkan ketiga probe dari bobot eksperimen. Bandingkan seluruh keluaran dengan referensi Python untuk audio pendek, potongan akhir, beberapa section, dan lagu panjang. Catat toleransi, waktu decode, inferensi, startup model, RAM, dan VRAM. |
+| **M1 · Reproduksi pipeline** | Paritas awal lulus di Windows | Paket ONNX FP16 CUDA dan FP32 CPU beserta ketiga probe dapat dibuat ulang. Kedua backend lulus enam sampel paritas dengan referensi Python. [Perintah dan toleransi](../tools/recommendation/README.md) |
 | **M2 · Penyimpanan, worker, dan pengaturan** | Direncanakan | Uji codec FP16/FP32, deduplikasi, restart, cancel, pergantian aset, Delete Download, keanggotaan, dan retensi 30 hari. Uji staging tanpa publikasi cache atau unduhan, termasuk transfer gagal, ruang disk kurang lewat simulasi, dan unduhan biasa yang datang bersamaan. Verifikasi toggle independen, tiga pemicu, jadwal terlewat, dan **Run now** dengan satu job. Simulasikan level baterai, pembacaan sensor, status termal OS, serta perangkat tanpa kedua sumber termal. Gunakan jam simulasi untuk menguji jeda setelah batas durasi, kelanjutan progres setelah cooldown, dan **Run now** berulang selama jeda. |
 | **M3 · Mesin ranking** | Direncanakan | Uji batas arousal, ambang chunk 60%, rasio trek 25% dan 40%, kompatibilitas pipeline, cap 500, top 25, seri, deduplikasi, serta kandidat pendek atau kosong. Ukur overlap dan pergeseran urutan FP16 terhadap FP32. |
 | **M4 · Integrasi Up Next** | Direncanakan | Uji perpindahan Offline dan Radio saat request berjalan, streaming dari saran lokal saat online, skip ke audio setempat ketika koneksi putus sebelum atau selama persiapan trek, repeat, shuffle, pilihan manual, dan refill tepat satu kali. |
 | **M5 · Pilot dan penerimaan v1** | Direncanakan | Uji dengar terstruktur dan benchmark pada Windows terpasang. Verifikasi bahwa benchmark konkurensi mengecualikan pemuatan model dan warm-up. Catat kelancaran playback dan UI, waktu ranking, memori, serta ruang staging. Publikasikan spesifikasi minimum dan rekomendasi berdasarkan hasil backend yang teruji. |
 | **Pasca-v1 · Perencanaan v2** | Menunggu penerimaan v1 | Bahas tujuan personalisasi, kebutuhan Events History, serta metode pengujian sebelum menyepakati implementasi. |
+
+### Hasil M1 di Windows
+
+Verifikasi menggunakan Intel Core i7-13650HX, RTX 4050 Laptop 6 GB, ONNX Runtime 1.23.2, dan empat thread CPU. Enam sampel mencakup audio 1 detik, sisa 17 sampel dengan padding hingga 400, batch dua chunk dengan sisa berdurasi variabel, audio sintetis 3 menit, satu cuplikan FMA, dan satu trek DEAM sepanjang 7:29. Kedua backend menghasilkan kelas vokal dan interval section yang sama dengan referensi FP16 PyTorch, termasuk delapan grup terpilih pada trek DEAM.
+
+| Metrik | GPU FP16 | CPU FP32 |
+| --- | ---: | ---: |
+| Pembuatan sesi ONNX | 0,45 dtk | 0,51 dtk |
+| Decode trek DEAM | 0,59 dtk | 0,59 dtk |
+| Preprocessing dan inferensi trek DEAM setelah warm-up | 1,20 dtk | 30,02 dtk |
+| Puncak RAM proses verifikasi saat fase ONNX | 1.291 MiB | 1.177 MiB |
+| Kenaikan VRAM seluruh perangkat dari baseline | 612 MiB | — |
+| Cosine terendah antarembedding chunk | 0,999992 | 0,999990 |
+| Cosine terendah dari pencocokan section dua arah | 0,999999 | 0,999995 |
+| Selisih maksimum arousal | 0,00194 | 0,00146 |
+| Selisih maksimum probabilitas vokal chunk | 0,00074 | 0,00052 |
+| Selisih maksimum logit genre | 0,00628 | 0,01182 |
+
+Verifikasi section memakai algoritme eksperimen dengan embedding yang dihasilkan masing-masing backend. Port algoritme ke aplikasi, paritas ranking top 25 setelah penyimpanan FP16, dan benchmark aplikasi terpasang tetap diuji pada milestone berikutnya. Hasil Linux masih perlu divalidasi sebelum pipeline diaktifkan di platform tersebut.
 
 **Uji dengar.** Buat panel seed dari Collections yang mencakup CJK, cover dan versi asli, vokal dan instrumental, genre yang jarang, audio panjang, dan medley. Nilai transisi energi, kecocokan vokal, serta kemiripan musik dengan penilaian dengar yang dibutakan terhadap metode. Simpan keluaran kandidat, penilaian, dan konfigurasi supaya perubahan dapat dibandingkan. Eksperimen sebelumnya menyimpan empat query pembanding dengan rating dengar yang belum terisi. Angka overlap di sana menunjukkan bahwa pilihan representasi mengubah ranking, sementara kualitas transisi dan ranking di katalog Resonance masih perlu diukur.
 
