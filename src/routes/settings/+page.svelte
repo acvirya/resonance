@@ -21,8 +21,10 @@
   import Drawer from '$lib/components/Drawer.svelte';
   import AppUpdates from '$lib/components/AppUpdates.svelte';
   import { getUiPlatform } from '$lib/platform';
+  import RecommendationSettings from '$lib/recommendation/RecommendationSettings.svelte';
 
   const mobile = getUiPlatform() === 'mobile';
+  let tab = $state<'general' | 'recommendation'>('general');
   type RestorePreview = {
     tracks: number;
     playlists: number;
@@ -205,7 +207,19 @@
 </script>
 
 <div class="page-content">
-  <PageHeader title="Settings" />
+  <PageHeader title="Settings">
+    {#if isTauri()}
+      <div class="flex flex-wrap gap-2" aria-label="Settings sections">
+        <button class={tab === 'general' ? 'button-primary' : 'button-secondary'}
+          aria-pressed={tab === 'general'} onclick={() => tab = 'general'}>General</button>
+        <button class={tab === 'recommendation' ? 'button-primary' : 'button-secondary'}
+          aria-pressed={tab === 'recommendation'} onclick={() => tab = 'recommendation'}>Recommendation System</button>
+      </div>
+    {/if}
+  </PageHeader>
+  {#if tab === 'recommendation'}
+    <RecommendationSettings />
+  {:else}
 
   <section class="panel space-y-3" aria-label="Undo changes">
     <h3 class="text-sm font-semibold">Undo changes</h3>
@@ -605,6 +619,7 @@
       Resonance Music Player v{appVersion} • Built with Tauri v2, Rust, Svelte 5 & Tailwind CSS.
     </p>
   </section>
+  {/if}
 </div>
 
 {#if restore}

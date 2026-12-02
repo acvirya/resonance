@@ -199,6 +199,7 @@ impl Catalogue {
         }
         crate::history::install(&mut db)?;
         crate::persistence::migrate_metadata(&mut db)?;
+        crate::audio_features::install(&mut db)?;
         catalogue.storage.recover_on_startup()?;
         Ok(catalogue)
     }
@@ -476,11 +477,14 @@ impl Catalogue {
                 .map_err(err)?;
             }
             "recent" => {
+                let played_at = now();
                 tx.execute(
                     "UPDATE tracks SET recent=?2 WHERE youtube_id=?1",
-                    params![id, now()],
+                    params![id, played_at],
                 )
                 .map_err(err)?;
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                crate::audio_features::interaction(&tx, id, played_at)?;
             }
             "metadata" => {
                 metadata::write_track(&tx, &track)?;

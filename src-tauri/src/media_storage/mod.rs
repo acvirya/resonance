@@ -136,6 +136,14 @@ impl MediaStorage {
         let _guard = self.lock_assets()?;
         self.retry_cleanup()?;
         let root = self.root();
+        let analysis = root.join("staging/analysis");
+        if let Ok(entries) = fs::read_dir(analysis) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|kind|kind.is_file()) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
         // Abandoned incomplete transfers are never library assets.
         for entry in fs::read_dir(root.join("staging")).map_err(err)?.flatten() {
             if entry.metadata().is_ok_and(|m| {
@@ -171,6 +179,12 @@ impl MediaStorage {
 
     pub(crate) fn stage(&self) -> Result<tempfile::NamedTempFile> {
         tempfile::NamedTempFile::new_in(self.root().join("staging")).map_err(err)
+    }
+
+    pub(crate) fn stage_analysis(&self) -> Result<tempfile::NamedTempFile> {
+        let path = self.root().join("staging/analysis");
+        fs::create_dir_all(&path).map_err(err)?;
+        tempfile::NamedTempFile::new_in(path).map_err(err)
     }
 
     pub(crate) fn lock_assets(&self) -> Result<MutexGuard<'_, ()>> {

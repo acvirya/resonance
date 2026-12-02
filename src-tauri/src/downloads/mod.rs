@@ -120,6 +120,27 @@ impl Downloads {
         lock
     }
 
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) async fn analysis_audio(&self, id: &str) -> Result<Option<tempfile::NamedTempFile>, String> {
+        video_url(id)?;
+        let source = self.source_lock(id).await;
+        let _source = source.lock().await;
+        let _slot = self.slots.acquire().await.map_err(|error| error.to_string())?;
+        let id_owned = id.to_owned();
+        let allowed = self.catalogue.run(move |cat| {
+            let track = cat.get(&id_owned)?;
+            Ok(track.is_some_and(|track|track.in_library))
+        }).await?;
+        if !allowed {return Err("This track is no longer in Collections".into());}
+        let storage = self.catalogue.storage();
+        let id_owned = id.to_owned();
+        if storage.run(move |media|media.available_asset(&id_owned)).await?.is_some() {
+            return Ok(None);
+        }
+        let audio = transfer::obtain_analysis_audio(storage,&self.resolver,id).await?;
+        Ok(audio.staging)
+    }
+
     async fn transfer(
         &self,
         job_id: String,

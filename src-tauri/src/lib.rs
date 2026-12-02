@@ -1,3 +1,4 @@
+mod audio_features;
 pub mod catalogue;
 pub mod catalogue_actions;
 #[cfg(desktop)]
@@ -85,6 +86,11 @@ pub fn run() {
             } else {
                 youtube_resolver::Tools::bundled(&installed)
             };
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let extraction = audio_features::Worker::new(
+                app.path().resource_dir()?.join("recommendation"),
+                tools.ffmpeg.clone(),
+            );
             let resolver = youtube_resolver::YoutubeResolver::new(tools);
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
             let audio_cache = catalogue.audio_cache();
@@ -103,7 +109,12 @@ pub fn run() {
                 playback::Playback::new(resolver.clone(), audio_cache)
                     .map_err(std::io::Error::other)?,
             );
-            app.manage(downloads::Downloads::new(resolver, catalogue));
+            app.manage(downloads::Downloads::new(resolver, catalogue.clone()));
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                app.manage(extraction.clone());
+                extraction.start(app.handle().clone(), catalogue);
+            }
             #[cfg(desktop)]
             desktop::setup(app)?;
             // Open the WebView only after native state and the profile are ready.
@@ -121,6 +132,16 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_platform,
+            audio_features::recommendation_settings,
+            audio_features::recommendation_set_settings,
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            audio_features::recommendation_extraction_status,
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            audio_features::recommendation_benchmark,
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            audio_features::recommendation_extraction_action,
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            audio_features::recommendation_interaction,
             llm_metadata::metadata_settings,
             llm_metadata::metadata_set_key,
             llm_metadata::metadata_set_openai_auth,
