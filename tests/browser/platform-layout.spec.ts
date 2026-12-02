@@ -5,6 +5,23 @@ import { swipe } from './swipe';
 test.use({ hasTouch: true });
 
 for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
+  test(`${platform} exposes recommendation settings without using the extraction worker`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await installTauriFixture(page, { platform });
+    await page.goto('/settings');
+
+    await page.getByRole('button', { name: 'Recommendation System' }).tap();
+    const offline = page.getByRole('checkbox', { name: 'Enable Offline Recommendations' });
+    await offline.tap();
+    await expect(offline).toBeChecked();
+    await expect(page.getByRole('region', { name: 'Audio extraction' })).toHaveCount(0);
+    const commands = await page.evaluate(() =>
+      (window as unknown as { __calls: { command: string }[] }).__calls.map(({ command }) => command),
+    );
+    expect(commands).toContain('recommendation_set_settings');
+    expect(commands).not.toContain('recommendation_extraction_status');
+  });
+
   test(`${platform} keeps bottom navigation and the mobile player at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await installTauriFixture(page, { platform });

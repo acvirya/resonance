@@ -241,6 +241,12 @@ export async function installTauriFixture(
       let playing = false;
       let loaded: string | null = null;
       let maximized = false;
+      let recommendationSettings = {
+        offlineEnabled: false,
+        extractionEnabled: false,
+        arousalBelow: 1,
+        arousalAbove: 1,
+      };
       Object.assign(window, {
         isTauri: true,
         __calls: calls,
@@ -608,6 +614,11 @@ export async function installTauriFixture(
                 };
               case 'app_platform':
                 return platform;
+              case 'recommendation_settings':
+                return recommendationSettings;
+              case 'recommendation_set_settings':
+                recommendationSettings = { ...recommendationSettings, ...args.value as typeof recommendationSettings };
+                return recommendationSettings;
               case 'open_youtube_track':
                 return;
               case 'toggle_mini_player': {
