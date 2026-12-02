@@ -16,6 +16,7 @@ impl Section {
 #[derive(Clone, Copy)]
 pub(crate) enum Precision {
     F16,
+    #[cfg(test)]
     F32,
 }
 
@@ -36,6 +37,7 @@ pub(crate) fn encode(sections: &[Section], precision: Precision) -> Result<Vec<u
     let mut blob = MAGIC.to_vec();
     blob.push(match precision {
         Precision::F16 => 2,
+        #[cfg(test)]
         Precision::F32 => 4,
     });
     blob.extend((sections.len() as u32).to_le_bytes());
@@ -60,6 +62,7 @@ pub(crate) fn encode(sections: &[Section], precision: Precision) -> Result<Vec<u
         for &value in &section.vector {
             match precision {
                 Precision::F16 => blob.extend(f16::from_f32(value).to_le_bytes()),
+                #[cfg(test)]
                 Precision::F32 => blob.extend(value.to_le_bytes()),
             }
         }

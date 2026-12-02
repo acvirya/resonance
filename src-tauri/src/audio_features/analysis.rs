@@ -138,7 +138,7 @@ impl Probes {
             vocal_class: vocal_class(triggered, chunks.len()),
             vocal_summary,
             genre_logits,
-            sections: codec::encode(&sections(chunks), Precision::F32)?,
+            sections: codec::encode(&sections(chunks), Precision::F16)?,
         })
     }
 }

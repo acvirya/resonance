@@ -235,7 +235,11 @@ Verifikasi menggunakan Intel Core i7-13650HX, RTX 4050 Laptop 6 GB, ONNX Runtime
 | Selisih maksimum probabilitas vokal chunk | 0,00074 | 0,00052 |
 | Selisih maksimum logit genre | 0,00628 | 0,01182 |
 
-Verifikasi section memakai algoritme eksperimen dengan embedding yang dihasilkan masing-masing backend. Port algoritme ke aplikasi, paritas ranking top 25 setelah penyimpanan FP16, dan benchmark aplikasi terpasang tetap diuji pada milestone berikutnya. Hasil Linux masih perlu divalidasi sebelum pipeline diaktifkan di platform tersebut.
+Verifikasi M1 memakai algoritme section eksperimen dengan embedding dari ONNX dan PyTorch. Validasi Linux masih diperlukan untuk distribusi extractor di platform tersebut.
+
+### Presisi penyimpanan pada M3
+
+Pada sampel acak terulang dari 4.742 trek eksperimen, 64 seed dibandingkan dengan 255 kandidat yang sama per seed. Rata-rata overlap top 25 adalah **99,94%** dengan minimum **96%**. Hasil peringkat pertama sama pada **63 dari 64** seed, dan pergeseran terbesar di antara hasil bersama adalah **dua posisi**. FP16 mengurangi ukuran vektor dari **7.354.368 menjadi 3.677.184 byte**. Hasil ini memenuhi ambang 95%, sehingga ekstraksi baru menyimpan section dalam FP16 dan ranking tetap melakukan akumulasi dalam FP32. Pengujian menggunakan kumpulan kandidat tetap untuk mengisolasi dampak presisi. [Cara menjalankan uji presisi](../tools/recommendation/README.md#section-vector-storage-precision)
 
 **Uji dengar.** Buat panel seed dari Collections yang mencakup CJK, cover dan versi asli, vokal dan instrumental, genre yang jarang, audio panjang, dan medley. Nilai transisi energi, kecocokan vokal, serta kemiripan musik dengan penilaian dengar yang dibutakan terhadap metode. Simpan keluaran kandidat, penilaian, dan konfigurasi supaya perubahan dapat dibandingkan. Eksperimen sebelumnya menyimpan empat query pembanding dengan rating dengar yang belum terisi. Angka overlap di sana menunjukkan bahwa pilihan representasi mengubah ranking, sementara kualitas transisi dan ranking di katalog Resonance masih perlu diukur.
 
