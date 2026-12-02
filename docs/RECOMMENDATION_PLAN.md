@@ -166,6 +166,7 @@ Simpan waktu eksekusi berikutnya. Jika satu atau beberapa jadwal terlewat saat a
 | Pengaturan | Default | Perilaku |
 | --- | --- | --- |
 | **Concurrent Chunks** | **1** | Batas total chunk yang sedang diinferensi. Satu worker tetap mengendalikan urutan pekerjaan dan menggabungkan hasil sesuai urutan audio. |
+| **Use GPU for extraction** | **Mati** | Tersedia pada desktop dengan GPU NVIDIA terdeteksi dan paket MERT CUDA. Berlaku mulai trek berikutnya dan untuk benchmark. CPU dipakai jika CUDA gagal dimuat. |
 | **CPU Threads** | **4** | Batas pool inferensi saat CPU fallback. Beberapa chunk paralel berbagi batas ini. [Threading di ONNX Runtime](https://onnxruntime.ai/docs/performance/tune-performance/threading.html) |
 | **Minimum Battery** | **50%** | Saat perangkat memakai baterai, mulai dan lanjutkan hanya pada level 50% atau lebih. Perangkat dengan daya eksternal atau tanpa baterai dapat berjalan dengan batas lainnya. |
 | **Maximum Temperature** | **80 °C** | Hentikan penjadwalan chunk baru ketika sensor CPU atau GPU yang dipakai inferensi mencapai ambang. Simpan progres yang selesai. |
@@ -257,7 +258,9 @@ Pilot NSIS memakai identitas aplikasi, profil SQLite, dan profil WebView2 teriso
 | Dua chunk per batch, throughput dan latensi p95 setelah warm-up | 1,50 chunk/dtk dan 1.477 ms |
 | Puncak working set proses inferensi yang disampel pada batch 1 dan 2 | 592 dan 695 MiB |
 
-Benchmark mengecualikan pemuatan model dan warm-up tiap ukuran batch. Satu chunk per batch menjadi hasil pilihan pada host CPU ini. Paket NSIS pilot berukuran 394 MiB dan resource rekomendasi terpasang sekitar 322 MiB. Fixture audio memakai sekitar 1,1 MiB. Pengukuran ini mencakup satu host dan satu sesi pendek. Spesifikasi pada UI masih berupa acuan pilot. Paket CUDA, distribusi Linux, dan artefak native Android/iOS masih perlu divalidasi pada target masing-masing. Uji browser Android dan iOS sudah memverifikasi bahwa pengaturan ranking tersedia tanpa memanggil worker ekstraksi.
+Benchmark mengecualikan pemuatan model dan warm-up tiap ukuran batch. Satu chunk per batch menjadi hasil pilihan pada host CPU ini. Paket NSIS pilot berukuran 394 MiB dan resource rekomendasi terpasang sekitar 322 MiB. Fixture audio memakai sekitar 1,1 MiB. Pengukuran ini mencakup satu host dan satu sesi pendek. Spesifikasi pada UI masih berupa acuan pilot. Installer CUDA, distribusi Linux, dan artefak native Android/iOS masih perlu divalidasi pada target masing-masing. Uji browser Android dan iOS sudah memverifikasi bahwa pengaturan ranking tersedia tanpa memanggil worker ekstraksi.
+
+Build native debug Windows dengan paket CUDA mengekstrak enam klip yang sama lewat CUDA FP16 pada NVIDIA GeForce RTX 4050 Laptop GPU. Benchmark memilih dua chunk per batch dengan throughput sekitar 36 chunk per detik. Pengujian menggunakan profil terisolasi dan dependensi CUDA dari lingkungan eksperimen lokal. Saat dependensi CUDA dikeluarkan dari PATH, aplikasi menampilkan status fallback dan menyelesaikan ekstraksi serta benchmark dengan CPU FP32. [Cara menjalankan pilot CUDA](../tools/recommendation/README.md#desktop-package-and-installed-pilot)
 
 ### Pengujian penerimaan lanjutan
 

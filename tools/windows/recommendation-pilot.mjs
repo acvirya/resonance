@@ -8,10 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { chromium, expect } from '@playwright/test';
 import { assertIsolatedTestExecutable } from './native-profile.mjs';
 
-const [executable, fixture, output = '.svelte-kit/windows-recommendation-pilot.json'] =
+const [executable, fixture, output = '.svelte-kit/windows-recommendation-pilot.json', mode] =
   process.argv.slice(2);
 if (!executable || !fixture)
   throw new Error('Pass the installed test-tools executable and the benchmark fixture executable');
+if (mode && !['--gpu', '--gpu-fallback'].includes(mode))
+  throw new Error('Expected --gpu or --gpu-fallback');
+const backend = mode === '--gpu' ? 'CUDA FP16' : 'CPU FP32';
 await assertIsolatedTestExecutable(executable);
 const profile = await mkdtemp(join(tmpdir(), 'resonance-recommendation-'));
 execFileSync(resolve(fixture), [profile, '6', '--recommendation'], { windowsHide: true });
@@ -87,6 +90,13 @@ try {
   };
   await go('/settings');
   await page.getByRole('button', { name: 'Recommendation System' }).click();
+  expect((await invoke('recommendation_settings')).useGpu).toBe(false);
+  if (mode) {
+    const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
+    await expect(gpu).toBeEnabled();
+    await gpu.click();
+    await expect(gpu).toBeChecked();
+  }
   const offline = page.getByRole('checkbox', { name: 'Enable Offline Recommendations' });
   await offline.click();
   await page.getByRole('button', { name: 'Use existing data' }).click();
@@ -111,6 +121,10 @@ try {
     elapsedMs: Math.round(performance.now() - extract),
     status: await status(),
   };
+  expect(report.extraction.status.worker.backend).toBe(backend);
+  expect(report.extraction.status.worker.gpuFallback).toBe(mode === '--gpu-fallback');
+  if (mode === '--gpu-fallback')
+    await expect(page.getByText('CUDA initialization failed.', { exact: false })).toBeVisible();
   report.processTreeDuringExtraction = await extractionMemory;
   report.ranking = await page.evaluate(async () => {
     const values = [];
@@ -147,6 +161,7 @@ try {
   await suggestion.click();
   await expect(page.locator('footer').getByText(title, { exact: true })).toBeVisible();
   report.benchmark = await benchmark;
+  expect(report.benchmark.backend).toBe(backend);
   expect(report.benchmark.samples.length).toBeGreaterThan(0);
   expect(report.errors).toEqual([]);
 } catch (error) {

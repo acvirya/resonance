@@ -9,6 +9,7 @@ export type ExtractionSchedule =
 export type RecommendationSettings = {
   offlineEnabled: boolean;
   extractionEnabled: boolean;
+  useGpu: boolean;
   arousalBelow: number;
   arousalAbove: number;
   schedule: ExtractionSchedule;

@@ -76,6 +76,8 @@ pub(crate) async fn recommendation_set_settings<R: Runtime>(
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExtractionStatus {
     available: bool,
+    gpu_device: Option<String>,
+    gpu_package_available: bool,
     counts: store::Counts,
     worker: extractor::Status,
     jobs: Vec<store::QueueRow>,
@@ -90,12 +92,16 @@ pub(crate) async fn recommendation_extraction_status(
     offset: u32,
 ) -> Result<ExtractionStatus> {
     let available = worker.available();
+    let gpu_device = worker.gpu_device().await.map(str::to_owned);
+    let gpu_package_available = worker.gpu_package_available();
     let worker = worker.status();
     catalogue
         .run(move |cat| {
             let db = cat.connect()?;
             Ok(ExtractionStatus {
                 available,
+                gpu_device,
+                gpu_package_available,
                 counts: store::counts(&db, now())?,
                 worker,
                 jobs: store::queue(&db, offset)?,

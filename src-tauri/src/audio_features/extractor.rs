@@ -18,7 +18,7 @@ use std::{
     fs::File,
     io::{BufReader, Read},
     path::{Path, PathBuf},
-    process::{Child, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdout, Command, Output, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -26,11 +26,27 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{Manager, Runtime};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, OnceCell};
 
 const PROBE_HASH: &str = "1b331a9899c3ed8febfc3558ddd6dd8462ab885401052f0db43b94c0a14d7e13";
 const GRAPH_FP16_HASH: &str = "695fc067c671eea4242a75155bf82a5d6a3f3351e3154127b7eea1cdd87a128f";
 const GRAPH_FP32_HASH: &str = "fc89af0ee940f3d27554df41e5926f4f9d83bff4564f514ecef8f6ab9516f9c6";
+const ORT_LIBRARY: &str = if cfg!(windows) {
+    "onnxruntime.dll"
+} else {
+    "libonnxruntime.so"
+};
+const CUDA_LIBRARIES: [&str; 2] = if cfg!(windows) {
+    [
+        "onnxruntime_providers_cuda.dll",
+        "onnxruntime_providers_shared.dll",
+    ]
+} else {
+    [
+        "libonnxruntime_providers_cuda.so",
+        "libonnxruntime_providers_shared.so",
+    ]
+};
 
 fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut shell = Command::new(program);
@@ -122,50 +138,32 @@ struct Model {
     cuda: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ModelConfig {
+    threads: usize,
+    cuda: bool,
+}
+
 impl Model {
-    fn open(root: &Path, threads: usize) -> Result<Self> {
+    fn open(root: &Path, config: ModelConfig) -> Result<Self> {
         let probe_file = root.join("probes.json");
         if hash(&probe_file)? != PROBE_HASH {
             return Err("MERT probe integrity check failed".into());
         }
         let probes = serde_json::from_reader(File::open(probe_file).map_err(err)?).map_err(err)?;
-        let library = root.join(if cfg!(windows) {
-            "onnxruntime.dll"
-        } else {
-            "libonnxruntime.so"
-        });
+        let library = root.join(ORT_LIBRARY);
         if !library.is_file() {
             return Err("The desktop ONNX Runtime package is missing".into());
         }
         ort::init_from(&library).map_err(err)?.commit();
-        let gpu = root.join("mert-fp16.onnx");
-        let cuda_available = root
-            .join(if cfg!(windows) {
-                "onnxruntime_providers_cuda.dll"
-            } else {
-                "libonnxruntime_providers_cuda.so"
-            })
-            .is_file();
-        if cuda_available && gpu.is_file() && hash(&gpu)? == GRAPH_FP16_HASH {
-            let config = ep::CUDA::default()
-                .with_tf32(false)
-                .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
-                .build()
-                .error_on_failure();
-            if let Ok(session) = Session::builder()
-                .map_err(err)?
-                .with_intra_threads(threads)
-                .map_err(err)?
-                .with_execution_providers([config])
-                .map_err(err)
-                .and_then(|builder| builder.commit_from_file(gpu).map_err(err))
-            {
-                return Ok(Self {
-                    session,
-                    probes,
-                    cuda: true,
-                });
-            }
+        if config.cuda
+            && let Ok(session) = Self::open_cuda(root, config.threads)
+        {
+            return Ok(Self {
+                session,
+                probes,
+                cuda: true,
+            });
         }
         let cpu = root.join("mert-fp32.onnx");
         if hash(&cpu)? != GRAPH_FP32_HASH {
@@ -173,7 +171,7 @@ impl Model {
         }
         let session = Session::builder()
             .map_err(err)?
-            .with_intra_threads(threads)
+            .with_intra_threads(config.threads)
             .map_err(err)?
             .commit_from_file(cpu)
             .map_err(err)?;
@@ -182,6 +180,26 @@ impl Model {
             probes,
             cuda: false,
         })
+    }
+
+    fn open_cuda(root: &Path, threads: usize) -> Result<Session> {
+        let graph = root.join("mert-fp16.onnx");
+        if hash(&graph)? != GRAPH_FP16_HASH {
+            return Err("MERT GPU graph integrity check failed".into());
+        }
+        let provider = ep::CUDA::default()
+            .with_tf32(false)
+            .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
+            .build()
+            .error_on_failure();
+        Session::builder()
+            .map_err(err)?
+            .with_intra_threads(threads)
+            .map_err(err)?
+            .with_execution_providers([provider])
+            .map_err(err)?
+            .commit_from_file(graph)
+            .map_err(err)
     }
 
     fn backend(&self) -> &'static str {
@@ -240,6 +258,7 @@ pub(super) struct Status {
     pub phase: String,
     pub current: Option<String>,
     pub backend: Option<String>,
+    pub gpu_fallback: bool,
     pub completed_chunks: usize,
     pub cooldown_until: Option<i64>,
     pub thermal_telemetry: bool,
@@ -326,18 +345,32 @@ struct Thermal {
     value: Option<u8>,
 }
 
-fn gpu_metric(metric: &'static str) -> Option<u64> {
-    command("nvidia-smi")
-        .args([
-            "--id=0",
-            &format!("--query-gpu={metric}"),
-            "--format=csv,noheader,nounits",
-        ])
-        .stderr(Stdio::null())
+fn gpu_query(field: &str) -> Command {
+    let mut query = command("nvidia-smi");
+    query.args([
+        "--id=0",
+        &format!("--query-gpu={field}"),
+        "--format=csv,noheader,nounits",
+    ]);
+    query.stderr(Stdio::null());
+    query
+}
+
+fn gpu_value(output: Output) -> Option<String> {
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8(output.stdout).ok()?;
+    let value = value.trim();
+    (!value.is_empty() && value != "[N/A]").then(|| value.to_owned())
+}
+
+fn gpu_metric(metric: &str) -> Option<u64> {
+    gpu_query(metric)
         .output()
         .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| String::from_utf8(out.stdout).ok()?.trim().parse().ok())
+        .and_then(gpu_value)
+        .and_then(|value| value.parse().ok())
 }
 
 impl Thermal {
@@ -441,7 +474,8 @@ pub(crate) struct Worker {
     cancel: AtomicBool,
     status: Mutex<Status>,
     budget: Mutex<Budget>,
-    model: Mutex<Option<(usize, Model)>>,
+    model: Mutex<Option<(ModelConfig, Model)>>,
+    gpu_device: OnceCell<Option<String>>,
 }
 
 impl Worker {
@@ -459,20 +493,46 @@ impl Worker {
             status: Mutex::new(Status::default()),
             budget: Mutex::new(Budget::default()),
             model: Mutex::new(None),
+            gpu_device: OnceCell::new(),
         })
     }
 
     pub(super) fn available(&self) -> bool {
         self.root.join("probes.json").is_file()
             && self.root.join("mert-fp32.onnx").is_file()
-            && self
-                .root
-                .join(if cfg!(windows) {
-                    "onnxruntime.dll"
-                } else {
-                    "libonnxruntime.so"
-                })
-                .is_file()
+            && self.root.join(ORT_LIBRARY).is_file()
+    }
+
+    pub(super) fn gpu_package_available(&self) -> bool {
+        self.available()
+            && self.root.join("mert-fp16.onnx").is_file()
+            && CUDA_LIBRARIES
+                .iter()
+                .all(|library| self.root.join(library).is_file())
+    }
+
+    pub(super) async fn gpu_device(&self) -> Option<&str> {
+        self.gpu_device
+            .get_or_init(|| async {
+                let mut query = tokio::process::Command::from(gpu_query("name"));
+                query.kill_on_drop(true);
+                tokio::time::timeout(Duration::from_secs(3), query.output())
+                    .await
+                    .ok()?
+                    .ok()
+                    .and_then(gpu_value)
+            })
+            .await
+            .as_deref()
+    }
+
+    async fn model_config(&self, settings: &Settings) -> ModelConfig {
+        ModelConfig {
+            threads: settings.cpu_threads,
+            cuda: settings.use_gpu
+                && self.gpu_package_available()
+                && self.gpu_device().await.is_some(),
+        }
     }
 
     pub(super) fn status(&self) -> Status {
@@ -637,25 +697,28 @@ impl Worker {
         }
         self.cancel.store(false, Ordering::Release);
         self.display("Benchmarking inference", None);
-        let worker = self.clone();
-        let result = catalogue
-            .run(move |cat| {
-                let settings = Settings::read(&cat.connect()?)?;
-                worker.run_benchmark(&settings)
-            })
-            .await;
+        let result = async {
+            let settings = catalogue.run(|cat| Settings::read(&cat.connect()?)).await?;
+            let config = self.model_config(&settings).await;
+            let worker = self.clone();
+            tokio::task::spawn_blocking(move || worker.run_benchmark(&settings, config))
+                .await
+                .map_err(err)?
+        }
+        .await;
         self.active.store(false, Ordering::Release);
         self.display("Benchmark finished", result.as_ref().err().cloned());
         self.wake.notify_one();
         result
     }
 
-    fn run_benchmark(&self, settings: &Settings) -> Result<Benchmark> {
+    fn run_benchmark(&self, settings: &Settings, config: ModelConfig) -> Result<Benchmark> {
         self.release_model();
         if self.check_budget(settings, None)? {
             return Err(self.status().phase);
         }
-        let mut model = Model::open(&self.root, settings.cpu_threads)?;
+        let mut model = Model::open(&self.root, config)?;
+        self.show_backend(&model, config);
         let backend = model.backend();
         let mut results = Benchmark {
             backend,
@@ -793,6 +856,7 @@ impl Worker {
         } else {
             Ok(None)
         };
+        let config = self.model_config(&settings).await;
         let worker = self.clone();
         catalogue
             .run(move |cat| {
@@ -800,7 +864,7 @@ impl Worker {
                     if worker.cancel.load(Ordering::Acquire) {
                         return Ok(false);
                     }
-                    worker.extract(&cat, &job, temp, &settings)
+                    worker.extract(&cat, &job, temp, &settings, config)
                 }) {
                     Ok(true) => Ok(()),
                     Ok(false) => store::stop_job(&cat.connect()?, &job, None),
@@ -840,12 +904,20 @@ impl Worker {
         Ok(())
     }
 
+    fn show_backend(&self, model: &Model, config: ModelConfig) {
+        if let Ok(mut status) = self.status.lock() {
+            status.backend = Some(model.backend().into());
+            status.gpu_fallback = config.cuda && !model.cuda;
+        }
+    }
+
     fn extract(
         &self,
         cat: &Catalogue,
         job: &Job,
         temp: Option<tempfile::NamedTempFile>,
         settings: &Settings,
+        config: ModelConfig,
     ) -> Result<bool> {
         let durable = store::durable(cat, &job.id)?;
         let (sha, path) = match (durable, temp.as_ref()) {
@@ -869,14 +941,13 @@ impl Worker {
         let mut model_slot = self.model.lock().map_err(err)?;
         if model_slot
             .as_ref()
-            .is_none_or(|(threads, _)| *threads != settings.cpu_threads)
+            .is_none_or(|(cached, _)| *cached != config)
         {
-            *model_slot = Some((
-                settings.cpu_threads,
-                Model::open(&self.root, settings.cpu_threads)?,
-            ));
+            *model_slot = None;
+            *model_slot = Some((config, Model::open(&self.root, config)?));
         }
         let model = &mut model_slot.as_mut().unwrap().1;
+        self.show_backend(model, config);
         let mut thermal = Thermal::default();
         let backend = model.backend();
         let db = cat.connect()?;
@@ -935,7 +1006,6 @@ impl Worker {
             if let Ok(mut status) = self.status.lock() {
                 status.phase = "Analysing audio".into();
                 status.current = Some(job.id.clone());
-                status.backend = Some(backend.into());
                 status.completed_chunks = chunks.len();
                 status.error = None;
             }

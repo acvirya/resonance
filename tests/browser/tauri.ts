@@ -36,6 +36,7 @@ export async function installTauriFixture(
     updateConfigured?: boolean;
     updateInstallFailure?: boolean;
     radioPages?: string[][];
+    extractionGpu?: { device: string; packageAvailable: boolean };
   } = {},
 ) {
   const audio = Buffer.alloc(44 + 8000 * 2 * 30);
@@ -105,6 +106,7 @@ export async function installTauriFixture(
       updateConfigured,
       updateInstallFailure,
       radioPages,
+      extractionGpu,
     }) => {
       let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
@@ -244,8 +246,17 @@ export async function installTauriFixture(
       let recommendationSettings = {
         offlineEnabled: false,
         extractionEnabled: false,
+        useGpu: sessionStorage.getItem('fixture-extraction-gpu') === 'true',
         arousalBelow: 1,
         arousalAbove: 1,
+        schedule: { kind: 'hourly' },
+        concurrentChunks: 1,
+        cpuThreads: 4,
+        minimumBattery: 50,
+        maximumTemperature: 80,
+        thermalCooldownSeconds: 60,
+        maxInferenceSeconds: 300,
+        inferenceCooldownSeconds: 60,
       };
       Object.assign(window, {
         isTauri: true,
@@ -618,7 +629,18 @@ export async function installTauriFixture(
                 return recommendationSettings;
               case 'recommendation_set_settings':
                 recommendationSettings = { ...recommendationSettings, ...args.value as typeof recommendationSettings };
+                sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.useGpu));
                 return recommendationSettings;
+              case 'recommendation_extraction_status':
+                return {
+                  available: true,
+                  gpuDevice: extractionGpu?.device ?? null,
+                  gpuPackageAvailable: extractionGpu?.packageAvailable ?? false,
+                  counts: { ready: 0, waiting: 0, running: 0, failed: 0, extracted: 0, scanning: false },
+                  worker: { phase: 'Waiting for schedule', completedChunks: 0, thermalTelemetry: false },
+                  jobs: [],
+                  nextRun: null,
+                };
               case 'open_youtube_track':
                 return;
               case 'toggle_mini_player': {
@@ -1156,6 +1178,7 @@ export async function installTauriFixture(
       updateConfigured: options.updateConfigured ?? false,
       updateInstallFailure: options.updateInstallFailure ?? false,
       radioPages: options.radioPages ?? [],
+      extractionGpu: options.extractionGpu ?? null,
       platform: options.platform,
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,

@@ -24,6 +24,7 @@ pub(crate) enum Schedule {
 pub(crate) struct Settings {
     pub offline_enabled: bool,
     pub extraction_enabled: bool,
+    pub use_gpu: bool,
     pub arousal_below: f64,
     pub arousal_above: f64,
     pub schedule: Schedule,
@@ -41,6 +42,7 @@ impl Default for Settings {
         Self {
             offline_enabled: false,
             extraction_enabled: false,
+            use_gpu: false,
             arousal_below: 1.0,
             arousal_above: 1.0,
             schedule: Schedule::Hourly,
@@ -166,6 +168,25 @@ impl Schedule {
 #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_preference_defaults_to_cpu_and_persists() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute(
+            "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)",
+            [],
+        )
+        .unwrap();
+        put(&db, KEY, r#"{"extractionEnabled":true}"#).unwrap();
+        let mut settings = Settings::read(&db).unwrap();
+        assert!(settings.extraction_enabled);
+        assert!(!settings.use_gpu);
+
+        settings.use_gpu = true;
+        settings.write(&db).unwrap();
+        assert_eq!(Settings::read(&db).unwrap(), settings);
+    }
+
     #[test]
     fn persisted_deadline_and_manual_ready_threshold() {
         assert_eq!(Schedule::Hourly.next(12), 3_600_012);

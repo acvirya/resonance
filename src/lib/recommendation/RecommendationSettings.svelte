@@ -10,8 +10,10 @@
   type Job = { id: string; title: string; state: 'ready' | 'waiting' | 'running' | 'failed'; temporary: boolean; error: string | null };
   type Status = {
     available: boolean;
+    gpuDevice: string | null;
+    gpuPackageAvailable: boolean;
     counts: Record<'ready' | 'waiting' | 'running' | 'failed' | 'extracted', number> & { scanning: boolean };
-    worker: { phase: string; current: string | null; backend: string | null; completedChunks: number; cooldownUntil: number | null; thermalTelemetry: boolean; error: string | null };
+    worker: { phase: string; current: string | null; backend: string | null; gpuFallback: boolean; completedChunks: number; cooldownUntil: number | null; thermalTelemetry: boolean; error: string | null };
     jobs: Job[];
     nextRun: number | null;
   };
@@ -149,6 +151,32 @@
       {#if status && !status.available}
         <p class="text-sm text-amber-300">This installation needs the desktop MERT model package to analyse audio.</p>
       {/if}
+      {#if status?.gpuDevice || current.useGpu}
+        <div class="space-y-1">
+          <label class="flex items-start gap-3 text-sm font-semibold">
+            <input type="checkbox" class="mt-0.5 size-4 accent-emerald-500" checked={current.useGpu}
+              aria-describedby="extraction-gpu-details" disabled={saving || (!current.useGpu && !status?.gpuPackageAvailable)}
+              onchange={(event) => {
+                const enabled = event.currentTarget.checked;
+                event.currentTarget.checked = Boolean(preferences.value?.useGpu);
+                void save({ useGpu: enabled });
+              }} />
+            Use GPU for extraction
+          </label>
+          <p id="extraction-gpu-details" class="text-sm text-zinc-400">
+            {#if status?.gpuDevice}
+              {status.gpuDevice}.
+              {#if status.gpuPackageAvailable}
+                Applies to the next track and benchmark. If CUDA cannot start, extraction uses the CPU.
+              {:else}
+                Install the CUDA-enabled MERT package to use this GPU.
+              {/if}
+            {:else if status}
+              No compatible NVIDIA GPU was detected. Extraction uses the CPU.
+            {/if}
+          </p>
+        </div>
+      {/if}
       <div class="grid gap-3 sm:grid-cols-2">
         <SelectField label="Extraction schedule" value={current.schedule.kind} onchange={selectSchedule} options={[
           { value: 'hourly', label: 'Every hour' }, { value: 'interval', label: 'Custom interval' },
@@ -216,12 +244,16 @@
         </p>
         <p class="text-sm text-zinc-400">
           {status.counts.scanning ? 'Checking catalogue…' : status.worker.phase}
+          {#if status.worker.backend && status.worker.current} · {status.worker.backend}{/if}
           {#if status.worker.completedChunks} · {status.worker.completedChunks} chunks{/if}
           {#if status.worker.cooldownUntil} · resumes after {new Date(status.worker.cooldownUntil).toLocaleTimeString()}{/if}
           {#if current.extractionEnabled && status.nextRun && status.worker.phase === 'Waiting for schedule' && current.schedule.kind !== 'ready'}
             · next run {new Date(status.nextRun).toLocaleString()}
           {/if}
         </p>
+        {#if current.useGpu && status.worker.gpuFallback}
+          <p class="text-sm text-amber-300">CUDA initialization failed. The last analysis or benchmark used the CPU.</p>
+        {/if}
         {#if status.worker.error}<p class="break-words text-sm text-amber-300">{status.worker.error}</p>{/if}
         <ul class="max-h-96 divide-y divide-zinc-800 overflow-y-auto">
           {#each status.jobs as job (job.id)}
