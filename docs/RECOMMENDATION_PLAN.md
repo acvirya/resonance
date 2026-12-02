@@ -86,6 +86,8 @@ Jalankan pemeriksaan dalam batch dengan transaksi pendek dan cursor yang tersimp
 
 Gunakan **ONNX Runtime** dengan graf **MERT-95M FP16** pada GPU yang lolos uji kompatibilitas. Ekspor keluaran L6–L10 yang dipakai v1. Untuk CPU, siapkan graf FP32 dari checkpoint yang sama dan jalankan fallback dengan batas thread CPU. Validasi kesetaraan output dan ranking terhadap referensi Python sebelum hasil dari kedua backend boleh dibandingkan dalam ruang embedding yang sama. Pooling dan penghitungan probe menggunakan FP32. Presisi penyimpanan embedding diuji tersendiri. [Presisi FP16 di ONNX Runtime](https://onnxruntime.ai/docs/performance/model-optimizations/float16.html) · [Execution providers](https://onnxruntime.ai/docs/execution-providers/)
 
+Producer membaca PCM dari FFmpeg, menormalisasi chunk, dan menyiapkan FP16 ketika memakai CUDA. Worker inferensi mengambil batch berurutan. Kanal menampung satu batch siap dan memberi tekanan balik jika inferensi tertinggal. Audio dibaca per chunk dan pembatalan menghentikan decoder serta menyimpan checkpoint chunk yang selesai. Saat antrean masih siap, worker segera mengambil trek berikutnya setelah publikasi berhasil. Pemeriksaan baterai, suhu, dan cooldown tetap berlaku sebelum inferensi.
+
 | Artefak di `MERT-95M-Analysis` | Keluaran |
 | --- | --- |
 | `models/MERT-95M-FP16/model.safetensors` | Hidden states L6–L10 untuk embedding section dan input probe. |
@@ -261,6 +263,8 @@ Pilot NSIS memakai identitas aplikasi, profil SQLite, dan profil WebView2 teriso
 Benchmark mengecualikan pemuatan model dan warm-up tiap ukuran batch. Satu chunk per batch menjadi hasil pilihan pada host CPU ini. Paket NSIS pilot berukuran 394 MiB dan resource rekomendasi terpasang sekitar 322 MiB. Fixture audio memakai sekitar 1,1 MiB. Pengukuran ini mencakup satu host dan satu sesi pendek. Spesifikasi pada UI masih berupa acuan pilot. Installer CUDA, distribusi Linux, dan artefak native Android/iOS masih perlu divalidasi pada target masing-masing. Uji browser Android dan iOS sudah memverifikasi bahwa pengaturan ranking tersedia tanpa memanggil worker ekstraksi.
 
 Build native debug Windows dengan paket CUDA mengekstrak enam klip yang sama lewat CUDA FP16 pada NVIDIA GeForce RTX 4050 Laptop GPU. Benchmark memilih dua chunk per batch dengan throughput sekitar 36 chunk per detik. Pengujian menggunakan profil terisolasi dan dependensi CUDA dari lingkungan eksperimen lokal. Saat dependensi CUDA dikeluarkan dari PATH, aplikasi menampilkan status fallback dan menyelesaikan ekstraksi serta benchmark dengan CPU FP32. [Cara menjalankan pilot CUDA](../tools/recommendation/README.md#desktop-package-and-installed-pilot)
+
+Uji perbandingan pipeline dengan satu chunk per batch memakai enam klip sintetis berdurasi 12 detik. Median jeda antar hasil turun dari 2,37 detik menjadi 0,26 detik. Pada satu klip tiga menit, waktu dari observasi chunk pertama hingga publikasi turun dari sekitar 1,94 detik menjadi 0,97 detik. Total waktu tetap mencakup inisialisasi model dan dapat bervariasi antarrun.
 
 ### Pengujian penerimaan lanjutan
 

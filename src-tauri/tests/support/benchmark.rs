@@ -9,7 +9,16 @@ fn main() {
     assert!(root.is_absolute());
     let count: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100_000);
     let recommendation = args.get(3).is_some_and(|arg| arg == "--recommendation");
-    let seconds = if recommendation { 12 } else { 30 };
+    let seconds = if recommendation {
+        let seconds = args.get(4).map_or(12, |arg| arg.parse::<u32>().unwrap());
+        assert!(
+            (1..=900).contains(&seconds),
+            "Invalid analysis fixture length"
+        );
+        seconds
+    } else {
+        30
+    };
     let db = Catalogue::new(&root.join("music-library")).unwrap();
     for offset in (0..count).step_by(250) {
         db.import((offset..(offset+250).min(count)).map(|i| ImportTrack {

@@ -9,19 +9,22 @@ use crate::{
     downloads::Downloads,
     persistence::{err, now},
 };
-use half::f16;
+mod input;
+
+use input::{Batch, Decoder, Waveform};
 use ort::{ep, session::Session, value::Tensor};
 use rusqlite::{Connection, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{BufReader, Read},
+    io::BufReader,
     path::{Path, PathBuf},
-    process::{Child, ChildStdout, Command, Output, Stdio},
+    process::{Command, Output, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc::RecvTimeoutError,
     },
     time::{Duration, Instant},
 };
@@ -63,73 +66,6 @@ fn hash(path: &Path) -> Result<String> {
     let mut digest = Sha256::new();
     std::io::copy(&mut file, &mut digest).map_err(err)?;
     Ok(format!("{:x}", digest.finalize()))
-}
-
-struct Decoder {
-    process: Child,
-    stdout: ChildStdout,
-}
-
-impl Decoder {
-    fn open(ffmpeg: &Path, file: &Path) -> Result<Self> {
-        let mut process = command(ffmpeg)
-            .args(["-nostdin", "-v", "error", "-xerror", "-threads", "1", "-i"])
-            .arg(file)
-            .args([
-                "-map",
-                "0:a:0",
-                "-ac",
-                "1",
-                "-ar",
-                "24000",
-                "-c:a",
-                "pcm_f32le",
-                "-f",
-                "f32le",
-                "pipe:1",
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(err)?;
-        let stdout = process
-            .stdout
-            .take()
-            .ok_or("Cannot open decoded audio pipe")?;
-        Ok(Self { process, stdout })
-    }
-
-    fn chunk(&mut self) -> Result<Option<Vec<f32>>> {
-        let mut bytes = vec![0; CHUNK_SAMPLES * 4];
-        let mut read = 0;
-        while read < bytes.len() {
-            let size = self.stdout.read(&mut bytes[read..]).map_err(err)?;
-            if size == 0 {
-                break;
-            }
-            read += size;
-        }
-        if read < bytes.len() && !self.process.wait().map_err(err)?.success() {
-            return Err("FFmpeg could not decode the complete audio".into());
-        }
-        if read % 4 != 0 {
-            return Err("Invalid decoded audio sample".into());
-        }
-        Ok((read != 0).then(|| {
-            bytes[..read]
-                .chunks_exact(4)
-                .map(|x| f32::from_le_bytes(x.try_into().unwrap()))
-                .collect()
-        }))
-    }
-}
-
-impl Drop for Decoder {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
 }
 
 struct Model {
@@ -206,46 +142,33 @@ impl Model {
         if self.cuda { "CUDA FP16" } else { "CPU FP32" }
     }
 
-    fn infer(&mut self, chunks: Vec<Vec<f32>>) -> Result<Vec<Chunk>> {
-        let length = chunks.first().ok_or("No audio samples")?.len();
-        let batch = chunks.len();
-        let width = length.max(400);
-        let values = chunks.into_iter().flat_map(|mut samples| {
-            let mean = samples.iter().sum::<f32>() / length as f32;
-            let variance = samples.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / length as f32;
-            let divisor = (variance + 1e-7).sqrt();
-            samples.iter_mut().for_each(|x| *x = (*x - mean) / divisor);
-            samples.resize(width, 0.);
-            samples
-        });
-        let output = if self.cuda {
-            let tensor = Tensor::from_array((
-                [batch, width],
-                values.map(f16::from_f32).collect::<Vec<_>>(),
-            ))
-            .map_err(err)?;
-            self.session
-                .run(ort::inputs!["waveform"=>tensor])
+    fn infer(&mut self, batch: Batch) -> Result<Vec<Chunk>> {
+        let waveform = match batch.waveform {
+            Waveform::Cuda(values) => Tensor::from_array((batch.shape, values))
                 .map_err(err)?
-        } else {
-            let tensor =
-                Tensor::from_array(([batch, width], values.collect::<Vec<_>>())).map_err(err)?;
-            self.session
-                .run(ort::inputs!["waveform"=>tensor])
+                .upcast(),
+            Waveform::Cpu(values) => Tensor::from_array((batch.shape, values))
                 .map_err(err)?
+                .upcast(),
         };
+        let output = self
+            .session
+            .run(ort::inputs!["waveform" => waveform])
+            .map_err(err)?;
         let (shape, pooled) = output
             .get("pooled")
             .ok_or("Missing MERT output")?
             .try_extract_tensor::<f32>()
             .map_err(err)?;
-        if shape.as_ref() != [batch as i64, 5, 768] || pooled.iter().any(|x| !x.is_finite()) {
+        if shape.as_ref() != [batch.shape[0] as i64, 5, 768]
+            || pooled.iter().any(|x| !x.is_finite())
+        {
             return Err("Invalid MERT output tensor".into());
         }
         Ok(pooled
             .chunks_exact(POOLED)
             .map(|slice| Chunk {
-                samples: length,
+                samples: batch.samples,
                 pooled: slice.to_vec(),
             })
             .collect())
@@ -341,8 +264,7 @@ fn battery() -> Option<u8> {
 
 #[derive(Default)]
 struct Thermal {
-    sampled: Option<Instant>,
-    value: Option<u8>,
+    sample: Option<(Instant, bool, Option<u8>)>,
 }
 
 fn gpu_query(field: &str) -> Command {
@@ -375,20 +297,20 @@ fn gpu_metric(metric: &str) -> Option<u64> {
 
 impl Thermal {
     fn temperature(&mut self, cuda: bool) -> Option<u8> {
-        if self
-            .sampled
-            .is_some_and(|time| time.elapsed() < Duration::from_secs(10))
+        if let Some((time, gpu, value)) = self.sample
+            && gpu == cuda
+            && time.elapsed() < Duration::from_secs(10)
         {
-            return self.value;
+            return value;
         }
-        self.sampled = Some(Instant::now());
-        self.value = if cuda {
+        let value = if cuda {
             // Query the same device index as the default CUDA execution provider.
             gpu_metric("temperature.gpu").and_then(|value| u8::try_from(value).ok())
         } else {
             cpu_temperature()
         };
-        self.value
+        self.sample = Some((Instant::now(), cuda, value));
+        value
     }
 }
 
@@ -474,6 +396,7 @@ pub(crate) struct Worker {
     cancel: AtomicBool,
     status: Mutex<Status>,
     budget: Mutex<Budget>,
+    thermal: Mutex<Thermal>,
     model: Mutex<Option<(ModelConfig, Model)>>,
     gpu_device: OnceCell<Option<String>>,
 }
@@ -492,6 +415,7 @@ impl Worker {
             cancel: false.into(),
             status: Mutex::new(Status::default()),
             budget: Mutex::new(Budget::default()),
+            thermal: Mutex::new(Thermal::default()),
             model: Mutex::new(None),
             gpu_device: OnceCell::new(),
         })
@@ -633,8 +557,13 @@ impl Worker {
                                     let result =
                                         self.process(&app, &catalogue, settings.clone()).await;
                                     self.active.store(false, Ordering::Release);
-                                    if let Err(error) = result {
-                                        self.display("Extraction delayed", Some(error));
+                                    match result {
+                                        // Keep draining the ready queue without sleeping between successful tracks.
+                                        Ok(true) => continue,
+                                        Ok(false) => {}
+                                        Err(error) => {
+                                            self.display("Extraction delayed", Some(error))
+                                        }
                                     }
                                 } else if requested {
                                     self.force.store(true, Ordering::Release);
@@ -755,7 +684,7 @@ impl Worker {
             }
             self.mark_inference()?;
             // Model creation and this first batch at each shape are excluded.
-            if let Err(error) = model.infer(vec![fixture.clone(); chunks]) {
+            if let Err(error) = model.infer(Batch::prepare(vec![fixture.clone(); chunks], cuda)) {
                 results.stopped = Some(format!(
                     "Configuration with {chunks} chunks failed: {error}"
                 ));
@@ -774,7 +703,7 @@ impl Worker {
                     results.stopped = Some(reason);
                     break;
                 }
-                let input = vec![fixture.clone(); chunks];
+                let input = Batch::prepare(vec![fixture.clone(); chunks], cuda);
                 let start = Instant::now();
                 if let Err(error) = model.infer(input) {
                     results.stopped = Some(format!(
@@ -828,16 +757,16 @@ impl Worker {
         app: &tauri::AppHandle<R>,
         catalogue: &Catalogue,
         settings: Settings,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let known_temperature = self.status().thermal_telemetry.then_some(0);
         if self.check_budget(&settings, known_temperature)? {
-            return Ok(());
+            return Ok(false);
         }
         let Some(job) = catalogue
             .run(|cat| store::claim(&cat.connect()?, now()))
             .await?
         else {
-            return Ok(());
+            return Ok(false);
         };
         let temp = if job.temporary && job.sha.is_none() {
             self.display("Downloading for analysis", None);
@@ -866,8 +795,11 @@ impl Worker {
                     }
                     worker.extract(&cat, &job, temp, &settings, config)
                 }) {
-                    Ok(true) => Ok(()),
-                    Ok(false) => store::stop_job(&cat.connect()?, &job, None),
+                    Ok(true) => Ok(true),
+                    Ok(false) => {
+                        store::stop_job(&cat.connect()?, &job, None)?;
+                        Ok(false)
+                    }
                     Err(error) => {
                         store::stop_job(&cat.connect()?, &job, Some(&error))?;
                         Err(error)
@@ -937,7 +869,7 @@ impl Worker {
             return Err("The analysis source changed".into());
         }
         // A durable object can disappear during Delete Download. Publication performs the final validation.
-        let mut decoder = Decoder::open(&self.ffmpeg, &path)?;
+        let decoder = Decoder::open(&self.ffmpeg, &path)?;
         let mut model_slot = self.model.lock().map_err(err)?;
         if model_slot
             .as_ref()
@@ -948,69 +880,49 @@ impl Worker {
         }
         let model = &mut model_slot.as_mut().unwrap().1;
         self.show_backend(model, config);
-        let mut thermal = Thermal::default();
+        let mut thermal = self.thermal.lock().map_err(err)?;
         let backend = model.backend();
         let db = cat.connect()?;
         let mut chunks = load_progress(&db, job, &sha, backend)?;
-        for _ in 0..chunks.len() {
-            if decoder.chunk()?.is_none() {
-                return Err("Analysis checkpoint exceeds audio length".into());
-            }
-        }
         let mut checkpoint = chunks.len();
-        let mut tail = None;
-        let mut reached_end = false;
-        loop {
-            if self.cancel.load(Ordering::Acquire)
-                || !Settings::read(&db)?.extraction_enabled
-                || self.check_budget(settings, thermal.temperature(model.cuda))?
-            {
-                save_progress(cat, job, &sha, backend, checkpoint, &chunks[checkpoint..])?;
-                return Ok(false);
-            }
-            let mut batch = Vec::new();
-            for _ in 0..if reached_end {
-                0
-            } else {
-                settings.concurrent_chunks
-            } {
-                match decoder.chunk()? {
-                    Some(chunk) if chunk.len() == CHUNK_SAMPLES => batch.push(chunk),
-                    Some(chunk) => {
-                        tail = Some(chunk);
-                        reached_end = true;
-                        break;
-                    }
-                    None => {
-                        reached_end = true;
-                        break;
-                    }
+        let completed = decoder.stream(
+            checkpoint,
+            settings.concurrent_chunks,
+            model.cuda,
+            |input| loop {
+                if self.cancel.load(Ordering::Acquire) {
+                    return Ok(false);
                 }
-            }
-            if batch.is_empty() {
-                if let Some(tail) = tail.take() {
-                    self.mark_inference()?;
-                    chunks.extend(model.infer(vec![tail])?);
+                let batch = match input.recv_timeout(Duration::from_millis(200)) {
+                    Ok(batch) => batch?,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => return Ok(true),
+                };
+                if self.cancel.load(Ordering::Acquire) || !Settings::read(&db)?.extraction_enabled {
+                    return Ok(false);
                 }
-                break;
-            }
-            self.mark_inference()?;
-            chunks.extend(model.infer(batch)?);
-            if chunks.len() > MAX_CHUNKS {
-                return Err("Audio analysis supports up to two hours per track".into());
-            }
-            if chunks.len() - checkpoint >= 32 {
-                save_progress(cat, job, &sha, backend, checkpoint, &chunks[checkpoint..])?;
-                checkpoint = chunks.len();
-            }
-            if let Ok(mut status) = self.status.lock() {
-                status.phase = "Analysing audio".into();
-                status.current = Some(job.id.clone());
-                status.completed_chunks = chunks.len();
-                status.error = None;
-            }
-        }
-        if self.cancel.load(Ordering::Acquire) || !Settings::read(&db)?.extraction_enabled {
+                if self.check_budget(settings, thermal.temperature(model.cuda))? {
+                    *thermal = Thermal::default();
+                    return Ok(false);
+                }
+                self.mark_inference()?;
+                chunks.extend(model.infer(batch)?);
+                if chunks.len() - checkpoint >= 32 {
+                    save_progress(cat, job, &sha, backend, checkpoint, &chunks[checkpoint..])?;
+                    checkpoint = chunks.len();
+                }
+                if let Ok(mut status) = self.status.lock() {
+                    status.phase = "Analysing audio".into();
+                    status.current = Some(job.id.clone());
+                    status.completed_chunks = chunks.len();
+                    status.error = None;
+                }
+            },
+        )?;
+        if !completed
+            || self.cancel.load(Ordering::Acquire)
+            || !Settings::read(&db)?.extraction_enabled
+        {
             save_progress(cat, job, &sha, backend, checkpoint, &chunks[checkpoint..])?;
             return Ok(false);
         }
