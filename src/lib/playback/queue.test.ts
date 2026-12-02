@@ -41,6 +41,29 @@ beforeEach(() => {
   Reflect.set(player, 'currentTime', 0);
   Reflect.set(player, 'error', null);
 });
+
+it('consumes local suggestions through the queue only at the end, with manual play still available', async () => {
+  const fetchLocal = vi.fn().mockResolvedValue({ tracks: [tracks[2]], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline');
+  const queue = new QueueStore(radio);
+  queue.setQueue(tracks.slice(0, 2));
+  await queue.playTrack(queue.queue[0]);
+  await radio.waitForNext();
+  Reflect.set(player, 'isFinished', true);
+  await queue.playNext(true, 'youtube:' + tracks[0].youtubeId);
+  expect(queue.currentTrack?.id).toBe('b');
+  expect(radio.suggestions).toEqual([tracks[2]]);
+  queue.repeatMode = 'one';
+  await queue.playNext(true, 'youtube:' + tracks[1].youtubeId);
+  expect(queue.currentTrack?.id).toBe('b');
+  expect(radio.suggestions).toEqual([tracks[2]]);
+  expect(await queue.playRadioTrack(tracks[2])).toBe(true);
+  expect(queue.currentTrack?.id).toBe('c');
+  expect(queue.queue.map((track) => track.id)).toEqual(['a', 'b', 'c']);
+  expect(radio.suggestions).toEqual([]);
+});
 it('undoes duplicate removal, clear and reorder with stable IDs, while play/next are excluded', async () => {
   const queue = new QueueStore();
   queue.setQueue([tracks[0], tracks[0], tracks[1]]);

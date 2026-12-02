@@ -12,6 +12,7 @@ import type { PlaybackCheckpoint } from './playback-session';
 import { sourceFailure } from '$lib/services/source-failure';
 import { undo } from '$lib/stores/undo.svelte';
 import { RadioQueue } from './radio-queue.svelte';
+import { rememberAnalysisInteraction } from '$lib/recommendation/settings.svelte';
 
 export type RepeatMode = 'off' | 'queue' | 'one';
 
@@ -300,6 +301,7 @@ export class QueueStore {
   queueMany(tracks: Track[], position: 'next' | 'last'): void {
     const playable = tracks.filter(isPlayable).map(newEntry);
     if (!playable.length) return;
+    rememberAnalysisInteraction(playable.map((track) => track.youtubeId));
     this.rememberChange('Add playlist to queue');
     const anchor = this.insertionAnchor();
     if (!this.queue.length || !anchor) {
@@ -323,6 +325,7 @@ export class QueueStore {
   /** Menyisipkan lagu tepat setelah lagu yang sedang aktif diputar */
   queueNext(track: Track): void {
     if (!isPlayable(track)) return;
+    rememberAnalysisInteraction([track.youtubeId]);
     this.rememberChange('Queue next');
     track = newEntry(track);
 
@@ -345,6 +348,7 @@ export class QueueStore {
   /** Menambahkan lagu ke paling belakang antrean */
   queueLast(track: Track): void {
     if (!isPlayable(track)) return;
+    rememberAnalysisInteraction([track.youtubeId]);
     this.rememberChange('Queue last');
     track = newEntry(track);
 
@@ -516,7 +520,7 @@ export class QueueStore {
         return false;
       }
     }
-    if (!this.radio.seedId && this.queue.length)
+    if (this.radio.mode === 'radio' && !this.radio.seedId && this.queue.length)
       this.radio.reset((this.queue.find(isPlayable) ?? track).youtubeId!);
     const previous = this.currentTrack;
     const requestedEntry = this.items.find((item) => sameEntry(item, track)) ?? track;
@@ -601,15 +605,26 @@ export class QueueStore {
     });
   }
 
-  private async advance(current: Track | null, automatic: boolean): Promise<boolean> {
+  private async advance(current: Track | null, automatic: boolean, retries = 25): Promise<boolean> {
+    const initialGeneration = this.generation;
     const repeated = automatic ? this.repeatTarget(current) : null;
-    if (repeated) return this.loadAndCommit(repeated, false);
-    const next = this.chooseNext(current, automatic);
-    if (next) return this.loadAndCommit(next);
+    const next = repeated ?? this.chooseNext(current, automatic);
+    if (next) {
+      const loaded = await this.loadAndCommit(next, !repeated);
+      if (loaded || !automatic || initialGeneration !== this.generation ||
+        (connectivity.online && this.radio.mode !== 'offline')) return loaded;
+      if (!(await this.refreshOffline([next, ...this.radio.suggestions]))) return false;
+      this.failedEntries.add(next.queueEntryId!);
+      if (retries > 0) return this.advance(next, true, retries - 1);
+      await player.pause();
+      return false;
+    }
     if (automatic && this.repeatMode === 'off') {
+      this.radio.prepareLocal(current, true);
+      if (!(await this.refreshOffline(this.radio.suggestions))) return false;
       const recommendation = this.nextRadioTrack();
-      if (recommendation) return this.promoteRadioTrack(recommendation);
-      if (connectivity.online) {
+      if (recommendation) return this.tryRecommendation(recommendation, initialGeneration);
+      if (connectivity.online || this.radio.mode === 'offline') {
         const generation = this.generation;
         const wasFinished = player.isFinished;
         await this.radio.waitForNext();
@@ -620,14 +635,31 @@ export class QueueStore {
         )
           return false;
         // The queue or repeat mode may have changed while waiting for a radio page.
+        if (!(await this.refreshOffline(this.radio.suggestions))) return false;
         const repeated = this.repeatTarget(current);
         if (repeated) return this.loadAndCommit(repeated, false);
         const upcoming = this.chooseNext(current, true);
         if (upcoming) return this.loadAndCommit(upcoming);
         const refreshed = this.nextRadioTrack();
-        if (refreshed) return this.promoteRadioTrack(refreshed);
+        if (refreshed) return this.tryRecommendation(refreshed, initialGeneration);
       }
     }
+    await player.pause();
+    return false;
+  }
+
+  private async tryRecommendation(track: Track, generation: number): Promise<boolean> {
+    const loaded = await this.promoteRadioTrack(track);
+    if (loaded || this.radio.mode !== 'offline' || this.generation !== generation) return loaded;
+    this.unavailableSources.add(trackIdentity(track));
+    // A failed stream can coincide with the system switching offline. Re-check durable audio.
+    if (!connectivity.online) await this.radio.waitForNext();
+    if (this.generation !== generation || this.radio.mode !== 'offline' || this.pendingActions > 1)
+      return false;
+    if (!(await this.refreshOffline(this.radio.suggestions))) return false;
+    const next = this.nextRadioTrack();
+    if (next) return this.tryRecommendation(next, generation);
+    this.radio.prepareLocal(track, true);
     await player.pause();
     return false;
   }

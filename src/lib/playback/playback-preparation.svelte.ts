@@ -34,6 +34,7 @@ export function connectPlaybackPreparation(): () => void {
       untrack(() => {
         if (navigating || finished) return;
         if (buffering && nearEnd && online) return;
+        if (nearEnd && active && queue.repeatMode === 'off') queue.radio.prepareLocal(current, false);
         if (!nearEnd || !active || !online) {
           player.cancelPreparation();
           return;

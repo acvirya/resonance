@@ -18,6 +18,47 @@ beforeEach(() => {
   connectivity.online = true;
 });
 
+it('refills exactly once from the last recommendation played and publishes at queue exhaustion', async () => {
+  const fetchRadio = vi.fn();
+  const fetchLocal = vi.fn()
+    .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null })
+    .mockResolvedValueOnce({ tracks: [song(1), song(3)], reason: null });
+  const radio = new RadioQueue(fetchRadio, fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline');
+  radio.reset(song(0).youtubeId!);
+  expect(fetchLocal).not.toHaveBeenCalled();
+  radio.recordPlayed(song(0));
+  await radio.waitForNext();
+  expect(radio.take(song(1))).toEqual(song(1));
+  radio.recordPlayed(song(1));
+  expect(radio.take(song(2))).toEqual(song(2));
+  radio.recordPlayed(song(2));
+  radio.prepareLocal(song(2), false);
+  await radio.waitForNext();
+  expect(radio.suggestions).toEqual([]);
+  radio.prepareLocal(song(2), true);
+  radio.prepareLocal(song(2), true);
+  expect(radio.suggestions).toEqual([song(3)]);
+  expect(fetchLocal.mock.calls.map(([seed]) => seed)).toEqual([song(0).youtubeId, song(2).youtubeId]);
+  expect(fetchRadio).not.toHaveBeenCalled();
+});
+
+it('discards a stale local result when switching sources and clears results when disabled', async () => {
+  let complete!: (response: { tracks: Track[]; reason: null }) => void;
+  const fetchLocal = vi.fn().mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+  const fetchRadio = vi.fn().mockResolvedValue({ tracks: [song(2)], continuation: null });
+  const radio = new RadioQueue(fetchRadio, fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline', song(0));
+  radio.configureOffline(false, 1, 1);
+  complete({ tracks: [song(1)], reason: null });
+  await radio.waitForNext();
+  expect(radio.mode).toBe('radio');
+  expect(radio.suggestions).toEqual([song(2)]);
+  expect(fetchRadio).toHaveBeenCalledTimes(1);
+});
+
 it('keeps a small visible queue, continues with the same seed, and deduplicates across pages', async () => {
   const seed = song(0);
   const manual = song(1);

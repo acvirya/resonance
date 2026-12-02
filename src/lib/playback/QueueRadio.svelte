@@ -31,7 +31,7 @@
   aria-labelledby={headingId}
   class="flex max-h-[42%] min-h-0 shrink-0 flex-col border-t border-zinc-800/70"
 >
-  <div class="flex shrink-0 items-center gap-2.5 px-5 pt-3 pb-2">
+  <div class="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3 pb-2">
     <Radio class="size-4.5 text-emerald-400" aria-hidden="true" />
     <h3 id={headingId} class="text-sm font-semibold text-white">Up Next</h3>
     {#if radio.suggestions.length}
@@ -39,6 +39,22 @@
         {radio.suggestions.length}
       </span>
     {/if}
+    <div class="ml-auto flex gap-0.5 rounded-lg bg-zinc-900 p-0.5 text-xs" aria-label="Up Next source">
+      <button
+        type="button"
+        class="rounded-md px-2 py-1.5 aria-pressed:bg-zinc-700 aria-pressed:text-white disabled:text-zinc-600"
+        aria-pressed={radio.mode === 'offline'}
+        disabled={!radio.offlineEnabled}
+        title={radio.offlineEnabled ? 'Use on-device recommendations' : 'Enable Offline Recommendations in Settings'}
+        onclick={() => radio.setMode('offline', queue.currentTrack)}
+      >Offline</button>
+      <button
+        type="button"
+        class="rounded-md px-2 py-1.5 aria-pressed:bg-zinc-700 aria-pressed:text-white"
+        aria-pressed={radio.mode === 'radio'}
+        onclick={() => radio.setMode('radio', queue.currentTrack)}
+      >Radio</button>
+    </div>
   </div>
   {#if radio.suggestions.length}
     <ul
@@ -73,7 +89,7 @@
     </ul>
   {:else}
     <div aria-live="polite" class="min-h-0 overflow-y-auto px-5 pb-4 text-xs text-zinc-400">
-      {#if !connectivity.online}
+      {#if !connectivity.online && radio.mode === 'radio'}
         YouTube Music radio is unavailable offline.
       {:else if radio.phase === 'loading'}
         <span class="flex items-center gap-2">
@@ -86,7 +102,13 @@
           Retry
         </button>
       {:else if radio.phase === 'empty'}
-        No more recommendations.
+        {#if radio.reason === 'seedUnavailable'}
+          This track has no compatible audio characteristics yet.
+        {:else if radio.reason === 'noOfflineAudio'}
+          No similar tracks have saved audio.
+        {:else}
+          No more recommendations.
+        {/if}
       {:else}
         Start playback to load recommendations.
       {/if}
