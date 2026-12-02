@@ -550,7 +550,10 @@ impl Worker {
                             self.release_model();
                         } else {
                             let requested = self.force.swap(false, Ordering::AcqRel);
-                            if (requested || time >= resume_schedule_at)
+                            if requested {
+                                resume_schedule_at = 0;
+                            }
+                            if time >= resume_schedule_at
                                 && settings
                                     .schedule
                                     .due(time, deadline, ready, requested || drain)
@@ -674,12 +677,13 @@ impl Worker {
             2
         };
         for chunks in 1..=max {
+            let cuda = model.cuda;
             let blocked = |thermal: &mut Thermal| -> Result<Option<String>> {
                 if self.cancel.load(Ordering::Acquire) {
                     return Ok(Some("Benchmark cancelled".into()));
                 }
                 Ok(self
-                    .check_budget(settings, thermal.temperature(model.cuda))?
+                    .check_budget(settings, thermal.temperature(cuda))?
                     .then(|| self.status().phase))
             };
             if let Some(reason) = blocked(&mut thermal)? {

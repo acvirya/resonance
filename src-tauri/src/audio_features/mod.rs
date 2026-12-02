@@ -39,7 +39,7 @@ pub(crate) async fn recommendation_set_settings<R: Runtime>(
     catalogue: State<'_, Catalogue>,
     value: settings::Settings,
 ) -> Result<settings::Settings> {
-    let value = catalogue
+    let (value, was_enabled) = catalogue
         .run(move |cat| {
             let mut db = cat.connect()?;
             let tx = db.transaction().map_err(|e| e.to_string())?;
@@ -56,16 +56,18 @@ pub(crate) async fn recommendation_set_settings<R: Runtime>(
                 )?;
             }
             tx.commit().map_err(|e| e.to_string())?;
-            Ok(value)
+            Ok((value, old.extraction_enabled))
         })
         .await?;
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     if let Some(worker) = app.try_state::<std::sync::Arc<Worker>>() {
-        if !value.extraction_enabled {
+        if was_enabled && !value.extraction_enabled {
             worker.cancel();
         }
         worker.wake.notify_one();
     }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let _ = (app, was_enabled);
     Ok(value)
 }
 
