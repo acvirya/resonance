@@ -134,6 +134,7 @@ pub fn run() {
             app_platform,
             audio_features::recommendation_settings,
             audio_features::recommendation_set_settings,
+            audio_features::ranking::recommendation_local,
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             audio_features::recommendation_extraction_status,
             #[cfg(any(target_os = "windows", target_os = "linux"))]
