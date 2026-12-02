@@ -29,3 +29,43 @@ The built-in fixtures cover a short clip, a 17-sample tail requiring minimum pad
 The check requires identical vocal classes and selected section intervals, minimum cosine of 0.995 for chunk embeddings and 0.99 for section embeddings, and maximum absolute differences of 0.10 for arousal, 0.05 for chunk vocal probability, and 0.20 for genre logits. The linear genre probe rounds L6 chunk means to FP16 before FP32 accumulation to match its training inputs. Verify the reference configuration before comparing report values across runs.
 
 The report times FFmpeg decoding, ONNX session creation, and chunk preprocessing plus inference after one warmup. RAM is sampled RSS for the verifier process before loading the PyTorch reference model. CUDA memory is sampled for the whole GPU and includes other processes. The CUDA run also profiles the warmup to verify that MERT compute nodes use the CUDA execution provider. [PyTorch ONNX exporter](https://docs.pytorch.org/docs/stable/onnx) · [ONNX Runtime CUDA execution provider](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+
+## Section vector storage precision
+
+Compare FP16 and FP32 with the same candidate pool using the experiment's completed section index, opened read-only. The comparison uses FP32 accumulation and the same duration weighting in both runs. It reports top 25 overlap, top result agreement, position shifts, and vector bytes.
+
+```powershell
+$index = Join-Path $experiment 'exploration\01. Representation Analysis\outputs\full_collection_fp16_5s\section_index.sqlite'
+& $python -B tools/recommendation/compare-storage-precision.py $index 4153fc22f89b50bf5a941fcaec3f612354ea0a1b858c58385e3e7132df763968
+```
+
+## Desktop package and installed pilot
+
+The optional desktop build overlay packages the pinned MERT graphs and probes with ONNX Runtime 1.23.2 libraries, its redistribution notices, and MERT attribution. Use a runtime distribution for the target architecture. Pass `--cuda` to include the FP16 graph and CUDA provider. The provider needs compatible CUDA and cuDNN libraries, and the app uses the FP32 CPU graph if CUDA cannot initialize. Review the attribution and license conditions for the artifacts and libraries before distributing the bundle.
+
+```powershell
+node tools/recommendation/prepare-package.mjs $package $runtimeLibraryDir $runtimeNoticeDir
+npm run tauri -- build --bundles nsis --config src-tauri/tauri.recommendation.conf.json
+```
+
+Omit the overlay for mobile builds and desktop builds that ship without inference. On Windows and Linux, the Recommendation System subtab reports when the model package is unavailable. Android and iOS expose local recommendation settings without installing the model or showing extraction controls. Future synchronization can supply compatible characteristics.
+
+For the Windows pilot, add a separate installer identity to protect the regular installation. Run this from the repository root after preparing the package.
+
+```powershell
+$pilot = Join-Path (Resolve-Path '.svelte-kit') 'recommendation-pilot.json'
+'{"productName":"Resonance Recommendation Pilot","mainBinaryName":"resonance-recommendation-pilot","identifier":"com.virya.resonance-test-recommendation-pilot","bundle":{"windows":{"nsis":{"compression":"zlib"}}}}' | Set-Content -LiteralPath $pilot -Encoding ascii
+$env:CARGO_BUILD_JOBS = '2'
+$env:CARGO_TARGET_DIR = Join-Path (Resolve-Path 'src-tauri/target') 'recommendation-pilot'
+npm run tauri -- build --debug --features test-tools --bundles nsis --config src-tauri/tauri.recommendation.conf.json --config $pilot
+cargo build --locked --manifest-path src-tauri/Cargo.toml --features test-tools --bin resonance-benchmark-fixture
+
+$setup = Get-ChildItem "$env:CARGO_TARGET_DIR\debug\bundle\nsis\Resonance Recommendation Pilot_*_x64-setup.exe" |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$install = Join-Path $env:TEMP 'resonance-recommendation-pilot-app'
+$result = Start-Process $setup.FullName -ArgumentList ('/S /D=' + $install) -WindowStyle Hidden -Wait -PassThru
+if ($result.ExitCode -ne 0) { throw "Pilot install failed with code $($result.ExitCode)" }
+node tools/windows/recommendation-pilot.mjs (Join-Path $install 'resonance-recommendation-pilot.exe') "$env:CARGO_TARGET_DIR\debug\resonance-benchmark-fixture.exe"
+```
+
+The smoke test seeds six short generated clips in a separate SQLite and WebView2 profile. It checks extraction through Settings, ranks through actual Tauri IPC, and exercises local playback and Up Next with an offline browser signal. The report includes startup time, navigation under model load, extraction time, ranking percentiles, and the native benchmark. Concurrency timing excludes the model load and one warm-up per batch size. Reported working set is sampled for the inference process and VRAM is sampled for the entire GPU.

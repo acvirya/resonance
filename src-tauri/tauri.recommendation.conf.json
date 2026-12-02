@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../.svelte-kit/recommendation-package/": "recommendation/"
+    }
+  }
+}

@@ -1,0 +1,72 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { copyFile, link, mkdir, readdir, readFile, rename, unlink } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const output = fileURLToPath(new URL('../../.svelte-kit/recommendation-package/', import.meta.url));
+const [artifactDir, runtimeDir, noticeDir, cuda] = process.argv.slice(2);
+if (!artifactDir || !runtimeDir || !noticeDir || (cuda && cuda !== '--cuda')) {
+  throw new Error(
+    'Pass the MERT artifacts, ONNX Runtime libraries, and ONNX Runtime license folders, optionally followed by --cuda',
+  );
+}
+if (!['win32', 'linux'].includes(process.platform)) {
+  throw new Error('MERT packages are supported on Windows and Linux');
+}
+
+async function digest(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+const manifest = JSON.parse(await readFile(join(artifactDir, 'manifest.json'), 'utf8'));
+const pins = {
+  'mert-fp32.onnx': 'fc89af0ee940f3d27554df41e5926f4f9d83bff4564f514ecef8f6ab9516f9c6',
+  'mert-fp16.onnx': '695fc067c671eea4242a75155bf82a5d6a3f3351e3154127b7eea1cdd87a128f',
+  'probes.json': '1b331a9899c3ed8febfc3558ddd6dd8462ab885401052f0db43b94c0a14d7e13',
+};
+const artifacts = [manifest.models.fp32, manifest.probes, ...(cuda ? [manifest.models.fp16] : [])];
+for (const { file, sha256 } of artifacts) {
+  if (pins[file] !== sha256 || (await digest(join(artifactDir, file))) !== sha256) {
+    throw new Error(`MERT integrity check failed for ${file}`);
+  }
+}
+const windows = process.platform === 'win32';
+const libraries = [windows ? 'onnxruntime.dll' : 'libonnxruntime.so'];
+if (cuda)
+  libraries.push(
+    windows ? 'onnxruntime_providers_cuda.dll' : 'libonnxruntime_providers_cuda.so',
+    windows ? 'onnxruntime_providers_shared.dll' : 'libonnxruntime_providers_shared.so',
+  );
+const inputs = new Map([
+  ...artifacts.map(({ file }) => [file, join(artifactDir, file)]),
+  ...['ATTRIBUTION.txt', 'manifest.json'].map((file) => [file, join(artifactDir, file)]),
+  ...libraries.map((file) => [file, join(runtimeDir, file)]),
+  ...['LICENSE', 'ThirdPartyNotices.txt'].map((file) => [
+    `onnxruntime-${file}`,
+    join(noticeDir, file),
+  ]),
+]);
+await mkdir(output, { recursive: true });
+for (const [name, input] of inputs) {
+  const path = resolve(input);
+  const temp = join(output, `${name}.prepare-${process.pid}`);
+  try {
+    try {
+      await link(path, temp);
+    } catch (error) {
+      if (!['EXDEV', 'EPERM', 'ENOTSUP'].includes(error.code)) throw error;
+      await copyFile(path, temp);
+    }
+    await rename(temp, join(output, name));
+  } finally {
+    await unlink(temp).catch(() => {});
+  }
+}
+// The resource directory belongs to this command. Remove optional CUDA files between builds.
+for (const entry of await readdir(output, { withFileTypes: true })) {
+  if (entry.isFile() && !inputs.has(entry.name)) await unlink(join(output, entry.name));
+}
+console.log(`Prepared ${cuda ? 'CUDA and CPU' : 'CPU'} MERT resources in ${output}`);

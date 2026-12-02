@@ -212,10 +212,10 @@ Tahap ranking dapat menghitung skor audio serta komponen preferensi dan hubungan
 | Milestone | Status | Hasil yang dapat diverifikasi |
 | --- | --- | --- |
 | **M1 · Reproduksi pipeline** | Paritas awal lulus di Windows | Paket ONNX FP16 CUDA dan FP32 CPU beserta ketiga probe dapat dibuat ulang. Kedua backend lulus enam sampel paritas dengan referensi Python. [Perintah dan toleransi](../tools/recommendation/README.md) |
-| **M2 · Penyimpanan, worker, dan pengaturan** | Direncanakan | Uji codec FP16/FP32, deduplikasi, restart, cancel, pergantian aset, Delete Download, keanggotaan, dan retensi 30 hari. Uji staging tanpa publikasi cache atau unduhan, termasuk transfer gagal, ruang disk kurang lewat simulasi, dan unduhan biasa yang datang bersamaan. Verifikasi toggle independen, tiga pemicu, jadwal terlewat, dan **Run now** dengan satu job. Simulasikan level baterai, pembacaan sensor, status termal OS, serta perangkat tanpa kedua sumber termal. Gunakan jam simulasi untuk menguji jeda setelah batas durasi, kelanjutan progres setelah cooldown, dan **Run now** berulang selama jeda. |
-| **M3 · Mesin ranking** | Direncanakan | Uji batas arousal, ambang chunk 60%, rasio trek 25% dan 40%, kompatibilitas pipeline, cap 500, top 25, seri, deduplikasi, serta kandidat pendek atau kosong. Ukur overlap dan pergeseran urutan FP16 terhadap FP32. |
-| **M4 · Integrasi Up Next** | Direncanakan | Uji perpindahan Offline dan Radio saat request berjalan, streaming dari saran lokal saat online, skip ke audio setempat ketika koneksi putus sebelum atau selama persiapan trek, repeat, shuffle, pilihan manual, dan refill tepat satu kali. |
-| **M5 · Pilot dan penerimaan v1** | Direncanakan | Uji dengar terstruktur dan benchmark pada Windows terpasang. Verifikasi bahwa benchmark konkurensi mengecualikan pemuatan model dan warm-up. Catat kelancaran playback dan UI, waktu ranking, memori, serta ruang staging. Publikasikan spesifikasi minimum dan rekomendasi berdasarkan hasil backend yang teruji. |
+| **M2 · Penyimpanan, worker, dan pengaturan** | Terimplementasi | Penyimpanan dan antrean SQLite mencakup deduplikasi, pemulihan job, pergantian aset, retensi 30 hari, dan pekerjaan staging. **Run now**, jadwal, dan pengaturan batas sumber daya tersedia pada desktop yang memiliki paket model. Uji dengan perubahan daya dan termal pada perangkat fisik masih diperlukan. |
+| **M3 · Mesin ranking** | Terimplementasi | Pengujian mencakup batas arousal, kelas vokal termasuk ambang 60%, 25%, dan 40%, kelompok kompatibel, cap 500, top 25, pengecualian, seri, dan aset offline yang hilang. Perbandingan presisi FP16/FP32 dicatat di bawah. |
+| **M4 · Integrasi Up Next** | Terimplementasi | Mode Offline dan Radio terhubung ke queue. Pengujian mencakup hasil request yang kedaluwarsa, repeat dan shuffle, pilihan manual, filter koneksi, dan refill dari saran terakhir yang diputar. |
+| **M5 · Pilot dan penerimaan v1** | Pilot installer Windows CPU lulus | Paket model dipasang melalui NSIS, enam trek dianalisis lewat Settings, dan Up Next memutar pilihan saat offline. Uji dengar terstruktur, beban panjang, dan validasi perangkat lain masih menjadi bagian penerimaan. |
 | **Pasca-v1 · Perencanaan v2** | Menunggu penerimaan v1 | Bahas tujuan personalisasi, kebutuhan Events History, serta metode pengujian sebelum menyepakati implementasi. |
 
 ### Hasil M1 di Windows
@@ -240,6 +240,26 @@ Verifikasi M1 memakai algoritme section eksperimen dengan embedding dari ONNX da
 ### Presisi penyimpanan pada M3
 
 Pada sampel acak terulang dari 4.742 trek eksperimen, 64 seed dibandingkan dengan 255 kandidat yang sama per seed. Rata-rata overlap top 25 adalah **99,94%** dengan minimum **96%**. Hasil peringkat pertama sama pada **63 dari 64** seed, dan pergeseran terbesar di antara hasil bersama adalah **dua posisi**. FP16 mengurangi ukuran vektor dari **7.354.368 menjadi 3.677.184 byte**. Hasil ini memenuhi ambang 95%, sehingga ekstraksi baru menyimpan section dalam FP16 dan ranking tetap melakukan akumulasi dalam FP32. Pengujian menggunakan kumpulan kandidat tetap untuk mengisolasi dampak presisi. [Cara menjalankan uji presisi](../tools/recommendation/README.md#section-vector-storage-precision)
+
+### Pilot installer Windows pada M5
+
+Pilot NSIS memakai identitas aplikasi, profil SQLite, dan profil WebView2 terisolasi. Pengujian pada i7-13650HX dengan sekitar 20 GiB RAM menggunakan runtime CPU FP32, empat thread, dan enam WAV sintetis dengan total durasi 72 detik. **Run now** menyelesaikan keenam pekerjaan setelah Cancel. Pengujian menggunakan IPC asli dan memilih saran dari Up Next dengan koneksi yang disimulasikan offline. [Perintah instalasi dan pengujian](../tools/recommendation/README.md#desktop-package-and-installed-pilot)
+
+| Metrik | Hasil |
+| --- | ---: |
+| Startup sampai navigasi terlihat | 1,67 dtk |
+| Ekstraksi 72 detik audio dari Run now sampai hasil tersimpan | 25,63 dtk |
+| Ranking IPC pada fixture pilot, p50 dan p95 dari 25 kueri | 11,0 dan 13,8 ms |
+| Navigasi ke Collections saat benchmark dimulai | 251 ms |
+| Memori privat pada satu sampel saat ekstraksi, seluruh 10 proses pilot | 647 MiB |
+| Working set seluruh 10 proses pada sampel yang sama, termasuk halaman bersama | 988 MiB |
+| Satu chunk per batch, throughput dan latensi p95 setelah warm-up | 2,24 chunk/dtk dan 501 ms |
+| Dua chunk per batch, throughput dan latensi p95 setelah warm-up | 1,50 chunk/dtk dan 1.477 ms |
+| Puncak working set proses inferensi yang disampel pada batch 1 dan 2 | 592 dan 695 MiB |
+
+Benchmark mengecualikan pemuatan model dan warm-up tiap ukuran batch. Satu chunk per batch menjadi hasil pilihan pada host CPU ini. Paket NSIS pilot berukuran 394 MiB dan resource rekomendasi terpasang sekitar 322 MiB. Fixture audio memakai sekitar 1,1 MiB. Pengukuran ini mencakup satu host dan satu sesi pendek. Spesifikasi pada UI masih berupa acuan pilot. Paket CUDA, distribusi Linux, dan artefak native Android/iOS masih perlu divalidasi pada target masing-masing. Uji browser Android dan iOS sudah memverifikasi bahwa pengaturan ranking tersedia tanpa memanggil worker ekstraksi.
+
+### Pengujian penerimaan lanjutan
 
 **Uji dengar.** Buat panel seed dari Collections yang mencakup CJK, cover dan versi asli, vokal dan instrumental, genre yang jarang, audio panjang, dan medley. Nilai transisi energi, kecocokan vokal, serta kemiripan musik dengan penilaian dengar yang dibutakan terhadap metode. Simpan keluaran kandidat, penilaian, dan konfigurasi supaya perubahan dapat dibandingkan. Eksperimen sebelumnya menyimpan empat query pembanding dengan rating dengar yang belum terisi. Angka overlap di sana menunjukkan bahwa pilihan representasi mengubah ranking, sementara kualitas transisi dan ranking di katalog Resonance masih perlu diukur.
 
