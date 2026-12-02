@@ -3,31 +3,33 @@ import { installTauriFixture } from './tauri';
 
 const device = 'NVIDIA GeForce RTX 4050 Laptop GPU';
 
-test('extraction GPU preference is optional and restored from settings on reload', async ({ page }) => {
+test('GPU extraction is preferred by default and a CPU override survives reload', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', extractionGpu: { device, packageAvailable: true } });
   await page.goto('/settings');
   const settings = page.getByRole('button', { name: 'Recommendation System' });
   await settings.click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
   await expect(gpu).toHaveAccessibleDescription(new RegExp(device));
-  await expect(gpu).not.toBeChecked();
-  await gpu.click();
   await expect(gpu).toBeChecked();
+  await gpu.click();
+  await expect(gpu).not.toBeChecked();
 
   await page.reload();
   await settings.click();
-  await expect(gpu).toBeChecked();
-  await gpu.click();
   await expect(gpu).not.toBeChecked();
+  await gpu.click();
+  await expect(gpu).toBeChecked();
 });
 
-test('a detected GPU needs a CUDA model package before extraction can use it', async ({ page }) => {
+test('the preference remains editable when the GPU model is unavailable', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', extractionGpu: { device, packageAvailable: false } });
   await page.goto('/settings');
   await page.getByRole('button', { name: 'Recommendation System' }).click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
-  await expect(gpu).toBeDisabled();
-  await expect(gpu).toHaveAccessibleDescription(/Install the CUDA-enabled MERT package/);
+  await expect(gpu).toBeEnabled();
+  await expect(gpu).toHaveAccessibleDescription(/requires the CUDA-enabled MERT package/);
+  await gpu.click();
+  await expect(gpu).not.toBeChecked();
 });
 
 test('CPU extraction remains available without a detected GPU', async ({ page }) => {
@@ -35,5 +37,6 @@ test('CPU extraction remains available without a detected GPU', async ({ page })
   await page.goto('/settings');
   await page.getByRole('button', { name: 'Recommendation System' }).click();
   await expect(page.getByRole('checkbox', { name: 'Enable Audio Extraction' })).toBeEnabled();
-  await expect(page.getByRole('checkbox', { name: 'Use GPU for extraction' })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: 'Use GPU for extraction' }))
+    .toHaveAccessibleDescription(/Extraction uses the CPU on this device/);
 });

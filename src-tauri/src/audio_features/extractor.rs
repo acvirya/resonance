@@ -529,7 +529,7 @@ impl Worker {
     async fn model_config(&self, settings: &Settings) -> ModelConfig {
         ModelConfig {
             threads: settings.cpu_threads,
-            cuda: settings.use_gpu
+            cuda: settings.prefer_gpu
                 && self.gpu_package_available()
                 && self.gpu_device().await.is_some(),
         }

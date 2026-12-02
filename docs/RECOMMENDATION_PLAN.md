@@ -166,7 +166,7 @@ Simpan waktu eksekusi berikutnya. Jika satu atau beberapa jadwal terlewat saat a
 | Pengaturan | Default | Perilaku |
 | --- | --- | --- |
 | **Concurrent Chunks** | **1** | Batas total chunk yang sedang diinferensi. Satu worker tetap mengendalikan urutan pekerjaan dan menggabungkan hasil sesuai urutan audio. |
-| **Use GPU for extraction** | **Mati** | Tersedia pada desktop dengan GPU NVIDIA terdeteksi dan paket MERT CUDA. Berlaku mulai trek berikutnya dan untuk benchmark. CPU dipakai jika CUDA gagal dimuat. |
+| **Use GPU for extraction** | **Aktif** | Mengutamakan GPU NVIDIA dengan paket MERT CUDA untuk trek berikutnya dan benchmark. CPU dipakai saat dipilih pengguna atau saat CUDA belum siap. |
 | **CPU Threads** | **4** | Batas pool inferensi saat CPU fallback. Beberapa chunk paralel berbagi batas ini. [Threading di ONNX Runtime](https://onnxruntime.ai/docs/performance/tune-performance/threading.html) |
 | **Minimum Battery** | **50%** | Saat perangkat memakai baterai, mulai dan lanjutkan hanya pada level 50% atau lebih. Perangkat dengan daya eksternal atau tanpa baterai dapat berjalan dengan batas lainnya. |
 | **Maximum Temperature** | **80 °C** | Hentikan penjadwalan chunk baru ketika sensor CPU atau GPU yang dipakai inferensi mencapai ambang. Simpan progres yang selesai. |

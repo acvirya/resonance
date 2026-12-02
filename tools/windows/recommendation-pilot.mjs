@@ -90,12 +90,13 @@ try {
   };
   await go('/settings');
   await page.getByRole('button', { name: 'Recommendation System' }).click();
-  expect((await invoke('recommendation_settings')).useGpu).toBe(false);
-  if (mode) {
-    const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
-    await expect(gpu).toBeEnabled();
+  expect((await invoke('recommendation_settings')).preferGpu).toBe(true);
+  const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
+  await expect(gpu).toBeEnabled();
+  await expect(gpu).toBeChecked();
+  if (!mode) {
     await gpu.click();
-    await expect(gpu).toBeChecked();
+    await expect(gpu).not.toBeChecked();
   }
   const offline = page.getByRole('checkbox', { name: 'Enable Offline Recommendations' });
   await offline.click();

@@ -24,7 +24,8 @@ pub(crate) enum Schedule {
 pub(crate) struct Settings {
     pub offline_enabled: bool,
     pub extraction_enabled: bool,
-    pub use_gpu: bool,
+    // The old useGpu value was saved even if the user never changed the CPU default.
+    pub prefer_gpu: bool,
     pub arousal_below: f64,
     pub arousal_above: f64,
     pub schedule: Schedule,
@@ -42,7 +43,7 @@ impl Default for Settings {
         Self {
             offline_enabled: false,
             extraction_enabled: false,
-            use_gpu: false,
+            prefer_gpu: true,
             arousal_below: 1.0,
             arousal_above: 1.0,
             schedule: Schedule::Hourly,
@@ -170,19 +171,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gpu_preference_defaults_to_cpu_and_persists() {
+    fn gpu_is_preferred_by_default_and_explicit_cpu_preference_persists() {
         let db = Connection::open_in_memory().unwrap();
         db.execute(
             "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)",
             [],
         )
         .unwrap();
+        assert!(Settings::read(&db).unwrap().prefer_gpu);
         put(&db, KEY, r#"{"extractionEnabled":true}"#).unwrap();
+        assert!(Settings::read(&db).unwrap().prefer_gpu);
+        put(&db, KEY, r#"{"extractionEnabled":true,"useGpu":false}"#).unwrap();
         let mut settings = Settings::read(&db).unwrap();
         assert!(settings.extraction_enabled);
-        assert!(!settings.use_gpu);
+        assert!(settings.prefer_gpu);
 
-        settings.use_gpu = true;
+        settings.prefer_gpu = false;
         settings.write(&db).unwrap();
         assert_eq!(Settings::read(&db).unwrap(), settings);
     }

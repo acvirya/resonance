@@ -246,7 +246,7 @@ export async function installTauriFixture(
       let recommendationSettings = {
         offlineEnabled: false,
         extractionEnabled: false,
-        useGpu: sessionStorage.getItem('fixture-extraction-gpu') === 'true',
+        preferGpu: sessionStorage.getItem('fixture-extraction-gpu') !== 'false',
         arousalBelow: 1,
         arousalAbove: 1,
         schedule: { kind: 'hourly' },
@@ -629,7 +629,7 @@ export async function installTauriFixture(
                 return recommendationSettings;
               case 'recommendation_set_settings':
                 recommendationSettings = { ...recommendationSettings, ...args.value as typeof recommendationSettings };
-                sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.useGpu));
+                sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.preferGpu));
                 return recommendationSettings;
               case 'recommendation_extraction_status':
                 return {

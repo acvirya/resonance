@@ -151,32 +151,32 @@
       {#if status && !status.available}
         <p class="text-sm text-amber-300">This installation needs the desktop MERT model package to analyse audio.</p>
       {/if}
-      {#if status?.gpuDevice || current.useGpu}
-        <div class="space-y-1">
-          <label class="flex items-start gap-3 text-sm font-semibold">
-            <input type="checkbox" class="mt-0.5 size-4 accent-emerald-500" checked={current.useGpu}
-              aria-describedby="extraction-gpu-details" disabled={saving || (!current.useGpu && !status?.gpuPackageAvailable)}
-              onchange={(event) => {
-                const enabled = event.currentTarget.checked;
-                event.currentTarget.checked = Boolean(preferences.value?.useGpu);
-                void save({ useGpu: enabled });
-              }} />
-            Use GPU for extraction
-          </label>
-          <p id="extraction-gpu-details" class="text-sm text-zinc-400">
-            {#if status?.gpuDevice}
-              {status.gpuDevice}.
-              {#if status.gpuPackageAvailable}
-                Applies to the next track and benchmark. If CUDA cannot start, extraction uses the CPU.
-              {:else}
-                Install the CUDA-enabled MERT package to use this GPU.
-              {/if}
-            {:else if status}
-              No compatible NVIDIA GPU was detected. Extraction uses the CPU.
+      <div class="space-y-1">
+        <label class="flex items-start gap-3 text-sm font-semibold">
+          <input type="checkbox" class="mt-0.5 size-4 accent-emerald-500" checked={current.preferGpu}
+            aria-describedby="extraction-gpu-details" disabled={saving}
+            onchange={(event) => {
+              const enabled = event.currentTarget.checked;
+              event.currentTarget.checked = Boolean(preferences.value?.preferGpu);
+              void save({ preferGpu: enabled });
+            }} />
+          Use GPU for extraction
+        </label>
+        <p id="extraction-gpu-details" class="text-sm text-zinc-400">
+          {#if status?.gpuDevice}
+            {status.gpuDevice}.
+            {#if status.gpuPackageAvailable}
+              Applies to the next track and benchmark. If CUDA cannot start, extraction uses the CPU.
+            {:else}
+              GPU extraction requires the CUDA-enabled MERT package. The CPU is used when only the CPU model is available.
             {/if}
-          </p>
-        </div>
-      {/if}
+          {:else if status}
+            Extraction uses the CPU on this device. GPU extraction requires a compatible NVIDIA GPU.
+          {:else}
+            Prefer a compatible GPU when available.
+          {/if}
+        </p>
+      </div>
       <div class="grid gap-3 sm:grid-cols-2">
         <SelectField label="Extraction schedule" value={current.schedule.kind} onchange={selectSchedule} options={[
           { value: 'hourly', label: 'Every hour' }, { value: 'interval', label: 'Custom interval' },
@@ -251,7 +251,7 @@
             · next run {new Date(status.nextRun).toLocaleString()}
           {/if}
         </p>
-        {#if current.useGpu && status.worker.gpuFallback}
+        {#if current.preferGpu && status.worker.gpuFallback}
           <p class="text-sm text-amber-300">CUDA initialization failed. The last analysis or benchmark used the CPU.</p>
         {/if}
         {#if status.worker.error}<p class="break-words text-sm text-amber-300">{status.worker.error}</p>{/if}
