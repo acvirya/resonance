@@ -139,7 +139,7 @@ impl MediaStorage {
         let analysis = root.join("staging/analysis");
         if let Ok(entries) = fs::read_dir(analysis) {
             for entry in entries.flatten() {
-                if entry.file_type().is_ok_and(|kind|kind.is_file()) {
+                if entry.file_type().is_ok_and(|kind| kind.is_file()) {
                     let _ = fs::remove_file(entry.path());
                 }
             }

@@ -53,10 +53,17 @@ pub(super) async fn obtain_audio(
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) async fn obtain_analysis_audio(
-    storage: &MediaStorage, resolver: &YoutubeResolver, youtube_id: &str,
+    storage: &MediaStorage,
+    resolver: &YoutubeResolver,
+    youtube_id: &str,
 ) -> Result<Audio, String> {
-    let (_, stream) = resolver.resolve_with_provider(youtube_id, None, true).await?;
-    let client = Client::builder().redirect(stream_redirect_policy()).build().map_err(|e| e.to_string())?;
+    let (_, stream) = resolver
+        .resolve_with_provider(youtube_id, None, true)
+        .await?;
+    let client = Client::builder()
+        .redirect(stream_redirect_policy())
+        .build()
+        .map_err(|e| e.to_string())?;
     download_with_limit(storage, &client, &stream, |_| {}, Some(256 * 1024 * 1024)).await
 }
 
@@ -139,8 +146,11 @@ async fn download_audio(
 }
 
 async fn download_with_limit(
-    storage: &MediaStorage, client: &Client, stream: &StreamInfo,
-    progress: impl Fn(Option<f64>), limit: Option<u64>,
+    storage: &MediaStorage,
+    client: &Client,
+    stream: &StreamInfo,
+    progress: impl Fn(Option<f64>),
+    limit: Option<u64>,
 ) -> Result<Audio, String> {
     let requests = AudioRequests { client, stream };
     // An open-ended range can still be paced by the CDN for long recordings.
@@ -180,7 +190,11 @@ async fn download_with_limit(
         }
         Err(error) => return Err(error),
     };
-    match write_audio(storage, response, expected, None, &requests, &progress, limit).await? {
+    match write_audio(
+        storage, response, expected, None, &requests, &progress, limit,
+    )
+    .await?
+    {
         WrittenAudio::Complete(audio) => Ok(audio),
         WrittenAudio::RangeRejected(_) => unreachable!("no follow-up ranges requested"),
     }
@@ -201,10 +215,17 @@ async fn write_audio(
     limit: Option<u64>,
 ) -> Result<WrittenAudio, String> {
     const SPACE_CHECK_BYTES: u64 = 8 * 1024 * 1024;
-    if expected.zip(limit).is_some_and(|(size,limit)|size>limit) {
+    if expected
+        .zip(limit)
+        .is_some_and(|(size, limit)| size > limit)
+    {
         return Err("Audio exceeds the analysis staging limit".into());
     }
-    storage.ensure_space(expected.unwrap_or(SPACE_CHECK_BYTES).saturating_mul(if limit.is_some() {1} else {2}))?;
+    storage.ensure_space(
+        expected
+            .unwrap_or(SPACE_CHECK_BYTES)
+            .saturating_mul(if limit.is_some() { 1 } else { 2 }),
+    )?;
     let mime = response
         .headers()
         .get(CONTENT_TYPE)
@@ -214,7 +235,15 @@ async fn write_audio(
     let extension = audio_extension(&mime)
         .ok_or("Unsupported audio format")?
         .to_owned();
-    let staging = storage.run(move |media| if limit.is_some() {media.stage_analysis()} else {media.stage()}).await?;
+    let staging = storage
+        .run(move |media| {
+            if limit.is_some() {
+                media.stage_analysis()
+            } else {
+                media.stage()
+            }
+        })
+        .await?;
     let file = tokio::fs::File::from_std(staging.reopen().map_err(|e| e.to_string())?);
     let mut file = BufWriter::with_capacity(128 * 1024, file);
     let mut written = 0u64;
@@ -229,7 +258,7 @@ async fn write_audio(
             .map_err(|e| e.to_string())?
         {
             let total = written + chunk.len() as u64;
-            if limit.is_some_and(|limit|total>limit) {
+            if limit.is_some_and(|limit| total > limit) {
                 return Err("Audio exceeds the analysis staging limit".into());
             }
             if part_end.is_some_and(|end| total > end) {
