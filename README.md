@@ -4,6 +4,8 @@ Pemutar musik desktop berbasis Tauri 2, Rust, Svelte 5 dan TypeScript, khusus Yo
 
 Spesifikasi fitur dan hasil verifikasi ada di [PROJECT_SPEC.md](docs/PROJECT_SPEC.md); alur penyimpanan, migrasi dan IPC ada di [ARCHITECTURE.md](docs/ARCHITECTURE.md). Android, Linux packaging dan cloud sync termasuk Phase 4.
 
+Rencana Up Next berbasis karakteristik audio dan personalisasi ada di [RECOMMENDATION_PLAN.md](docs/RECOMMENDATION_PLAN.md).
+
 ## Menjalankan di Windows
 
 Windows x64 membundel yt-dlp/EJS, Deno, FFmpeg/ffprobe, NewPipeExtractor dan Java runtime. Pengguna tidak perlu memasang tool, mengatur PATH, atau memilih provider. Resolusi stream menjalankan yt-dlp dan NewPipe bersamaan, memakai hasil valid pertama dan membatalkan permintaan lainnya. Metadata diambil dari YouTube Music berdasarkan ID video yang sama.

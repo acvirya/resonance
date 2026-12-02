@@ -51,5 +51,4 @@ Resonance akan memperjelas batas modul di dalam aplikasi Tauri dan SvelteKit yan
 
 ## Fitur setelah transisi
 
-- **Audio Feature Extractor** membaca audio lengkap melalui Media Storage. Hasil analisis seperti genre, mood, dan valence memakai hash audio dan versi extractor sebagai identitas, dengan asal data terpisah dari edit metadata pengguna.
-- **Recommendation** membaca Catalogue, hasil analisis audio, dan sinyal playback. Home dapat memakai rekomendasi berbasis katalog lebih awal. Playback menjalankan hasil rekomendasi ketika pengguna memilih aksi pemutaran atau queue.
+- **Audio Feature Extractor** dan **Recommendation** direncanakan untuk Up Next berbasis karakteristik audio. Ekstraksi membaca aset lengkap melalui Media Storage. Recommendation memakai karakteristik berversi dan status Catalogue, lalu Playback menjalankan hasilnya. Tahapan, kriteria selesai, dan lingkup v2 ada di [rencana sistem rekomendasi](RECOMMENDATION_PLAN.md).

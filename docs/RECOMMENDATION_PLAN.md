@@ -1,0 +1,239 @@
+# Rencana sistem rekomendasi Resonance
+
+**Status** · Rencana implementasi v1. Desain v2 akan dibahas setelah v1 selesai.
+
+## Tujuan dan ruang lingkup
+
+- **V1** memberi rekomendasi Up Next berdasarkan karakteristik audio trek. Rentang arousal dan kelas vokal menjaga kesinambungan energi dan tipe musik. Kemiripan bagian dominan menentukan urutan kandidat.
+- **V2** mengeksplorasi preferensi pengguna dan hubungan antar trek di atas hasil v1. V1 menjadi baseline untuk mengukur apakah personalisasi memperbaiki hasil.
+- **Events History** dibahas setelah kriteria selesai v1 terpenuhi. Definisi event, penyimpanan, retensi, dan agregasi menjadi agenda terpisah pada waktu itu.
+
+Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live version, dan instrumental version dengan ID berbeda bisa memiliki karakteristik dan hasil rekomendasi berbeda. Sasaran integrasi pertama adalah Up Next. Rancangan Home dapat mengikuti setelah perilaku radio lokal teruji.
+
+## Batas modul
+
+| Modul | Tanggung jawab |
+| --- | --- |
+| Catalogue | Keanggotaan Collections, identitas YouTube, dan metadata yang ditampilkan. |
+| Media Storage | Audio terbit, hash, generasi aset, akses baca, cache, unduhan, dan ketersediaan offline. |
+| Downloads | Transfer audio yang diminta pengguna, termasuk transfer sementara untuk analisis. |
+| Audio Feature Extractor | Antrean analisis, preprocessing, inferensi, dan penyimpanan hasil berversi. |
+| Recommendation | Kelayakan kandidat, dua tahap ranking, serta diagnosis hasil. |
+| Playback | Seed, batch Up Next, konsumsi saran, aturan shuffle dan repeat, serta pembatalan request lama. |
+
+Recommendation membaca proyeksi karakteristik dan status katalog. Playback menjalankan hasilnya melalui kontrol queue yang sudah ada. Queue Drawer menyediakan pilihan sumber **Offline** dan **Radio**. Kedua sumber menggunakan alur Up Next, deduplikasi, dan pembatalan ketika antrean diganti. [Arsitektur radio saat ini](ARCHITECTURE.md#ui-playback-dan-desktop)
+
+```mermaid
+flowchart LR
+    Downloads["Downloads"] -->|Transfer sementara yang diminta pengguna| Media["Media Storage"]
+    Media -->|Audio lengkap dan hash| Extractor["Audio Feature Extractor"]
+    Extractor --> Store["Karakteristik audio berversi"]
+    Catalogue["Catalogue"] -->|Identitas dan status trek| Recommendation
+    Store --> Recommendation
+    Playback -->|Seed dan pengecualian sesi| Recommendation
+    Recommendation -->|Hingga 25 trek| UpNext["Up Next"]
+    UpNext --> Playback
+```
+
+## V1 · Audio Feature Extractor
+
+### Data karakteristik
+
+| Keluaran | Representasi v1 |
+| --- | --- |
+| **Section embeddings** | Vektor per grup dominan, durasi gabungan grup, interval setiap kemunculan, dan total cakupan. Pakai MERT L8–L10 dengan bobot `1:1:2`. Simpan vektor sebagai FP16 setelah validasi terhadap baseline FP32. |
+| **Arousal** | Satu skor trek penuh pada skala DEAM 1–9, dari probe Ridge L9 dengan pooling berbobot durasi. |
+| **Instrumentalness** | Probe L7 memberi skor sigmoid per chunk. Simpan jumlah chunk yang memenuhi ambang, jumlah seluruh chunk yang dianalisis, serta rata-rata skor vokal berbobot durasi dan skor puncak untuk diagnosis. Kelas trek ditentukan dari rasio jumlah chunk. |
+| **Genre logits** | 24 logit independen `float32` dari probe linear L6, dengan urutan label tetap. Terapkan pengurangan mean training dan normalisasi RMS seperti pada probe eksperimen. Logit disimpan untuk penggunaan mendatang. |
+
+Proses audio mono 24 kHz dalam potongan 5 detik dan lakukan mean pooling sepanjang frame. Simpan sisa potongan dengan bobot durasi audio aslinya. Untuk sisa yang sangat pendek, ikuti aturan padding minimum model dari eksperimen. Potongan mentah menjadi data kerja selama ekstraksi. Snapshot eksperimen menyimpan sekitar 9,6 GB potongan mentah untuk 4.742 audio, sehingga penyimpanan produksi berfokus pada empat keluaran di tabel.
+
+Deteksi bagian berulang dengan profil section yang direkam dalam eksperimen. Gabungkan interval dalam grup yang sama, lalu hitung mean per layer berbobot durasi. Pilih grup berdasarkan durasi gabungan terbesar sampai cakupan mencapai atau melewati 60%. Sertakan semua grup yang seri dengan grup terakhir terpilih. Normalisasi setiap vektor layer, kalikan dengan akar dari bobot normalisasi `0,25 / 0,25 / 0,50`, lalu gabungkan. Dengan 768 dimensi per layer, hasilnya 2.304 nilai per grup. Dot product vektor ini mereproduksi kombinasi cosine berbobot antarlayer.
+
+**Presisi penyimpanan.** Hitung pooling, normalisasi, dan akumulasi skor dalam FP32. Kuantisasi hanya vektor section yang disimpan. Grup berisi 2.304 nilai memakai 4.608 byte dengan FP16 dan 9.216 byte dengan FP32, di luar interval dan overhead database. Simpan penanda tipe vektor agar codec dapat membaca kedua format. Bandingkan ranking dengan FP32 pada seed dan kandidat yang sama. Usulan kriteria pilot adalah rata-rata minimal 95% trek FP32 tetap muncul di top 25 FP16. Catat juga pergeseran posisi dan hasil pada kelompok sulit karena overlap saja dapat menutupi pertukaran di posisi teratas. Gunakan FP32 jika validasi FP16 belum memenuhi kriteria.
+
+**Kelas vokal.** Chunk dengan skor sigmoid L7 `>= 0,60` memicu vokal. Hitung rasio `jumlah chunk pemicu / jumlah seluruh chunk yang dianalisis`. Sisa audio di akhir dihitung sebagai satu chunk, sedangkan padding minimum menjadi bagian dari chunk itu. Setiap chunk memiliki satu suara untuk klasifikasi ini.
+
+| Rasio chunk pemicu | Kelas trek |
+| --- | --- |
+| Kurang dari 25% | `instrumental` |
+| 25% sampai 40%, inklusif | `unknown` |
+| Lebih dari 40% | `vocal` |
+
+Tanpa chunk yang sah, kelasnya `unknown`. Bandingkan rasio sebelum pembulatan tampilan. Ambang `0,4439` di laporan adalah setelan eksperimen. V1 memakai `0,60` dan perlu diuji pada instrumental penuh, humming, vokal latar, serta vokal singkat. Jumlah chunk memungkinkan perubahan ambang 25% dan 40% tanpa inferensi ulang. Perubahan ambang skor per chunk memerlukan ekstraksi ulang karena ringkasan menyimpan hitungan untuk ambang yang dipakai saat itu. Valence, mood, dan bahasa vokal menjadi bahan riset lanjutan.
+
+### Identitas, antrean, dan retensi
+
+1. **Prioritaskan semua trek Collections.** Gunakan unduhan atau cache lengkap yang sudah diterbitkan oleh Media Storage. Trek tanpa audio lengkap tetap tercatat sebagai **Waiting for audio**. Pengguna dapat memilih **Download for analysis** untuk menyediakan audio sementara. Penjadwal reguler hanya mulai menganalisis audio yang sudah siap.
+2. **Deduplikasi berdasarkan aset dan pipeline.** Identitas hasil adalah pasangan SHA-256 audio dan fingerprint pipeline. Fingerprint mencakup checkpoint MERT, preprocessing, profil deteksi bagian, versi probe, serta urutan label genre. Tautan per YouTube ID menyimpan hasil yang berlaku. Perubahan hash atau fingerprint menjadwalkan analisis baru. Edit judul, artis, atau album tidak menjadwalkan inferensi ulang.
+3. **Analisis dengan satu worker latar untuk pilot.** Persistensikan status pekerjaan agar bisa dilanjutkan setelah restart. Penjadwal menjalankan job siap sesuai kebijakan pengguna dan batas sumber daya. Gunakan akses baca aset selama dibutuhkan, dengan pembatalan dan batas retry. Decode, inferensi, dan deteksi bagian berjalan di luar transaksi SQLite. Sebelum publikasi atomik, validasi ulang hash atau generasi aset, versi pipeline, dan kelayakan retensi agar pekerjaan lama tidak memublikasikan hasil kedaluwarsa.
+4. **Pertahankan hasil Collections.** Selama trek masih di Collections, hasil dapat digunakan setelah Delete Download atau pembersihan cache. Aset pengganti dengan hash berbeda memicu pembaruan. Saat trek dimasukkan kembali ke Collections, gunakan kembali hasil yang masih berlaku.
+5. **Ekstrak trek luar Collections yang sudah memiliki cache lengkap.** Cache yang masih ditulis atau audio yang baru diprebuffer belum memenuhi syarat. Simpan hasil selama **30 hari** sejak interaksi terakhir. Hitung playback yang benar-benar dimulai, termasuk lewat Radio, dan penambahan trek ke queue yang sengaja dilakukan pengguna. Jika belum ada interaksi, gunakan waktu pertama kali cache lengkap diterbitkan. Saat trek dikeluarkan dari Collections, mulai periode 30 hari dari waktu penghapusan dan perbarui dari interaksi berikutnya. Pencarian, tayangan di Up Next, dan pemindaian latar tidak memperpanjang retensi. Cache yang sama dapat diproses ulang setelah hasil kedaluwarsa jika ada interaksi baru, trek masuk Collections, atau pengguna meminta pemeriksaan manual. Bersihkan tautan hasil kedaluwarsa secara bertahap dan hapus payload bersama ketika referensi terakhir habis. Retensi ini hanya berlaku pada hasil analisis. Masa simpan audio mengikuti kebijakan cache.
+
+**Download for analysis.** Gunakan transport Downloads dan staging khusus milik Media Storage, dengan satu salinan sementara per YouTube ID. Tunggu transfer lengkap, validasi hash, lalu jalankan analisis. Simpan karakteristik dan hapus audio sementara setelah pekerjaan selesai, dibatalkan, atau gagal permanen. Bersihkan staging yang tertinggal setelah restart. Transfer ini tidak memublikasikan audio ke Downloads atau cache dan tidak mengubah ketersediaan offline trek. Jika cache atau unduhan biasa tersedia sebelum analisis dimulai, gunakan aset itu dan bersihkan salinan sementara. Hanya staging milik pekerjaan yang boleh dihapus oleh extractor. Terapkan pemeriksaan ruang disk dan kuota staging sebelum transfer, serta batasi jumlah audio sementara yang menunggu analisis.
+
+Untuk pilot, gunakan batch kecil yang bisa dijeda atau dibatalkan sebelum membuka backfill katalog besar. Tampilkan alasan pekerjaan tertahan, status analisis, hasil tersedia, kebutuhan pembaruan, dan kegagalan. Pisahkan tabel karakteristik dan pekerjaan dari baris katalog yang dibaca oleh list UI. Baca blob section hanya untuk kandidat yang lolos filter dan seed.
+
+### Pengisian dan pemeriksaan antrean
+
+- **Pengisian awal saat fitur dirilis.** Setelah migrasi database, periksa semua trek Collections dan seluruh cache yang sudah lengkap satu kali per profil. Isi antrean dengan trek yang belum punya hasil yang berlaku. Job Collections tanpa audio masuk **Waiting for audio**. Cache lama di luar Collections yang baru pertama kali didaftarkan mendapat jendela awal 30 hari dari pengisian antrean. Pengisian antrean berjalan di latar walau toggle ekstraksi masih mati. Eksekusi mengikuti toggle ini dan transfer audio sementara tetap memerlukan tindakan pengguna.
+- **Check extraction data.** Tombol ini memeriksa Collections dan cache lengkap, lalu langsung mengantrekan trek yang hasilnya belum tersedia atau perlu diperbarui. Periksa juga hasil yang masih tersimpan untuk trek di luar Collections, termasuk yang cache-nya sudah terhapus. Biarkan tanggal habis masa tenggang yang masih aktif. Jika tanggalnya kosong atau sudah lewat dan hasilnya masih tersimpan, set tanggal habis menjadi 30 hari dari saat diperiksa. Jika hasil sudah dibersihkan dan cache lengkap masih ada, permintaan manual dapat memulai ekstraksi ulang dengan jendela 30 hari dari saat diperiksa. Tampilkan jumlah job baru, job menunggu audio, dan masa tenggang yang diperbarui.
+- **Perubahan setelah pengisian awal.** Perbarui pekerjaan untuk YouTube ID yang terdampak saat keanggotaan Collections atau aset audio berubah. Saat penjadwal terbangun, ambil job siap dari indeks antrean persisten. Jalankan pembersihan retensi dari indeks tanggal kedaluwarsa. Pemeriksaan seluruh sumber hanya dijalankan saat pengisian awal atau atas permintaan pengguna.
+
+Jalankan pemeriksaan dalam batch dengan transaksi pendek dan cursor yang tersimpan agar bisa dilanjutkan setelah restart. Bandingkan identitas aset dan fingerprint melalui kolom terindeks. Gabungkan hasil pemeriksaan dengan perubahan katalog dan aset lewat upsert idempoten agar pengisian awal, pemeriksaan manual berulang, dan perubahan yang datang bersamaan menghasilkan satu job per trek dan versi yang berlaku. Validasi ulang status terkini sebelum menulis job atau memulihkan masa tenggang.
+
+### Model dan runtime
+
+Gunakan **ONNX Runtime** dengan graf **MERT-95M FP16** pada GPU yang lolos uji kompatibilitas. Ekspor keluaran L6–L10 yang dipakai v1. Untuk CPU, siapkan graf FP32 dari checkpoint yang sama dan jalankan fallback dengan batas thread CPU. Validasi kesetaraan output dan ranking terhadap referensi Python sebelum hasil dari kedua backend boleh dibandingkan dalam ruang embedding yang sama. Pooling dan penghitungan probe menggunakan FP32. Presisi penyimpanan embedding diuji tersendiri. [Presisi FP16 di ONNX Runtime](https://onnxruntime.ai/docs/performance/model-optimizations/float16.html) · [Execution providers](https://onnxruntime.ai/docs/execution-providers/)
+
+| Artefak di `MERT-95M-Analysis` | Keluaran |
+| --- | --- |
+| `models/MERT-95M-FP16/model.safetensors` | Hidden states L6–L10 untuk embedding section dan input probe. |
+| `exploration/02. Music Emotion Analysis/outputs/deam_ridge_probe.npz` | Arousal dari probe DEAM L9. |
+| `exploration/03. Instrumentalness/outputs/jamendo_vocal_probe.npz` | Skor vokal dari probe Jamendo L7. |
+| `models/genre-probe-l6/model.safetensors` | Logit genre dari probe L6 dengan urutan label eksperimen. |
+
+Checkpoint dan bobot probe tersedia. Ekspor graf ONNX, konversi bobot probe ke representasi produksi, dan uji paritas menjadi bagian M1. Catat hash artefak, opset, serta konfigurasi preprocessing untuk menghasilkan ulang paket. Uji Windows lebih dahulu dan pisahkan sesi inferensi dari thread UI serta playback. Untuk trek panjang, proses audio per potongan dan ukur penggunaan memori detektor section.
+
+Distribusikan MERT dan hasil konversi ONNX dengan **CC-BY-NC-4.0**. Sertakan atribusi, tautan lisensi, dan catatan perubahan seperti konversi FP16 dan ekspor ONNX. Ketiga probe dilatih sendiri menggunakan dataset publik DEAM, Jamendo Voice Detection, dan MTG-Jamendo. Catat asal data dan ketentuan yang berlaku pada distribusi bobot masing-masing probe. [Model card MERT-v1-95M](https://huggingface.co/m-a-p/MERT-v1-95M) · [Lisensi CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
+
+### Distribusi desktop dan mobile
+
+Build desktop Windows dan Linux menyediakan Audio Feature Extractor setelah backend masing-masing lolos uji. Untuk rekomendasi lokal, build mobile, termasuk Android dan iOS, membawa mesin ranking dan penyimpanan karakteristik. Keluarkan kode extractor, dependensi runtime ONNX untuk MERT, bobot model, dan probe dari paket mobile pada waktu build. Tampilkan pengaturan rekomendasi seperti toggle **Enable Offline Recommendations** dan rentang arousal. Pengaturan, aksi, dan benchmark khusus ekstraksi tersedia di desktop.
+
+Saat sinkronisasi tersedia, desktop menjadi sumber hasil ekstraksi untuk mobile. Sinkronkan data karakteristik berversi, termasuk YouTube ID, fingerprint pipeline, section embeddings, skor arousal, ringkasan vokal, dan logit genre. Ranking di mobile berjalan lokal setelah data kompatibel tersedia. Tampilkan status jika seed belum memiliki data kompatibel. Sinkronisasi sendiri menjadi milestone lanjutan.
+
+## V1 · Ranking dan Up Next
+
+### Tahap 1 · Arousal dan kelas vokal
+
+1. Ambil seed dengan arousal dan section embeddings yang valid. Usulan untuk pilot adalah kandidat dari Collections dan trek luar Collections yang hasilnya masih berlaku. Saat perangkat online, mode **Offline** dapat menyarankan kandidat yang audionya perlu di-stream. Saat perangkat offline, kandidat harus memiliki audio setempat yang dapat diputar.
+2. Keluarkan seed, YouTube ID yang sudah berada di antrean aktif, dan saran yang baru disajikan dalam sesi. Lakukan deduplikasi per YouTube ID sebelum membatasi jumlah kandidat. Gunakan keluaran karakteristik dari ruang embedding yang kompatibel dengan seed.
+3. Terapkan rentang arousal inklusif, dapat diatur, dengan default `[-1, +1]` relatif ke seed dan dibatasi skala `[1, 9]`. Contoh seed `5,8` menghasilkan rentang `4,8–6,8`. Jika kelas seed diketahui, kandidat harus punya kelas yang sama. Jika kelas seed `unknown`, jalankan filter arousal dan scoring section dengan kelas vokal terbuka.
+4. Urutkan berdasarkan `abs(arousal kandidat - arousal seed)` dari jarak terkecil. Gunakan YouTube ID untuk memutus seri secara deterministik. Ambil paling banyak **500 kandidat**. Saat hasil melampaui batas, kandidat dengan jarak arousal terluar terpotong lebih dahulu.
+
+Gunakan kueri rentang atas skor arousal untuk tahap ini. Aset hasil ekstraksi yang menunggu, kedaluwarsa, atau rusak tidak memenuhi syarat. Seed tanpa fitur yang dibutuhkan menghasilkan status jelas agar pengguna dapat memahami kenapa radio lokal belum tersedia.
+
+### Tahap 2 · Kemiripan section
+
+Untuk setiap kandidat, hitung dot product antarsemua pasangan grup section dari seed dan kandidat. Dari satu arah, ambil skor padanan terbaik untuk tiap grup lalu rata-ratakan dengan bobot durasi grup. Hitung arah sebaliknya dengan bobot dari trek pasangan. Skor akhir adalah rata-rata kedua arah. Satu grup dapat menjadi padanan terbaik beberapa grup.
+
+```text
+arah(A, B) = sum(durasi(a) × max_b(dot(a, b))) / sum(durasi(a))
+skor(A, B) = (arah(A, B) + arah(B, A)) / 2
+```
+
+Urutkan skor menurun. Jika seri, prioritaskan jarak arousal yang lebih kecil, lalu YouTube ID. Sajikan hingga **25 trek**. Hasil yang lebih pendek atau kosong tetap mengikuti rentang dan syarat kelas yang berlaku. V1 menggunakan skor section sebagai urutan utama. Genre logits disimpan sehingga pemakaian genre bisa dievaluasi tersendiri.
+
+### Siklus antrean
+
+- **Batch awal.** Gunakan trek pertama yang benar-benar mulai diputar dari antrean baru sebagai seed. Publikasikan batch hanya jika masih cocok dengan generasi antrean, seed, dan pengaturan yang memintanya.
+- **Konsumsi otomatis.** Ketika Playing Tracks selesai sesuai urutan atau siklus shuffle, ambil saran pertama jika repeat mati. Pindahkan saran ke ekor Playing Tracks dengan `queueEntryId` baru. Saran yang dipilih langsung juga berpindah ke ekor dan diputar, mengikuti perilaku queue yang sudah ada.
+- **Koneksi saat transisi.** Gunakan pemeriksaan ketersediaan audio milik Playback sebelum melanjutkan queue. Saat perangkat sudah terdeteksi offline, queue saat ini memeriksa Media Storage, melewati entri tanpa audio setempat, dan bisa mengambil saran Up Next yang tersedia. V1 memakai pemeriksaan yang sama untuk hasil rekomendasi lokal. Uji juga koneksi yang putus setelah kandidat dipilih atau saat sumbernya sedang disiapkan. Dalam kasus itu, periksa ulang ketersediaan sebelum melanjutkan otomatis ke kandidat yang dapat diputar. [Pemilihan trek di Playback](../src/lib/playback/queue.svelte.ts#L578)
+- **Batch lanjutan.** Ketika semua saran batch sudah dikonsumsi atau tak lagi layak dan trek terakhir batch mendekati akhir, siapkan batch berikutnya dari trek terakhir batch yang benar-benar diputar. Jika saran terakhir gagal dimulai atau dilewati sebelum playback, gunakan trek terakhir di batch yang sempat diputar. Saran yang dipilih manual dapat dikonsumsi di luar urutan. Urutan playback aktual menentukan seed. Publikasikan batch berikutnya ketika batch lama sudah selesai diputar atau dilewati, dan periksa kembali duplikasi serta kelayakan sebelum konsumsi. Jika seluruh batch gagal diputar, akhiri siklus radio lokal.
+- **Perubahan saat menunggu.** Ganti generasi request ketika antrean, seed, atau konfigurasi rekomendasi berubah. Serialisasikan refill per sesi dan buang hasil request yang sudah usang. Kekurangan kandidat, hasil kosong, atau kegagalan playback berulang tetap memiliki akhir yang jelas. Pengecualian saran terbaru disimpan sebagai bagian dari sesi queue.
+
+Rentang dihitung ulang dari seed tiap batch. Ini menahan perubahan besar relatif terhadap seed terbaru dan masih memungkinkan energi bergeser dalam sesi panjang. Uji beberapa batch berurutan sebelum menambah batas terhadap seed awal sesi.
+
+### Pemilihan sumber di Queue Drawer
+
+- Letakkan pilihan dua posisi **Offline / Radio** di header Up Next, dengan **Radio** sebagai default awal. **Offline** meminta rekomendasi dari karakteristik musik yang tersedia di perangkat. **Radio** meminta saran dari YouTube Music.
+- Ketika sumber berubah, batalkan request Up Next sebelumnya dan buang saran lama yang belum dikonsumsi. Tentukan batch untuk sumber baru dari trek yang sedang diputar, atau tunggu playback berikutnya jika belum ada seed. Pertahankan Playing Tracks, posisi, dan entri aktif. Abaikan hasil asinkron dari sumber sebelumnya, termasuk saat switch digunakan berulang kali.
+- Saat rekomendasi offline dinonaktifkan dari Settings, posisi **Offline** tidak bisa dipilih dan UI menunjukkan cara mengaktifkannya. Jika sumber aktif dinonaktifkan, kembali ke **Radio**. Untuk hasil lokal kosong, usulannya adalah tampilkan alasan di Up Next dan biarkan pengguna memilih Radio.
+- Mode **Offline** menghitung rekomendasi di perangkat dan tetap mengizinkan streaming saat perangkat online. Contohnya, karakteristik yang dipertahankan setelah Delete Download masih dapat menghasilkan saran yang diputar lewat streaming. Ketika perangkat offline, aturan ketersediaan Playback membatasi pemutaran ke audio setempat.
+
+### Settings · Recommendation System
+
+Sediakan subtab **Recommendation System** dengan label UI dalam bahasa Inggris. Simpan konfigurasi per profil. Pengaturan lanjutan akan bertambah seiring v2.
+
+| Pengaturan | Perilaku |
+| --- | --- |
+| **Enable Offline Recommendations** | Default **off**. Mengaktifkan pilihan **Offline** di Queue Drawer. Ranking dapat memakai karakteristik kompatibel yang sudah tersimpan, termasuk data sinkronisasi ketika fitur itu tersedia. Ranking tidak memuat MERT. |
+| **Enable Audio Extraction** | Default **off**. Mengaktifkan worker dan penjadwal ekstraksi secara independen. Saat dimatikan, jeda job pada batas chunk, lepaskan sesi model, dan simpan antrean serta hasil yang masih berlaku. Pengguna juga dapat mengekstraksi data sebelum mengaktifkan rekomendasi. |
+| **Arousal range** | Atur selisih bawah dan atas dari seed. Default `[-1, +1]`. Perubahan memicu ranking ulang tanpa analisis audio. |
+| **Extraction schedule** | Setelah ekstraksi diaktifkan, gunakan **interval 1 jam** secara default. Pengguna dapat mengatur interval dalam menit atau jam, memilih jadwal tetap, atau mulai segera ketika minimal N job siap. |
+| **Run now** | Mulai saat ekstraksi aktif dan ada minimal satu job siap, berapa pun ambang N atau waktu jadwal berikutnya. Jika worker sudah berjalan, gabungkan permintaan. Tetap patuhi batas sumber daya dan tampilkan alasan jika pekerjaan tertunda. |
+| **Check extraction data** | Periksa Collections, cache lengkap, dan masa tenggang hasil yang masih tersimpan. Masukkan kekurangan langsung ke antrean, termasuk saat ekstraksi dijeda. |
+
+Opsi **Enable Offline Recommendations** dan **Arousal range** berlaku di desktop dan mobile. Opsi ekstraksi, jadwal, pemeriksaan antrean, serta batas inferensi berlaku di build desktop yang menyertakan extractor.
+
+Jadwal tetap mengikuti jam lokal. Interval menghitung jeda antarjalannya worker. Pemicu N menghitung job unik dengan audio lengkap yang siap diekstrak. Job yang menunggu audio atau jeda retry tidak ikut dihitung. Eksekusi yang tumpang tindih digabung dan worker mematuhi anggaran yang sama untuk ketiga mode.
+
+Simpan waktu eksekusi berikutnya. Jika satu atau beberapa jadwal terlewat saat aplikasi ditutup atau perangkat tidur, jalankan satu eksekusi segera saat aplikasi dibuka kembali atau perangkat bangun. Jika tidak ada job siap, jadwalkan pemicu berikutnya. Aplikasi di tray tetap menjalankan jadwal selama proses aktif. Tampilkan jumlah job siap dan job menunggu audio secara terpisah. **Run now** memproses pekerjaan siap yang ada, termasuk antrean dengan satu job.
+
+### Anggaran ekstraksi dan kondisi perangkat
+
+| Pengaturan | Default | Perilaku |
+| --- | --- | --- |
+| **Concurrent Chunks** | **1** | Batas total chunk yang sedang diinferensi. Satu worker tetap mengendalikan urutan pekerjaan dan menggabungkan hasil sesuai urutan audio. |
+| **CPU Threads** | **4** | Batas pool inferensi saat CPU fallback. Beberapa chunk paralel berbagi batas ini. [Threading di ONNX Runtime](https://onnxruntime.ai/docs/performance/tune-performance/threading.html) |
+| **Minimum Battery** | **50%** | Saat perangkat memakai baterai, mulai dan lanjutkan hanya pada level 50% atau lebih. Perangkat dengan daya eksternal atau tanpa baterai dapat berjalan dengan batas lainnya. |
+| **Maximum Temperature** | **80 °C** | Hentikan penjadwalan chunk baru ketika sensor CPU atau GPU yang dipakai inferensi mencapai ambang. Simpan progres yang selesai. |
+| **Cooldown on Max Temp** | **60 detik** | Tunggu minimal 60 detik setelah ekstraksi dijeda karena suhu. Lanjutkan setelah pembacaan turun di bawah ambang dan perangkat kembali memenuhi batas lain. |
+
+Gunakan status termal OS jika perangkat hanya menyediakan tingkat tekanan termal. Jeda pada status berat dan tampilkan bahwa ambang numerik tidak dapat diverifikasi. Jika perangkat tidak memiliki pembacaan suhu maupun status termal OS, ganti pengaturan termal di Settings dengan dua pengaturan berikut.
+
+| Pengaturan tanpa telemetri | Default | Perilaku |
+| --- | --- | --- |
+| **Max Inference Time** | **5 menit** | Batas durasi satu periode inferensi, dihitung sejak chunk pertama dimulai. Batas berlaku untuk worker secara keseluruhan, termasuk saat berganti trek dan saat beberapa chunk berjalan paralel. |
+| **Inference Cooldown** | **1 menit** | Saat waktu habis, hentikan pengiriman chunk baru dan biarkan chunk aktif selesai. Mulai cooldown setelah chunk terakhir selesai, lalu lanjutkan dari progres sebelumnya jika masih ada job siap dan batas lain mengizinkan. |
+
+Tampilkan status cooldown dan sisa waktunya. Ekstraksi terjadwal, **Run now**, dan benchmark mengikuti batas perangkat yang sama. Penggunaan **Run now** berulang tidak memulai ulang penghitung atau melewati cooldown. Selama playback dan transfer aktif, ukur dampak worker terhadap kelancaran dan jaga penggunaan memori serta ruang staging dalam anggaran.
+
+### Benchmark konkurensi dan spesifikasi perangkat
+
+Sediakan aksi **Benchmark Concurrent Chunks** dari Settings. Jalankan bergantian dengan ekstraksi terjadwal agar keduanya mematuhi anggaran yang sama. Gunakan fixture audio lokal yang sama dan pertahankan backend, CPU threads, batas daya, pengaturan suhu atau durasi inferensi, serta anggaran memori. Uji beberapa nilai **Concurrent Chunks** mulai dari 1, dengan rentang yang dibatasi oleh sumber daya dan dukungan backend. Muat model dan lakukan warm-up untuk tiap konfigurasi di luar pengukuran. Warm-up tetap memakai anggaran waktu inferensi pada perangkat tanpa telemetri. Ukur throughput steady-state sampai operasi CPU atau GPU benar-benar selesai, latensi p95 per chunk, serta peak RAM dan VRAM. Catat juga gangguan playback. Ukur sampel dalam periode inferensi aktif. Jika sampel terputus oleh jeda termal atau batas durasi, hentikan atau ulangi setelah cooldown dan tampilkan alasannya. Benchmark dapat dibatalkan. Usulkan nilai dengan throughput terbaik dalam batas yang dipilih dan pakai konkurensi lebih rendah jika hasilnya hampir sama. Pengguna menerapkan nilai dari hasil benchmark.
+
+Pada build desktop dengan extractor, tampilkan spesifikasi minimum dan rekomendasi saat pengguna mengaktifkan **Offline Recommendations**, dengan keterangan bahwa tabel berlaku untuk analisis di perangkat. Tampilkan kembali saat pertama mengaktifkan **Audio Extraction** jika belum ditinjau. Gunakan hasil pilot per platform dan backend untuk mengisi nilai spesifikasi. Tawarkan **Use existing data** agar pengguna dapat mengaktifkan ranking tanpa memulai inferensi, termasuk ketika perangkat berada di bawah spesifikasi analisis.
+
+| Komponen | Minimum | Recommended |
+| --- | --- | --- |
+| **CPU** | Arsitektur dan instruksi yang didukung runtime, dengan hasil uji satu chunk yang stabil pada jalur yang tersedia. | Kelas CPU teruji yang menjaga playback dan UI responsif saat analisis berjalan. Laporkan hasil jalur CPU fallback tersendiri. |
+| **GPU** | GPU dan driver yang lulus uji execution provider, operasi FP16, dan paritas. GPU opsional pada perangkat dengan fallback CPU yang memenuhi syarat. | GPU yang lulus benchmark inferensi berkelanjutan dan playback simultan. |
+| **RAM** | Kebutuhan terukur aplikasi, worker, model, decode, dan detektor section pada satu chunk dengan audio panjang. | Kapasitas yang memberi ruang untuk playback, Downloads, dan nilai konkurensi hasil benchmark. |
+| **VRAM** | Kebutuhan terukur graf dan buffer satu chunk pada jalur GPU. Tampilkan **Not required** untuk jalur CPU. | Kebutuhan inferensi pada konkurensi rekomendasi dengan ruang untuk proses GPU lain. |
+
+Benchmark PyTorch di folder eksperimen menggunakan RTX 4050 Laptop GPU 6 GB dan cuplikan audio 5 detik. Gunakan angka itu sebagai rujukan eksperimen. Publikasikan kelas perangkat serta angka RAM dan VRAM berdasarkan pengukuran ONNX pada aplikasi desktop terpasang. Ukur waktu ranking dan RAM di mobile dengan fixture hasil ekstraksi yang kompatibel.
+
+## V2 · Preferensi pengguna dan hubungan antar trek
+
+Desain ini masih berupa bahan diskusi. Arah awalnya adalah memakai aturan kelayakan v1, dengan tiga komponen untuk mengurutkan kandidat.
+
+| Komponen | Pertanyaan yang perlu dijawab |
+| --- | --- |
+| Kemiripan audio | Apakah skor section cukup stabil lintas genre, versi, dan tingkat energi? |
+| Affinity | Preferensi apa yang ingin dipertahankan lintas sesi dan apa yang hanya mencerminkan konteks saat ini? |
+| Hubungan antar trek | Bukti apa yang cukup untuk membedakan hubungan yang relevan dari kebetulan muncul berurutan? |
+
+Tahap ranking dapat menghitung skor audio serta komponen preferensi dan hubungan secara terpisah, lalu menggabungkannya sebelum memilih 25 hasil. Nilai bobot, normalisasi, cold start, keragaman, dan pengaturan pengguna perlu diputuskan melalui eksperimen v2. Bandingkan dengan baseline v1 dan periksa apakah model membantu di berbagai kelompok trek serta durasi sesi. Mulai diskusi Events History setelah v1 selesai dan setelah kebutuhan sinyal v2 cukup jelas untuk dievaluasi.
+
+## Milestone dan kriteria selesai
+
+| Milestone | Status | Hasil yang dapat diverifikasi |
+| --- | --- | --- |
+| **M1 · Reproduksi pipeline** | Direncanakan | Ekspor MERT ke ONNX FP16 untuk GPU dan FP32 untuk CPU, serta siapkan ketiga probe dari bobot eksperimen. Bandingkan seluruh keluaran dengan referensi Python untuk audio pendek, potongan akhir, beberapa section, dan lagu panjang. Catat toleransi, waktu decode, inferensi, startup model, RAM, dan VRAM. |
+| **M2 · Penyimpanan, worker, dan pengaturan** | Direncanakan | Uji codec FP16/FP32, deduplikasi, restart, cancel, pergantian aset, Delete Download, keanggotaan, dan retensi 30 hari. Uji staging tanpa publikasi cache atau unduhan, termasuk transfer gagal, ruang disk kurang lewat simulasi, dan unduhan biasa yang datang bersamaan. Verifikasi toggle independen, tiga pemicu, jadwal terlewat, dan **Run now** dengan satu job. Simulasikan level baterai, pembacaan sensor, status termal OS, serta perangkat tanpa kedua sumber termal. Gunakan jam simulasi untuk menguji jeda setelah batas durasi, kelanjutan progres setelah cooldown, dan **Run now** berulang selama jeda. |
+| **M3 · Mesin ranking** | Direncanakan | Uji batas arousal, ambang chunk 60%, rasio trek 25% dan 40%, kompatibilitas pipeline, cap 500, top 25, seri, deduplikasi, serta kandidat pendek atau kosong. Ukur overlap dan pergeseran urutan FP16 terhadap FP32. |
+| **M4 · Integrasi Up Next** | Direncanakan | Uji perpindahan Offline dan Radio saat request berjalan, streaming dari saran lokal saat online, skip ke audio setempat ketika koneksi putus sebelum atau selama persiapan trek, repeat, shuffle, pilihan manual, dan refill tepat satu kali. |
+| **M5 · Pilot dan penerimaan v1** | Direncanakan | Uji dengar terstruktur dan benchmark pada Windows terpasang. Verifikasi bahwa benchmark konkurensi mengecualikan pemuatan model dan warm-up. Catat kelancaran playback dan UI, waktu ranking, memori, serta ruang staging. Publikasikan spesifikasi minimum dan rekomendasi berdasarkan hasil backend yang teruji. |
+| **Pasca-v1 · Perencanaan v2** | Menunggu penerimaan v1 | Bahas tujuan personalisasi, kebutuhan Events History, serta metode pengujian sebelum menyepakati implementasi. |
+
+**Uji dengar.** Buat panel seed dari Collections yang mencakup CJK, cover dan versi asli, vokal dan instrumental, genre yang jarang, audio panjang, dan medley. Nilai transisi energi, kecocokan vokal, serta kemiripan musik dengan penilaian dengar yang dibutakan terhadap metode. Simpan keluaran kandidat, penilaian, dan konfigurasi supaya perubahan dapat dibandingkan. Eksperimen sebelumnya menyimpan empat query pembanding dengan rating dengar yang belum terisi. Angka overlap di sana menunjukkan bahwa pilihan representasi mengubah ranking, sementara kualitas transisi dan ranking di katalog Resonance masih perlu diukur.
+
+**Benchmark aplikasi.** Ukur waktu ekstraksi per menit audio, waktu query kandidat dan ranking p50/p95, peak RAM/VRAM, ukuran payload per trek, serta buffering atau gangguan playback ketika worker aktif. Laporkan startup model secara terpisah dari throughput benchmark konkurensi. Uji katalog besar, kombinasi Download dan playback, dan lagu berjam-jam bila ada di sampel. Batasi volume fixture dan staging selama pengujian serta simulasikan disk penuh melalui batas ruang yang dapat dikonfigurasi untuk tes.
+
+**Verifikasi dan diagnosis.** Gunakan unit test untuk preprocessing, validasi hasil, klasifikasi, dan ranking. Integration test mencakup publikasi aset, retensi, dan alur Up Next dari sumber hingga playback. Untuk pilot, simpan keluaran diagnostik per query dengan seed, fingerprint, jumlah kandidat setelah tiap filter, serta skor dan padanan section untuk hasil teratas. Setiap perubahan implementasi mengikuti commit atomik.
+
+**Uji pengisian antrean pada M2.** Gunakan katalog sintetis besar dan cache dengan kombinasi aset lengkap dan parsial. Verifikasi pengisian awal saat ekstraksi mati, percobaan ulang setelah restart, pemeriksaan manual berulang saat job berjalan, dan perubahan keanggotaan atau cache selama pemeriksaan. Uji hasil luar Collections dengan masa tenggang aktif, kedaluwarsa, dan kosong. Periksa bahwa penjadwal hanya membaca job siap dan pembersihan hanya membaca entri yang sudah jatuh tempo.
+
+**Uji paket mobile.** Periksa artefak build agar paket mobile hanya membawa komponen rekomendasi yang diperlukan. Verifikasi bahwa Settings tidak menampilkan kontrol inferensi. Uji ranking lokal dengan fixture hasil desktop yang kompatibel dan status Up Next ketika fitur trek belum tersedia. Uji transport sinkronisasi pada milestone sinkronisasi.
+
+## Keputusan yang masih perlu dikunci untuk v1
+
+- Sumber kandidat default saat rilis dan cakupan pengecualian saran terbaru. Pilot memakai Collections dan hasil sementara yang masih berlaku untuk mengukur dampaknya terhadap variasi dan ketersediaan kandidat.
+- Execution provider yang layak per platform, cara menyediakan paket model kepada pengguna, ketentuan distribusi bobot probe, spesifikasi perangkat, serta hasil paritas FP16 dari pilot.
+
+## Rujukan
+
+- `D:\Documents\Project\MERT-95M-Analysis\result-analysis.md` memuat spesifikasi eksperimen untuk preprocessing, section detector, probe, scoring, dan benchmark awal. Repositori eksperimen bersebelahan dengan Resonance di workspace pengembangan.
+- [Arsitektur Resonance yang berlaku](ARCHITECTURE.md) dan [progres pemisahan modul](ARCHITECTURE_TRANSITION.md).
