@@ -41,7 +41,7 @@ $index = Join-Path $experiment 'exploration\01. Representation Analysis\outputs\
 
 ## Desktop package and installed pilot
 
-The optional desktop build overlay packages the pinned MERT graphs and probes with ONNX Runtime 1.23.2 libraries, its redistribution notices, and MERT attribution. Use a runtime distribution for the target architecture. Pass `--cuda` to include the FP16 graph and CUDA provider. When the package is present and the NVIDIA driver exposes a GPU through `nvidia-smi`, **Settings → Recommendation System → Use GPU for extraction** enables CUDA for the next track and benchmark. Extraction starts with the FP32 CPU graph by default and falls back to it if CUDA cannot initialize. The CUDA provider needs compatible CUDA and cuDNN libraries. Review the attribution and license conditions for the artifacts and libraries before distributing the bundle. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+The optional desktop build overlay packages the pinned MERT graphs and probes with ONNX Runtime 1.23.2 libraries, its redistribution notices, and MERT attribution. Use a runtime distribution for the target architecture. Pass `--cuda` to include the FP16 graph and CUDA provider. **Settings → Recommendation System → Use GPU for extraction** prefers CUDA by default when the package is present and the NVIDIA driver exposes a GPU through `nvidia-smi`. Turning it off selects CPU FP32 for the next track and benchmark. The worker also falls back to CPU if CUDA cannot initialize. The CUDA provider needs compatible CUDA and cuDNN libraries. Review the attribution and license conditions for the artifacts and libraries before distributing the bundle. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
 ```powershell
 node tools/recommendation/prepare-package.mjs $package $runtimeLibraryDir $runtimeNoticeDir
@@ -50,7 +50,12 @@ npm run tauri -- build --bundles nsis --config src-tauri/tauri.recommendation.co
 
 Omit the overlay for mobile builds and desktop builds that ship without inference. On Windows and Linux, the Recommendation System subtab reports when the model package is unavailable. Android and iOS expose local recommendation settings without installing the model or showing extraction controls. Future synchronization can supply compatible characteristics.
 
-To use the prepared package during `tauri dev`, set `RESONANCE_MERT_PACKAGE` to the absolute path of `.svelte-kit/recommendation-package` in the launch shell. Ensure the CUDA and cuDNN libraries are on that shell's library search path if testing GPU extraction.
+`npm run tauri dev` picks up `.svelte-kit/recommendation-package` after preparation. The `RESONANCE_MERT_PACKAGE` environment variable can point to a different absolute package directory. The development launcher also adds `.svelte-kit/recommendation-cuda-runtime` to the app's library search path when that directory exists. On Windows it can be a junction to a local directory with compatible CUDA and cuDNN DLLs.
+
+```powershell
+New-Item -ItemType Junction -Path .svelte-kit/recommendation-cuda-runtime -Target $cudaDependencyDirectory
+npm run tauri dev
+```
 
 For the Windows pilot, add a separate installer identity to protect the regular installation. Run this from the repository root after preparing the package.
 
@@ -72,4 +77,4 @@ node tools/windows/recommendation-pilot.mjs (Join-Path $install 'resonance-recom
 
 The smoke test seeds six short generated clips in a separate SQLite and WebView2 profile. It checks extraction through Settings, ranks through actual Tauri IPC, and exercises local playback and Up Next with an offline browser signal. The report includes startup time, navigation under model load, extraction time, ranking percentiles, and the native benchmark. Concurrency timing excludes the model load and one warm-up per batch size. Reported working set is sampled for the inference process and VRAM is sampled for the entire GPU.
 
-With a CUDA package and a detected NVIDIA GPU, pass a report path as the third argument and `--gpu` as the fourth to check CUDA inference. Use `--gpu-fallback` in a launch environment without the required CUDA libraries to check the CPU fallback.
+With a CUDA package and a detected NVIDIA GPU, pass a report path as the third argument and `--gpu` as the fourth to check default CUDA inference. Use `--gpu-fallback` in a launch environment without the required CUDA libraries to check the CPU fallback. Running the smoke test with neither flag checks the explicit CPU override.
