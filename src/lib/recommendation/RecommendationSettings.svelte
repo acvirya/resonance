@@ -14,6 +14,7 @@
     gpuPackageAvailable: boolean;
     counts: Record<'ready' | 'waiting' | 'running' | 'failed' | 'extracted', number> & { scanning: boolean };
     worker: { phase: string; current: string | null; backend: string | null; gpuFallback: boolean; completedChunks: number; cooldownUntil: number | null; thermalTelemetry: boolean; error: string | null };
+    controls: { canRun: boolean; canCancel: boolean; canBenchmark: boolean };
     jobs: Job[];
     nextRun: number | null;
   };
@@ -24,6 +25,7 @@
   let status = $state.raw<Status | null>(null);
   let benchmark = $state.raw<Benchmark | null>(null);
   let benchmarking = $state(false);
+  let pendingAction = $state<'run' | 'cancel' | null>(null);
   let offset = $state(0);
   let saving = $state(false);
   let confirmation = $state<'offlineEnabled' | 'extractionEnabled' | null>(null);
@@ -80,11 +82,18 @@
   }
 
   async function action(kind: 'check' | 'run' | 'cancel' | 'download', id?: string) {
+    if (kind === 'run' || kind === 'cancel') {
+      if (pendingAction) return;
+      pendingAction = kind;
+    }
     try {
       await invoke('recommendation_extraction_action', { action: { kind, id } });
-      await refresh();
     } catch (error) {
       toasts.show(error);
+    } finally {
+      await poll;
+      await refresh();
+      if (kind === 'run' || kind === 'cancel') pendingAction = null;
     }
   }
 
@@ -96,8 +105,9 @@
     } catch (error) {
       toasts.show(error);
     } finally {
-      benchmarking = false;
+      await poll;
       await refresh();
+      benchmarking = false;
     }
   }
 
@@ -210,9 +220,9 @@
       </div>
       <div class="flex flex-wrap gap-2">
         <button class="button-secondary" onclick={() => void action('check')} disabled={status?.counts.scanning}>Check extraction data</button>
-        <button class="button-primary" onclick={() => void action('run')} disabled={!current.extractionEnabled || !status?.available || (!status.counts.ready && !status.counts.running) || benchmarking}>Run now</button>
-        <button class="button-secondary" onclick={() => void action('cancel')} disabled={!status?.counts.running && !benchmarking && !status?.worker.cooldownUntil}>Cancel current run</button>
-        <button class="button-secondary" onclick={() => void runBenchmark()} disabled={!status?.available || benchmarking || Boolean(status.counts.running)}>
+        <button class="button-primary" onclick={() => void action('run')} disabled={!current.extractionEnabled || !status?.controls.canRun || benchmarking || pendingAction !== null}>Run now</button>
+        <button class="button-secondary" onclick={() => void action('cancel')} disabled={!status?.controls.canCancel || pendingAction !== null}>Cancel current run</button>
+        <button class="button-secondary" onclick={() => void runBenchmark()} disabled={!status?.controls.canBenchmark || benchmarking || pendingAction !== null}>
           {benchmarking ? 'Benchmarking…' : 'Benchmark Concurrent Chunks'}
         </button>
       </div>
@@ -242,11 +252,13 @@
         <p class="text-sm text-zinc-400" aria-live="polite">
           {status.counts.ready} ready · {status.counts.waiting} waiting for audio · {status.counts.extracted} analysed · {status.counts.failed} failed
         </p>
-        <p class="text-sm text-zinc-400">
+        <p class="text-sm text-zinc-400" role="status" aria-label="Extraction worker">
           {status.counts.scanning ? 'Checking catalogue…' : status.worker.phase}
           {#if status.worker.backend && status.worker.current} · {status.worker.backend}{/if}
           {#if status.worker.completedChunks} · {status.worker.completedChunks} chunks{/if}
-          {#if status.worker.cooldownUntil} · resumes after {new Date(status.worker.cooldownUntil).toLocaleTimeString()}{/if}
+          {#if status.worker.cooldownUntil}
+            · {status.controls.canCancel ? 'Resumes after' : 'Cooldown ends at'} {new Date(status.worker.cooldownUntil).toLocaleTimeString()}
+          {/if}
           {#if current.extractionEnabled && status.nextRun && status.worker.phase === 'Waiting for schedule' && current.schedule.kind !== 'ready'}
             · next run {new Date(status.nextRun).toLocaleString()}
           {/if}

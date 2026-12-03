@@ -80,6 +80,7 @@ pub(crate) struct ExtractionStatus {
     gpu_package_available: bool,
     counts: store::Counts,
     worker: extractor::Status,
+    controls: extractor::Controls,
     jobs: Vec<store::QueueRow>,
     next_run: Option<i64>,
 }
@@ -94,18 +95,24 @@ pub(crate) async fn recommendation_extraction_status(
     let available = worker.available();
     let gpu_device = worker.gpu_device().await.map(str::to_owned);
     let gpu_package_available = worker.gpu_package_available();
-    let worker = worker.status();
+    let worker = worker.inner().clone();
     catalogue
         .run(move |cat| {
             let db = cat.connect()?;
+            let time = now();
+            let settings = settings::Settings::read(&db)?;
+            let next_run = settings::get(&db, settings::NEXT_RUN)?.and_then(|n| n.parse().ok());
+            let (worker, controls, next_run) =
+                worker.snapshot(&settings, store::ready(&db, time)? > 0, next_run)?;
             Ok(ExtractionStatus {
                 available,
                 gpu_device,
                 gpu_package_available,
-                counts: store::counts(&db, now())?,
+                counts: store::counts(&db, time)?,
                 worker,
+                controls,
                 jobs: store::queue(&db, offset)?,
-                next_run: settings::get(&db, settings::NEXT_RUN)?.and_then(|n| n.parse().ok()),
+                next_run,
             })
         })
         .await
@@ -144,18 +151,16 @@ pub(crate) async fn recommendation_extraction_action(
                 .await?
         }
         ExtractionAction::Run => {
-            let ready = catalogue
-                .run(|cat| {
+            let worker = worker.inner().clone();
+            catalogue
+                .run(move |cat| {
                     let db = cat.connect()?;
-                    Ok(SettingsForRun::check(&db)?)
+                    worker.run_now(
+                        &settings::Settings::read(&db)?,
+                        store::ready(&db, now())? > 0,
+                    )
                 })
                 .await?;
-            if !worker.available() || !ready {
-                return Err(
-                    "Enable extraction and provide at least one ready track before running".into(),
-                );
-            }
-            worker.run_now();
         }
         ExtractionAction::Cancel => worker.cancel(),
         ExtractionAction::Download { id } => {
@@ -170,15 +175,6 @@ pub(crate) async fn recommendation_extraction_action(
     }
     worker.wake.notify_one();
     Ok(())
-}
-
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-struct SettingsForRun;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-impl SettingsForRun {
-    fn check(db: &rusqlite::Connection) -> Result<bool> {
-        Ok(settings::Settings::read(db)?.extraction_enabled && store::ready(db, now())? > 0)
-    }
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]

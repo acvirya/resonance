@@ -21,11 +21,7 @@ use std::{
     io::BufReader,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc::RecvTimeoutError,
-    },
+    sync::{Arc, Mutex, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
 use tauri::{Manager, Runtime};
@@ -195,6 +191,12 @@ struct Budget {
 }
 
 impl Budget {
+    fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.resume_at
+            .and_then(|time| time.checked_duration_since(now))
+            .filter(|time| !time.is_zero())
+    }
+
     fn check(
         &mut self,
         settings: &Settings,
@@ -202,8 +204,8 @@ impl Budget {
         temperature: Option<u8>,
         now: Instant,
     ) -> Option<(&'static str, Option<Duration>)> {
-        if self.resume_at.is_some_and(|time| time > now) {
-            return Some(("Cooling down", self.resume_at.map(|time| time - now)));
+        if let Some(remaining) = self.remaining(now) {
+            return Some(("Cooling down", Some(remaining)));
         }
         self.resume_at = None;
         if battery.is_some_and(|percent| percent < settings.minimum_battery) {
@@ -387,13 +389,104 @@ fn cpu_temperature() -> Option<u8> {
         .max()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Extraction,
+    Benchmark,
+}
+
+enum Poll {
+    Busy,
+    Paused,
+    Start,
+    NoAudio,
+    Waiting,
+}
+
+#[derive(Default)]
+struct RunControl {
+    active: Option<Work>,
+    requested: bool,
+    draining: bool,
+    cancelling: bool,
+    postpone: bool,
+    resume_schedule_at: i64,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Controls {
+    can_run: bool,
+    can_cancel: bool,
+    can_benchmark: bool,
+}
+
+impl RunControl {
+    fn controls(&self, available: bool, eligible: bool, blocked: bool) -> Controls {
+        let busy = self.active.is_some() || self.requested || self.draining;
+        let idle = !busy && available && !blocked;
+        Controls {
+            can_run: idle && eligible,
+            can_cancel: busy && !self.cancelling,
+            can_benchmark: idle,
+        }
+    }
+
+    fn cancel(&mut self) {
+        self.postpone |= self.requested || self.draining || self.active == Some(Work::Extraction);
+        self.requested = false;
+        self.draining = false;
+        self.cancelling = self.active.is_some();
+    }
+
+    fn finish(&mut self) {
+        self.active = None;
+        self.cancelling = false;
+    }
+
+    fn poll(
+        &mut self,
+        available: bool,
+        settings: &Settings,
+        time: i64,
+        deadline: i64,
+        ready: u64,
+    ) -> Poll {
+        if self.active.is_some() {
+            return Poll::Busy;
+        }
+        if !settings.extraction_enabled || !available {
+            self.requested = false;
+            self.draining = false;
+            return Poll::Paused;
+        }
+        if std::mem::take(&mut self.postpone) {
+            self.resume_schedule_at = settings.schedule.next(time).max(time + 60_000);
+        }
+        if std::mem::take(&mut self.requested) {
+            self.resume_schedule_at = 0;
+            self.draining = true;
+        }
+        if time >= self.resume_schedule_at
+            && settings.schedule.due(time, deadline, ready, self.draining)
+        {
+            self.draining = true;
+            self.active = Some(Work::Extraction);
+            return Poll::Start;
+        }
+        if ready == 0 && (time >= deadline || self.draining) {
+            self.draining = false;
+            return Poll::NoAudio;
+        }
+        Poll::Waiting
+    }
+}
+
 pub(crate) struct Worker {
     root: PathBuf,
     ffmpeg: PathBuf,
     pub(super) wake: Notify,
-    force: AtomicBool,
-    active: AtomicBool,
-    cancel: AtomicBool,
+    run: Mutex<RunControl>,
     status: Mutex<Status>,
     budget: Mutex<Budget>,
     thermal: Mutex<Thermal>,
@@ -410,9 +503,7 @@ impl Worker {
             root,
             ffmpeg,
             wake: Notify::new(),
-            force: false.into(),
-            active: false.into(),
-            cancel: false.into(),
+            run: Mutex::new(RunControl::default()),
             status: Mutex::new(Status::default()),
             budget: Mutex::new(Budget::default()),
             thermal: Mutex::new(Thermal::default()),
@@ -466,6 +557,64 @@ impl Worker {
             .unwrap_or_default()
     }
 
+    pub(super) fn snapshot(
+        &self,
+        settings: &Settings,
+        ready: bool,
+        next_run: Option<i64>,
+    ) -> Result<(Status, Controls, Option<i64>)> {
+        let (cooldown, battery_low) = self.safety_limits(settings)?;
+        let run = self.run.lock().map_err(err)?;
+        let controls = run.controls(
+            self.available(),
+            settings.extraction_enabled && ready,
+            cooldown.is_some() || battery_low,
+        );
+        let mut status = self.status();
+        status.cooldown_until = cooldown.map(|remaining| now() + remaining.as_millis() as i64);
+        let phase = if run.cancelling {
+            Some("Cancelling after the current operation")
+        } else if cooldown.is_some() {
+            Some("Cooling down")
+        } else if battery_low && run.active.is_none() {
+            Some("Waiting for battery level")
+        } else if run.requested {
+            Some("Starting extraction")
+        } else if run.active.is_none()
+            && matches!(
+                status.phase.as_str(),
+                "Cooling down" | "Waiting for battery level"
+            )
+        {
+            Some("Waiting for schedule")
+        } else {
+            None
+        };
+        if let Some(phase) = phase {
+            status.phase = phase.into();
+        }
+        let next_run = next_run.map(|next| next.max(run.resume_schedule_at));
+        Ok((status, controls, next_run))
+    }
+
+    fn safety_limits(&self, settings: &Settings) -> Result<(Option<Duration>, bool)> {
+        let cooldown = self.budget.lock().map_err(err)?.remaining(Instant::now());
+        let battery_low = battery().is_some_and(|charge| charge < settings.minimum_battery);
+        Ok((cooldown, battery_low))
+    }
+
+    fn ensure_safe(&self, settings: &Settings) -> Result<()> {
+        match self.safety_limits(settings)? {
+            (Some(_), _) => Err("Wait for the safety cooldown to finish".into()),
+            (_, true) => Err("Connect to power or wait for the minimum battery level".into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.run.lock().map_or(true, |run| run.cancelling)
+    }
+
     fn display(&self, phase: &str, error: Option<String>) {
         if let Ok(mut status) = self.status.lock() {
             status.phase = phase.into();
@@ -477,16 +626,23 @@ impl Worker {
         }
     }
 
-    pub(super) fn run_now(&self) {
-        if !self.active.load(Ordering::Acquire) {
-            self.force.store(true, Ordering::Release);
+    pub(super) fn run_now(&self, settings: &Settings, ready: bool) -> Result<()> {
+        self.ensure_safe(settings)?;
+        let mut run = self.run.lock().map_err(err)?;
+        let eligible = settings.extraction_enabled && ready;
+        if !run.controls(self.available(), eligible, false).can_run {
+            return Err(
+                "Run now requires an idle extractor and at least one eligible ready track".into(),
+            );
         }
-        self.wake.notify_one();
+        run.requested = true;
+        Ok(())
     }
 
     pub(super) fn cancel(&self) {
-        self.cancel.store(true, Ordering::Release);
-        self.force.store(false, Ordering::Release);
+        if let Ok(mut run) = self.run.lock() {
+            run.cancel();
+        }
         self.wake.notify_one();
     }
 
@@ -496,13 +652,7 @@ impl Worker {
         catalogue: Catalogue,
     ) {
         tauri::async_runtime::spawn(async move {
-            let mut drain = false;
-            let mut resume_schedule_at = 0;
             loop {
-                if self.active.load(Ordering::Acquire) {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
                 let current = catalogue
                     .run(|catalogue| {
                         let time = now();
@@ -518,58 +668,37 @@ impl Worker {
                     .await;
                 let wait = match current {
                     Ok((settings, ready, deadline, more, time)) => {
-                        if self.cancel.swap(false, Ordering::AcqRel) {
-                            drain = false;
-                            resume_schedule_at = settings.schedule.next(time).max(time + 60_000);
-                        }
-                        if !settings.extraction_enabled || !self.available() {
-                            drain = false;
-                            self.force.store(false, Ordering::Release);
-                            let phase = if settings.extraction_enabled {
-                                "Model package unavailable"
-                            } else {
-                                "Extraction paused"
-                            };
-                            self.display(phase, None);
-                            self.release_model();
-                        } else {
-                            let requested = self.force.swap(false, Ordering::AcqRel);
-                            if requested {
-                                resume_schedule_at = 0;
+                        let poll = match self.run.lock() {
+                            Ok(mut run) => {
+                                run.poll(self.available(), &settings, time, deadline, ready)
                             }
-                            if time >= resume_schedule_at
-                                && settings
-                                    .schedule
-                                    .due(time, deadline, ready, requested || drain)
-                            {
-                                // A benchmark and the extraction worker share one inference budget.
-                                if self
-                                    .active
-                                    .compare_exchange(
-                                        false,
-                                        true,
-                                        Ordering::AcqRel,
-                                        Ordering::Acquire,
-                                    )
-                                    .is_ok()
-                                {
-                                    drain = true;
-                                    let result =
-                                        self.process(&app, &catalogue, settings.clone()).await;
-                                    self.active.store(false, Ordering::Release);
-                                    match result {
-                                        // Keep draining the ready queue without sleeping between successful tracks.
-                                        Ok(true) => continue,
-                                        Ok(false) => {}
-                                        Err(error) => {
-                                            self.display("Extraction delayed", Some(error))
-                                        }
-                                    }
-                                } else if requested {
-                                    self.force.store(true, Ordering::Release);
+                            Err(_) => break,
+                        };
+                        match poll {
+                            Poll::Busy => {}
+                            Poll::Paused => {
+                                let phase = if settings.extraction_enabled {
+                                    "Model package unavailable"
+                                } else {
+                                    "Extraction paused"
+                                };
+                                self.display(phase, None);
+                                self.release_model();
+                            }
+                            Poll::Start => {
+                                let result = self.process(&app, &catalogue, settings).await;
+                                if let Ok(mut run) = self.run.lock() {
+                                    run.finish();
+                                } else {
+                                    break;
                                 }
-                            } else if ready == 0 && (time >= deadline || drain) {
-                                drain = false;
+                                match result {
+                                    Ok(true) => continue,
+                                    Ok(false) => {}
+                                    Err(error) => self.display("Extraction delayed", Some(error)),
+                                }
+                            }
+                            Poll::NoAudio => {
                                 let next = settings.schedule.next(time);
                                 if !matches!(settings.schedule, settings::Schedule::Ready { .. }) {
                                     let _ = catalogue
@@ -584,11 +713,13 @@ impl Worker {
                                 }
                                 self.display("Waiting for audio", None);
                                 self.release_model();
-                            } else {
+                            }
+                            Poll::Waiting => {
                                 self.display("Waiting for schedule", None);
                                 self.release_model();
                             }
                         }
+                        let drain = self.run.lock().is_ok_and(|run| run.draining);
                         if more {
                             Duration::from_millis(200)
                         } else if drain {
@@ -614,20 +745,20 @@ impl Worker {
     }
 
     pub(super) async fn benchmark(self: Arc<Self>, catalogue: &Catalogue) -> Result<Benchmark> {
-        if !self.available() {
-            return Err("The desktop MERT package is unavailable".into());
-        }
-        if self
-            .active
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
+        let settings = catalogue.run(|cat| Settings::read(&cat.connect()?)).await?;
+        self.ensure_safe(&settings)?;
         {
-            return Err("Wait for the current analysis or cancel it before benchmarking".into());
+            let mut run = self.run.lock().map_err(err)?;
+            if !run.controls(self.available(), false, false).can_benchmark {
+                return Err(
+                    "An idle extractor and the desktop MERT package are required to benchmark"
+                        .into(),
+                );
+            }
+            run.active = Some(Work::Benchmark);
         }
-        self.cancel.store(false, Ordering::Release);
         self.display("Benchmarking inference", None);
         let result = async {
-            let settings = catalogue.run(|cat| Settings::read(&cat.connect()?)).await?;
             let config = self.model_config(&settings).await;
             let worker = self.clone();
             tokio::task::spawn_blocking(move || worker.run_benchmark(&settings, config))
@@ -635,7 +766,7 @@ impl Worker {
                 .map_err(err)?
         }
         .await;
-        self.active.store(false, Ordering::Release);
+        self.run.lock().map_err(err)?.finish();
         self.display("Benchmark finished", result.as_ref().err().cloned());
         self.wake.notify_one();
         result
@@ -671,7 +802,7 @@ impl Worker {
         for chunks in 1..=max {
             let cuda = model.cuda;
             let blocked = |thermal: &mut Thermal| -> Result<Option<String>> {
-                if self.cancel.load(Ordering::Acquire) {
+                if self.cancelled() {
                     return Ok(Some("Benchmark cancelled".into()));
                 }
                 Ok(self
@@ -778,7 +909,7 @@ impl Worker {
                 tokio::select! {
                     result=&mut transfer=>break result.map_err(|_|"Temporary download timed out".into()).and_then(|r|r),
                     _=tokio::time::sleep(Duration::from_millis(500))=>{
-                        if self.cancel.load(Ordering::Acquire) {break Ok(None);}
+                        if self.cancelled() {break Ok(None);}
                     }
                 }
             }
@@ -790,7 +921,7 @@ impl Worker {
         catalogue
             .run(move |cat| {
                 match temp.and_then(|temp| {
-                    if worker.cancel.load(Ordering::Acquire) {
+                    if worker.cancelled() {
                         return Ok(false);
                     }
                     worker.extract(&cat, &job, temp, &settings, config)
@@ -890,7 +1021,7 @@ impl Worker {
             settings.concurrent_chunks,
             model.cuda,
             |input| loop {
-                if self.cancel.load(Ordering::Acquire) {
+                if self.cancelled() {
                     return Ok(false);
                 }
                 let batch = match input.recv_timeout(Duration::from_millis(200)) {
@@ -898,7 +1029,7 @@ impl Worker {
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => return Ok(true),
                 };
-                if self.cancel.load(Ordering::Acquire) || !Settings::read(&db)?.extraction_enabled {
+                if self.cancelled() || !Settings::read(&db)?.extraction_enabled {
                     return Ok(false);
                 }
                 if self.check_budget(settings, thermal.temperature(model.cuda))? {
@@ -919,15 +1050,12 @@ impl Worker {
                 }
             },
         )?;
-        if !completed
-            || self.cancel.load(Ordering::Acquire)
-            || !Settings::read(&db)?.extraction_enabled
-        {
+        if !completed || self.cancelled() || !Settings::read(&db)?.extraction_enabled {
             save_progress(cat, job, &sha, backend, checkpoint, &chunks[checkpoint..])?;
             return Ok(false);
         }
         let output = model.probes.score(&chunks)?;
-        if self.cancel.load(Ordering::Acquire) {
+        if self.cancelled() {
             return Ok(false);
         }
         store::publish(cat, job, &sha, output)?;
@@ -1035,6 +1163,59 @@ fn save_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelling_a_cooldown_stops_the_drain_but_preserves_the_safety_gate() {
+        let settings = Settings {
+            extraction_enabled: true,
+            ..Settings::default()
+        };
+        let mut run = RunControl {
+            requested: true,
+            ..RunControl::default()
+        };
+        let mut budget = Budget::default();
+        let start = Instant::now();
+        assert!(matches!(run.poll(true, &settings, 0, 500, 5), Poll::Start));
+        budget.check(&settings, None, Some(settings.maximum_temperature), start);
+        run.finish();
+        assert!(run.controls(true, true, true).can_cancel);
+        assert!(!run.controls(true, true, true).can_run);
+        run.cancel();
+        assert!(matches!(
+            run.poll(true, &settings, 500, 500, 5),
+            Poll::Waiting
+        ));
+        let controls = run.controls(true, true, budget.remaining(start).is_some());
+        assert!(!controls.can_cancel && !controls.can_run && !controls.can_benchmark);
+        let expiry = start + Duration::from_secs(settings.thermal_cooldown_seconds.into());
+        assert!(
+            run.controls(true, true, budget.remaining(expiry).is_some())
+                .can_run
+        );
+        run.requested = true;
+        assert!(matches!(
+            run.poll(true, &settings, 501, 500, 1),
+            Poll::Start
+        ));
+    }
+
+    #[test]
+    fn cancelling_an_active_benchmark_reserves_the_worker_until_it_stops() {
+        let mut run = RunControl {
+            active: Some(Work::Benchmark),
+            ..RunControl::default()
+        };
+        assert!(run.controls(true, false, false).can_cancel);
+        run.cancel();
+        let controls = run.controls(true, true, false);
+        assert!(!controls.can_cancel && !controls.can_run && !controls.can_benchmark);
+        assert!(!run.postpone);
+        run.finish();
+        assert!(run.controls(true, false, false).can_benchmark);
+        assert!(!run.controls(true, false, false).can_run);
+        assert!(run.controls(true, true, false).can_run);
+    }
     #[test]
     fn duration_and_temperature_cooldown_cannot_be_bypassed() {
         let settings = Settings::default();

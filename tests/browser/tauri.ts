@@ -631,16 +631,35 @@ export async function installTauriFixture(
                 recommendationSettings = { ...recommendationSettings, ...args.value as typeof recommendationSettings };
                 sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.preferGpu));
                 return recommendationSettings;
-              case 'recommendation_extraction_status':
+              case 'recommendation_extraction_status': {
+                const state = sessionStorage.getItem('fixture-extraction-state');
+                const cooling = state === 'cooldown' || state === 'cancelled';
+                const active = state === 'running' || state === 'cooldown';
                 return {
                   available: true,
                   gpuDevice: extractionGpu?.device ?? null,
                   gpuPackageAvailable: extractionGpu?.packageAvailable ?? false,
-                  counts: { ready: 0, waiting: 0, running: 0, failed: 0, extracted: 0, scanning: false },
-                  worker: { phase: 'Waiting for schedule', completedChunks: 0, thermalTelemetry: false },
+                  counts: { ready: state ? 1 : 0, waiting: 0, running: Number(state === 'running'), failed: 0, extracted: 0, scanning: false },
+                  worker: {
+                    phase: cooling ? 'Cooling down' : state === 'running' ? 'Analysing audio' : 'Waiting for schedule',
+                    cooldownUntil: cooling ? Date.now() + 3600000 : null,
+                    completedChunks: 0, thermalTelemetry: false,
+                  },
+                  controls: {
+                    canRun: state === 'ready' && recommendationSettings.extractionEnabled,
+                    canCancel: active,
+                    canBenchmark: !active && !cooling,
+                  },
                   jobs: [],
                   nextRun: null,
                 };
+              }
+              case 'recommendation_extraction_action': {
+                const { kind } = args.action as { kind: string };
+                if (kind === 'cancel') sessionStorage.setItem('fixture-extraction-state', 'cancelled');
+                if (kind === 'run') sessionStorage.setItem('fixture-extraction-state', 'running');
+                return;
+              }
               case 'open_youtube_track':
                 return;
               case 'toggle_mini_player': {
