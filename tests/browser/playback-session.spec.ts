@@ -152,6 +152,7 @@ test('saves and restores a 5000-track queue without serializing it to localStora
   page,
 }) => {
   await installTauriFixture(page);
+  await page.route('https://i.ytimg.com/**', (route) => route.abort());
   await page.addInitScript(() => {
     if (localStorage.getItem('resonance.v1.playlists')) return;
     localStorage.setItem(
@@ -188,6 +189,20 @@ test('saves and restores a 5000-track queue without serializing it to localStora
   await queue.getByRole('button').first().focus();
   await page.keyboard.press('End');
   await expect(queue.getByRole('button', { name: 'Play Session 4999', exact: true })).toBeFocused();
+  const lookupIds = () =>
+    page.evaluate(() => {
+      const { __calls: calls } = window as unknown as {
+        __calls: { command: string; args: { ids?: string[] } }[];
+      };
+      return calls
+        .filter((call) => call.command === 'library_tracks')
+        .flatMap((call) => call.args.ids ?? []);
+    });
+  await expect.poll(lookupIds).toContain('00000004999');
+  const requested = await lookupIds();
+  expect(requested).toContain('00000000001');
+  expect(requested).not.toContain('00000002500');
+  expect(requested.length).toBeLessThan(100);
 });
 
 test('concurrent full queue saves publish a complete revision', async ({ page }) => {

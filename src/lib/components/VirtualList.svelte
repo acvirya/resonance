@@ -17,6 +17,7 @@
     scrollContainer,
     stickyHeader,
     bottomInset = 0,
+    onRenderRange,
   }: {
     items?: T[];
     source?: {
@@ -36,6 +37,7 @@
     scrollContainer?: string;
     stickyHeader?: HTMLElement;
     bottomInset?: number;
+    onRenderRange?: (rows: T[]) => void;
   } = $props();
   let viewport: HTMLDivElement | undefined;
   let scrollTop = $state(0);
@@ -107,6 +109,13 @@
   $effect(() => {
     const { start, end } = range;
     if (mounted && source && start < end) untrack(() => source?.request(start, end));
+  });
+  $effect(() => {
+    const { start, end } = range;
+    if (mounted && onRenderRange && start < end) {
+      const rows = items.slice(start, end);
+      untrack(() => onRenderRange?.(rows));
+    }
   });
   $effect(() => {
     // Reset only for explicit navigation, never for refreshed track snapshots.

@@ -3,13 +3,21 @@
   import type { Track } from '$lib/types/music';
   import ArtworkImage from './ArtworkImage.svelte';
 
-  let { track, size = 'md' }: { track: Track; size?: 'sm' | 'md' } = $props();
-  let coverUrl = $state<string | null>(null);
+  let {
+    track,
+    size = 'md',
+    thumbnailWithoutSource = false,
+  }: {
+    track: Track;
+    size?: 'sm' | 'md';
+    thumbnailWithoutSource?: boolean;
+  } = $props();
+  let coverUrl = $state<string | null>();
   let element = $state<HTMLDivElement | null>(null);
 
   $effect(() => {
     const path = track.youtubeId;
-    coverUrl = null;
+    coverUrl = undefined;
     if (!element || !path || !track.filePath) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,7 +50,12 @@
     ? 'h-8 w-8 text-xs'
     : 'h-10 w-10 text-sm'}"
 >
-  <ArtworkImage sources={[coverUrl, track.coverUrl]} youtubeId={track.youtubeId} alt={track.title}>
+  <ArtworkImage
+    sources={[coverUrl, track.coverUrl]}
+    youtubeId={track.youtubeId}
+    alt={track.title}
+    thumbnailWithoutSource={thumbnailWithoutSource && (!track.filePath || coverUrl === null)}
+  >
     ♪
   </ArtworkImage>
 </div>

@@ -6,18 +6,24 @@
     youtubeId,
     alt,
     loading = 'lazy',
+    thumbnailWithoutSource = false,
     children,
   }: {
     sources: readonly (string | null | undefined)[];
     youtubeId?: string;
     alt: string;
     loading?: 'eager' | 'lazy';
+    thumbnailWithoutSource?: boolean;
     children: Snippet;
   } = $props();
 
   const candidates = $derived.by(() => {
     const urls = sources.filter((url): url is string => !!url?.trim()).map((url) => url.trim());
-    if (urls.length && youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(youtubeId))
+    if (
+      (urls.length || thumbnailWithoutSource) &&
+      youtubeId &&
+      /^[a-zA-Z0-9_-]{11}$/.test(youtubeId)
+    )
       urls.push(`https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`);
     return [...new Set(urls)];
   });

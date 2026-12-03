@@ -94,3 +94,15 @@ it('ignores an old in-flight cover and cancels a row removed before its read sta
   await vi.advanceTimersByTimeAsync(100);
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+it('waits for a local cover before falling back to a video thumbnail without saved artwork', async () => {
+  vi.mocked(invoke).mockResolvedValueOnce(null);
+  render(TrackCover, { track: song('abcdefghijk'), thumbnailWithoutSource: true });
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+  await visible();
+  expect(screen.getByRole('img')).toHaveAttribute(
+    'src',
+    'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+  );
+});

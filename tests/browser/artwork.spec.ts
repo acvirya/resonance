@@ -78,6 +78,84 @@ test('retains a working Music cover without fetching a video thumbnail', async (
   expect(thumbnailRequests).toBe(0);
 });
 
+test('restores artwork for non-active queue tracks in a new app document', async ({
+  page,
+  context,
+}) => {
+  const localCover = `data:image/png;base64,${png.toString('base64')}`;
+  const savedCover = 'https://lh3.googleusercontent.com/uncollected-artwork=w544-h544';
+  const fallback = 'https://i.ytimg.com/vi/00000000003/hqdefault.jpg';
+  const fixture = {
+    platform: 'windows' as const,
+    trackCount: 3,
+    catalogueCovers: {
+      '00000000000': { local: localCover },
+      '00000000001': { remote: musicCover },
+    },
+  };
+  await installTauriFixture(page, fixture);
+  await page.goto('/');
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('resonance.v1.playback')))
+    .toContain('queueRevision');
+  await page.evaluate(async (coverUrl) => {
+    const path = '/src/lib/playback/playback-session.ts';
+    const { savePlaybackQueue } = await import(/* @vite-ignore */ path);
+    const tracks = ['Song 00000', 'Song 00001', 'Song 00002', 'Old snapshot', 'Saved Music cover'].map(
+      (title, index) => {
+        const youtubeId = String(index).padStart(11, '0');
+        return {
+          id: `youtube:${youtubeId}`,
+          youtubeId,
+          source: 'youtube',
+          title,
+          duration: 30,
+          queueEntryId: `entry-${index}`,
+          coverUrl: index === 4 ? coverUrl : undefined,
+        };
+      },
+    );
+    await savePlaybackQueue(tracks, () => ({
+      currentTrack: tracks[2],
+      currentTime: 0,
+      volume: 50,
+      isShuffled: false,
+      repeatMode: 'off',
+      history: [],
+      wasPlaying: false,
+    }));
+  }, savedCover);
+  await page.close();
+
+  const reopened = await context.newPage();
+  await reopened.setViewportSize({ width: 1440, height: 800 });
+  await installTauriFixture(reopened, fixture);
+  let localThumbnailRequests = 0;
+  await reopened.route('https://i.ytimg.com/**', (route) => route.abort());
+  await reopened.route('https://i.ytimg.com/vi/00000000000/**', (route) => {
+    localThumbnailRequests++;
+    return route.abort();
+  });
+  for (const url of [musicCover, fallback, savedCover]) {
+    await reopened.route(url, (route) => route.fulfill({ contentType: 'image/png', body: png }));
+  }
+  await reopened.goto('/');
+  const queue = reopened.getByRole('list', { name: 'Playing queue' });
+  await expect(queue.getByRole('button', { name: 'Play Song 00002' })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  await loaded(queue.getByRole('img', { name: 'Song 00000', exact: true }), localCover);
+  await loaded(queue.getByRole('img', { name: 'Song 00001', exact: true }), musicCover);
+  await loaded(queue.getByRole('img', { name: 'Old snapshot', exact: true }), fallback);
+  await loaded(queue.getByRole('img', { name: 'Saved Music cover', exact: true }), savedCover);
+  expect(localThumbnailRequests).toBe(0);
+  const calls = await reopened.evaluate(
+    () => (window as unknown as { __calls: { command: string }[] }).__calls,
+  );
+  expect(calls.some(({ command }) => command === 'resolve_stream')).toBe(false);
+});
+
 test('ignores cover errors from rows removed during navigation', async ({ page }) => {
   await installTauriFixture(page, { remoteCoverUrl: musicCover });
   await page.route(musicCover, (route) => route.fulfill({ contentType: 'image/png', body: png }));

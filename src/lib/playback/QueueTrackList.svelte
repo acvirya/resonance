@@ -6,7 +6,9 @@
   import TrackSelectionBar from '$lib/components/TrackSelectionBar.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
   import { getUiPlatform } from '$lib/platform';
+  import { cataloguePageSize } from '$lib/services/catalogue-query';
   import { trackMenu } from '$lib/services/track-actions';
+  import { isPlayable } from '$lib/services/tracks';
   import { library } from '$lib/stores/library.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { TrackSelection } from '$lib/stores/track-selection.svelte';
@@ -28,6 +30,7 @@
   const key = (track: Track) => playing ? track.queueEntryId! : track.id;
   const order = $derived(tracks.map(key));
   const selectedCount = $derived(selection.count(order.length));
+  const pendingHydration = new Set<string>();
   let root: HTMLDivElement;
   let selectionBar = $state<TrackSelectionBar>();
   let pointerType = 'mouse';
@@ -50,6 +53,29 @@
       initialIndex = order.indexOf(queue.currentTrack.queueEntryId!);
   });
   onDestroy(finishPress);
+
+  async function hydrateRows(rows: Track[]) {
+    const pending: Track[] = [];
+    for (const track of rows) {
+      // Queue snapshots omit local paths and catalogue membership.
+      if (
+        !isPlayable(track) ||
+        pendingHydration.has(track.id) ||
+        library.snapshot(track).inLibrary !== undefined
+      )
+        continue;
+      pendingHydration.add(track.id);
+      pending.push(track);
+    }
+    try {
+      for (let offset = 0; offset < pending.length; offset += cataloguePageSize)
+        await library.hydrate(pending.slice(offset, offset + cataloguePageSize));
+    } catch {
+      // Preserve the saved display data and retry when the row range changes.
+    } finally {
+      for (const track of pending) pendingHydration.delete(track.id);
+    }
+  }
 
   function startPress(event: PointerEvent, index: number, track: Track) {
     if (!event.isPrimary || event.button !== 0) return;
@@ -219,14 +245,16 @@
     items={tracks}
     getKey={key}
     rowHeight={54}
-      label={playing ? 'Playing queue' : 'Up Next'}
+    label={playing ? 'Playing queue' : 'Up Next'}
     scrollContainer="[data-queue-scroll]"
     scrollToIndex={initialIndex}
+    onRenderRange={playing ? hydrateRows : undefined}
     {stickyHeader}
     {bottomInset}
   >
-      {#snippet children(item, index)}
-      {@const track = library.snapshot(item)}
+    {#snippet children(item, index)}
+      {@const snapshot = library.snapshot(item)}
+      {@const track = snapshot.coverUrl || !item.coverUrl ? snapshot : { ...snapshot, coverUrl: item.coverUrl }}
       {@const name = preferences.displayTitle(track)}
       {@const current = playing && key(item) === queue.currentTrack?.queueEntryId}
       {@const selected = selection.has(key(item))}
@@ -267,7 +295,13 @@
             {#if selected}<Check class="size-4 text-emerald-400" />{:else}<span class="size-3.5 rounded border border-zinc-600"></span>{/if}
           </span>
         {/if}
-        <div class="pointer-events-none relative z-10 shrink-0"><TrackCover {track} size="sm" /></div>
+        <div class="pointer-events-none relative z-10 shrink-0">
+          <TrackCover
+            {track}
+            size="sm"
+            thumbnailWithoutSource={playing && track.inLibrary !== undefined}
+          />
+        </div>
         <div class="pointer-events-none relative z-10 min-w-0 flex-1">
           <p class="flex min-w-0 items-start gap-1 font-semibold {current ? 'text-emerald-300' : 'text-zinc-200'}">
             <span class="truncate">{name}</span><TrackAvailability {track} />

@@ -23,6 +23,7 @@ export async function installTauriFixture(
     metadataListCount?: number;
     metadataBatch?: boolean;
     remoteCoverUrl?: string;
+    catalogueCovers?: Record<string, { remote?: string; local?: string }>;
     playbackError?: string;
     playbackDelay?: number;
     remoteCount?: number;
@@ -94,6 +95,7 @@ export async function installTauriFixture(
       metadataListCount,
       metadataBatch,
       remoteCoverUrl,
+      catalogueCovers,
       playbackError,
       playbackDelay,
       remoteCount,
@@ -177,6 +179,14 @@ export async function installTauriFixture(
         source: 'youtube',
         inLibrary: true,
       }));
+      for (const track of base) {
+        const cover = catalogueCovers[track.youtubeId];
+        if (cover?.remote) track.coverUrl = cover.remote;
+        if (cover?.local) {
+          track.downloaded = true;
+          track.filePath = `/private/music-library/downloads/youtube/${track.youtubeId}/hash.opus`;
+        }
+      }
       const baseById = new Map(base.map((t) => [t.id, t]));
       const saved = () =>
         JSON.parse(
@@ -978,7 +988,7 @@ export async function installTauriFixture(
                 return updated;
               }
               case 'library_cover':
-                return null;
+                return catalogueCovers[String(args.youtubeId)]?.local ?? null;
               case 'search_online':
                 if (args.query === 'offline') throw 'Network unavailable';
                 if (args.query === 'paginated tracks') {
@@ -1233,6 +1243,7 @@ export async function installTauriFixture(
       metadataListCount: options.metadataListCount ?? 0,
       metadataBatch: options.metadataBatch ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
+      catalogueCovers: options.catalogueCovers ?? {},
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,
       remoteCount: options.remoteCount ?? 1,
