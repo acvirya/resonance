@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import Drawer from '$lib/components/Drawer.svelte';
   import SelectField from '$lib/components/SelectField.svelte';
+  import RetainedExtractions from './RetainedExtractions.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { undo } from '$lib/stores/undo.svelte';
   import { recommendationPreferences as preferences, type ExtractionSchedule, type RecommendationSettings } from './settings.svelte';
@@ -291,6 +292,7 @@
         {/if}
       </section>
     {/if}
+    <RetainedExtractions />
   {/if}
 {/if}
 

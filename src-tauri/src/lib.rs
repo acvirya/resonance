@@ -140,6 +140,10 @@ pub fn run() {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             audio_features::recommendation_benchmark,
             #[cfg(any(target_os = "windows", target_os = "linux"))]
+            audio_features::recommendation_retained_extractions,
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            audio_features::recommendation_delete_retained_extractions,
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             audio_features::recommendation_extraction_action,
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             audio_features::recommendation_interaction,

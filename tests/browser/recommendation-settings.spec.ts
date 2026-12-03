@@ -69,3 +69,33 @@ test('an extraction can be cancelled during cooldown and manually restarted afte
   await expect(run).toBeEnabled();
   await expect(benchmark).toBeEnabled();
 });
+
+test('shows expiry for retained extractions and deletes one or all with confirmation', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings');
+  const expires = Date.UTC(2027, 0, 3, 11, 0);
+  await page.evaluate((expires) => {
+    sessionStorage.setItem('fixture-retained-extractions', JSON.stringify([
+      { id: 'track000001', title: 'First cached track', artist: 'First artist', expires },
+      { id: 'track000002', title: 'Second cached track', artist: '', expires },
+      { id: 'track000003', title: 'Third cached track', artist: 'Third artist', expires },
+    ]));
+  }, expires);
+  await page.getByRole('button', { name: 'Recommendation System' }).click();
+  const list = page.getByRole('region', { name: 'Extractions outside Collections' });
+  await expect(list.locator('time').first()).toHaveAttribute('datetime', new Date(expires).toISOString());
+  await list.getByRole('button', { name: 'Load more extractions' }).click();
+  await expect(list.getByText('Third cached track')).toBeVisible();
+  const remove = list.getByRole('button', { name: 'Delete extraction for First cached track' });
+  const confirmation = page.getByRole('alertdialog');
+  await remove.click();
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await confirmation.getByRole('button', { name: 'Delete extractions' }).click();
+  await expect(remove).toHaveCount(0);
+  await expect(list.getByText('Third cached track')).toBeVisible();
+  await list.getByRole('button', { name: 'Delete all' }).click();
+  await confirmation.getByRole('button', { name: 'Delete extractions' }).click();
+  await expect(list.getByText('No saved extractions outside Collections.')).toBeVisible();
+});

@@ -19,6 +19,16 @@ CREATE TABLE IF NOT EXISTS feature_links (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS feature_link_payload ON feature_links(profile, audio_sha, expires);
 CREATE INDEX IF NOT EXISTS feature_link_expiry ON feature_links(expires) WHERE expires IS NOT NULL;
+CREATE TABLE IF NOT EXISTS feature_exclusions (
+  youtube_id TEXT NOT NULL REFERENCES tracks(youtube_id) ON DELETE CASCADE,
+  profile TEXT NOT NULL,
+  PRIMARY KEY(youtube_id, profile)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS feature_membership_restores_eligibility
+AFTER UPDATE OF in_library, removed ON tracks
+WHEN new.in_library=1 AND new.removed=0 AND (old.in_library=0 OR old.removed=1) BEGIN
+  DELETE FROM feature_exclusions WHERE youtube_id=new.youtube_id;
+END;
 CREATE TABLE IF NOT EXISTS feature_orphans (
   audio_sha TEXT NOT NULL,
   profile TEXT NOT NULL,

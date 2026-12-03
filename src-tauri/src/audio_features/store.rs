@@ -61,6 +61,101 @@ pub(super) fn counts(db: &Connection, timestamp: i64) -> Result<Counts> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RetainedExtraction {
+    id: String,
+    title: String,
+    artist: String,
+    expires: Option<i64>,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RetainedExtractions {
+    items: Vec<RetainedExtraction>,
+    next_cursor: Option<String>,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(super) fn retained(
+    db: &Connection,
+    after: Option<&str>,
+    time: i64,
+) -> Result<RetainedExtractions> {
+    const PAGE_SIZE: usize = 50;
+    let mut items = db
+        .prepare(
+            "SELECT l.youtube_id,t.title,t.artist,coalesce(l.expires,d.membership_lost+?4)
+            FROM feature_links l JOIN tracks t USING(youtube_id)
+            LEFT JOIN feature_dirty d USING(youtube_id)
+            WHERE l.youtube_id>?1 AND l.profile=?2 AND (t.in_library=0 OR t.removed=1)
+              AND (l.expires IS NULL OR l.expires>?3)
+            ORDER BY l.youtube_id LIMIT ?5",
+        )
+        .map_err(err)?
+        .query_map(
+            params![
+                after.unwrap_or(""),
+                PROFILE,
+                time,
+                RETENTION_MS,
+                (PAGE_SIZE + 1) as i64
+            ],
+            |r| {
+                Ok(RetainedExtraction {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    artist: r.get(2)?,
+                    expires: r.get(3)?,
+                })
+            },
+        )
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let next_cursor = if items.len() > PAGE_SIZE {
+        items.truncate(PAGE_SIZE);
+        items.last().map(|item| item.id.clone())
+    } else {
+        None
+    };
+    Ok(RetainedExtractions { items, next_cursor })
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(super) fn delete_retained(db: &mut Connection, id: Option<&str>, time: i64) -> Result<usize> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let deleted = tx
+        .execute(
+            "INSERT INTO feature_exclusions(youtube_id,profile)
+        SELECT l.youtube_id,l.profile FROM feature_links l JOIN tracks t USING(youtube_id)
+        WHERE l.profile=?1 AND (?2 IS NULL OR l.youtube_id=?2) AND (t.in_library=0 OR t.removed=1)
+          AND (l.expires IS NULL OR l.expires>?3)
+        ON CONFLICT(youtube_id,profile) DO NOTHING",
+            params![PROFILE, id, time],
+        )
+        .map_err(err)?;
+    if deleted > 0 {
+        tx.execute(
+            "DELETE FROM feature_jobs WHERE (youtube_id,profile) IN
+            (SELECT youtube_id,profile FROM feature_exclusions WHERE profile=?1 AND (?2 IS NULL OR youtube_id=?2))",
+            params![PROFILE, id],
+        ).map_err(err)?;
+        tx.execute(
+            "DELETE FROM feature_links WHERE (youtube_id,profile) IN
+            (SELECT youtube_id,profile FROM feature_exclusions WHERE profile=?1 AND (?2 IS NULL OR youtube_id=?2))",
+            params![PROFILE, id],
+        ).map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
+    Ok(deleted)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn request_scan(db: &Connection) -> Result<()> {
     db.execute(
         "UPDATE feature_scan SET cursor='',finished=0,manual=1
@@ -154,6 +249,7 @@ pub(super) fn maintain(catalogue: &Catalogue, timestamp: i64) -> Result<bool> {
         .map_err(err)?;
     }
     // Let manual checks renew still-present links before garbage collection removes them.
+    let mut more_orphans = false;
     if finished || !manual {
         tx.execute("DELETE FROM feature_links WHERE (youtube_id,profile) IN (
             SELECT youtube_id,profile FROM feature_links WHERE expires<=?1 ORDER BY expires LIMIT ?2)",
@@ -168,16 +264,18 @@ pub(super) fn maintain(catalogue: &Catalogue, timestamp: i64) -> Result<bool> {
             [BATCH],
         )
         .map_err(err)?;
-        tx.execute(
-            "DELETE FROM feature_orphans WHERE (audio_sha,profile) IN (
+        more_orphans = tx
+            .execute(
+                "DELETE FROM feature_orphans WHERE (audio_sha,profile) IN (
             SELECT audio_sha,profile FROM feature_orphans ORDER BY audio_sha,profile LIMIT ?1
         )",
-            [BATCH],
-        )
-        .map_err(err)?;
+                [BATCH],
+            )
+            .map_err(err)?
+            == BATCH as usize;
     }
     tx.commit().map_err(err)?;
-    Ok(!finished || dirty.len() == BATCH as usize)
+    Ok(!finished || dirty.len() == BATCH as usize || more_orphans)
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -192,6 +290,15 @@ fn reconcile(
     let Some(member) = member(db, id)? else {
         return Ok(());
     };
+    if !member
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM feature_exclusions WHERE youtube_id=?1 AND profile=?2)",
+            params![id, PROFILE],
+            |row| row.get::<_, bool>(0),
+        ).map_err(err)?
+    {
+        return Ok(());
+    }
     let current = catalogue
         .storage()
         .available_on(db, id)?
@@ -600,6 +707,70 @@ mod tests {
         maintain(&cat, time + RETENTION_MS + 10).unwrap();
         assert_eq!(counts(&db, time + RETENTION_MS + 10).unwrap().extracted, 2);
     }
+    #[test]
+    fn retained_deletion_survives_scans_and_preserves_shared_collection_features_and_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let mut db = cat.connect().unwrap();
+        let time = now();
+        let sha = "a".repeat(64);
+        let standalone_sha = "b".repeat(64);
+        let third = "track000003";
+        for (id, is_member, hash) in [
+            (A, true, &sha),
+            (B, false, &sha),
+            (third, false, &standalone_sha),
+        ] {
+            track(&db, id, is_member);
+            asset(&cat, &db, id, hash);
+        }
+        maintain(&cat, time).unwrap();
+        let job = claim(&db, time).unwrap().unwrap();
+        assert_eq!(job.id, A);
+        publish(&cat, &job, &sha, output()).unwrap();
+        interaction(&db, B, time).unwrap();
+        maintain(&cat, time).unwrap();
+        let job = claim(&db, time).unwrap().unwrap();
+        assert_eq!(job.id, third);
+        publish(&cat, &job, &standalone_sha, output()).unwrap();
+
+        let page = retained(&db, None, time).unwrap();
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            [B, third]
+        );
+        assert!(
+            page.items
+                .iter()
+                .all(|row| row.expires.is_some_and(|expires| expires > time))
+        );
+        assert_eq!(retained(&db, Some(B), time).unwrap().items[0].id, third);
+        assert_eq!(delete_retained(&mut db, Some(A), time).unwrap(), 0);
+        assert_eq!(delete_retained(&mut db, Some(B), time).unwrap(), 1);
+        assert_eq!(retained(&db, None, time).unwrap().items[0].id, third);
+        assert_eq!(delete_retained(&mut db, None, time).unwrap(), 1);
+
+        interaction(&db, B, time + 1).unwrap();
+        request_scan(&db).unwrap();
+        while maintain(&cat, time + 1).unwrap() {}
+        assert!(retained(&db, None, time + 1).unwrap().items.is_empty());
+        assert_eq!(counts(&db, time + 1).unwrap().extracted, 1);
+        assert_eq!(ready(&db, time + 1).unwrap(), 0);
+        assert!(cat.storage().available_asset(B).unwrap().is_some());
+        assert!(cat.storage().available_asset(third).unwrap().is_some());
+        let payloads: i64 = db
+            .query_row("SELECT count(*) FROM feature_payloads", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(payloads, 1);
+        db.execute("UPDATE tracks SET in_library=1 WHERE youtube_id=?1", [B])
+            .unwrap();
+        maintain(&cat, time + 1).unwrap();
+        assert_eq!(counts(&db, time + 1).unwrap().extracted, 2);
+    }
+
     #[test]
     fn staging_restarts_without_publishing_audio() {
         let root = tempfile::tempdir().unwrap();

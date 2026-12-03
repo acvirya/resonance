@@ -660,6 +660,18 @@ export async function installTauriFixture(
                 if (kind === 'run') sessionStorage.setItem('fixture-extraction-state', 'running');
                 return;
               }
+              case 'recommendation_retained_extractions': {
+                const saved = JSON.parse(sessionStorage.getItem('fixture-retained-extractions') ?? '[]') as
+                  { id: string; title: string; artist: string; expires: number }[];
+                const remaining = saved.filter((item) => item.id > String(args.after ?? ''));
+                return { items: remaining.slice(0, 2), nextCursor: remaining.length > 2 ? remaining[1].id : null };
+              }
+              case 'recommendation_delete_retained_extractions': {
+                const saved = JSON.parse(sessionStorage.getItem('fixture-retained-extractions') ?? '[]') as { id: string }[];
+                const remaining = args.id ? saved.filter((item) => item.id !== args.id) : [];
+                sessionStorage.setItem('fixture-retained-extractions', JSON.stringify(remaining));
+                return saved.length - remaining.length;
+              }
               case 'open_youtube_track':
                 return;
               case 'toggle_mini_player': {

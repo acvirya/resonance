@@ -128,6 +128,37 @@ pub(crate) async fn recommendation_benchmark(
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
+#[tauri::command]
+pub(crate) async fn recommendation_retained_extractions(
+    catalogue: State<'_, Catalogue>,
+    after: Option<String>,
+) -> Result<store::RetainedExtractions> {
+    if let Some(after) = &after {
+        crate::models::validate_youtube_id(after)?;
+    }
+    catalogue
+        .run(move |cat| store::retained(&cat.connect()?, after.as_deref(), now()))
+        .await
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[tauri::command]
+pub(crate) async fn recommendation_delete_retained_extractions(
+    worker: State<'_, std::sync::Arc<Worker>>,
+    catalogue: State<'_, Catalogue>,
+    id: Option<String>,
+) -> Result<usize> {
+    if let Some(id) = &id {
+        crate::models::validate_youtube_id(id)?;
+    }
+    let removed = catalogue
+        .run(move |cat| store::delete_retained(&mut cat.connect()?, id.as_deref(), now()))
+        .await?;
+    worker.wake.notify_one();
+    Ok(removed)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub(crate) enum ExtractionAction {
