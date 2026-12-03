@@ -14,7 +14,9 @@
     resetKey,
     scrollToIndex = -1,
     pageScroll = false,
+    scrollContainer,
     stickyHeader,
+    bottomInset = 0,
   }: {
     items?: T[];
     source?: {
@@ -31,7 +33,9 @@
     resetKey?: string | number;
     scrollToIndex?: number;
     pageScroll?: boolean;
+    scrollContainer?: string;
     stickyHeader?: HTMLElement;
+    bottomInset?: number;
   } = $props();
   let viewport: HTMLDivElement | undefined;
   let scrollTop = $state(0);
@@ -41,6 +45,7 @@
   let scrollHost: HTMLElement | undefined;
   let previousResetKey: string | number | undefined;
   const count = $derived(source ? (source.total ?? 0) : items.length);
+  const externalScroll = $derived(pageScroll || Boolean(scrollContainer));
   const range = $derived(virtualRange(count, scrollTop, height, rowHeight));
   const visible = $derived(
     Array.from({ length: range.end - range.start }, (_, offset) => {
@@ -73,7 +78,8 @@
   }
   onMount(() => {
     const element = viewport!;
-    scrollHost = pageScroll ? (element.closest('main') ?? element) : element;
+    const hostSelector = scrollContainer ?? (pageScroll ? 'main' : undefined);
+    scrollHost = (hostSelector && element.closest<HTMLElement>(hostSelector)) || element;
     if (pageScroll && pendingPageScroll?.host === scrollHost) pendingPageScroll.apply();
     previousResetKey = resetKey;
     mounted = true;
@@ -133,7 +139,7 @@
       : pageScroll
         ? Number.parseFloat(getComputedStyle(element).getPropertyValue('--page-header-height')) || 0
         : 0;
-    const page = Math.max(1, Math.floor((height - inset) / rowHeight));
+    const page = Math.max(1, Math.floor((height - inset - bottomInset) / rowHeight));
     const target = {
       ArrowDown: index + 1,
       ArrowUp: index - 1,
@@ -153,8 +159,8 @@
     const start = offset();
     if (start + next * rowHeight < scrollHost.scrollTop + inset)
       scrollHost.scrollTop = start + next * rowHeight - inset;
-    else if (start + (next + 1) * rowHeight > scrollHost.scrollTop + height)
-      scrollHost.scrollTop = start + (next + 1) * rowHeight - height;
+    else if (start + (next + 1) * rowHeight > scrollHost.scrollTop + height - bottomInset)
+      scrollHost.scrollTop = start + (next + 1) * rowHeight - height + bottomInset;
     measure();
     if (source && source.get(next) === undefined) await source.read(next, next + 1);
     await tick();
@@ -177,8 +183,8 @@
   aria-label={label}
   onscroll={syncScroll}
   onkeydown={navigate}
-  class={pageScroll ? 'min-h-0' : 'min-h-0 overflow-y-auto overscroll-contain'}
-  style:height={pageScroll ? `${range.total}px` : `min(${range.total}px, ${maxHeight})`}
+  class={externalScroll ? 'min-h-0' : 'min-h-0 overflow-y-auto overscroll-contain'}
+  style:height={externalScroll ? `${range.total}px` : `min(${range.total}px, ${maxHeight})`}
   style:overflow-anchor="none"
 >
   <div class="relative" style:height={`${range.total}px`}>

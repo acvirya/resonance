@@ -36,8 +36,14 @@
   const platform = untrack(() => data.platform);
   setUiPlatform(platform);
   const mobile = platform === 'mobile';
+  let viewportWidth = $state(0);
   let preferencesReady = $state(false);
   const playerExpanded = $derived(page.state.playerExpanded === true);
+  const dockedQueue = $derived(platform === 'desktop' && viewportWidth >= 1280 && !desktop.mini && !playerExpanded);
+  const queueOverlay = $derived(queue.isDrawerOpen && !dockedQueue && !desktop.mini);
+  $effect(() => {
+    if (dockedQueue && queue.isDrawerOpen) queue.isDrawerOpen = false;
+  });
   let closingPlayer: Promise<void> | null = null;
   function openPlayer() {
     if (!playerExpanded) pushState('', { ...page.state, playerExpanded: true });
@@ -146,6 +152,7 @@
 
 <!-- Global Event Listener: Matikan klik kanan bawaan browser dan tutup custom menu saat klik sembarang tempat -->
 <svelte:window
+  bind:innerWidth={viewportWidth}
   oncontextmenu={(e) => {
     // Matikan menu default browser dan tutup context menu jika klik di area tidak valid
     e.preventDefault();
@@ -171,7 +178,7 @@
     <div inert={playerExpanded && !editor.track && !library.pendingRemoval}><TitleBar /></div>
   {/if}
   {#if !desktop.mini}<div
-      inert={playerExpanded || queue.isDrawerOpen}
+      inert={playerExpanded || queueOverlay}
       class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
     >
       {#if !mobile}<Sidebar />{/if}
@@ -182,16 +189,17 @@
       >
         {@render children()}
       </main>
+      {#if dockedQueue}<QueueDrawer docked />{/if}
     </div>{:else}<div class="flex-1"></div>{/if}
 
-  <div class="contents" inert={queue.isDrawerOpen}>
-    <PlayerBar expanded={playerExpanded} onopen={openPlayer} onclose={closePlayer} />
+  <div class="contents" inert={queueOverlay}>
+    <PlayerBar expanded={playerExpanded} queueDocked={dockedQueue} onopen={openPlayer} onclose={closePlayer} />
   </div>
 
-  {#if queue.isDrawerOpen && !desktop.mini}<QueueDrawer />{/if}
+  {#if queueOverlay}<QueueDrawer />{/if}
 
   {#if !desktop.mini && !playerExpanded}
-    <div class="contents" inert={queue.isDrawerOpen}><BottomNavigation /></div>
+    <div class="contents" inert={queueOverlay}><BottomNavigation /></div>
   {/if}
 
   <Toasts />

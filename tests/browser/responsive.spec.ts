@@ -178,7 +178,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     const queued = page.getByRole('list', { name: 'Playing queue', exact: true });
     await expect(queued).toBeVisible();
     await page.mouse.move(0, 0);
-    const scrollbar = await queued.evaluate((element) => ({
+    const scrollbar = await page.locator('[data-queue-scroll]').evaluate((element) => ({
       color: getComputedStyle(element, '::-webkit-scrollbar-thumb').backgroundColor,
       radius: getComputedStyle(element, '::-webkit-scrollbar-thumb').borderRadius,
       scrollable: element.scrollHeight > element.clientHeight,

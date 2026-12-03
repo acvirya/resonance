@@ -82,7 +82,8 @@ test('allows navigation while a catalogue request is pending and discards stale 
 test('virtualizes a large playlist and queue while preserving removal, playback and reordering', async ({
   page,
 }) => {
-  await installTauriFixture(page);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await installTauriFixture(page, { platform: 'windows' });
   await page.addInitScript(() => {
     const tracks = Array.from({ length: 5000 }, (_, i) => ({
       id: `youtube:${String(i + 10000).padStart(11, '0')}`,
@@ -124,7 +125,7 @@ test('virtualizes a large playlist and queue while preserving removal, playback 
   await page.keyboard.press('End');
   const last = queue.getByRole('button', { name: 'Play Playlist 4998', exact: true });
   await expect(last).toBeFocused();
-  await last.click();
+  await last.dblclick();
   await expect(last).toHaveAttribute('data-current', 'true');
 });
 

@@ -33,10 +33,12 @@
 
   let {
     expanded = false,
+    queueDocked = false,
     onopen = () => {},
     onclose = () => {},
   }: {
     expanded?: boolean;
+    queueDocked?: boolean;
     onopen?: () => void;
     onclose?: () => void | Promise<void>;
   } = $props();
@@ -141,7 +143,11 @@
   async function toggleQueue(): Promise<void> {
     if (desktop.mini) {
       await desktop.toggleMini();
-      if (!desktop.mini) queue.isDrawerOpen = true;
+      if (desktop.mini) return;
+      await tick();
+    }
+    if (queueDocked) {
+      document.querySelector<HTMLElement>('[data-queue-docked] input')?.focus({ preventScroll: true });
     } else queue.toggleDrawer();
   }
 
@@ -255,9 +261,9 @@
 {#snippet queueButton()}
   <button
     onclick={() => void toggleQueue()}
-    aria-label="Toggle Queue"
+    aria-label={queueDocked ? 'Focus queue search' : 'Toggle Queue'}
     title="Queue"
-    aria-pressed={queue.isDrawerOpen}
+    aria-pressed={queueDocked ? undefined : queue.isDrawerOpen}
     class="icon-button"
     class:ml-1={!expanded}
     class:text-emerald-400={queue.isDrawerOpen}><ListMusic class="h-5 w-5" /></button

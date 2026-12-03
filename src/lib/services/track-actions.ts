@@ -47,14 +47,25 @@ export function trackMenu(
     onDownload = (item: Track) => void downloads.start(item).catch((error) => toasts.show(error)),
     onRemove,
     onSelect,
-  }: { onDownload?: (track: Track) => void; onRemove?: () => void; onSelect?: () => void } = {},
+    onRemoveFromQueue,
+  }: {
+    onDownload?: (track: Track) => void;
+    onRemove?: () => void;
+    onSelect?: () => void;
+    onRemoveFromQueue?: () => void;
+  } = {},
 ): void {
+  const removeFromQueue = onRemoveFromQueue
+    ? [{ label: 'Remove from Queue', icon: Trash2, danger: true, action: onRemoveFromQueue }]
+    : [];
   const selection = onSelect ? [{ label: 'Select track', icon: ListChecks, action: onSelect }] : [];
   if (!isPlayable(track)) {
-    if (selection.length) contextMenu.open(event, selection);
+    if (selection.length || removeFromQueue.length)
+      contextMenu.open(event, [...removeFromQueue, ...selection]);
     return;
   }
   contextMenu.open(event, [
+    ...removeFromQueue,
     ...selection,
     {
       label: `Download ${track.title}`,
@@ -97,8 +108,10 @@ export function trackMenu(
         ]
       : []),
     { label: 'Add to playlist', playlistTracks: [track], action: () => {} },
-    { label: 'Queue Next', icon: CornerDownRight, action: () => queue.queueNext(track) },
-    { label: 'Queue Last', icon: ListPlus, action: () => queue.queueLast(track) },
+    ...(!onRemoveFromQueue ? [
+      { label: 'Queue Next', icon: CornerDownRight, action: () => queue.queueNext(track) },
+      { label: 'Queue Last', icon: ListPlus, action: () => queue.queueLast(track) },
+    ] : []),
     ...youtubeLinkItems(track),
   ]);
 }

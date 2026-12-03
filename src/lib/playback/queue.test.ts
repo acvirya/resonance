@@ -64,6 +64,19 @@ it('consumes local suggestions through the queue only at the end, with manual pl
   expect(queue.queue.map((track) => track.id)).toEqual(['a', 'b', 'c']);
   expect(radio.suggestions).toEqual([]);
 });
+it('removes selected occurrences together and undoes them in one step', async () => {
+  const queue = new QueueStore();
+  queue.setQueue([tracks[0], tracks[0], tracks[1], tracks[2]]);
+  const [first, current, next, last] = queue.queue;
+  await queue.playTrack(current);
+  queue.removeQueueEntries([current.queueEntryId!, next.queueEntryId!]);
+  await vi.waitFor(() => expect(queue.currentTrack?.queueEntryId).toBe(last.queueEntryId));
+  expect(queue.queue.map((track) => track.queueEntryId)).toEqual([first.queueEntryId, last.queueEntryId]);
+  expect(undo.entries).toHaveLength(1);
+  await undo.undo();
+  expect(queue.queue.map((track) => track.queueEntryId)).toEqual([first, current, next, last].map((track) => track.queueEntryId));
+});
+
 it('undoes duplicate removal, clear and reorder with stable IDs, while play/next are excluded', async () => {
   const queue = new QueueStore();
   queue.setQueue([tracks[0], tracks[0], tracks[1]]);

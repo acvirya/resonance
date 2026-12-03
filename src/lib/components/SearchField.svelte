@@ -6,12 +6,14 @@
     placeholder = 'Title, artist, or album',
     maxlength,
     onclear,
+    drawerFocus = false,
   }: {
     value?: string;
     label: string;
     placeholder?: string;
     maxlength?: number;
     onclear?: () => void;
+    drawerFocus?: boolean;
   } = $props();
   let input: HTMLInputElement;
 </script>
@@ -30,6 +32,7 @@
     aria-label={label}
     {placeholder}
     {maxlength}
+    data-drawer-focus={drawerFocus ? '' : undefined}
     class="h-12 w-full min-w-0 rounded-xl bg-transparent pr-12 pl-11 text-sm text-white outline-none placeholder:text-zinc-500 focus-visible:outline-none [&::-webkit-search-cancel-button]:appearance-none"
   />
   {#if value}

@@ -2,7 +2,7 @@
   import { CheckCheck, MoreHorizontal, X } from 'lucide-svelte';
   import type { Track } from '$lib/types/music';
   import type { TrackSelection } from '$lib/stores/track-selection.svelte';
-  import { contextMenu } from '$lib/stores/contextMenu.svelte';
+  import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
   import { queue } from '$lib/playback/queue.svelte';
   import { downloads } from '$lib/downloads/downloads.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -16,6 +16,8 @@
     playlistId,
     onselectall,
     showControls,
+    identify = (track: Track) => track.id,
+    onRemoveFromQueue,
   }: {
     selection: TrackSelection;
     selectedCount: number;
@@ -24,6 +26,8 @@
     playlistId?: string;
     onselectall: () => void;
     showControls: boolean;
+    identify?: (track: Track) => string;
+    onRemoveFromQueue?: (tracks: Track[]) => void;
   } = $props();
   let confirming = $state.raw<Track[]>();
   let saving = $state(false);
@@ -48,11 +52,16 @@
         return selected?.length ? actions(selected) : undefined;
       });
     } else {
-      contextMenu.open(event, actions(tracks.filter((track) => selection.has(track.id))));
+      contextMenu.open(event, actions(tracks.filter((track) => selection.has(identify(track)))));
     }
   }
-  function actions(selected: Track[]) {
+  function actions(selected: Track[]): ContextMenuItem[] {
     return [
+      ...(onRemoveFromQueue ? [{
+        label: 'Remove selected from Queue',
+        danger: true,
+        action: () => onRemoveFromQueue?.(selected),
+      }] : []),
       {
         label: 'Download selected',
         action: () => void downloads.startSelection(selected).catch((e) => toasts.show(e)),
@@ -62,8 +71,10 @@
       },
       { label: 'Add selected to Collections', action: () => void apply('add', selected) },
       { label: 'Add selected to playlist', playlistTracks: selected, action: () => {} },
-      { label: 'Queue selected next', action: () => queue.queueMany(selected, 'next') },
-      { label: 'Queue selected last', action: () => queue.queueMany(selected, 'last') },
+      ...(!onRemoveFromQueue ? [
+        { label: 'Queue selected next', action: () => queue.queueMany(selected, 'next') },
+        { label: 'Queue selected last', action: () => queue.queueMany(selected, 'last') },
+      ] : []),
       ...(playlistId
         ? [
             {

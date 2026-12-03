@@ -126,7 +126,7 @@ test('prebuffers and promotes Up Next tracks, then refills without duplicating t
   await expect(suggested('Radio D')).toHaveCount(0);
   await expect(suggested('Radio C')).toBeVisible();
   await drawer.getByRole('button', { name: 'Clear Queue' }).click();
-  await expect(drawer.getByRole('heading', { name: 'Up Next' })).toHaveCount(0);
+  await expect(drawer.getByText('Start playback to load recommendations.')).toBeVisible();
 });
 
 test('queue search retains original indices for removal and playback in a large queue', async ({
@@ -161,8 +161,9 @@ test('queue search retains original indices for removal and playback in a large 
   const list = dialog.getByRole('list', { name: 'Playing queue' });
   await expect(list.getByRole('listitem')).toHaveCount(2);
   await dialog
-    .getByRole('button', { name: 'Remove Queue song 4998 from queue', exact: true })
+    .getByRole('button', { name: 'Actions for Queue song 4998', exact: true })
     .click();
+  await page.getByRole('menuitem', { name: 'Remove from Queue', exact: true }).click();
   await expect(dialog.getByRole('status')).toHaveText('1 of 4999 tracks');
   const last = list.getByRole('button', { name: 'Play Queue song 4999', exact: true });
   await last.click();
@@ -173,6 +174,63 @@ test('queue search retains original indices for removal and playback in a large 
   await dialog.getByRole('button', { name: 'Clear Queue' }).click();
   await expect(dialog.getByText(/The queue is empty/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Clear Queue' })).toBeDisabled();
+});
+
+test('desktop dock keeps one scrollbar, jumps between sections and uses desktop selection and menus', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 800 });
+  await installTauriFixture(page, { platform: 'windows', radioPages: [['Radio suggestion']] });
+  await page.addInitScript(() => {
+    const tracks = Array.from({ length: 100 }, (_, i) => ({
+      id: `youtube:${String(i + 20000).padStart(11, '0')}`,
+      youtubeId: String(i + 20000).padStart(11, '0'),
+      title: `Queue song ${i}`, duration: 30, source: 'youtube',
+    }));
+    localStorage.setItem('resonance.v1.playlists', JSON.stringify([{ id: 'dock', name: 'Dock', tracks }]));
+  });
+  await page.goto('/playlists/dock');
+  await page.getByRole('button', { name: 'Play all', exact: true }).click();
+  const dock = page.getByRole('complementary', { name: 'Queue', exact: true });
+  await expect(dock).toBeInViewport();
+  await expect(page.getByRole('dialog', { name: 'Playing tracks' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Focus queue search' }).click();
+  const search = dock.getByRole('searchbox', { name: 'Search queue' });
+  await expect(search).toBeFocused();
+  const first = dock.getByRole('button', { name: 'Play Queue song 0', exact: true });
+  const second = dock.getByRole('button', { name: 'Play Queue song 1', exact: true });
+  await expect(first).toHaveAttribute('aria-current', 'true');
+  await second.click();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await expect(first).toHaveAttribute('aria-current', 'true');
+  await second.dblclick();
+  await expect(second).toHaveAttribute('aria-current', 'true');
+  await second.press('Control+a');
+  await second.click({ button: 'right' });
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: 'Remove selected from Queue' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Queue selected next' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dock.getByRole('button', { name: 'Actions for Queue song 1' })).toHaveCount(0);
+  const scroll = dock.locator('[data-queue-scroll]');
+  const upNext = dock.getByTitle('Jump to Up Next');
+  await expect(upNext).toBeInViewport();
+  await upNext.click();
+  const suggestion = dock.getByRole('button', { name: 'Play Radio suggestion from Up Next' });
+  await expect(suggestion).toBeInViewport();
+  await expect(search).toBeInViewport();
+  expect(await scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(1000);
+  await suggestion.click({ button: 'right' });
+  await expect(menu.getByRole('menuitem', { name: 'Queue Next', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Remove from Queue', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await dock.getByTitle('Jump to Playing Tracks').click();
+  await expect(first).toBeInViewport();
+  expect(await scroll.evaluate((node) => node.scrollTop)).toBe(0);
+  expect(await dock.locator('[role=list]').evaluateAll((nodes) =>
+    nodes.every((node) => getComputedStyle(node).overflowY === 'visible'))).toBe(true);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect(dock).toHaveCount(0);
+  await page.getByRole('button', { name: 'Toggle Queue' }).click();
+  await expect(page.getByRole('dialog', { name: 'Playing tracks' })).toBeVisible();
 });
 
 test('mobile queue drag indicator dismisses its bottom sheet', async ({ page }) => {

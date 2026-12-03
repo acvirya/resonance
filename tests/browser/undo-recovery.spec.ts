@@ -18,7 +18,8 @@ test('duplicate queue entries retain one active row and share Undo between the t
   await expect(drawer.locator('[data-current=true]')).toHaveCount(1);
   await drawer.getByRole('button', { name: 'Play YouTube Fixture', exact: true }).nth(1).click();
   await expect(drawer.locator('[data-current=true]')).toHaveAttribute('data-queue-index', '1');
-  await drawer.getByLabel('Remove YouTube Fixture from queue').first().click();
+  await drawer.getByRole('button', { name: 'Actions for YouTube Fixture', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: 'Remove from Queue', exact: true }).click();
   await expect(drawer.locator('[data-current=true]')).toHaveAttribute('data-queue-index', '0');
   await page
     .getByRole('button', { name: 'Dismiss playing tracks' })
