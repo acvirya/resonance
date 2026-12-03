@@ -474,12 +474,12 @@ export class QueueStore {
     if (this.isShuffled) {
       this.shufflePool = this.shufflePool.filter((track) => this.allowed(track));
       if (this.shufflePool.length === 0) {
-        if (automatic && this.repeatMode === 'off' && this.shuffleCycleStarted) return null;
+        if (this.repeatMode === 'off' && this.shuffleCycleStarted) return null;
         this.shufflePool = this.shuffledTracks(current);
         this.shuffleCycleStarted = true;
       }
       if (this.shufflePool.length === 0) {
-        return this.repeatMode === 'off' && automatic
+        return this.repeatMode === 'off'
           ? null
           : this.allowed(current)
             ? current
@@ -495,10 +495,9 @@ export class QueueStore {
     const next = ordered.slice(index + 1).find((track) => this.allowed(track));
     if (next) return next;
 
-    // MENTOK DI UJUNG ANTREAN:
-    // Jika repeat off -> berhenti (null).
-    // Jika repeat queue -> ulang dari awal (playable[0]).
-    return this.repeatMode === 'queue' || !automatic ? playable[0] : null;
+    return this.repeatMode === 'queue' || (this.repeatMode === 'one' && !automatic)
+      ? playable[0]
+      : null;
   }
 
   private async loadAndCommit(track: Track, recordHistory = true, startAt = 0): Promise<boolean> {
@@ -593,8 +592,7 @@ export class QueueStore {
         return false;
       }
 
-      // Repeat One: Putar ulang lagu ini dari detik ke-0
-      const radioTracks = automatic && this.repeatMode === 'off' ? this.radio.suggestions : [];
+      const radioTracks = this.repeatMode === 'off' ? this.radio.suggestions : [];
       if (!(await this.refreshOffline([current, ...radioTracks]))) return false;
       if (
         !connectivity.online &&
@@ -619,7 +617,7 @@ export class QueueStore {
       await player.pause();
       return false;
     }
-    if (automatic && this.repeatMode === 'off') {
+    if (current && this.repeatMode === 'off') {
       this.radio.prepareLocal(current, true);
       if (!(await this.refreshOffline(this.radio.suggestions))) return false;
       const recommendation = this.nextRadioTrack();
@@ -636,9 +634,9 @@ export class QueueStore {
           return false;
         // The queue or repeat mode may have changed while waiting for a radio page.
         if (!(await this.refreshOffline(this.radio.suggestions))) return false;
-        const repeated = this.repeatTarget(current);
+        const repeated = automatic ? this.repeatTarget(current) : null;
         if (repeated) return this.loadAndCommit(repeated, false);
-        const upcoming = this.chooseNext(current, true);
+        const upcoming = this.chooseNext(current, automatic);
         if (upcoming) return this.loadAndCommit(upcoming);
         const refreshed = this.nextRadioTrack();
         if (refreshed) return this.tryRecommendation(refreshed, initialGeneration);

@@ -448,7 +448,9 @@ it('commits navigation only after a successful load and supports history', async
   expect(queue.currentTrack?.id).toBe('a');
 });
 
-it.each([false, true])('only promotes radio after the main queue finishes (shuffle %s)', async (shuffle) => {
+it.each([
+  [false, false], [false, true], [true, false], [true, true],
+])('only promotes radio after the main queue finishes (shuffle %s, natural end %s)', async (shuffle, automatic) => {
   const recommended = { ...tracks[2], queueEntryId: undefined };
   const radio = new RadioQueue(async () => ({ tracks: [recommended], continuation: null }));
   const queue = new QueueStore(radio);
@@ -457,14 +459,14 @@ it.each([false, true])('only promotes radio after the main queue finishes (shuff
   await queue.playTrack(queue.queue[0]);
   await vi.waitFor(() => expect(radio.suggestions).toEqual([recommended]));
   const [first, second] = queue.queue;
-  Reflect.set(player, 'isFinished', true);
+  Reflect.set(player, 'isFinished', automatic);
 
   expect(queue.peekNext()?.queueEntryId).toBe(second.queueEntryId);
-  expect(await queue.playNext(true, `youtube:${first.youtubeId}`)).toBe(true);
+  expect(await queue.playNext(automatic, `youtube:${first.youtubeId}`)).toBe(true);
   expect(queue.currentTrack?.queueEntryId).toBe(second.queueEntryId);
   expect(radio.suggestions).toEqual([recommended]);
   expect(queue.peekNext()).toEqual(recommended);
-  expect(await queue.playNext(true, `youtube:${second.youtubeId}`)).toBe(true);
+  expect(await queue.playNext(automatic, `youtube:${second.youtubeId}`)).toBe(true);
   expect(queue.queue.slice(0, 2)).toEqual([first, second]);
   expect(queue.currentTrack).toEqual(queue.queue[2]);
   expect(queue.currentTrack?.youtubeId).toBe(recommended.youtubeId);
@@ -481,6 +483,9 @@ it.each(['queue', 'one'] as const)('respects repeat %s but lets explicit radio s
   queue.repeatMode = repeat;
   Reflect.set(player, 'isFinished', true);
   expect(await queue.playNext(true, `youtube:${tracks[0].youtubeId}`)).toBe(true);
+  expect(queue.queue).toHaveLength(1);
+  expect(radio.suggestions).toEqual(tracks.slice(1));
+  expect(await queue.playNext()).toBe(true);
   expect(queue.queue).toHaveLength(1);
   expect(radio.suggestions).toEqual(tracks.slice(1));
 
