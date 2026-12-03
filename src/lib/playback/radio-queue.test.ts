@@ -133,29 +133,65 @@ it('discards a stale local result when switching sources and clears results when
   expect(fetchRadio).toHaveBeenCalledTimes(1);
 });
 
-it('refreshes offline suggestions and ignores results requested before a removal', async () => {
-  const removed = song(1);
-  const oldPage = { tracks: [removed], reason: null };
-  let finish!: (page: typeof oldPage) => void;
-  const pending = new Promise<typeof oldPage>((resolve) => { finish = resolve; });
+function removedFromCollections(...indices: number[]): Track[] {
+  return indices.map((index) => ({ ...song(index), inLibrary: false }));
+}
+
+it('keeps the offline batch in order when a queue entry or suggestion leaves Collections', async () => {
   const fetchLocal = vi.fn()
-    .mockResolvedValueOnce(oldPage)
-    .mockReturnValueOnce(pending)
-    .mockResolvedValueOnce({ tracks: [song(2)], reason: null });
+    .mockResolvedValue({ tracks: [song(1), song(2), song(3)], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.updateQueue([song(0), song(4)]);
+  radio.setMode('offline', song(0));
+  await radio.waitForNext();
+
+  const original = radio.suggestions;
+  radio.removeLocalCandidates(removedFromCollections(0, 4));
+  expect(radio.suggestions).toBe(original);
+  radio.removeLocalCandidates(removedFromCollections(2));
+  expect(radio.suggestions).toEqual([song(1), song(3)]);
+  expect(radio.seedId).toBe(song(0).youtubeId);
+  expect(fetchLocal).toHaveBeenCalledTimes(1);
+});
+
+it('refills only an emptied batch and filters removals made while the request is pending', async () => {
+  type Page = { tracks: Track[]; reason: null };
+  let finish!: (page: Page) => void;
+  const fetchLocal = vi.fn()
+    .mockResolvedValueOnce({ tracks: [song(1)], reason: null })
+    .mockImplementationOnce(() => new Promise<Page>((resolve) => { finish = resolve; }));
   const radio = new RadioQueue(vi.fn(), fetchLocal);
   radio.configureOffline(true, 1, 1);
   radio.setMode('offline', song(0));
   await radio.waitForNext();
-  expect(radio.suggestions).toEqual([removed]);
 
-  radio.refreshLocal();
+  radio.removeLocalCandidates(removedFromCollections(1));
   expect(radio.suggestions).toEqual([]);
-  radio.refreshLocal();
+  radio.removeLocalCandidates(removedFromCollections(2));
+  finish({ tracks: [song(2), song(3)], reason: null });
   await radio.waitForNext();
-  finish(oldPage);
-  await pending;
-  expect(radio.suggestions).toEqual([song(2)]);
-  expect(radio.take(removed)).toBeUndefined();
+  expect(radio.suggestions).toEqual([song(3)]);
+  expect(fetchLocal).toHaveBeenCalledTimes(2);
+});
+
+it('prunes a removed candidate from the prefetched offline batch before publishing it', async () => {
+  const fetchLocal = vi.fn()
+    .mockResolvedValueOnce({ tracks: [song(1)], reason: null })
+    .mockResolvedValueOnce({ tracks: [song(2), song(3)], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline', song(0));
+  await radio.waitForNext();
+  radio.take(song(1));
+  radio.recordPlayed(song(1));
+  radio.prepareLocal(song(1), false);
+  await radio.waitForNext();
+
+  radio.removeLocalCandidates(removedFromCollections(2));
+  radio.prepareLocal(song(1), true);
+  expect(radio.suggestions).toEqual([song(3)]);
+  expect(fetchLocal).toHaveBeenCalledTimes(2);
 });
 
 it('keeps a small visible queue, continues with the same seed, and deduplicates across pages', async () => {

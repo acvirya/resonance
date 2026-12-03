@@ -22,6 +22,7 @@ type LocalSession = {
   requestedSeed: string | null;
   buffer: LocalPage | null;
   pending: Promise<void> | null;
+  removedDuringRequest: Set<string>;
   publish: boolean;
 };
 type Session = {
@@ -122,7 +123,7 @@ export class RadioQueue {
       const shouldFetch = !this.suggestions.length && !saved.lastPlayed && !promoted.size;
       this.local = {
         seed: saved.seed, recent, promoted, lastPlayed: saved.lastPlayed, nextSeed: null,
-        requestedSeed: null, buffer: null, pending: null, publish: shouldFetch,
+        requestedSeed: null, buffer: null, pending: null, removedDuringRequest: new Set(), publish: shouldFetch,
       };
       this.phase = this.suggestions.length ? 'ready' : 'idle';
       if (shouldFetch) this.requestLocal(this.local, saved.seed);
@@ -309,6 +310,37 @@ export class RadioQueue {
     }
   }
 
+  removeLocalCandidates(tracks: readonly Track[]): void {
+    const local = this.local;
+    if (this.mode !== 'offline' || !local) return;
+    const removed = new Set(tracks.flatMap((track) =>
+      track.inLibrary === false && track.youtubeId ? [track.youtubeId] : [],
+    ));
+    if (!removed.size) return;
+    if (local.pending) for (const id of removed) local.removedDuringRequest.add(id);
+
+    const keep = (track: Track) => !removed.has(track.youtubeId!);
+    if (local.buffer) {
+      local.buffer = local.nextSeed && removed.has(local.nextSeed)
+        ? { tracks: [], reason: 'seedUnavailable' }
+        : { ...local.buffer, tracks: local.buffer.tracks.filter(keep) };
+    }
+    const remaining = this.suggestions.filter(keep);
+    if (remaining.length === this.suggestions.length) return;
+    this.suggestions = remaining;
+    if (remaining.length || local.pending) return;
+
+    // Refill only when a removal used up the visible batch.
+    const seed = local.lastPlayed ?? local.seed;
+    if (removed.has(seed)) {
+      this.phase = 'empty';
+      this.reason = 'seedUnavailable';
+      return;
+    }
+    local.publish = true;
+    this.requestLocal(local, seed);
+  }
+
   refreshLocal(): void {
     if (this.mode !== 'offline') return;
     for (const track of this.suggestions) {
@@ -322,7 +354,7 @@ export class RadioQueue {
     this.local = id ? {
       seed: id, recent: previous?.recent ?? new Set([id]), promoted: new Set(),
       lastPlayed: null, nextSeed: null, requestedSeed: null, buffer: null,
-      pending: null, publish: true,
+      pending: null, removedDuringRequest: new Set(), publish: true,
     } : null;
     this.suggestions = [];
     this.reason = null;
@@ -339,11 +371,16 @@ export class RadioQueue {
     session.pending = this.fetchLocal(seed, excluded, connectivity.online).then((response) => {
       if (session !== this.local || this.mode !== 'offline') return;
       if (session.lastPlayed && session.lastPlayed !== seed) return;
-      if (session.publish) this.applyLocal(session, response, seed);
-      else session.buffer = response;
+      const removed = session.removedDuringRequest;
+      const page = removed.has(seed)
+        ? { tracks: [], reason: 'seedUnavailable' }
+        : { ...response, tracks: response.tracks.filter((track) => !removed.has(track.youtubeId!)) };
+      if (session.publish) this.applyLocal(session, page, seed);
+      else session.buffer = page;
     }).catch(() => {
       if (session === this.local) this.phase = 'error';
     }).finally(() => {
+      session.removedDuringRequest.clear();
       session.pending = null;
       if (session === this.local && session.lastPlayed && session.lastPlayed !== seed)
         this.prepareLocal(null, session.publish);

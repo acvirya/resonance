@@ -146,24 +146,38 @@ test('the player Next button promotes the first Up Next track at the end of the 
   await expect(upNext.getByRole('button', { name: 'Play Radio B from Up Next', exact: true })).toBeVisible();
 });
 
-test('offline Up Next refreshes after removing a suggested track from Collections', async ({ page }) => {
+test('offline Up Next keeps its order when the playing seed and a suggestion leave Collections', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 });
-  await installTauriFixture(page, { platform: 'windows', trackCount: 3, localRecommendations: true });
+  await installTauriFixture(page, { platform: 'windows', trackCount: 4, localRecommendations: true });
   await page.goto('/collections');
   await page.getByRole('row', { name: 'Play Song 00000', exact: true }).dblclick();
   const panel = page.getByRole('complementary', { name: 'Queue' });
   await panel.getByRole('button', { name: 'Offline', exact: true }).click();
   const upNext = panel.getByRole('list', { name: 'Up Next' });
-  await expect(upNext.getByRole('button', { name: 'Play Song 00001 from Up Next' })).toBeVisible();
+  const playing = panel.getByRole('list', { name: 'Playing queue' });
+  const recommendations = upNext.getByRole('listitem');
+  await expect(recommendations).toContainText(['Song 00001', 'Song 00002', 'Song 00003']);
 
-  await page.getByRole('row', { name: 'Play Song 00001', exact: true }).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
-  const confirmation = page.getByRole('alertdialog');
-  await expect(confirmation).toContainText('recommendation');
-  await confirmation.getByRole('button', { name: 'Remove from Collections', exact: true }).click();
-  await expect(upNext.getByRole('button', { name: 'Play Song 00001 from Up Next' })).toHaveCount(0);
-  await expect(upNext.getByRole('button', { name: 'Play Song 00002 from Up Next' })).toBeVisible();
-  await expect(panel.getByRole('list', { name: 'Playing queue' }).getByRole('listitem')).toHaveCount(1);
+  async function removeFromCollections(track: ReturnType<typeof page.getByRole>) {
+    await track.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
+    const confirmation = page.getByRole('alertdialog');
+    await expect(confirmation).toContainText('recommendation');
+    await confirmation.getByRole('button', { name: 'Remove from Collections', exact: true }).click();
+    await expect(confirmation).toHaveCount(0);
+  }
+
+  await removeFromCollections(playing.getByRole('button', { name: 'Play Song 00000', exact: true }));
+  await expect(page.getByRole('row', { name: /Song 00000/ })).toHaveCount(0);
+  await expect(recommendations).toContainText(['Song 00001', 'Song 00002', 'Song 00003']);
+  await expect(playing.getByRole('button', { name: 'Play Song 00000', exact: true })).toHaveAttribute('data-current', 'true');
+
+  await removeFromCollections(page.getByRole('row', { name: 'Play Song 00002', exact: true }));
+  await expect(recommendations).toHaveCount(2);
+  await expect(recommendations).toContainText(['Song 00001', 'Song 00003']);
+  expect(await page.evaluate(() => (window as unknown as {
+    __calls: { command: string }[];
+  }).__calls.filter((call) => call.command === 'recommendation_local'))).toHaveLength(1);
 });
 
 test('queue search retains original indices for removal and playback in a large queue', async ({

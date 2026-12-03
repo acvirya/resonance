@@ -108,7 +108,7 @@
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releaseMembership = library.subscribeMembership((tracks) => {
       void downloads.updateAutomaticMembership(tracks).catch((error) => toasts.show(error));
-      if (tracks.some((track) => track.inLibrary === false)) queue.radio.refreshLocal();
+      queue.radio.removeLocalCandidates(tracks);
     });
     const releasePlayback = connectPlaybackSession();
     const releaseRadio = queue.radio.connect();
