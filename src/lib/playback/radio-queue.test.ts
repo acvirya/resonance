@@ -59,6 +59,31 @@ it('discards a stale local result when switching sources and clears results when
   expect(fetchRadio).toHaveBeenCalledTimes(1);
 });
 
+it('refreshes offline suggestions and ignores results requested before a removal', async () => {
+  const removed = song(1);
+  const oldPage = { tracks: [removed], reason: null };
+  let finish!: (page: typeof oldPage) => void;
+  const pending = new Promise<typeof oldPage>((resolve) => { finish = resolve; });
+  const fetchLocal = vi.fn()
+    .mockResolvedValueOnce(oldPage)
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce({ tracks: [song(2)], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline', song(0));
+  await radio.waitForNext();
+  expect(radio.suggestions).toEqual([removed]);
+
+  radio.refreshLocal();
+  expect(radio.suggestions).toEqual([]);
+  radio.refreshLocal();
+  await radio.waitForNext();
+  finish(oldPage);
+  await pending;
+  expect(radio.suggestions).toEqual([song(2)]);
+  expect(radio.take(removed)).toBeUndefined();
+});
+
 it('keeps a small visible queue, continues with the same seed, and deduplicates across pages', async () => {
   const seed = song(0);
   const manual = song(1);

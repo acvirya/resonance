@@ -73,7 +73,7 @@ export class RadioQueue {
 
   connect(): () => void {
     const unsubscribe = connectivity.subscribe(() => {
-      if (this.mode === 'offline') this.resetLocalForConnectivity();
+      if (this.mode === 'offline') this.refreshLocal();
       else if (connectivity.online) this.retry();
     });
     const unsubscribePrefs = recommendationPreferences.connect((settings) => {
@@ -246,7 +246,8 @@ export class RadioQueue {
     }
   }
 
-  private resetLocalForConnectivity(): void {
+  refreshLocal(): void {
+    if (this.mode !== 'offline') return;
     for (const track of this.suggestions) {
       if (track.youtubeId) this.local?.recent.delete(track.youtubeId);
     }

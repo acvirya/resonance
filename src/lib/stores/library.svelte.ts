@@ -24,7 +24,7 @@ export class LibraryStore {
   revision = $state(0);
   pendingRemoval = $state<Track | null>(null);
   private known = new SvelteMap<string, Track>();
-  private downloadMembership = new Set<(tracks: Track[]) => void>();
+  private membershipListeners = new Set<(tracks: Track[]) => void>();
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private readonly downloadStore?: Pick<DownloadStore, 'withCancelledSources'>) {}
   batch(
@@ -47,7 +47,7 @@ export class LibraryStore {
           });
           this.applyTracks(saved.tracks);
           if (['add', 'remove', 'playlist-add'].includes(action))
-            this.publishDownloadMembership(saved.tracks);
+            this.publishMembership(saved.tracks);
           return saved;
         };
         if (action !== 'remove' && action !== 'delete-download') return mutate();
@@ -65,12 +65,12 @@ export class LibraryStore {
   applyTrack(track: Track): void {
     this.applyTracks([track]);
   }
-  subscribeDownloadMembership(callback: (tracks: Track[]) => void): () => void {
-    this.downloadMembership.add(callback);
-    return () => this.downloadMembership.delete(callback);
+  subscribeMembership(callback: (tracks: Track[]) => void): () => void {
+    this.membershipListeners.add(callback);
+    return () => this.membershipListeners.delete(callback);
   }
-  publishDownloadMembership(tracks: Track[]): void {
-    for (const callback of this.downloadMembership) callback(tracks);
+  private publishMembership(tracks: Track[]): void {
+    for (const callback of this.membershipListeners) callback(tracks);
   }
   private applyTracks(tracks: Track[]): void {
     if (!tracks.length) return;
@@ -102,7 +102,7 @@ export class LibraryStore {
     const updated = await result;
     if (updated) {
       this.applyTrack(updated);
-      if (action === 'add' || action === 'favorite') this.publishDownloadMembership([updated]);
+      if (action === 'add' || action === 'favorite') this.publishMembership([updated]);
     }
     if (['add', 'favorite', 'metadata'].includes(action)) await undo.refresh();
     return updated ?? track;

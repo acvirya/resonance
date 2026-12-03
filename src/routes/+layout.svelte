@@ -105,8 +105,9 @@
   onMount(() => {
     const releaseConnectivity = connectivity.connect();
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
-    const releaseDownloadMembership = library.subscribeDownloadMembership((tracks) => {
+    const releaseMembership = library.subscribeMembership((tracks) => {
       void downloads.updateAutomaticMembership(tracks).catch((error) => toasts.show(error));
+      if (tracks.some((track) => track.inLibrary === false)) queue.radio.refreshLocal();
     });
     const releasePlayback = connectPlaybackSession();
     const releaseRadio = queue.radio.connect();
@@ -133,7 +134,7 @@
       releasePreparation();
       releaseConnectivity();
       releaseDownloadsConnectivity();
-      releaseDownloadMembership();
+      releaseMembership();
       disposed = true;
       release();
     };

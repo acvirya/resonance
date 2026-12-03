@@ -36,6 +36,7 @@ export async function installTauriFixture(
     updateConfigured?: boolean;
     updateInstallFailure?: boolean;
     radioPages?: string[][];
+    localRecommendations?: boolean;
     extractionGpu?: { device: string; packageAvailable: boolean };
   } = {},
 ) {
@@ -106,6 +107,7 @@ export async function installTauriFixture(
       updateConfigured,
       updateInstallFailure,
       radioPages,
+      localRecommendations,
       extractionGpu,
     }) => {
       let cancelAudit: (() => void) | undefined;
@@ -244,7 +246,7 @@ export async function installTauriFixture(
       let loaded: string | null = null;
       let maximized = false;
       let recommendationSettings = {
-        offlineEnabled: false,
+        offlineEnabled: localRecommendations,
         extractionEnabled: false,
         preferGpu: sessionStorage.getItem('fixture-extraction-gpu') !== 'false',
         arousalBelow: 1,
@@ -627,6 +629,13 @@ export async function installTauriFixture(
                 return platform;
               case 'recommendation_settings':
                 return recommendationSettings;
+              case 'recommendation_local': {
+                const excluded = new Set([args.seed, ...(args.excluded as string[])]);
+                return {
+                  tracks: all().filter((track) => track.inLibrary && !excluded.has(track.youtubeId)),
+                  reason: null,
+                };
+              }
               case 'recommendation_set_settings':
                 recommendationSettings = { ...recommendationSettings, ...args.value as typeof recommendationSettings };
                 sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.preferGpu));
@@ -1209,6 +1218,7 @@ export async function installTauriFixture(
       updateConfigured: options.updateConfigured ?? false,
       updateInstallFailure: options.updateInstallFailure ?? false,
       radioPages: options.radioPages ?? [],
+      localRecommendations: options.localRecommendations ?? false,
       extractionGpu: options.extractionGpu ?? null,
       platform: options.platform,
       trackCount: options.trackCount ?? 1,
