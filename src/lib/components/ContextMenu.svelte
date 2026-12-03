@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { contextMenu } from '$lib/stores/contextMenu.svelte';
+  import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
   import PlaylistPicker from './PlaylistPicker.svelte';
   import { ChevronRight } from 'lucide-svelte';
   import type { Track } from '$lib/types/music';
@@ -7,13 +7,43 @@
   let selected = $state<{
     tracks: Track[];
     anchor: HTMLElement;
-    focus: boolean;
+    pinned: boolean;
   } | null>(null);
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    if (!contextMenu.isOpen) selected = null;
+    contextMenu.items;
+    selected = null;
+    return cancelPreviewClose;
   });
+  function cancelPreviewClose() {
+    clearTimeout(previewTimer);
+  }
+
+  function preview(item: ContextMenuItem, event: PointerEvent & { currentTarget: HTMLButtonElement }) {
+    if (event.pointerType !== 'mouse' || selected?.pinned) return;
+    cancelPreviewClose();
+    if (!item.playlistTracks || item.disabled || window.innerWidth < 640) {
+      selected = null;
+    } else if (selected?.anchor !== event.currentTarget) {
+      selected = { tracks: item.playlistTracks, anchor: event.currentTarget, pinned: false };
+    }
+  }
+
+  function leavePreview(event: PointerEvent) {
+    if (event.pointerType !== 'mouse' || !selected || selected.pinned) return;
+    cancelPreviewClose();
+    // Allow the pointer to cross the gap between the trigger and the picker.
+    previewTimer = setTimeout(() => (selected = null), 150);
+  }
+
+  function openPicker(tracks: Track[], anchor: HTMLElement) {
+    cancelPreviewClose();
+    selected = { tracks, anchor, pinned: true };
+  }
+
   function back() {
     const anchor = selected?.anchor;
+    cancelPreviewClose();
     selected = null;
     anchor?.focus({ preventScroll: true });
   }
@@ -53,11 +83,7 @@
     const item = contextMenu.items[Number(buttons[index]?.dataset.menuIndex)];
     if (event.key === 'ArrowRight' && item?.playlistTracks) {
       event.preventDefault();
-      selected = {
-        tracks: item.playlistTracks,
-        anchor: buttons[index],
-        focus: true,
-      };
+      openPicker(item.playlistTracks, buttons[index]);
       return;
     }
     const next =
@@ -118,28 +144,15 @@
         data-menu-index={index}
         disabled={item.disabled}
         aria-haspopup={item.playlistTracks ? 'menu' : undefined}
-        aria-expanded={item.playlistTracks ? !!selected : undefined}
-        onpointerenter={(e) => {
-          if (
-            item.playlistTracks &&
-            !selected &&
-            e.pointerType === 'mouse' &&
-            window.innerWidth >= 640
-          )
-            selected = {
-              tracks: item.playlistTracks,
-              anchor: e.currentTarget,
-              focus: false,
-            };
+        aria-expanded={item.playlistTracks ? selected?.anchor.dataset.menuIndex === String(index) : undefined}
+        onpointerenter={(event) => preview(item, event)}
+        onpointerleave={(event) => {
+          if (selected?.anchor === event.currentTarget) leavePreview(event);
         }}
         onclick={(e) => {
           if (item.disabled) return;
           if (item.playlistTracks) {
-            selected = {
-              tracks: item.playlistTracks,
-              anchor: e.currentTarget,
-              focus: true,
-            };
+            openPicker(item.playlistTracks, e.currentTarget);
             return;
           }
           try {
@@ -164,10 +177,16 @@
       </button>
     {/each}
   </div>
-  {#if selected}{#key selected}<PlaylistPicker
+  {#if selected}
+    {#key selected}
+      <PlaylistPicker
         tracks={selected.tracks}
         anchor={selected.anchor}
-        autofocus={selected.focus}
+        autofocus={selected.pinned}
         onback={back}
-      />{/key}{/if}
+        onpointerenter={cancelPreviewClose}
+        onpointerleave={leavePreview}
+      />
+    {/key}
+  {/if}
 {/if}

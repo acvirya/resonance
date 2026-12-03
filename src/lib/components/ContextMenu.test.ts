@@ -29,6 +29,24 @@ it('runs a chosen action once and closes the menu', async () => {
   expect(contextMenu.isOpen).toBe(false);
 });
 
+it('keeps the clicked playlist submenu open when hovering a sibling', async () => {
+  contextMenu.open(new MouseEvent('click'), [
+    { label: 'Add to playlist', playlistTracks: [], action: vi.fn() },
+    { label: 'Queue Next', action: vi.fn() },
+  ]);
+  render(ContextMenu);
+  const trigger = screen.getByRole('menuitem', { name: 'Add to playlist' });
+  const sibling = screen.getByRole('menuitem', { name: 'Queue Next' });
+  await fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await fireEvent.pointerEnter(sibling, { pointerType: 'mouse' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await fireEvent.click(trigger);
+  await fireEvent.pointerEnter(sibling, { pointerType: 'mouse' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  contextMenu.close();
+});
+
 it('skips disabled actions when focusing and navigating the menu', async () => {
   const download = vi.fn();
   contextMenu.open(new MouseEvent('click'), [

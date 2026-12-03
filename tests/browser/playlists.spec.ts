@@ -69,6 +69,45 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   });
 }
 
+test('playlist picker follows hover until its trigger is explicitly clicked', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture' }).click({
+    button: 'right',
+    position: { x: 200, y: 20 },
+  });
+  const trigger = page.getByRole('menuitem', { name: 'Add to playlist', exact: true });
+  const picker = page.getByRole('menu', { name: 'Add to playlist', exact: true });
+  const sibling = page.getByRole('menuitem', { name: 'Queue Next', exact: true });
+  await trigger.hover();
+  await expect(picker).toBeVisible();
+  const bounds = (await picker.boundingBox())!;
+  const origin = (await trigger.boundingBox())!;
+  const y = origin.y + origin.height / 2;
+  await page.mouse.move(bounds.x + 15, y, { steps: 3 });
+  await expect(picker.and(page.locator(':hover'))).toBeVisible();
+  await page.clock.install();
+  await page.clock.fastForward(200);
+  await expect(picker).toBeVisible();
+  await sibling.hover();
+  await expect(picker).toHaveCount(0);
+
+  await trigger.hover();
+  await expect(picker).toBeVisible();
+  await page.mouse.move(10, 70);
+  await expect(picker).toHaveCount(0);
+
+  await trigger.click();
+  await expect(page.getByLabel('Search destination playlists')).toBeFocused();
+  await sibling.hover();
+  await page.mouse.move(10, 70);
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
 test('playlist artwork selects the first available cover and can be overridden and reset', async ({
   page,
 }) => {

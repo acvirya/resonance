@@ -9,11 +9,15 @@
     anchor,
     autofocus = true,
     onback,
+    onpointerenter,
+    onpointerleave,
   }: {
     tracks: Track[];
     anchor: HTMLElement;
     autofocus?: boolean;
     onback: () => void;
+    onpointerenter: (event: PointerEvent) => void;
+    onpointerleave: (event: PointerEvent) => void;
   } = $props();
   let membership = $state.raw<Set<string> | null>(null);
   let readFailed = $state(false);
@@ -117,6 +121,8 @@
   aria-label="Add to playlist"
   tabindex="-1"
   onkeydown={keydown}
+  {onpointerenter}
+  {onpointerleave}
   onclick={(e) => e.stopPropagation()}
   oncontextmenu={(e) => {
     e.preventDefault();
