@@ -96,10 +96,25 @@ it('stores canonical display metadata without paths, proxy URLs or foreign audio
   expect(persistedTrack({ ...track, source: 'local' })).toBeNull();
   expect(persistedTrack({ ...track, youtubeId: '../../x' })).toBeNull();
   expect(persistedTrack({ ...track, duration: Infinity })?.duration).toBe(0);
-  expect(
-    persistedTrack({ ...track, coverUrl: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' })
-      ?.coverUrl,
-  ).toContain('i.ytimg.com');
+});
+
+it.each([
+  'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+  'https://lh3.googleusercontent.com/artwork=w544-h544',
+  'https://yt3.googleusercontent.com/artwork',
+  'https://yt3.ggpht.com/artwork',
+])('keeps artwork from %s across playback sessions', (coverUrl) => {
+  expect(persistedTrack({ ...track, coverUrl })?.coverUrl).toBe(coverUrl);
+});
+
+it.each([
+  'http://lh3.googleusercontent.com/artwork',
+  'https://lh3.googleusercontent.com.example.com/artwork',
+  'https://notgoogleusercontent.com/artwork',
+  'https://user:secret@yt3.googleusercontent.com/artwork',
+  'data:image/png;base64,cover',
+])('does not persist artwork from %s', (coverUrl) => {
+  expect(persistedTrack({ ...track, coverUrl })?.coverUrl).toBeUndefined();
 });
 
 it('recovers from missing, corrupted and partially invalid checkpoints', () => {

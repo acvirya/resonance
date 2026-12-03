@@ -37,7 +37,12 @@ export function persistedTrack(value: unknown): Track | null {
   if (typeof track.coverUrl === 'string') {
     try {
       const url = new URL(track.coverUrl);
-      if (url.protocol === 'https:' && /(^|\.)ytimg\.com$/.test(url.hostname))
+      if (
+        url.protocol === 'https:' &&
+        !url.username &&
+        !url.password &&
+        /(^|\.)(ytimg\.com|googleusercontent\.com|ggpht\.com)$/.test(url.hostname)
+      )
         result.coverUrl = url.href;
     } catch {
       /* Display metadata is optional. */
