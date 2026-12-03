@@ -129,6 +129,23 @@ test('prebuffers and promotes Up Next tracks, then refills without duplicating t
   await expect(drawer.getByText('Start playback to load recommendations.')).toBeVisible();
 });
 
+test('the player Next button promotes the first Up Next track at the end of the queue', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await installTauriFixture(page, { platform: 'windows', radioPages: [['Radio A', 'Radio B']] });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).dblclick();
+  const panel = page.getByRole('complementary', { name: 'Queue' });
+  const playing = panel.getByRole('list', { name: 'Playing queue' });
+  const upNext = panel.getByRole('list', { name: 'Up Next' });
+  await expect(playing.getByRole('listitem')).toHaveCount(1);
+  await expect(upNext.getByRole('button', { name: 'Play Radio A from Up Next', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(playing.getByRole('button', { name: 'Play Radio A', exact: true })).toHaveAttribute('data-current', 'true');
+  await expect(playing.getByRole('listitem')).toHaveCount(2);
+  await expect(upNext.getByRole('button', { name: 'Play Radio A from Up Next', exact: true })).toHaveCount(0);
+  await expect(upNext.getByRole('button', { name: 'Play Radio B from Up Next', exact: true })).toBeVisible();
+});
+
 test('queue search retains original indices for removal and playback in a large queue', async ({
   page,
 }) => {
