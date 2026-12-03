@@ -527,6 +527,37 @@ mod tests {
         }
     }
     #[test]
+    fn install_replaces_legacy_notification_trigger_and_preserves_pending_membership_loss() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let mut db = cat.connect().unwrap();
+        track(&db, A, true);
+        asset(&cat, &db, A, &"a".repeat(64));
+        db.execute("UPDATE tracks SET in_library=0 WHERE youtube_id=?1", [A])
+            .unwrap();
+        let membership_lost = |db: &Connection| -> i64 {
+            db.query_row(
+                "SELECT membership_lost FROM feature_dirty WHERE youtube_id=?1",
+                [A],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let lost = membership_lost(&db);
+        db.execute_batch(
+            "DROP TRIGGER feature_asset_change;
+             CREATE TRIGGER feature_asset_change AFTER UPDATE OF json ON assets BEGIN
+               INSERT OR IGNORE INTO feature_dirty(youtube_id) VALUES(new.youtube_id);
+             END;",
+        )
+        .unwrap();
+
+        install(&mut db).unwrap();
+        asset(&cat, &db, A, &"b".repeat(64));
+        assert_eq!(membership_lost(&db), lost);
+    }
+
+    #[test]
     fn tracks_membership_hash_recovery_and_reuses_payload() {
         let root = tempfile::tempdir().unwrap();
         let cat = Catalogue::new(root.path()).unwrap();

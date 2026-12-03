@@ -72,13 +72,24 @@ CREATE TABLE IF NOT EXISTS feature_scan (
   finished INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TRIGGER IF NOT EXISTS feature_membership_insert AFTER INSERT ON tracks
+-- Replace legacy triggers on existing catalogues. A parent UPSERT's update
+-- branch can override a trigger's INSERT OR IGNORE. Use a targeted DO NOTHING
+-- to keep the pending notification (including its membership loss timestamp).
+DROP TRIGGER IF EXISTS feature_membership_insert;
+DROP TRIGGER IF EXISTS feature_source_insert;
+DROP TRIGGER IF EXISTS feature_asset_insert;
+DROP TRIGGER IF EXISTS feature_asset_change;
+DROP TRIGGER IF EXISTS feature_asset_delete;
+
+CREATE TRIGGER feature_membership_insert AFTER INSERT ON tracks
 WHEN new.in_library = 1 AND new.removed = 0 BEGIN
-  INSERT OR IGNORE INTO feature_dirty(youtube_id) VALUES(new.youtube_id);
+  INSERT INTO feature_dirty(youtube_id) VALUES(new.youtube_id)
+  ON CONFLICT(youtube_id) DO NOTHING;
 END;
-CREATE TRIGGER IF NOT EXISTS feature_source_insert AFTER INSERT ON tracks
+CREATE TRIGGER feature_source_insert AFTER INSERT ON tracks
 WHEN EXISTS(SELECT 1 FROM assets WHERE youtube_id=new.youtube_id) BEGIN
-  INSERT OR IGNORE INTO feature_dirty(youtube_id) VALUES(new.youtube_id);
+  INSERT INTO feature_dirty(youtube_id) VALUES(new.youtube_id)
+  ON CONFLICT(youtube_id) DO NOTHING;
 END;
 CREATE TRIGGER IF NOT EXISTS feature_membership_change AFTER UPDATE OF in_library, removed ON tracks
 WHEN (old.in_library = 1 AND old.removed = 0) != (new.in_library = 1 AND new.removed = 0) BEGIN
@@ -86,20 +97,20 @@ WHEN (old.in_library = 1 AND old.removed = 0) != (new.in_library = 1 AND new.rem
     new.youtube_id, CASE WHEN new.in_library = 0 OR new.removed = 1 THEN unixepoch()*1000 END
   ) ON CONFLICT(youtube_id) DO UPDATE SET membership_lost=excluded.membership_lost;
 END;
-CREATE TRIGGER IF NOT EXISTS feature_asset_insert AFTER INSERT ON assets BEGIN
-  INSERT OR IGNORE INTO feature_dirty(youtube_id) SELECT new.youtube_id WHERE EXISTS(
+CREATE TRIGGER feature_asset_insert AFTER INSERT ON assets BEGIN
+  INSERT INTO feature_dirty(youtube_id) SELECT new.youtube_id WHERE EXISTS(
     SELECT 1 FROM tracks WHERE youtube_id=new.youtube_id
-  );
+  ) ON CONFLICT(youtube_id) DO NOTHING;
 END;
-CREATE TRIGGER IF NOT EXISTS feature_asset_change AFTER UPDATE OF json ON assets
+CREATE TRIGGER feature_asset_change AFTER UPDATE OF json ON assets
 WHEN json_extract(old.json,'$.sha256') IS NOT json_extract(new.json,'$.sha256')
      OR old.pinned != new.pinned BEGIN
-  INSERT OR IGNORE INTO feature_dirty(youtube_id) SELECT new.youtube_id WHERE EXISTS(
+  INSERT INTO feature_dirty(youtube_id) SELECT new.youtube_id WHERE EXISTS(
     SELECT 1 FROM tracks WHERE youtube_id=new.youtube_id
-  );
+  ) ON CONFLICT(youtube_id) DO NOTHING;
 END;
-CREATE TRIGGER IF NOT EXISTS feature_asset_delete AFTER DELETE ON assets BEGIN
-  INSERT OR IGNORE INTO feature_dirty(youtube_id) SELECT old.youtube_id WHERE EXISTS(
+CREATE TRIGGER feature_asset_delete AFTER DELETE ON assets BEGIN
+  INSERT INTO feature_dirty(youtube_id) SELECT old.youtube_id WHERE EXISTS(
     SELECT 1 FROM tracks WHERE youtube_id=old.youtube_id
-  );
+  ) ON CONFLICT(youtube_id) DO NOTHING;
 END;

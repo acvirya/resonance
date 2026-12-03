@@ -8,6 +8,56 @@ use tauri_app_lib::{
 fn track(id: &str, title: &str) -> Track {
     serde_json::from_value(serde_json::json!({"id":"legacy","source":"youtube","youtubeId":id,"title":title,"duration":120})).unwrap()
 }
+
+#[tokio::test]
+async fn automatic_download_pins_cached_audio_after_adding_to_collections() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
+    let id = "abcdefghijk";
+    let song = track(id, "Cached track");
+    db.remember(song.clone(), "remember").unwrap();
+    let source = dir.path().join("staging/source");
+    std::fs::write(&source, b"audio").unwrap();
+    let storage = db.storage();
+    let cached = storage
+        .publish(
+            id,
+            &source,
+            "m4a",
+            "audio/mp4",
+            false,
+            storage.generation(id).unwrap().unwrap(),
+            None,
+        )
+        .unwrap();
+
+    assert!(db.remember(song, "add").unwrap().in_library);
+    let scope = AutomaticDownloadScope::Collections;
+    let candidates = db.automatic_download_candidates(scope, None).unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].youtube_id.as_deref(), Some(id));
+    let path = storage.asset_dir(id).join(format!("{}.m4a", cached.sha256));
+    let downloaded = storage
+        .publish_with(
+            id,
+            &path,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.prepare_automatic_download(id, scope).unwrap(),
+            None,
+            &Publication::Automatic,
+        )
+        .unwrap();
+    assert_eq!(downloaded.sha256, cached.sha256);
+    assert!(db.get(id).unwrap().unwrap().downloaded);
+    assert!(
+        db.automatic_download_candidates(scope, None)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn automatic_download_pages_skip_pinned_audio_and_require_current_membership() {
     use AutomaticDownloadScope::{Collections, Favorites};
