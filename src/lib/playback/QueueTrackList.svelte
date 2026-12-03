@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, MoreHorizontal } from 'lucide-svelte';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import TrackCover from '$lib/components/TrackCover.svelte';
   import TrackAvailability from '$lib/components/TrackAvailability.svelte';
   import TrackSelectionBar from '$lib/components/TrackSelectionBar.svelte';
@@ -35,6 +35,7 @@
   let suppressClick = false;
   let moveFrom = $state(-1);
   let dropAt = $state(-1);
+  let initialIndex = $state(-1);
   let press: {
     id: number; x: number; y: number; index: number; last: number; mouse: boolean;
     track: Track; timer?: ReturnType<typeof setTimeout>; mode?: 'select' | 'move';
@@ -43,6 +44,10 @@
   $effect(() => {
     selection.retain(order);
     if (press && order[press.index] !== key(press.track)) finishPress();
+  });
+  onMount(() => {
+    if (playing && !filtered && queue.currentTrack)
+      initialIndex = order.indexOf(queue.currentTrack.queueEntryId!);
   });
   onDestroy(finishPress);
 
@@ -216,6 +221,7 @@
     rowHeight={54}
       label={playing ? 'Playing queue' : 'Up Next'}
     scrollContainer="[data-queue-scroll]"
+    scrollToIndex={initialIndex}
     {stickyHeader}
     {bottomInset}
   >

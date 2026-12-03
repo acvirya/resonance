@@ -127,6 +127,11 @@ test('virtualizes a large playlist and queue while preserving removal, playback 
   await expect(last).toBeFocused();
   await last.dblclick();
   await expect(last).toHaveAttribute('data-current', 'true');
+  await page.getByRole('button', { name: 'Dismiss playing tracks' }).click({ position: { x: 30, y: 100 } });
+  await expect(queue).toHaveCount(0);
+  await page.getByRole('button', { name: 'Toggle Queue', exact: true }).click();
+  await expect(last).toHaveAttribute('data-current', 'true');
+  await expect(last).toBeInViewport();
 });
 
 test('keeps selection across ranges and supports Shift selection over an unloaded range', async ({

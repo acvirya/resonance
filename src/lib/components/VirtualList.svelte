@@ -122,8 +122,9 @@
   $effect(() => {
     const index = scrollToIndex;
     if (viewport && scrollHost && index >= 0) {
-      scrollHost.scrollTop =
-        offset() + Math.max(0, index * rowHeight - scrollHost.clientHeight / 2 + rowHeight / 2);
+      scrollHost.scrollTop = Math.max(
+        0, offset() + index * rowHeight - scrollHost.clientHeight / 2 + rowHeight / 2,
+      );
       measure();
     }
   });
