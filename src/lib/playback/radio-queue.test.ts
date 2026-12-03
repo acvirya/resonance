@@ -194,6 +194,64 @@ it('prunes a removed candidate from the prefetched offline batch before publishi
   expect(fetchLocal).toHaveBeenCalledTimes(2);
 });
 
+it('restarts an unpublished local request if connectivity changes while it is running', async () => {
+  type Page = { tracks: Track[]; reason: null };
+  let finish!: (page: Page) => void;
+  const fetchLocal = vi.fn()
+    .mockImplementationOnce(() => new Promise<Page>((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce({ tracks: [song(2)], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline', song(0));
+  const ready = radio.waitForNext();
+
+  connectivity.online = false;
+  finish({ tracks: [song(1)], reason: null });
+  await ready;
+
+  expect(radio.suggestions).toEqual([song(2)]);
+  expect(fetchLocal.mock.calls.map(([, , online]) => online)).toEqual([true, false]);
+});
+
+it('retries a failed local batch from the same seed without replacing suggestions', async () => {
+  const fetchLocal = vi.fn()
+    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline', song(0));
+  await radio.waitForNext();
+  expect(radio.phase).toBe('error');
+
+  radio.retry();
+  await radio.waitForNext();
+  radio.retry();
+  expect(radio.suggestions).toEqual([song(1), song(2)]);
+  expect(fetchLocal.mock.calls.map(([seed]) => seed)).toEqual([song(0).youtubeId, song(0).youtubeId]);
+});
+
+it('applies an arousal range change to the next local batch', async () => {
+  const fetchLocal = vi.fn()
+    .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null })
+    .mockResolvedValueOnce({ tracks: [song(3)], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline', song(0));
+  await radio.waitForNext();
+  radio.configureOffline(true, 2, 2);
+
+  expect(radio.suggestions).toEqual([song(1), song(2)]);
+  expect(fetchLocal).toHaveBeenCalledTimes(1);
+  for (const track of [...radio.suggestions]) {
+    radio.take(track);
+    radio.recordPlayed(track);
+  }
+  radio.prepareLocal(song(2), true);
+  await radio.waitForNext();
+  expect(radio.suggestions).toEqual([song(3)]);
+  expect(fetchLocal.mock.calls.at(-1)?.[0]).toBe(song(2).youtubeId);
+});
+
 it('keeps a small visible queue, continues with the same seed, and deduplicates across pages', async () => {
   const seed = song(0);
   const manual = song(1);

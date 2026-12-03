@@ -526,9 +526,12 @@ it('clearing the queue invalidates a pending end-of-track radio promotion', asyn
   expect(radio.suggestions).toEqual([]);
 });
 
-it('only promotes suggestions with saved audio when continuing offline', async () => {
+it.each(['radio', 'offline'] as const)('only promotes %s suggestions with saved audio when disconnected', async (mode) => {
   const fetchPage = vi.fn().mockResolvedValue({ tracks: tracks.slice(1), continuation: null });
-  const radio = new RadioQueue(fetchPage);
+  const fetchLocal = vi.fn().mockResolvedValue({ tracks: tracks.slice(1), reason: null });
+  const radio = new RadioQueue(fetchPage, fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode(mode);
   const queue = new QueueStore(radio);
   await queue.playTrackSolo(tracks[0]);
   await vi.waitFor(() => expect(radio.suggestions).toHaveLength(2));
@@ -539,7 +542,7 @@ it('only promotes suggestions with saved audio when continuing offline', async (
   expect(await queue.playNext(true, `youtube:${tracks[0].youtubeId}`)).toBe(true);
   expect(queue.currentTrack?.youtubeId).toBe(tracks[2].youtubeId);
   expect(radio.suggestions).toEqual([tracks[1]]);
-  expect(fetchPage).toHaveBeenCalledTimes(1);
+  expect(mode === 'radio' ? fetchPage : fetchLocal).toHaveBeenCalledTimes(1);
 });
 it('stops automatic navigation at the end and honors repeat one', async () => {
   const queue = new QueueStore();

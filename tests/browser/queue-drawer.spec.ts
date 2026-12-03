@@ -180,6 +180,29 @@ test('offline Up Next keeps its order when the playing seed and a suggestion lea
   }).__calls.filter((call) => call.command === 'recommendation_local'))).toHaveLength(1);
 });
 
+test('a connection change keeps the published offline Up Next list', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await installTauriFixture(page, { platform: 'windows', trackCount: 4, localRecommendations: true });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).dblclick();
+  const panel = page.getByRole('complementary', { name: 'Queue' });
+  await panel.getByRole('button', { name: 'Offline', exact: true }).click();
+  const recommendations = panel.getByRole('list', { name: 'Up Next' }).getByRole('listitem');
+  const titles = ['Song 00001', 'Song 00002', 'Song 00003'];
+  await expect(recommendations).toContainText(titles);
+
+  for (const online of [false, true]) {
+    await page.evaluate((online) => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+      window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+    }, online);
+    await expect(recommendations).toContainText(titles);
+    expect(await page.evaluate(() => (window as unknown as {
+      __calls: { command: string }[];
+    }).__calls.filter((call) => call.command === 'recommendation_local'))).toHaveLength(1);
+  }
+});
+
 test('queue search retains original indices for removal and playback in a large queue', async ({
   page,
 }) => {

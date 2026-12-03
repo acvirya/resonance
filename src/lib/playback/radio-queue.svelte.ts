@@ -132,9 +132,12 @@ export class RadioQueue {
   }
 
   connect(): () => void {
+    let online = connectivity.online;
     const unsubscribe = connectivity.subscribe(() => {
-      if (this.mode === 'offline') this.refreshLocal();
-      else if (connectivity.online) this.retry();
+      if (online === connectivity.online) return;
+      online = connectivity.online;
+      if (this.mode === 'offline') this.updateLocalQuery();
+      else if (online) this.retry();
     });
     const unsubscribePrefs = recommendationPreferences.connect((settings) => {
       this.configureOffline(settings.offlineEnabled, settings.arousalBelow, settings.arousalAbove);
@@ -153,7 +156,7 @@ export class RadioQueue {
     this.range = range;
     this.offlineEnabled = enabled;
     if (!enabled && this.mode === 'offline') this.setMode('radio');
-    else if (changed && this.mode === 'offline') this.startLocal(this.lastActive);
+    else if (changed && this.mode === 'offline') this.updateLocalQuery();
   }
 
   setMode(mode: 'offline' | 'radio', active?: Track | null): void {
@@ -251,7 +254,11 @@ export class RadioQueue {
 
   retry(): void {
     if (this.mode === 'offline') {
-      this.startLocal(this.lastActive);
+      const local = this.local;
+      if (local && !local.pending && !this.suggestions.length) {
+        local.publish = true;
+        void this.requestLocal(local, local.lastPlayed ?? local.seed);
+      }
       return;
     }
     if (this.session) this.session.failed = false;
@@ -341,12 +348,15 @@ export class RadioQueue {
     this.requestLocal(local, seed);
   }
 
-  refreshLocal(): void {
-    if (this.mode !== 'offline') return;
-    for (const track of this.suggestions) {
-      if (track.youtubeId) this.local?.recent.delete(track.youtubeId);
+  private updateLocalQuery(): void {
+    const local = this.local;
+    // Updated filters apply to the next batch. Playback checks availability for published tracks.
+    if (!local || local.pending || this.suggestions.length) return;
+    if (local.buffer && local.nextSeed) {
+      void this.requestLocal(local, local.nextSeed);
+    } else if (this.phase === 'error' || (this.phase === 'empty' && this.reason !== 'seedUnavailable')) {
+      this.retry();
     }
-    if (this.local || this.lastActive) this.startLocal(this.lastActive);
   }
 
   private startLocal(id: string | null): void {
@@ -362,29 +372,44 @@ export class RadioQueue {
     if (this.local) this.requestLocal(this.local, id!);
   }
 
-  private requestLocal(session: LocalSession, seed: string): void {
+  private requestLocal(session: LocalSession, seed: string): Promise<void> {
     const excluded = [...new Set([...this.queued, ...session.recent])];
+    const online = connectivity.online;
+    const range = this.range;
+    const filtersChanged = () => online !== connectivity.online || range !== this.range;
     session.requestedSeed = seed;
     session.nextSeed = seed;
     session.buffer = null;
     this.phase = 'loading';
-    session.pending = this.fetchLocal(seed, excluded, connectivity.online).then((response) => {
+    session.pending = this.fetchLocal(seed, excluded, online).catch(() => null).then((response) => {
       if (session !== this.local || this.mode !== 'offline') return;
       if (session.lastPlayed && session.lastPlayed !== seed) return;
       const removed = session.removedDuringRequest;
-      const page = removed.has(seed)
+      const seedRemoved = removed.has(seed);
+      if (!seedRemoved && filtersChanged()) return;
+      const page = seedRemoved
         ? { tracks: [], reason: 'seedUnavailable' }
-        : { ...response, tracks: response.tracks.filter((track) => !removed.has(track.youtubeId!)) };
+        : response && {
+            ...response, tracks: response.tracks.filter((track) => !removed.has(track.youtubeId!)),
+          };
+      if (!page) {
+        this.phase = 'error';
+        return;
+      }
       if (session.publish) this.applyLocal(session, page, seed);
       else session.buffer = page;
-    }).catch(() => {
-      if (session === this.local) this.phase = 'error';
     }).finally(() => {
+      const seedRemoved = session.removedDuringRequest.has(seed);
       session.removedDuringRequest.clear();
       session.pending = null;
-      if (session === this.local && session.lastPlayed && session.lastPlayed !== seed)
+      if (session !== this.local) return;
+      if (session.lastPlayed && session.lastPlayed !== seed) {
         this.prepareLocal(null, session.publish);
+      } else if (!seedRemoved && filtersChanged()) {
+        return this.requestLocal(session, seed);
+      }
     });
+    return session.pending;
   }
 
   private applyLocal(session: LocalSession, response: LocalPage, seed: string): void {

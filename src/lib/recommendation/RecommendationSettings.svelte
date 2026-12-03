@@ -153,8 +153,8 @@
         else void save({ offlineEnabled: enabled });
       }}
     />
-    {@render numberInput('Arousal below current track', 'Allow recommendations this far below the current track’s energy score.', current.arousalBelow, 0, 8, (value) => void save({ arousalBelow: value }), 0.1)}
-    {@render numberInput('Arousal above current track', 'Allow recommendations this far above the current track’s energy score.', current.arousalAbove, 0, 8, (value) => void save({ arousalAbove: value }), 0.1)}
+    {@render numberInput('Arousal below current track', 'How far below the current track’s energy score the next recommendation batch can go.', current.arousalBelow, 0, 8, (value) => void save({ arousalBelow: value }), 0.1)}
+    {@render numberInput('Arousal above current track', 'How far above the current track’s energy score the next recommendation batch can go.', current.arousalAbove, 0, 8, (value) => void save({ arousalAbove: value }), 0.1)}
   </SettingsSection>
 
   {#if preferences.desktopExtractor}
