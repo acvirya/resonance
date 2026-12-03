@@ -77,8 +77,17 @@
   .track-row-focus:focus-visible {
     outline: none;
   }
-  .track-row-focus:not(.pointer-focus):focus-visible {
-    @apply bg-emerald-400/20;
+  .track-row:has(.track-row-focus:focus-visible):not([data-selected='true']) .track-row-title {
+    text-decoration: underline;
+  }
+  .track-row[data-playing='true'] {
+    @apply bg-emerald-400/5;
+  }
+  .track-row[data-selected='true'] {
+    @apply bg-emerald-400/15;
+  }
+  .track-row[data-selected='false'][data-playing='false']:hover {
+    @apply bg-zinc-900/70;
   }
   .page-content {
     @apply mx-auto w-full max-w-7xl min-w-0;

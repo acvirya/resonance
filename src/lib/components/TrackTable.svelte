@@ -40,7 +40,7 @@
   } = $props();
 
   const desktop = getUiPlatform() === 'desktop';
-  const selection = new TrackSelection();
+  const selection = new TrackSelection(resetSelection);
   const order = $derived(tracks.map((track) => track.id));
   const selectedRows = new SvelteMap<string, { track: Track; index: number }>();
   const selectedTracks = $derived(
@@ -58,6 +58,7 @@
   const selectedCount = $derived(selection.count(count));
   let anchor = -1;
   let selectionRequest = 0;
+  let pendingRange: AbortController | undefined;
   let stickyHeader = $state<HTMLDivElement>();
   let selectionBar = $state<TrackSelectionBar>();
   let list = $state<HTMLDivElement>();
@@ -75,27 +76,23 @@
     | undefined;
   let suppressClick = false;
   let pointerType = 'mouse';
-  let pointerFocusedTrack = $state<string>();
   $effect(() => {
     resetKey;
-    cancelPress();
-    clearSelection();
+    selection.clear();
   });
   $effect(() => {
     if (!source) selection.retain(order);
   });
-  $effect(() => {
-    if (!selection.active) {
-      selectedRows.clear();
-      anchor = -1;
-      selectionRequest++;
-    }
-  });
-  onDestroy(cancelPress);
-  function clearSelection() {
+  onDestroy(() => selection.clear());
+  function invalidateSelectionRead() {
     selectionRequest++;
+    pendingRange?.abort();
+    pendingRange = undefined;
+  }
+  function resetSelection() {
+    cancelPress();
+    invalidateSelectionRead();
     anchor = -1;
-    selection.clear();
     selectedRows.clear();
   }
   function remember(track: Track, index: number) {
@@ -103,13 +100,14 @@
   }
   function include(track: Track, index: number) {
     if (source) {
+      invalidateSelectionRead();
       anchor = index;
       if (!selection.allResults) remember(track, index);
     }
     selection.include(track.id, source ? [track.id] : order);
   }
   function selectOnly(track: Track, index: number) {
-    selectionRequest++;
+    invalidateSelectionRead();
     if (source) {
       anchor = index;
       selectedRows.clear();
@@ -120,9 +118,14 @@
   async function selectRange(from: number, to: number, additive: boolean) {
     const start = Math.min(from, to);
     const end = Math.max(from, to) + 1;
-    const request = ++selectionRequest;
-    const rows = await source?.read(start, end);
-    if (!rows || selectionRequest !== request || !selection.active) return;
+    invalidateSelectionRead();
+    selection.activate();
+    const request = new AbortController();
+    pendingRange = request;
+    const rows = await source?.read(start, end, request.signal);
+    if (request.signal.aborted) return;
+    pendingRange = undefined;
+    if (!rows) return;
     if (!additive) selectedRows.clear();
     selection.all(
       rows.map((track) => track.id),
@@ -132,7 +135,7 @@
   }
   function selectAll() {
     if (!count) return;
-    selectionRequest++;
+    invalidateSelectionRead();
     if (!source) return selection.all(order);
     selectedRows.clear();
     selection.selectAllResults();
@@ -175,7 +178,7 @@
     if (desktop && event.detail === 0 && !additive && !event.shiftKey) handlePlay(track);
     else if (selection.active || additive || event.shiftKey) {
       selectTrack(track, index, event.shiftKey, additive);
-      if (desktopMouse && !event.shiftKey && !selectedCount) clearSelection();
+      if (desktopMouse && !event.shiftKey && !selectedCount) selection.clear();
     } else handlePlay(track);
   }
   function doubleClickTrack(event: MouseEvent, track: Track) {
@@ -186,7 +189,7 @@
     if (!source) selection.select(track.id, order, range, additive);
     else if (range && anchor >= 0) void selectRange(anchor, index, additive);
     else {
-      selectionRequest++;
+      invalidateSelectionRead();
       anchor = index;
       selection.select(track.id, [track.id]);
       if (!selection.allResults) {
@@ -195,14 +198,30 @@
       }
     }
   }
+  function navigateSelection(from: number, to: number, extend: boolean) {
+    if (!source) {
+      if (extend) selection.extend(order, from, to);
+      else selection.selectOnly(order[to]);
+      return;
+    }
+    if (extend) {
+      if (anchor < 0) anchor = from;
+      void selectRange(anchor, to, false);
+    } else {
+      const track = source.get(to);
+      if (track) selectOnly(track, to);
+      else {
+        anchor = to;
+        void selectRange(to, to, false);
+      }
+    }
+  }
   function rowKey(event: KeyboardEvent, track: Track, index: number) {
     if (!desktop) return;
-    if (event.key !== 'Control' && event.key !== 'Meta' && event.key !== 'Shift')
-      pointerFocusedTrack = undefined;
     if (event.key === ' ') {
       event.preventDefault();
       selectTrack(track, index, event.shiftKey, event.ctrlKey || event.metaKey);
-      if (!event.shiftKey && !selectedCount) clearSelection();
+      if (!event.shiftKey && !selectedCount) selection.clear();
     }
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
     event.preventDefault();
@@ -238,15 +257,12 @@
     press.selecting = true;
     suppressClick = true;
   }
-  function startPress(event: PointerEvent, index: number, id: string) {
+  function startPress(event: PointerEvent, index: number) {
     if (!event.isPrimary || event.button !== 0) return;
     cancelPress();
     suppressClick = false;
     pointerType = event.pointerType || 'mouse';
-    if (desktop && pointerType === 'mouse') {
-      pointerFocusedTrack = id;
-      return;
-    }
+    if (desktop && pointerType === 'mouse') return;
     press = {
       pointerId: event.pointerId,
       touch: event.pointerType === 'touch',
@@ -292,8 +308,7 @@
     if (event.target instanceof HTMLInputElement) return;
     if (event.key === 'Escape' && selection.active) {
       event.stopPropagation();
-      cancelPress();
-      clearSelection();
+      selection.clear();
     }
     if (
       (desktop || selection.active) &&
@@ -407,6 +422,7 @@
   {#if count}
     <div
       bind:this={list}
+      use:selection.region
       use:preserveTouchDrag
       aria-busy={source?.pending || player.isLoading || queue.isNavigating}
     >
@@ -419,6 +435,7 @@
         label="Track list"
         pageScroll
         {stickyHeader}
+        onNavigate={desktop ? navigateSelection : undefined}
       >
         {#snippet children(track, index)}
           {@const current = isCurrentTrack(track)}
@@ -435,11 +452,9 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             oncontextmenu={(event) => rightClick(event, track, index)}
-            class="track-grid group relative isolate h-full items-center border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selected
-              ? 'bg-emerald-400/10'
-              : current
-                ? 'bg-emerald-400/5'
-                : 'hover:bg-zinc-900/70'}"
+            data-selected={selected}
+            data-playing={current}
+            class="track-row track-grid group relative isolate h-full items-center border-b border-zinc-900/50 px-2 text-sm sm:px-3"
           >
             <button
               role="row"
@@ -447,17 +462,13 @@
               type="button"
               onclick={(e) => clickTrack(e, track, index)}
               ondblclick={(e) => doubleClickTrack(e, track)}
-              onpointerdown={(e) => startPress(e, index, track.id)}
-              onblur={() => {
-                if (pointerFocusedTrack === track.id) pointerFocusedTrack = undefined;
-              }}
+              onpointerdown={(e) => startPress(e, index)}
               onkeydown={(e) => rowKey(e, track, index)}
               aria-selected={desktop || selection.active ? selected : undefined}
-              aria-keyshortcuts={desktop ? 'Enter Space Shift+F10 Control+A Meta+A' : undefined}
+              aria-keyshortcuts={desktop ? 'Enter Space Shift+ArrowUp Shift+ArrowDown Shift+F10 Control+A Meta+A' : undefined}
               aria-label={playable ? playLabel : `Cannot play ${name}`}
               title={desktop ? `${playLabel} (double-click)` : playLabel}
               class="track-row-focus absolute inset-0 z-0"
-              class:pointer-focus={pointerFocusedTrack === track.id}
             ></button>
             <div
               class="pointer-events-none relative z-10 hidden items-center justify-center font-mono text-xs text-zinc-500 sm:flex"
@@ -480,7 +491,7 @@
                     ? 'text-emerald-300'
                     : 'text-zinc-100'}"
                 >
-                  <span class="min-w-0 truncate">{name}</span>
+                  <span class="track-row-title min-w-0 truncate">{name}</span>
                   <TrackAvailability {track} />
                 </p>
                 <p class="mt-1 truncate text-xs text-zinc-500">

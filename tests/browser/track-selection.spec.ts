@@ -421,7 +421,7 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   const columns = page.getByRole('group', { name: 'Track columns' });
   await expect(columns.getByText('Title', { exact: true })).toBeVisible();
   await expect(first.locator('..').getByText('1', { exact: true })).toBeVisible();
-  await expect(first.locator('..')).toHaveClass(/bg-emerald-400\/10/);
+  await expect(first.locator('..')).toHaveAttribute('data-selected', 'true');
   await expect(page.getByRole('status').filter({ hasText: /^\d+ selected$/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Select All', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Actions for selected tracks' })).toHaveCount(0);
@@ -463,20 +463,64 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await expect(page.getByRole('menuitem', { name: 'Open in YouTube' })).toBeVisible();
 });
 
-test('keyboard focus moves a rectangular background highlight without changing selection', async ({ page }) => {
+test('Shift and arrow keys extend and shrink the actual selection using one highlight', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 5, platform: 'windows' });
   await page.goto('/collections');
-  const first = trackRow(page, 0);
   const second = trackRow(page, 1);
-  await first.click();
+  const third = trackRow(page, 2);
+  const fourth = trackRow(page, 3);
+  const selected = page.getByRole('row', { selected: true });
+  await second.click();
+  const color = await second.locator('..').evaluate((node) => getComputedStyle(node).backgroundColor);
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(third).toBeFocused();
+  await expect(selected).toHaveCount(2);
+  for (const row of [second, third]) {
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await expect(row).toHaveCSS('outline-style', 'none');
+    await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(row.locator('..')).toHaveCSS('background-color', color);
+    await expect(row.locator('..')).toHaveCSS('border-radius', '0px');
+  }
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(fourth).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(fourth).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(third).toHaveAttribute('aria-selected', 'false');
+  await expect(second).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
-  await expect(second).toBeFocused();
-  await expect(second).toHaveCSS('outline-style', 'none');
-  await expect(second).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(second.locator('..')).toHaveCSS('border-radius', '0px');
-  await expect(first).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(first).toHaveAttribute('aria-selected', 'true');
+  await expect(third).toHaveAttribute('aria-selected', 'true');
   await expect(second).toHaveAttribute('aria-selected', 'false');
+  await page.getByRole('searchbox', { name: 'Search tracks' }).click();
+  await expect(selected).toHaveCount(0);
+});
+
+test('a docked queue and the catalogue share selection ownership and appearance', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 800 });
+  await installTauriFixture(page, { platform: 'windows', trackCount: 5, radioPages: [['Radio suggestion']] });
+  await page.goto('/collections');
+  await trackRow(page, 0).dblclick({ position: { x: 80, y: 8 } });
+  const dock = page.getByRole('complementary', { name: 'Queue', exact: true });
+  const current = dock.getByRole('button', { name: 'Play Song 00000', exact: true });
+  const suggestion = dock.getByRole('button', { name: 'Play Radio suggestion from Up Next' });
+  const main = trackRow(page, 1);
+  await main.click();
+  const color = await main.locator('..').evaluate((node) => getComputedStyle(node).backgroundColor);
+  await current.click();
+  await expect(main).toHaveAttribute('aria-selected', 'false');
+  await expect(current).toHaveAttribute('aria-pressed', 'true');
+  await expect(current.locator('..')).toHaveCSS('background-color', color);
+  await suggestion.click();
+  await expect(current).toHaveAttribute('aria-pressed', 'false');
+  await expect(suggestion).toHaveAttribute('aria-pressed', 'true');
+  await expect(suggestion.locator('..')).toHaveCSS('background-color', color);
+  await main.press('Control+a');
+  await expect(suggestion).toHaveAttribute('aria-pressed', 'false');
+  await expect(main).toHaveAttribute('aria-selected', 'true');
+  await dock.getByRole('searchbox', { name: 'Search queue' }).click();
+  await expect(main).toHaveAttribute('aria-selected', 'false');
+  await expect(current).toHaveAttribute('aria-current', 'true');
 });
 
 test('desktop Select All includes unloaded catalogue tracks and honors Ctrl-click exclusions', async ({
@@ -570,8 +614,12 @@ for (const platform of ['macos', 'android'] as const) {
     );
     expect(requests).toBe(1);
     await loadMore.click();
-    await expect(first).toHaveAttribute('aria-selected', 'true');
-    await expect(last).toHaveAttribute('aria-selected', 'false');
+    await expect(first).not.toHaveAttribute('aria-selected', 'true');
+    await expect(last).not.toHaveAttribute('aria-selected', 'true');
+    if (platform === 'android') {
+      await page.getByRole('button', { name: 'Actions for First search page' }).click();
+      await page.getByRole('menuitem', { name: 'Select track', exact: true }).click();
+    }
     await selectAll();
     await expect(last).toHaveAttribute('aria-selected', 'true');
   });

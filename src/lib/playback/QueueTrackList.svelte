@@ -26,7 +26,7 @@
     bottomInset?: number;
   } = $props();
   const desktop = getUiPlatform() === 'desktop';
-  const selection = new TrackSelection();
+  const selection = new TrackSelection(finishPress);
   const key = (track: Track) => playing ? track.queueEntryId! : track.id;
   const order = $derived(tracks.map(key));
   const selectedCount = $derived(selection.count(order.length));
@@ -34,7 +34,6 @@
   let root: HTMLDivElement;
   let selectionBar = $state<TrackSelectionBar>();
   let pointerType = 'mouse';
-  let pointerFocus = $state<string>();
   let suppressClick = false;
   let moveFrom = $state(-1);
   let dropAt = $state(-1);
@@ -52,7 +51,7 @@
     if (playing && !filtered && queue.currentTrack)
       initialIndex = order.indexOf(queue.currentTrack.queueEntryId!);
   });
-  onDestroy(finishPress);
+  onDestroy(() => selection.clear());
 
   async function hydrateRows(rows: Track[]) {
     const pending: Track[] = [];
@@ -83,7 +82,6 @@
     suppressClick = false;
     pointerType = event.pointerType || 'mouse';
     const mouse = desktop && pointerType === 'mouse';
-    pointerFocus = mouse ? key(track) : undefined;
     press = { id: event.pointerId, x: event.clientX, y: event.clientY, index, last: index, track, mouse };
     if (!mouse) press.timer = setTimeout(() => addRange(index), 500);
   }
@@ -204,7 +202,6 @@
 
   function rowKeys(event: KeyboardEvent, track: Track) {
     if (!desktop) return;
-    if (!['Control', 'Meta', 'Shift'].includes(event.key)) pointerFocus = undefined;
     if (event.key === ' ') {
       event.preventDefault();
       selection.select(key(track), order, event.shiftKey, event.ctrlKey || event.metaKey);
@@ -219,6 +216,11 @@
     }
   }
 
+  function navigateSelection(from: number, to: number, extend: boolean) {
+    if (extend) selection.extend(order, from, to);
+    else selection.selectOnly(order[to]);
+  }
+
   function duration(seconds: number) {
     const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
@@ -228,7 +230,7 @@
 <svelte:window onpointermove={pointerMove} onpointerup={finishPress} onpointercancel={finishPress} onblur={() => finishPress()} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div bind:this={root} use:preserveTouchDrag class="min-w-0 px-2" onkeydown={selectionKeys}>
+<div bind:this={root} use:preserveTouchDrag use:selection.region class="min-w-0 px-2" onkeydown={selectionKeys}>
   {#if selection.active}
     <TrackSelectionBar
       bind:this={selectionBar}
@@ -249,6 +251,7 @@
     scrollContainer="[data-queue-scroll]"
     scrollToIndex={initialIndex}
     onRenderRange={playing ? hydrateRows : undefined}
+    onNavigate={desktop ? navigateSelection : undefined}
     {stickyHeader}
     {bottomInset}
   >
@@ -261,9 +264,9 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         oncontextmenu={(event) => openMenu(event, item)}
-        class="relative isolate flex h-full min-w-0 select-none items-center gap-2 px-2.5 text-xs {selected
-          ? 'bg-emerald-400/15'
-          : current ? 'bg-emerald-400/8' : 'hover:bg-zinc-900'}"
+        data-selected={selected}
+        data-playing={current}
+        class="track-row relative isolate flex h-full min-w-0 select-none items-center gap-2 px-2.5 text-xs"
         class:opacity-40={moveFrom === index}
       >
         <button
@@ -272,7 +275,6 @@
           data-queue-index={playing ? index : undefined}
           data-current={playing ? current : undefined}
           class="track-row-focus absolute inset-0 z-0 {playing && !filtered ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}"
-          class:pointer-focus={pointerFocus === key(item)}
           aria-label={playing ? `Play ${name}` : `Play ${name} from Up Next`}
           aria-pressed={desktop || selection.active ? selected : undefined}
           aria-current={current ? 'true' : undefined}
@@ -282,7 +284,6 @@
             if (desktop && pointerType === 'mouse' && !suppressClick && !event.ctrlKey && !event.metaKey && !event.shiftKey)
               void play(item, event.currentTarget);
           }}
-          onblur={() => { if (pointerFocus === key(item)) pointerFocus = undefined; }}
           onkeydown={(event) => rowKeys(event, item)}
         ></button>
         {#if dropAt >= 0 && dropAt !== moveFrom && dropAt !== moveFrom + 1}
@@ -304,7 +305,7 @@
         </div>
         <div class="pointer-events-none relative z-10 min-w-0 flex-1">
           <p class="flex min-w-0 items-start gap-1 font-semibold {current ? 'text-emerald-300' : 'text-zinc-200'}">
-            <span class="truncate">{name}</span><TrackAvailability {track} />
+            <span class="track-row-title truncate">{name}</span><TrackAvailability {track} />
           </p>
           <p class="truncate text-[11px] text-zinc-400">{track.artist?.trim() || 'Unknown Artist'}</p>
         </div>

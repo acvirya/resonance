@@ -24,6 +24,7 @@
   import { queue } from '$lib/playback/queue.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
+  import { clearTrackSelectionOutside } from '$lib/stores/track-selection.svelte';
   import { connectPlaybackSession } from '$lib/playback/playback-lifecycle.svelte';
   import { connectPlaybackPreparation } from '$lib/playback/playback-preparation.svelte';
   import { trackIdentity } from '$lib/services/tracks';
@@ -154,6 +155,10 @@
 <!-- Global Event Listener: Matikan klik kanan bawaan browser dan tutup custom menu saat klik sembarang tempat -->
 <svelte:window
   bind:innerWidth={viewportWidth}
+  onpointerdowncapture={clearTrackSelectionOutside}
+  onclickcapture={(event) => {
+    if (event.detail === 0) clearTrackSelectionOutside(event);
+  }}
   oncontextmenu={(e) => {
     // Matikan menu default browser dan tutup context menu jika klik di area tidak valid
     e.preventDefault();

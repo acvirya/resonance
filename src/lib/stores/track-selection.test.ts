@@ -1,5 +1,51 @@
 import { expect, it } from 'vitest';
-import { TrackSelection } from './track-selection.svelte';
+import { clearTrackSelectionOutside, TrackSelection } from './track-selection.svelte';
+
+it('replaces the keyboard range as it moves toward or across the original anchor', () => {
+  const selection = new TrackSelection();
+  const order = ['a', 'b', 'c', 'd'];
+  selection.selectOnly('b');
+  for (const [from, to, expected] of [
+    [1, 2, ['b', 'c']],
+    [2, 3, ['b', 'c', 'd']],
+    [3, 2, ['b', 'c']],
+    [2, 1, ['b']],
+    [1, 0, ['a', 'b']],
+  ] as const) {
+    selection.extend(order, from, to);
+    expect([...selection.ids]).toEqual(expected);
+  }
+});
+
+it('shares one selection across lists and clears it outside selection controls', () => {
+  const first = new TrackSelection();
+  const second = new TrackSelection();
+  const region = document.createElement('div');
+  const menu = document.createElement('div');
+  const outside = document.createElement('button');
+  menu.dataset.trackSelectionMenu = '';
+  const registration = second.region(region);
+  document.body.append(region, menu, outside);
+  document.addEventListener('pointerdown', clearTrackSelectionOutside, true);
+  try {
+    first.selectOnly('a');
+    second.selectOnly('b');
+    expect(first.active).toBe(false);
+    expect(first.has('a')).toBe(false);
+    for (const target of [region, menu]) {
+      target.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(second.has('b')).toBe(true);
+    }
+    outside.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(second.active).toBe(false);
+    expect(second.has('b')).toBe(false);
+  } finally {
+    second.clear();
+    document.removeEventListener('pointerdown', clearTrackSelectionOutside, true);
+    registration.destroy();
+    for (const node of [region, menu, outside]) node.remove();
+  }
+});
 
 it('replaces the whole selection and anchors the next range to the clicked row', () => {
   const selection = new TrackSelection();

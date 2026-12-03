@@ -102,7 +102,7 @@
 </script>
 
 {#if showControls}
-  <div class="flex h-11 min-w-0 items-center justify-between gap-2 text-xs">
+  <div use:selection.region class="flex h-11 min-w-0 items-center justify-between gap-2 text-xs">
     <span role="status" class="font-medium text-emerald-300">{selectedCount} selected</span>
     <div class="flex items-center gap-1">
       <button class="button-secondary px-3 sm:px-4" disabled={saving} onclick={onselectall}
@@ -126,6 +126,7 @@
 {/if}
 {#if confirming}
   <div
+    use:selection.region
     class="my-2 space-y-3 rounded-xl border border-rose-900 bg-zinc-900 p-4"
     role="alertdialog"
     aria-modal="false"

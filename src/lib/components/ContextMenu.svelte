@@ -126,6 +126,7 @@
 {#if contextMenu.isOpen}
   <div
     bind:this={menuElement}
+    data-track-selection-menu
     role="menu"
     tabindex="-1"
     class="fixed z-50 max-h-[calc(100dvh-16px)] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-zinc-700/80 bg-zinc-900 p-1.5 shadow-2xl shadow-black/70 select-none"

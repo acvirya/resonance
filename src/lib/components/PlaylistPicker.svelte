@@ -117,6 +117,7 @@
 
 <div
   bind:this={panel}
+  data-track-selection-menu
   role="menu"
   aria-label="Add to playlist"
   tabindex="-1"

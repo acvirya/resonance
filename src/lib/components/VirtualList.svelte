@@ -18,6 +18,7 @@
     stickyHeader,
     bottomInset = 0,
     onRenderRange,
+    onNavigate,
   }: {
     items?: T[];
     source?: {
@@ -38,6 +39,7 @@
     stickyHeader?: HTMLElement;
     bottomInset?: number;
     onRenderRange?: (rows: T[]) => void;
+    onNavigate?: (from: number, to: number, extend: boolean) => void;
   } = $props();
   let viewport: HTMLDivElement | undefined;
   let scrollTop = $state(0);
@@ -166,6 +168,7 @@
     // on the list while its destination loads, and respect focus moving away.
     keyboardIndex = next;
     element.focus({ preventScroll: true });
+    onNavigate?.(index, next, event.shiftKey);
     const start = offset();
     if (start + next * rowHeight < scrollHost.scrollTop + inset)
       scrollHost.scrollTop = start + next * rowHeight - inset;

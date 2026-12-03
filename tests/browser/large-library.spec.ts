@@ -65,6 +65,24 @@ test('keeps a 100,000 track catalogue bounded, selectable, searchable and naviga
   expect(queries.every((c) => (c.args.query?.limit ?? 0) <= 200)).toBe(true);
 });
 
+test('clicking outside cancels a keyboard selection across unloaded catalogue pages', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 650, scanDelay: 350, platform: 'windows' });
+  await page.goto('/collections');
+  const first = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+  await first.click();
+  await first.press('Shift+End');
+  await page.getByRole('searchbox', { name: 'Search tracks' }).click();
+  const last = page.getByRole('row', { name: 'Play Song 00649', exact: true });
+  await expect(last).toBeInViewport();
+  await expect(last).toHaveAttribute('aria-selected', 'false');
+  await last.press('Shift+ArrowUp');
+  await expect(page.getByRole('row', { selected: true })).toHaveCount(2);
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  await last.press('Shift+ArrowDown');
+  await expect(page.getByRole('row', { selected: true })).toHaveCount(1);
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+});
+
 test('allows navigation while a catalogue request is pending and discards stale responses', async ({
   page,
 }) => {
