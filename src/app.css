@@ -74,6 +74,12 @@
 }
 
 @layer components {
+  .track-row-focus:focus-visible {
+    outline: none;
+  }
+  .track-row-focus:not(.pointer-focus):focus-visible {
+    @apply bg-emerald-400/20;
+  }
   .page-content {
     @apply mx-auto w-full max-w-7xl min-w-0;
   }

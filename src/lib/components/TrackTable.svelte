@@ -435,7 +435,7 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             oncontextmenu={(event) => rightClick(event, track, index)}
-            class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selected
+            class="track-grid group relative isolate h-full items-center border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selected
               ? 'bg-emerald-400/10'
               : current
                 ? 'bg-emerald-400/5'
@@ -456,7 +456,7 @@
               aria-keyshortcuts={desktop ? 'Enter Space Shift+F10 Control+A Meta+A' : undefined}
               aria-label={playable ? playLabel : `Cannot play ${name}`}
               title={desktop ? `${playLabel} (double-click)` : playLabel}
-              class="absolute inset-0 z-0 rounded-xl"
+              class="track-row-focus absolute inset-0 z-0"
               class:pointer-focus={pointerFocusedTrack === track.id}
             ></button>
             <div
@@ -529,9 +529,6 @@
 </div>
 
 <style>
-  .pointer-focus:focus-visible {
-    outline: none;
-  }
   .track-table-header {
     top: var(--page-header-height, 0px);
   }

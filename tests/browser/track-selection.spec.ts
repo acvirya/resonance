@@ -463,14 +463,20 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await expect(page.getByRole('menuitem', { name: 'Open in YouTube' })).toBeVisible();
 });
 
-test('desktop track rows keep a visible outline for keyboard focus', async ({ page }) => {
+test('keyboard focus moves a rectangular background highlight without changing selection', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 5, platform: 'windows' });
   await page.goto('/collections');
-  await trackRow(page, 0).click();
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  await expect(trackRow(page, 1)).toBeFocused();
-  await expect(trackRow(page, 1)).toHaveCSS('outline-style', 'solid');
+  const first = trackRow(page, 0);
+  const second = trackRow(page, 1);
+  await first.click();
+  await page.keyboard.press('ArrowDown');
+  await expect(second).toBeFocused();
+  await expect(second).toHaveCSS('outline-style', 'none');
+  await expect(second).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(second.locator('..')).toHaveCSS('border-radius', '0px');
+  await expect(first).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(first).toHaveAttribute('aria-selected', 'true');
+  await expect(second).toHaveAttribute('aria-selected', 'false');
 });
 
 test('desktop Select All includes unloaded catalogue tracks and honors Ctrl-click exclusions', async ({

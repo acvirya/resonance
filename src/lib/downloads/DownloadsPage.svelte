@@ -117,7 +117,7 @@
             {@const job = downloads.getJob(id)}
             {@const error = job.error && jobErrorMessage(job.error)}
             <article
-              class="flex h-28 min-w-0 items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 px-3"
+              class="flex h-28 min-w-0 items-center gap-3 border border-zinc-800 bg-zinc-900/50 px-3"
             >
               <TrackCover track={job.track} size="md" />
               <div class="min-w-0 flex-1 space-y-2">

@@ -233,7 +233,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         oncontextmenu={(event) => openMenu(event, item)}
-        class="relative isolate flex h-[52px] min-w-0 select-none items-center gap-2 rounded-xl px-2.5 text-xs {selected
+        class="relative isolate flex h-full min-w-0 select-none items-center gap-2 px-2.5 text-xs {selected
           ? 'bg-emerald-400/15'
           : current ? 'bg-emerald-400/8' : 'hover:bg-zinc-900'}"
         class:opacity-40={moveFrom === index}
@@ -243,7 +243,7 @@
           data-row-focus
           data-queue-index={playing ? index : undefined}
           data-current={playing ? current : undefined}
-          class="absolute inset-0 z-0 rounded-xl {playing && !filtered ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}"
+          class="track-row-focus absolute inset-0 z-0 {playing && !filtered ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}"
           class:pointer-focus={pointerFocus === key(item)}
           aria-label={playing ? `Play ${name}` : `Play ${name} from Up Next`}
           aria-pressed={desktop || selection.active ? selected : undefined}
@@ -283,7 +283,3 @@
     {/snippet}
   </VirtualList>
 </div>
-
-<style>
-  .pointer-focus:focus-visible { outline: none; }
-</style>
