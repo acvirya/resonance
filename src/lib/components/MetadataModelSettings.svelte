@@ -297,6 +297,7 @@
           }
         }
         label={`Search ${visibleService} models`}
+        placeholder="Search models"
         maxlength={256}
       />
       <div class="max-h-56 overflow-y-auto">

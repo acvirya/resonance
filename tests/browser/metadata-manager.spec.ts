@@ -150,7 +150,9 @@ test('saves model, provider and valid reasoning automatically across tabs and re
   await page.goto('/collections?tab=metadata');
   const model = page.getByRole('button', { name: 'Choose extraction model' });
   await model.click();
-  await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill('gpt-oss-20b');
+  const modelSearch = page.getByRole('searchbox', { name: 'Search OpenRouter models' });
+  await expect(modelSearch).toHaveAttribute('placeholder', 'Search models');
+  await modelSearch.fill('gpt-oss-20b');
   await page.getByRole('button', { name: /GPT OSS 20B/ }).click();
   const provider = page.getByRole('button', { name: 'Provider', exact: true });
   await provider.click();
