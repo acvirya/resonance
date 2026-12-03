@@ -218,6 +218,7 @@ export class QueueStore {
     this.history = entries(saved.history);
     this.isShuffled = saved.isShuffled;
     this.repeatMode = saved.repeatMode;
+    if (this.queue.length && saved.radio) this.radio.restore(saved.radio, current);
     player.setVolume(saved.volume);
     const duration = saved.currentTrack?.duration ?? 0;
     player.restorePosition(

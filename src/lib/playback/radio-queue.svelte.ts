@@ -3,6 +3,10 @@ import { isPlayable } from '$lib/services/tracks';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { recommendationPreferences } from '$lib/recommendation/settings.svelte';
 import type { Track } from '$lib/types/music';
+import {
+  RADIO_CURSOR_LIMIT, RADIO_MAX_EMPTY_PAGES, RADIO_PROMOTED_LIMIT, RADIO_RECENT_LIMIT, RADIO_VISIBLE_TRACKS,
+  type RadioSnapshot,
+} from './radio-session';
 
 type RadioPage = { tracks: Track[]; continuation: string | null };
 type FetchPage = (youtubeId: string, continuation: string | null) => Promise<RadioPage>;
@@ -34,9 +38,7 @@ type Session = {
   abort: AbortController;
 };
 
-const VISIBLE_TRACKS = 10;
 const REFILL_BELOW = 3;
-const MAX_EMPTY_PAGES = 3;
 const END_WAIT_MS = 2_000;
 
 function remember(set: Set<string>, value: string, limit: number): void {
@@ -45,13 +47,14 @@ function remember(set: Set<string>, value: string, limit: number): void {
   if (set.size > limit) set.delete(set.values().next().value!);
 }
 
-/** Ephemeral suggestions. Playback owns the queue entries created when they are played. */
+/** Playback owns the queue entries created when suggestions are played. */
 export class RadioQueue {
   suggestions = $state.raw<Track[]>([]);
   phase = $state<Phase>('idle');
   mode = $state<'offline' | 'radio'>('radio');
   offlineEnabled = $state(false);
   reason = $state<string | null>(null);
+  revision = $state(0);
   private local: LocalSession | null = null;
   private lastActive: string | null = null;
   private range = '';
@@ -69,6 +72,62 @@ export class RadioQueue {
 
   get seedId(): string | null {
     return this.mode === 'offline' ? this.local?.seed ?? null : this.session?.initialId ?? null;
+  }
+
+  snapshot(): RadioSnapshot | undefined {
+    const session = this.session;
+    const local = this.local;
+    const state = this.mode === 'offline' ? local : session;
+    const seed = this.seedId;
+    if (!seed || !state) return;
+    const common = {
+      seed, suggestions: this.suggestions, recent: [...state.recent],
+      promoted: [...state.promoted], lastPlayed: state.lastPlayed,
+    };
+    if (this.mode === 'offline') return { ...common, mode: 'offline' };
+    if (session) return {
+      ...common, mode: 'radio', youtubeId: session.youtubeId, backlog: [...this.backlog],
+      continuation: session.continuation, cursors: [...session.cursors],
+      exhausted: session.exhausted, noProgress: session.noProgress,
+    };
+  }
+
+  restore(saved: RadioSnapshot, current: Track | null): void {
+    const active = current?.youtubeId ?? saved.seed;
+    if (saved.mode === 'offline' && !this.offlineEnabled) {
+      this.reset(active);
+      return;
+    }
+    this.lastActive = active;
+    this.mode = saved.mode;
+    this.session?.abort.abort();
+    this.session = null;
+    this.local = null;
+    this.backlog = [];
+    this.reason = null;
+    const remaining = (track: Track) => !this.queued.has(track.youtubeId!);
+    this.suggestions = saved.suggestions.filter(remaining);
+    const recent = new Set([saved.seed, ...saved.recent]);
+    const promoted = new Set(saved.promoted);
+    if (saved.mode === 'radio') {
+      this.session = {
+        initialId: saved.seed, youtubeId: saved.youtubeId, continuation: saved.continuation,
+        cursors: new Set(saved.cursors), recent, promoted, lastPlayed: saved.lastPlayed,
+        noProgress: saved.noProgress, exhausted: saved.exhausted, failed: false,
+        abort: new AbortController(),
+      };
+      this.backlog = saved.backlog.filter(remaining);
+      this.refill();
+    } else {
+      const shouldFetch = !this.suggestions.length && !saved.lastPlayed && !promoted.size;
+      this.local = {
+        seed: saved.seed, recent, promoted, lastPlayed: saved.lastPlayed, nextSeed: null,
+        requestedSeed: null, buffer: null, pending: null, publish: shouldFetch,
+      };
+      this.phase = this.suggestions.length ? 'ready' : 'idle';
+      if (shouldFetch) this.requestLocal(this.local, saved.seed);
+    }
+    this.revision++;
   }
 
   connect(): () => void {
@@ -164,7 +223,7 @@ export class RadioQueue {
     if (this.mode === 'offline' && this.local) {
       this.local.promoted.add(picked.youtubeId!);
     } else if (this.session) {
-      remember(this.session.promoted, picked.youtubeId!, 128);
+      remember(this.session.promoted, picked.youtubeId!, RADIO_PROMOTED_LIMIT);
       this.refill();
     }
     return picked;
@@ -176,12 +235,16 @@ export class RadioQueue {
     if (this.mode === 'offline') {
       if (!this.local) this.startLocal(this.lastActive);
       const local = this.local;
-      if (local?.promoted.has(this.lastActive)) local.lastPlayed = this.lastActive;
+      if (local?.promoted.has(this.lastActive)) {
+        local.lastPlayed = this.lastActive;
+        this.revision++;
+      }
       return;
     }
     const session = this.session;
     if (!session?.promoted.delete(track.youtubeId!)) return;
     session.lastPlayed = track.youtubeId!;
+    this.revision++;
     this.refill();
   }
 
@@ -291,7 +354,7 @@ export class RadioQueue {
     const accepted: Track[] = [];
     for (const track of response.tracks) {
       if (!isPlayable(track) || this.queued.has(track.youtubeId!) || session.recent.has(track.youtubeId!)) continue;
-      remember(session.recent, track.youtubeId!, 1_024);
+      remember(session.recent, track.youtubeId!, RADIO_RECENT_LIMIT);
       accepted.push(track);
     }
     session.seed = seed;
@@ -308,10 +371,10 @@ export class RadioQueue {
     if (this.mode !== 'radio') return;
     const session = this.session;
     if (!session) return;
-    if (this.backlog.length && this.suggestions.length < VISIBLE_TRACKS) {
+    if (this.backlog.length && this.suggestions.length < RADIO_VISIBLE_TRACKS) {
       this.suggestions = [
         ...this.suggestions,
-        ...this.backlog.splice(0, VISIBLE_TRACKS - this.suggestions.length),
+        ...this.backlog.splice(0, RADIO_VISIBLE_TRACKS - this.suggestions.length),
       ];
     }
     if (session.exhausted && session.lastPlayed && session.lastPlayed !== session.youtubeId) {
@@ -320,6 +383,7 @@ export class RadioQueue {
       session.cursors.clear();
       session.noProgress = 0;
       session.exhausted = false;
+      this.revision++;
     }
     if (
       this.pending ||
@@ -359,15 +423,16 @@ export class RadioQueue {
           session.recent.has(track.youtubeId!)
         )
           continue;
-        remember(session.recent, track.youtubeId!, 1_024);
+        remember(session.recent, track.youtubeId!, RADIO_RECENT_LIMIT);
         this.backlog.push(track);
       }
       session.noProgress = this.backlog.length ? 0 : session.noProgress + 1;
       const token = page.continuation;
       session.exhausted =
-        !token || session.cursors.has(token) || session.noProgress >= MAX_EMPTY_PAGES;
+        !token || session.cursors.has(token) || session.noProgress >= RADIO_MAX_EMPTY_PAGES;
       session.continuation = token;
-      if (token) remember(session.cursors, token, 32);
+      if (token) remember(session.cursors, token, RADIO_CURSOR_LIMIT);
+      this.revision++;
     } catch {
       if (session === this.session) session.failed = true;
     }

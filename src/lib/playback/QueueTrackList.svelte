@@ -250,7 +250,7 @@
     label={playing ? 'Playing queue' : 'Up Next'}
     scrollContainer="[data-queue-scroll]"
     scrollToIndex={initialIndex}
-    onRenderRange={playing ? hydrateRows : undefined}
+    onRenderRange={hydrateRows}
     onNavigate={desktop ? navigateSelection : undefined}
     {stickyHeader}
     {bottomInset}

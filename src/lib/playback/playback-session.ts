@@ -1,6 +1,7 @@
 import type { Track } from '$lib/types/music';
 import { readSaved, save } from '$lib/services/storage';
 import { persistedTrack } from '$lib/services/persisted-track';
+import { sanitizeRadioSnapshot, type RadioSnapshot } from './radio-session';
 
 const CHUNK_SIZE = 200;
 
@@ -15,6 +16,7 @@ export interface PlaybackCheckpoint {
   queueEmpty?: boolean;
   queueRevision?: string;
   metadataRevision?: string;
+  radio?: RadioSnapshot;
 }
 
 interface QueueRevision {
@@ -63,6 +65,7 @@ function parseCheckpoint(input: unknown): PlaybackCheckpoint | null {
     queueRevision: typeof value.queueRevision === 'string' ? value.queueRevision : undefined,
     metadataRevision:
       typeof value.metadataRevision === 'string' ? value.metadataRevision : undefined,
+    radio: sanitizeRadioSnapshot(value.radio),
   };
 }
 
@@ -70,6 +73,7 @@ function sanitizeCheckpoint(value: PlaybackCheckpoint): PlaybackCheckpoint {
   return {
     ...value,
     currentTrack: persistedTrack(value.currentTrack),
+    radio: sanitizeRadioSnapshot(value.radio),
     history: value.history
       .slice(-100)
       .map(persistedTrack)

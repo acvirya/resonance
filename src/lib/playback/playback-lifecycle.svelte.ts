@@ -4,6 +4,7 @@ import { queue } from './queue.svelte';
 import { player } from './player.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
+import { recommendationPreferences } from '$lib/recommendation/settings.svelte';
 import {
   changedPlaybackChunks,
   readPlaybackCheckpoint,
@@ -62,6 +63,7 @@ export function connectPlaybackSession(): () => void {
       history: queue.sessionHistory,
       wasPlaying: player.isPlaying,
       queueEmpty: queue.queue.length === 0,
+      radio: queue.queue.length ? queue.radio.snapshot() : undefined,
     };
   }
   function checkpoint() {
@@ -93,6 +95,9 @@ export function connectPlaybackSession(): () => void {
         queue.queue,
         queue.isShuffled,
         queue.repeatMode,
+        queue.radio.suggestions,
+        queue.radio.mode,
+        queue.radio.revision,
         player.volume,
         player.isPlaying,
         timeBucket,
@@ -111,6 +116,8 @@ export function connectPlaybackSession(): () => void {
         return null;
       });
       const saved = selectPlaybackCheckpoint(snapshot, readPlaybackCheckpoint());
+      if (saved?.radio?.mode === 'offline')
+        await recommendationPreferences.load().catch(report);
       if (saved?.currentTrack && isTauri()) {
         try {
           [saved.currentTrack] = await library.hydrate([saved.currentTrack]);

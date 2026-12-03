@@ -112,6 +112,49 @@ test('a new app document restores paused', async ({ page, context }) => {
   ).toBeVisible();
 });
 
+for (const offline of [false, true]) {
+  test(`reopening keeps the remaining ${offline ? 'offline' : 'radio'} Up Next in order`, async ({ page, context }) => {
+    const data = {
+      platform: 'windows' as const, trackCount: 6, localRecommendations: offline,
+      radioPages: [Array.from({ length: 5 }, (_, index) => `Radio track ${index + 1}`)],
+    };
+    await page.setViewportSize({ width: 1920, height: 800 });
+    await page.route('https://i.ytimg.com/**', (route) => route.abort());
+    await installTauriFixture(page, data);
+    await page.goto('/collections');
+    await page.getByRole('row', { name: 'Play Song 00000', exact: true }).dblclick();
+    await expect(page.locator('footer').getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+    if (offline) await page.getByRole('button', { name: 'Offline', exact: true }).click();
+    const upNext = page.getByRole('list', { name: 'Up Next', exact: true });
+    const buttons = upNext.getByRole('button', { name: /from Up Next$/ });
+    await expect(buttons.nth(1)).toBeVisible();
+    const played = (await buttons.first().getAttribute('aria-label'))!;
+    await buttons.first().dblclick();
+    await expect(upNext.getByRole('button', { name: played, exact: true })).toHaveCount(0);
+    await queueSaved(page, 2);
+    const remaining = await buttons.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
+    expect(remaining.length).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() =>
+      JSON.parse(localStorage.getItem('resonance.v1.playback') ?? '{}').radio?.mode,
+    )).toBe(offline ? 'offline' : 'radio');
+    await page.close();
+
+    const next = await context.newPage();
+    await next.setViewportSize({ width: 1920, height: 800 });
+    await next.route('https://i.ytimg.com/**', (route) => route.abort());
+    await installTauriFixture(next, data);
+    await next.goto('/collections');
+    await expect(next.getByRole('button', { name: offline ? 'Offline' : 'Radio', exact: true }))
+      .toHaveAttribute('aria-pressed', 'true');
+    const restored = next.getByRole('list', { name: 'Up Next', exact: true })
+      .getByRole('button', { name: /from Up Next$/ });
+    await expect(restored).toHaveCount(remaining.length);
+    expect(await restored.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')))).toEqual(remaining);
+    expect(await next.evaluate(() => (window as any).__calls
+      .filter((call: any) => call.command === 'online_radio' || call.command === 'recommendation_local'))).toHaveLength(0);
+  });
+}
+
 test('corrupt playback settings do not prevent startup or playback', async ({ page }) => {
   await installTauriFixture(page);
   await page.addInitScript(() => localStorage.setItem('resonance.v1.playback', '{broken'));

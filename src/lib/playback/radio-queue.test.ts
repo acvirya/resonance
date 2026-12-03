@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Track } from '$lib/types/music';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { RadioQueue } from './radio-queue.svelte';
+import { sanitizeRadioSnapshot } from './radio-session';
 
 function song(index: number): Track {
   const youtubeId = String(index).padStart(11, '0');
@@ -16,6 +17,79 @@ function song(index: number): Track {
 
 beforeEach(() => {
   connectivity.online = true;
+});
+
+it('validates saved recommendations and drops duplicate tracks and private media locations', () => {
+  const track = { ...song(1), filePath: 'private.opus', coverUrl: 'https://localhost/cover' };
+  expect(sanitizeRadioSnapshot({ mode: 'offline', seed: 'invalid' })).toBeUndefined();
+  const saved = sanitizeRadioSnapshot({
+    mode: 'radio', seed: song(0).youtubeId, suggestions: [null, track, track],
+    backlog: [track, song(2)], recent: [track.youtubeId, track.youtubeId, 'invalid'],
+    continuation: 'next', noProgress: -1,
+  });
+  expect(saved).toMatchObject({
+    mode: 'radio', youtubeId: song(0).youtubeId, suggestions: [song(1)],
+    backlog: [song(2)], recent: [track.youtubeId], continuation: 'next', noProgress: 0,
+  });
+  expect(saved?.suggestions[0]).not.toHaveProperty('filePath');
+  expect(saved?.suggestions[0]).not.toHaveProperty('coverUrl');
+});
+
+it('restores suggestions and resumes the saved radio continuation without replaying queued tracks', async () => {
+  const seed = song(0);
+  const fetchInitial = vi.fn().mockResolvedValue({
+    tracks: Array.from({ length: 13 }, (_, index) => song(index + 1)),
+    continuation: 'next',
+  });
+  const original = new RadioQueue(fetchInitial);
+  original.reset(seed.youtubeId!);
+  await original.waitForNext();
+  original.take(song(1));
+  original.recordPlayed(song(1));
+
+  const snapshot = sanitizeRadioSnapshot(JSON.parse(JSON.stringify(original.snapshot())));
+  expect(snapshot?.suggestions.map((track) => track.title)).toEqual(original.suggestions.map((track) => track.title));
+  const fetchNext = vi.fn().mockResolvedValue({ tracks: [song(1), song(14)], continuation: null });
+  const restored = new RadioQueue(fetchNext);
+  restored.updateQueue([seed, song(1), song(3)]);
+  restored.restore(snapshot!, song(1));
+  expect(restored.suggestions[0].title).toBe('Song 2');
+  expect(restored.suggestions.some((track) => track.youtubeId === song(3).youtubeId)).toBe(false);
+  expect(fetchNext).not.toHaveBeenCalled();
+  for (const track of [...restored.suggestions, song(13)])
+    restored.take(track);
+  await vi.waitFor(() => expect(restored.suggestions.map((track) => track.title)).toEqual(['Song 14']));
+  expect(fetchNext).toHaveBeenNthCalledWith(1, seed.youtubeId, 'next');
+  expect(fetchNext).toHaveBeenNthCalledWith(2, song(1).youtubeId, null);
+});
+
+it('restores local recommendations and refills them using the last played suggestion', async () => {
+  const seed = song(0);
+  const original = new RadioQueue(vi.fn(), vi.fn().mockResolvedValue({
+    tracks: [song(1), song(2)], reason: null,
+  }));
+  original.configureOffline(true, 1, 1);
+  original.setMode('offline', seed);
+  await original.waitForNext();
+  original.take(song(1));
+  original.recordPlayed(song(1));
+
+  const fetchLocal = vi.fn().mockResolvedValue({ tracks: [song(3)], reason: null });
+  const restored = new RadioQueue(vi.fn(), fetchLocal);
+  restored.configureOffline(true, 1, 1);
+  restored.updateQueue([seed, song(1)]);
+  restored.restore(sanitizeRadioSnapshot(original.snapshot())!, song(1));
+  expect(restored.mode).toBe('offline');
+  expect(restored.suggestions.map((track) => track.title)).toEqual(['Song 2']);
+  expect(fetchLocal).not.toHaveBeenCalled();
+  restored.take(song(2));
+  restored.recordPlayed(song(2));
+  restored.prepareLocal(song(2), false);
+  await restored.waitForNext();
+  expect(restored.suggestions).toEqual([]);
+  restored.prepareLocal(song(2), true);
+  expect(restored.suggestions).toEqual([song(3)]);
+  expect(fetchLocal.mock.calls[0][0]).toBe(song(2).youtubeId);
 });
 
 it('refills exactly once from the last recommendation played and publishes at queue exhaustion', async () => {
