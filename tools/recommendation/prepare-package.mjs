@@ -1,6 +1,15 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, link, mkdir, readdir, readFile, rename, unlink } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +31,8 @@ async function digest(path) {
 }
 
 const manifest = JSON.parse(await readFile(join(artifactDir, 'manifest.json'), 'utf8'));
+const licenseDir = new URL('./licenses/', import.meta.url);
+const licenses = JSON.parse(await readFile(new URL('artifact-licenses.json', licenseDir), 'utf8'));
 const pins = {
   'mert-fp32.onnx': 'fc89af0ee940f3d27554df41e5926f4f9d83bff4564f514ecef8f6ab9516f9c6',
   'mert-fp16.onnx': '695fc067c671eea4242a75155bf82a5d6a3f3351e3154127b7eea1cdd87a128f',
@@ -33,6 +44,9 @@ for (const { file, sha256 } of artifacts) {
     throw new Error(`MERT integrity check failed for ${file}`);
   }
 }
+// Older exports can be repackaged with the current notices without rebuilding the graphs.
+delete manifest.license;
+manifest.licenses = licenses;
 const windows = process.platform === 'win32';
 const libraries = [windows ? 'onnxruntime.dll' : 'libonnxruntime.so'];
 if (cuda)
@@ -42,23 +56,28 @@ if (cuda)
   );
 const inputs = new Map([
   ...artifacts.map(({ file }) => [file, join(artifactDir, file)]),
-  ...['ATTRIBUTION.txt', 'manifest.json'].map((file) => [file, join(artifactDir, file)]),
+  ...licenses.notices.map((file) => [file, fileURLToPath(new URL(file, licenseDir))]),
   ...libraries.map((file) => [file, join(runtimeDir, file)]),
   ...['LICENSE', 'ThirdPartyNotices.txt'].map((file) => [
     `onnxruntime-${file}`,
     join(noticeDir, file),
   ]),
+  ['manifest.json', null],
 ]);
 await mkdir(output, { recursive: true });
 for (const [name, input] of inputs) {
-  const path = resolve(input);
   const temp = join(output, `${name}.prepare-${process.pid}`);
   try {
-    try {
-      await link(path, temp);
-    } catch (error) {
-      if (!['EXDEV', 'EPERM', 'ENOTSUP'].includes(error.code)) throw error;
-      await copyFile(path, temp);
+    if (input === null) {
+      await writeFile(temp, `${JSON.stringify(manifest, null, 2)}\n`);
+    } else {
+      const path = resolve(input);
+      try {
+        await link(path, temp);
+      } catch (error) {
+        if (!['EXDEV', 'EPERM', 'ENOTSUP'].includes(error.code)) throw error;
+        await copyFile(path, temp);
+      }
     }
     await rename(temp, join(output, name));
   } finally {

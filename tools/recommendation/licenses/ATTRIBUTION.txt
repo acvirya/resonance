@@ -1,0 +1,21 @@
+MERT-v1-95M backbone
+Multimodal Art Projection (m-a-p)
+Source https://huggingface.co/m-a-p/MERT-v1-95M
+License CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/
+Resonance converted the checkpoint to FP16, exported ONNX graphs, and added
+FP32 frame pooling of layers 6–10. The CPU graph widens the FP16 weights to FP32.
+The graphs are provided as-is under the disclaimer in the license.
+
+Arousal and vocal probes, the arousal and vocal entries in probes.json
+Trained by the Resonance project on features from the frozen MERT backbone.
+Resonance Head License. See RESONANCE-HEAD-LICENSE.txt.
+Arousal training data https://cvml.unige.ch/databases/DEAM/
+Vocal training data https://zenodo.org/records/2585988
+
+Genre probe, the genre entry in probes.json
+Trained by the Resonance project on features from the frozen MERT backbone.
+License CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/
+Training data MTG-Jamendo Dataset, Music Technology Group and Jamendo.
+https://github.com/MTG/mtg-jamendo-dataset#license
+Resonance exported the trained genre probe from SafeTensors to JSON.
+The probe is provided as-is under the disclaimer in the license.

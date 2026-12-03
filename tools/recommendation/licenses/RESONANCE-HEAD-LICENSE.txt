@@ -1,0 +1,18 @@
+Resonance Head License
+
+This license covers the arousal and vocal model weights supplied by the
+Resonance project, including the arousal and vocal entries in probes.json.
+
+The rights holders grant you permission to install and run these weights for
+noncommercial inference in releases published by the Resonance project.
+Use in other applications or unofficial builds, commercial use, and
+redistribution require separate permission from the rights holders. All other
+rights are reserved to the extent permitted by applicable law.
+
+This license applies only to the rights the licensors hold in these weights.
+The MERT backbone, the genre probe, and the application code have their own
+license terms. This license places no conditions on the use of inference
+results.
+
+The weights are provided as-is without warranties to the extent permitted by
+applicable law.

@@ -1,14 +1,57 @@
+import json
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from export_mert import CHUNK_SAMPLES, LAYERS, WIDTH, digest, minimum_samples, tensor
+from export_mert import (
+    AROUSAL_PROBE, CHECKPOINT, CHUNK_SAMPLES, GENRE_PROBE, LAYERS, SAMPLE_RATE,
+    VOCAL_PROBE, WIDTH, build, digest, minimum_samples, tensor, write_json,
+)
 from verify_mert import checked_file, infer_track, normalize_batch, score, vocal_class
 
 
 class MertContractTests(unittest.TestCase):
+    def test_export_labels_each_probe_and_includes_the_license_notices(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            checkpoint = root / CHECKPOINT
+            checkpoint.mkdir(parents=True)
+            for relative in (CHECKPOINT / "model.safetensors", CHECKPOINT / "modeling_MERT.py",
+                             CHECKPOINT / "configuration_MERT.py", AROUSAL_PROBE, VOCAL_PROBE, GENRE_PROBE):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            write_json(checkpoint / "preprocessor_config.json", {"sampling_rate": SAMPLE_RATE, "do_normalize": True})
+            write_json(checkpoint / "config.json", {"conv_kernel": [5], "conv_stride": [2]})
+            package = root / "artifacts"
+            probes = {"arousal": {}, "vocal": {}, "genre": {}}
+
+            def export_fixture(_checkpoint, destination, _dtype):
+                destination.write_bytes(b"graph")
+
+            with (patch("export_mert.load_probes", return_value=probes),
+                  patch("export_mert.export_graph", side_effect=export_fixture),
+                  patch("export_mert.torch.set_num_threads")):
+                build(root, package)
+
+            manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+            self.assertNotIn("license", manifest)
+            self.assertEqual(manifest["licenses"]["backbone"], "CC-BY-NC-4.0")
+            self.assertEqual(manifest["licenses"]["probes"], {
+                "arousal": "LicenseRef-Resonance-Heads",
+                "vocal": "LicenseRef-Resonance-Heads",
+                "genre": "CC-BY-NC-SA-4.0",
+            })
+            probe_file = checked_file(package, manifest["probes"], "probes.json")
+            self.assertEqual(json.loads(probe_file.read_text(encoding="utf-8")), probes)
+            for notice, expected in (("ATTRIBUTION.txt", "https://creativecommons.org/licenses/by-nc-sa/4.0/"),
+                                     ("RESONANCE-HEAD-LICENSE.txt", "noncommercial inference")):
+                self.assertIn(notice, manifest["licenses"]["notices"])
+                self.assertIn(expected, (package / notice).read_text(encoding="utf-8"))
+
     def test_minimum_input_counts_the_entire_convolution_stack(self):
         self.assertEqual(minimum_samples([5, 3, 3], [2, 2, 2]), 17)
         with self.assertRaises(ValueError):

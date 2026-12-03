@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from shutil import copyfile
 import tempfile
 
 import numpy as np
@@ -25,6 +26,7 @@ CHECKPOINT = Path("models/MERT-95M-FP16")
 AROUSAL_PROBE = Path("exploration/02. Music Emotion Analysis/outputs/deam_ridge_probe.npz")
 VOCAL_PROBE = Path("exploration/03. Instrumentalness/outputs/jamendo_vocal_probe.npz")
 GENRE_PROBE = Path("models/genre-probe-l6/model.safetensors")
+LICENSE_DIR = Path(__file__).resolve().parent / "licenses"
 
 
 def digest(path):
@@ -119,6 +121,7 @@ def load_probes(experiment, checkpoint_hash):
 def build(experiment, output):
     if output.exists():
         raise FileExistsError(f"Output already exists: {output}")
+    licenses = json.loads((LICENSE_DIR / "artifact-licenses.json").read_text(encoding="utf-8"))
     checkpoint = experiment / CHECKPOINT
     weights = checkpoint / "model.safetensors"
     sources = [weights, checkpoint / "config.json", checkpoint / "preprocessor_config.json",
@@ -143,20 +146,15 @@ def build(experiment, output):
             files[precision] = dict(file=name, sha256=digest(package / name))
         write_json(package / "probes.json", probes)
         manifest = dict(
-            version=1, license="CC-BY-NC-4.0", opset=OPSET, sources=source_hashes,
+            version=1, licenses=licenses, opset=OPSET, sources=source_hashes,
             sampleRate=SAMPLE_RATE, chunkSamples=CHUNK_SAMPLES, width=WIDTH, layers=LAYERS,
             minSamples=minimum_samples(model_config["conv_kernel"], model_config["conv_stride"]),
             preprocessing=PREPROCESSING, output=POOLED_OUTPUT,
             models=files, probes=dict(file="probes.json", sha256=digest(package / "probes.json")),
         )
         write_json(package / "manifest.json", manifest)
-        (package / "ATTRIBUTION.txt").write_text(
-            "MERT-v1-95M by Multimodal Art Projection (m-a-p)\n"
-            "Source: https://huggingface.co/m-a-p/MERT-v1-95M\n"
-            "License: https://creativecommons.org/licenses/by-nc/4.0/\n"
-            "Changes: FP16 checkpoint, ONNX exports, and FP32 frame pooling of layers 6–10.\n"
-            "The CPU graph uses FP16 checkpoint weights widened to FP32.\n", encoding="utf-8",
-        )
+        for notice in licenses["notices"]:
+            copyfile(LICENSE_DIR / notice, package / notice)
         package.rename(output)
 
 

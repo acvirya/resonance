@@ -1,6 +1,6 @@
 # MERT artifacts and parity checks
 
-The exporter builds a desktop artifact package from the local `MERT-95M-Analysis` experiment. It exports a GPU FP16 graph and a CPU FP32 graph from the same FP16 checkpoint. Both return FP32 frame means for layers 6–10. The package includes the three probe payloads, the graph and source digests, the preprocessing contract, and MERT attribution. Model weights and audio fixtures are generated or supplied locally.
+The exporter builds a desktop artifact package from the local `MERT-95M-Analysis` experiment. It exports a GPU FP16 graph and a CPU FP32 graph from the same FP16 checkpoint. Both return FP32 frame means for layers 6–10. The package includes the three probe payloads, the graph and source digests, the preprocessing contract, and license notices. Model weights and audio fixtures are generated or supplied locally.
 
 Use Python 3.11 with the experiment's dependencies, including PyTorch 2.8 and Transformers 4.46.3. The parity check uses the original FP16 PyTorch reference on a CUDA GPU for both backends. FFmpeg must be on PATH. Keep the output directory outside the worktree and allow about 460 MiB for both ONNX graphs.
 
@@ -41,7 +41,11 @@ $index = Join-Path $experiment 'exploration\01. Representation Analysis\outputs\
 
 ## Desktop package and installed pilot
 
-The optional desktop build overlay packages the pinned MERT graphs and probes with ONNX Runtime 1.23.2 libraries, its redistribution notices, and MERT attribution. Use a runtime distribution for the target architecture. Pass `--cuda` to include the FP16 graph and CUDA provider. **Settings → Recommendation System → Use GPU for extraction** prefers CUDA by default when the package is present and the NVIDIA driver exposes a GPU through `nvidia-smi`. Turning it off selects CPU FP32 for the next track and benchmark. The worker also falls back to CPU if CUDA cannot initialize. The CUDA provider needs compatible CUDA and cuDNN libraries. Review the attribution and license conditions for the artifacts and libraries before distributing the bundle. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+The optional desktop build overlay packages the pinned MERT graphs and probes with ONNX Runtime 1.23.2 libraries and their redistribution notices. Use a runtime distribution for the target architecture. Pass `--cuda` to include the FP16 graph and CUDA provider. **Settings → Recommendation System → Use GPU for extraction** prefers CUDA by default when the package is present and the NVIDIA driver exposes a GPU through `nvidia-smi`. Turning it off selects CPU FP32 for the next track and benchmark. The worker also falls back to CPU if CUDA cannot initialize. The CUDA provider needs compatible CUDA and cuDNN libraries. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+
+`manifest.json` records CC BY-NC 4.0 for the MERT backbone, CC BY-NC-SA 4.0 for the genre probe, and the Resonance Head License for the arousal and vocal probes. That license permits noncommercial inference in official Resonance releases. The packager adds `ATTRIBUTION.txt` and `RESONANCE-HEAD-LICENSE.txt` and also updates license metadata when preparing older exports. The copies of the graphs and `probes.json` retain their original hashes. [Artifact attribution](licenses/ATTRIBUTION.txt) · [Resonance Head License](licenses/RESONANCE-HEAD-LICENSE.txt)
+
+Before public distribution, confirm the training-data permissions for the packaged weights, including Jamendo's written authorization for use outside noncommercial research and academia where applicable. [MTG-Jamendo terms](https://github.com/MTG/mtg-jamendo-dataset#license)
 
 ```powershell
 node tools/recommendation/prepare-package.mjs $package $runtimeLibraryDir $runtimeNoticeDir
