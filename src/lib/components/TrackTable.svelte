@@ -436,9 +436,7 @@
           <div
             oncontextmenu={(event) => rightClick(event, track, index)}
             class="track-grid group relative isolate h-full items-center rounded-xl border-b border-zinc-900/50 px-2 text-sm sm:px-3 {selected
-              ? desktop
-                ? 'bg-emerald-400/10'
-                : 'bg-emerald-400/10 ring-1 ring-emerald-400/30 ring-inset'
+              ? 'bg-emerald-400/10'
               : current
                 ? 'bg-emerald-400/5'
                 : 'hover:bg-zinc-900/70'}"
