@@ -11,7 +11,7 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
     await page.goto('/settings');
 
     await page.getByRole('button', { name: 'Recommendation System' }).tap();
-    const offline = page.getByRole('checkbox', { name: 'Enable Offline Recommendations' });
+    const offline = page.getByRole('switch', { name: 'Enable Offline Recommendations' });
     await offline.tap();
     await expect(offline).toBeChecked();
     await expect(page.getByRole('region', { name: 'Audio extraction' })).toHaveCount(0);

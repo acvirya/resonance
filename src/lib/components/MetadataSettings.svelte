@@ -6,6 +6,9 @@
   import type { MetadataKey, MetadataSettings, OpenAiAuth } from '$lib/types/metadata-ai';
   import Modal from './Modal.svelte';
   import SelectField from './SelectField.svelte';
+  import SettingBoolean from './settings/SettingBoolean.svelte';
+  import SettingField from './settings/SettingField.svelte';
+  import SettingsSection from './settings/SettingsSection.svelte';
 
   type ScanSetting = 'autoExtract' | 'overrideYoutubeMusic';
   let settings = $state<MetadataSettings>();
@@ -93,23 +96,25 @@
 </script>
 
 {#snippet apiKey(provider: MetadataKey, name: string, saved: boolean)}
-  <form class="min-w-0 space-y-2" autocomplete="off" onsubmit={(event) => saveKey(event, provider)}>
-    <label class="block text-sm font-medium" for={`metadata-key-${provider}`}>
-      {name} API key
-    </label>
-    <input
-      id={`metadata-key-${provider}`}
-      name="api-key"
-      type="password"
-      autocomplete="new-password"
-      autocapitalize="none"
-      spellcheck="false"
-      maxlength="512"
-      class="field text-sm"
-      placeholder={saved ? 'Key saved' : 'Enter API key'}
-      required
-      disabled={busy}
-    />
+  <form class="min-w-0 space-y-3" autocomplete="off" onsubmit={(event) => saveKey(event, provider)}>
+    <SettingField label={`${name} API key`}
+      description={`Connect your ${name} account for extraction. Requests use that account’s allowance or balance. Resonance stores the key in your system credential store.`}>
+      {#snippet children(id, descriptionId)}
+        <input
+          {id} aria-describedby={descriptionId}
+          name="api-key"
+          type="password"
+          autocomplete="new-password"
+          autocapitalize="none"
+          spellcheck="false"
+          maxlength="512"
+          class="field text-sm"
+          placeholder={saved ? 'Key saved' : 'Enter API key'}
+          required
+          disabled={busy}
+        />
+      {/snippet}
+    </SettingField>
     <div class="flex flex-wrap gap-2">
       <button class="button-secondary" disabled={busy}>Save {name} key</button>
       {#if saved}
@@ -125,66 +130,47 @@
   </form>
 {/snippet}
 
-<section class="panel space-y-4" aria-labelledby="metadata-settings-title">
-  <h2 id="metadata-settings-title" class="text-lg font-semibold">AI metadata</h2>
+<SettingsSection title="AI metadata"
+  description="Extract track titles and artists from the linked YouTube video title and description using your selected model service.">
   {#if !native}
     <p class="text-sm text-zinc-400">AI metadata settings are available in the desktop app.</p>
   {:else if settings}
-    <label class="flex items-start gap-3">
-      <input
-        type="checkbox"
-        class="mt-1 size-4 accent-emerald-400"
-        checked={settings.configuration.autoExtract}
-        disabled={busy}
-        onchange={(event) => toggle(event, 'autoExtract')}
-      />
-      <span>
-        <span class="block text-sm font-medium">Auto-extract metadata</span>
-        <span class="block text-sm text-zinc-400">
-          Queues Collections tracks that are missing a music title or artist. Review the results in
-          Metadata Manager.
-        </span>
-      </span>
-    </label>
-    <label class="flex items-start gap-3">
-      <input
-        type="checkbox"
-        class="mt-1 size-4 accent-emerald-400"
-        checked={settings.configuration.overrideYoutubeMusic}
-        disabled={busy || !settings.configuration.autoExtract}
-        onchange={(event) => toggle(event, 'overrideYoutubeMusic')}
-      />
-      <span>
-        <span class="block text-sm font-medium">Override YouTube Music metadata</span>
-        <span class="block text-sm text-zinc-400">
-          Also queues tracks with a YouTube Music title and artist. Tracks with manual edits are
-          skipped.
-        </span>
-      </span>
-    </label>
-    <p class="text-sm text-zinc-400">
-      The selected model service receives the title and description of the linked YouTube video. API
-      keys are saved in your operating system’s credential store.
-    </p>
+    {@const openAiAuth = settings.configuration.openAiAuth}
+    <SettingBoolean kind="switch" label="Auto-extract metadata"
+      description="Queue tracks in Collections that are missing a music title or artist. Review the results in Metadata Manager."
+      checked={settings.configuration.autoExtract}
+      disabled={busy}
+      onchange={(event) => toggle(event, 'autoExtract')}
+    />
+    <SettingBoolean kind="checkbox" label="Override YouTube Music metadata"
+      description="Include tracks that already have a YouTube Music title and artist when auto-extraction runs. Manual edits are preserved."
+      checked={settings.configuration.overrideYoutubeMusic}
+      disabled={busy || !settings.configuration.autoExtract}
+      onchange={(event) => toggle(event, 'overrideYoutubeMusic')}
+    />
     {@render apiKey('openRouter', 'OpenRouter', settings.openRouterKeySaved)}
-    <div class="space-y-3 border-t border-zinc-800 pt-4">
-      <h3 class="text-sm font-semibold">OpenAI</h3>
-      <div class="max-w-sm">
-        <SelectField
-          value={settings.configuration.openAiAuth}
-          label="OpenAI connection"
-          options={[
-            { value: 'apiKey', label: 'API key' },
-            { value: 'chatGpt', label: 'ChatGPT sign-in' },
-          ]}
-          onchange={(auth) => {
-            if (auth !== settings?.configuration.openAiAuth)
-              void change(() => metadataAi.setOpenAiAuth(auth as OpenAiAuth));
-          }}
-        />
-      </div>
-      {#if settings.configuration.openAiAuth === 'apiKey'}
-        <p class="text-sm text-zinc-400">Extraction is billed to your OpenAI API account.</p>
+    <div class="space-y-4 border-t border-zinc-800 pt-5">
+      <SettingField label="OpenAI connection"
+        description="Use an OpenAI API key or a ChatGPT sign-in to authenticate OpenAI metadata requests.">
+        {#snippet children(id, descriptionId)}
+          <SelectField
+            {id}
+            {descriptionId}
+            value={openAiAuth}
+            label="OpenAI connection"
+            disabled={busy}
+            options={[
+              { value: 'apiKey', label: 'API key' },
+              { value: 'chatGpt', label: 'ChatGPT sign-in' },
+            ]}
+            onchange={(auth) => {
+              if (auth !== settings?.configuration.openAiAuth)
+                void change(() => metadataAi.setOpenAiAuth(auth as OpenAiAuth));
+            }}
+          />
+        {/snippet}
+      </SettingField>
+      {#if openAiAuth === 'apiKey'}
         {@render apiKey('openAi', 'OpenAI', settings.openAiKeySaved)}
       {:else}
         <p class="text-sm text-zinc-400">Eligible extraction uses your ChatGPT plan allowance.</p>
@@ -228,7 +214,7 @@
   {#if settings?.credentialError || error}
     <p role="status" class="text-sm text-amber-300">{error || settings?.credentialError}</p>
   {/if}
-</section>
+</SettingsSection>
 
 {#if pendingScan}
   <Modal

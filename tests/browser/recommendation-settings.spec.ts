@@ -27,7 +27,7 @@ test('the preference remains editable when the GPU model is unavailable', async 
   await page.getByRole('button', { name: 'Recommendation System' }).click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
   await expect(gpu).toBeEnabled();
-  await expect(gpu).toHaveAccessibleDescription(/requires the CUDA-enabled MERT package/);
+  await expect(gpu).toHaveAccessibleDescription(/needs the CUDA-enabled MERT package/);
   await gpu.click();
   await expect(gpu).not.toBeChecked();
 });
@@ -36,7 +36,7 @@ test('CPU extraction remains available without a detected GPU', async ({ page })
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');
   await page.getByRole('button', { name: 'Recommendation System' }).click();
-  await expect(page.getByRole('checkbox', { name: 'Enable Audio Extraction' })).toBeEnabled();
+  await expect(page.getByRole('switch', { name: 'Enable Audio Extraction' })).toBeEnabled();
   await expect(page.getByRole('checkbox', { name: 'Use GPU for extraction' }))
     .toHaveAccessibleDescription(/Extraction uses the CPU on this device/);
 });
@@ -51,7 +51,7 @@ test('an extraction can be cancelled during cooldown and manually restarted afte
   const benchmark = page.getByRole('button', { name: 'Benchmark Concurrent Chunks' });
   const worker = page.getByRole('status', { name: 'Extraction worker' });
   await expect(run).toBeDisabled();
-  await page.getByRole('checkbox', { name: 'Enable Audio Extraction' }).click();
+  await page.getByRole('switch', { name: 'Enable Audio Extraction' }).click();
   await page.getByRole('button', { name: 'Enable extraction' }).click();
   await expect(run).toBeEnabled();
   await run.click();

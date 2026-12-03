@@ -3,6 +3,8 @@
   import { isTauri } from '@tauri-apps/api/core';
   import Modal from '$lib/components/Modal.svelte';
   import SelectField from '$lib/components/SelectField.svelte';
+  import SettingField from '$lib/components/settings/SettingField.svelte';
+  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import type {
@@ -37,20 +39,19 @@
 </script>
 
 {#if native}
-  <section class="panel space-y-4" aria-labelledby="automatic-download-heading">
-    <h3 id="automatic-download-heading" class="text-sm font-semibold">Automatic downloads</h3>
-    <p class="text-sm text-zinc-400">
-      Keep matching tracks available offline, including tracks you add later.
-    </p>
-    <div class="max-w-xs">
-      <SelectField
-        label="Automatic downloads"
-        {options}
-        value={preferences.value.automaticDownload}
-        onchange={select}
-      />
-    </div>
-  </section>
+  <SettingsSection title="Downloads">
+    <SettingField label="Automatic downloads"
+      description="Choose which tracks to keep available offline. The selected rule includes tracks you add later.">
+      {#snippet children(id, descriptionId)}
+        <SelectField {id} {descriptionId}
+          label="Automatic downloads"
+          {options}
+          value={preferences.value.automaticDownload}
+          onchange={select}
+        />
+      {/snippet}
+    </SettingField>
+  </SettingsSection>
 {/if}
 
 {#if pending}

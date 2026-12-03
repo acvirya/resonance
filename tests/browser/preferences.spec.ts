@@ -17,6 +17,41 @@ test.describe('English UI with an Indonesian system locale', () => {
   });
 });
 
+for (const width of [320, 1440]) {
+  test(`settings align boolean controls and fields at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await installTauriFixture(page, { platform: width === 320 ? 'android' : 'windows' });
+    await page.goto('/settings');
+
+    const cache = page.getByRole('region', { name: 'Online audio cache' });
+    const toggle = cache.getByRole('switch', { name: 'Enable online audio cache' });
+    const limit = cache.getByRole('spinbutton', { name: 'Cached track limit' });
+    const toggleHelp = cache.getByText(/Reuse streamed audio/);
+    const limitHelp = cache.getByText(/Keep up to 500 streamed tracks/);
+    await expect(toggle).toHaveAccessibleDescription(/Reuse streamed audio/);
+    await expect(limit).toHaveAccessibleDescription(/Keep up to 500 streamed tracks/);
+    const toggleBounds = (await toggle.boundingBox())!;
+    const toggleHelpBounds = (await toggleHelp.boundingBox())!;
+    const limitBounds = (await limit.boundingBox())!;
+    const limitHelpBounds = (await limitHelp.boundingBox())!;
+    expect(toggleBounds.x).toBeGreaterThan(toggleHelpBounds.x + toggleHelpBounds.width);
+    expect(limitBounds.y).toBeGreaterThan(limitHelpBounds.y + limitHelpBounds.height);
+    expect(limitBounds.x).toBeCloseTo(limitHelpBounds.x, 0);
+    expect(limitBounds.x + limitBounds.width).toBeLessThan(width);
+
+    await page.getByRole('button', { name: 'Recommendation System', exact: true }).click();
+    const offline = page.getByRole('switch', { name: 'Enable Offline Recommendations' });
+    await expect(offline).toHaveAccessibleDescription(/build Up Next locally/);
+    if (width > 320) {
+      const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
+      await expect(gpu).toHaveAccessibleDescription(/GPU extraction requires/);
+      const gpuBounds = (await gpu.boundingBox())!;
+      const labelBounds = (await page.getByText('Use GPU for extraction', { exact: true }).boundingBox())!;
+      expect(gpuBounds.x).toBeGreaterThan(labelBounds.x + labelBounds.width);
+    }
+  });
+}
+
 test('sorting and managed cache preferences live in Settings, support keyboard and persist', async ({
   page,
 }) => {
@@ -199,7 +234,7 @@ test('Settings volume updates the player immediately, stays synchronized and sur
   const slider = page.getByRole('slider', { name: 'Playback volume', exact: true });
   const footer = page.locator('footer');
   await slider.fill('35');
-  await expect(page.locator('output[for="settings-volume"]')).toHaveText('35%');
+  await expect(page.getByRole('region', { name: 'Audio preferences' }).locator('output')).toHaveText('35%');
   await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 768, height: 900 });
   await expect(footer.getByRole('slider', { name: 'Volume', exact: true })).toHaveValue('35');

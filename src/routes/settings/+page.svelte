@@ -8,9 +8,12 @@
   import { toasts } from '$lib/stores/toasts.svelte';
   import StorageUsage from '$lib/components/StorageUsage.svelte';
   import SelectField from '$lib/components/SelectField.svelte';
+  import SettingBoolean from '$lib/components/settings/SettingBoolean.svelte';
+  import SettingField from '$lib/components/settings/SettingField.svelte';
+  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import type { SortField, SortOrder } from '$lib/services/catalogue-query';
-  import { Volume2, Info, Trash2, LoaderCircle, Undo2 } from 'lucide-svelte';
+  import { Trash2, LoaderCircle, Undo2 } from 'lucide-svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { player } from '$lib/playback/player.svelte';
   import { open, save } from '@tauri-apps/plugin-dialog';
@@ -221,8 +224,8 @@
     <RecommendationSettings />
   {:else}
 
-  <section class="panel space-y-3" aria-label="Undo changes">
-    <h3 class="text-sm font-semibold">Undo changes</h3>
+  <SettingsSection title="Undo changes"
+    description="Reverse up to 50 changes within 24 hours. Catalogue history survives a restart. Queue and settings history lasts for the session.">
     <button
       type="button"
       class="button-secondary max-w-full text-left"
@@ -232,40 +235,31 @@
       <Undo2 class="size-4 shrink-0" aria-hidden="true" />
       <span class="min-w-0 wrap-anywhere">{undo.latest ? `Undo ${undo.latest.label}` : 'Undo'}</span>
     </button>
-    <p class="text-xs leading-relaxed text-zinc-400">
-      Undo is available for up to 50 changes within 24 hours. Catalogue history survives a restart.
-      Queue and settings history lasts for the session.
-    </p>
-  </section>
+  </SettingsSection>
 
   {#if !mobile}
-    <section class="panel space-y-4" aria-label="Window preferences">
-      <h3 class="text-sm font-semibold">Application window</h3>
-      <div class="max-w-sm space-y-2">
-        <p class="text-xs text-zinc-400">When you click Close or press Alt+F4</p>
-        <SelectField
-          label="Close behavior"
-          value={preferences.value.closeBehavior}
-          options={[
-            { value: 'tray', label: 'Hide to Tray' },
-            { value: 'quit', label: 'Quit application' },
-          ]}
-          onchange={(value) => preferences.update({ closeBehavior: value as 'tray' | 'quit' })}
-        />
-      </div>
-      <p class="text-sm text-zinc-400">
-        {preferences.value.closeBehavior === 'tray'
-          ? 'Playback continues in the background. Use the tray icon to reopen Resonance.'
-          : 'Closes the application and stops playback.'}
-      </p>
-    </section>
+    <SettingsSection title="Application window" label="Window preferences">
+      <SettingField label="Close behavior"
+        description="Choose whether closing the window keeps playback running in the system tray or quits Resonance and stops playback.">
+        {#snippet children(id, descriptionId)}
+          <SelectField {id} {descriptionId}
+            label="Close behavior"
+            value={preferences.value.closeBehavior}
+            options={[
+              { value: 'tray', label: 'Hide to Tray' },
+              { value: 'quit', label: 'Quit application' },
+            ]}
+            onchange={(value) => preferences.update({ closeBehavior: value as 'tray' | 'quit' })}
+          />
+        {/snippet}
+      </SettingField>
+    </SettingsSection>
   {/if}
-  <section class="panel space-y-4" aria-label="Collection preferences">
-    <h3 class="text-sm font-semibold">Collection sorting</h3>
-    <div class="grid gap-4 sm:grid-cols-2">
-      <div class="min-w-0 space-y-2">
-        <p class="text-xs text-zinc-400">Sort by</p>
+  <SettingsSection title="Collection sorting" label="Collection preferences">
+    <SettingField label="Sort tracks" description="Choose which property determines the order of tracks in Collections.">
+      {#snippet children(id, descriptionId)}
         <SelectField
+          {id} {descriptionId}
           label="Sort tracks"
           value={preferences.value.sortField}
           options={[
@@ -276,10 +270,12 @@
           ]}
           onchange={(value) => preferences.update({ sortField: value as SortField })}
         />
-      </div>
-      <div class="min-w-0 space-y-2">
-        <p class="text-xs text-zinc-400">Sort order</p>
+      {/snippet}
+    </SettingField>
+    <SettingField label="Sort direction" description="List tracks in ascending or descending order using the selected property.">
+      {#snippet children(id, descriptionId)}
         <SelectField
+          {id} {descriptionId}
           label="Sort direction"
           value={preferences.value.sortOrder}
           options={[
@@ -288,21 +284,25 @@
           ]}
           onchange={(value) => preferences.update({ sortOrder: value as SortOrder })}
         />
-      </div>
-    </div>
-  </section>
-  <section class="panel space-y-4" aria-label="Track title language">
-    <h3 class="text-sm font-semibold">Track title language</h3>
+      {/snippet}
+    </SettingField>
+  </SettingsSection>
+  <SettingsSection title="Track title language"
+    description="Enter a language name such as English or Japanese. Enter “original” to use the catalogue title.">
     <datalist id="track-title-languages">
       {#each ['original', 'English', 'Indonesian', 'Japanese', 'Chinese', 'Korean', 'Arabic', 'Latin', 'unknown'] as language (language)}
         <option value={language}>{language === 'original' ? 'Catalogue title' : language}</option>
       {/each}
     </datalist>
-    <div class="grid gap-4 sm:grid-cols-2">
-      {#each [{ label: 'Preferred language', key: 'titleLanguage' }, { label: 'Fallback language', key: 'titleFallbackLanguage' }] as const as { label, key } (key)}
-        <label class="grid min-w-0 gap-2 text-xs text-zinc-400">
-          <span>{label}</span>
+    {#each [
+      { label: 'Preferred language', description: 'Show a track title in this language when available.', key: 'titleLanguage' },
+      { label: 'Fallback language', description: 'Try this language when the preferred title is unavailable.', key: 'titleFallbackLanguage' },
+    ] as const as { label, description, key } (key)}
+      <SettingField {label} {description}>
+        {#snippet children(id, descriptionId)}
           <input
+            {id}
+            aria-describedby={descriptionId}
             class="field text-sm"
             list="track-title-languages"
             maxlength="60"
@@ -312,35 +312,22 @@
               event.currentTarget.value = preferences.value[key];
             }}
           />
-        </label>
-      {/each}
-    </div>
-    <p class="text-xs text-zinc-400">
-      Enter a language name such as English or Japanese. Choose original to always display the
-      catalogue title.
-    </p>
-  </section>
+        {/snippet}
+      </SettingField>
+    {/each}
+  </SettingsSection>
   <MetadataSettings />
 
-  <section class="panel space-y-4" aria-label="Managed music storage">
-    <h3 class="text-sm font-semibold">Music storage</h3>
-    <p class="text-sm text-zinc-400">
-      Resonance manages downloaded tracks in its own storage. They are available offline and stay
-      saved when you clear the cache.
-    </p>
+  <SettingsSection title="Music storage" label="Managed music storage"
+    description="Resonance keeps downloaded tracks in managed storage for offline playback. Clearing the cache preserves these downloads.">
     <p class="text-xs text-zinc-500">
       Favoriting, adding to a playlist, or downloading a track also adds it to Collections. Removing
       a track from Collections removes it from Favorites and playlists and clears its downloads,
       cache, and artwork. You can edit track metadata without modifying the audio file.
     </p>
-  </section>
-  <section class="panel space-y-4" aria-label="Catalogue backup and recovery">
-    <h3 class="text-sm font-semibold">Catalogue backup & recovery</h3>
-    <p class="text-sm leading-relaxed text-zinc-400">
-      Export Collections, favorites, metadata edits, and ordered playlists to a JSON file. Import
-      merges by YouTube ID. The backup takes precedence for matching metadata and playlists. Other
-      collections and local downloads are preserved.
-    </p>
+  </SettingsSection>
+  <SettingsSection title="Catalogue backup & recovery" label="Catalogue backup and recovery"
+    description="Back up Collections, favorites, metadata edits, and ordered playlists as JSON. Import merges by YouTube ID using matching metadata and playlists from the backup, while preserving other tracks and local downloads.">
     <div class="flex flex-wrap gap-2">
       <button
         class="button-secondary"
@@ -359,20 +346,25 @@
       save it outside this device.
     </p>
     {#if localBackups.length}
-      <SelectField
-        label="Automatic backup"
-        value={selectedBackup}
-        onchange={(value) => (selectedBackup = value)}
-        options={[
-          { value: '', label: 'Choose a backup' },
-          ...localBackups
-            .filter((b) => b.name.endsWith('.json'))
-            .map((b) => ({
-              value: b.path,
-              label: `${new Date(b.created * 1000).toLocaleString('en-US')} · ${b.kind}`,
-            })),
-        ]}
-      />
+      <SettingField label="Automatic backup" description="Choose a local backup to preview the catalogue changes before restoring it.">
+        {#snippet children(id, descriptionId)}
+          <SelectField
+            {id} {descriptionId}
+            label="Automatic backup"
+            value={selectedBackup}
+            onchange={(value) => (selectedBackup = value)}
+            options={[
+              { value: '', label: 'Choose a backup' },
+              ...localBackups
+                .filter((b) => b.name.endsWith('.json'))
+                .map((b) => ({
+                  value: b.path,
+                  label: `${new Date(b.created * 1000).toLocaleString('en-US')} · ${b.kind}`,
+                })),
+            ]}
+          />
+        {/snippet}
+      </SettingField>
       <button
         class="button-secondary"
         disabled={!selectedBackup || catalogueBusy}
@@ -380,14 +372,9 @@
         >Preview restore</button
       >
     {/if}
-  </section>
-  <section class="panel space-y-4" aria-label="Storage consistency">
-    <h3 class="text-sm font-semibold">Storage integrity</h3>
-    <p class="text-sm leading-relaxed text-zinc-400">
-      Check the database, manifests, file sizes, and SHA-256 audio hashes. Repair restores valid
-      manifests and files and marks missing or corrupt audio as unavailable offline. Collections,
-      favorites, and playlists are preserved. You can download the audio again from Downloads.
-    </p>
+  </SettingsSection>
+  <SettingsSection title="Storage integrity" label="Storage consistency"
+    description="Check the database, manifests, file sizes, and audio hashes. Repair recovers valid assets and flags missing or corrupt downloads for replacement while keeping Collections, favorites, and playlists.">
     <div class="flex flex-wrap gap-2">
       <button
         class="button-secondary"
@@ -451,68 +438,57 @@
         </p>
       </div>
     {/if}
-  </section>
+  </SettingsSection>
   <AutomaticDownloadSettings />
-  <section class="panel space-y-4" aria-label="Online audio cache">
-    <h3 class="text-sm font-semibold">Online audio cache</h3>
-    <label class="flex min-h-11 items-center justify-between gap-4 text-sm"
-      ><span>Save audio for future playback</span><input
-        type="checkbox"
-        class="h-5 w-5 shrink-0 accent-emerald-400"
-        aria-label="Enable online audio cache"
-        checked={preferences.value.cacheEnabled}
-        onchange={(e) => preferences.update({ cacheEnabled: e.currentTarget.checked })}
-      /></label
-    >
-    <p class="text-sm text-zinc-400">
-      The cache saves time and bandwidth by storing audio on this device. When a limit is reached,
-      the least recently used tracks are removed first.
-    </p>
-    <label class="block max-w-xs space-y-2 text-xs text-zinc-400"
-      >Maximum cached tracks<input
-        class="field"
-        aria-label="Cached track limit"
-        type="number"
-        min="0"
-        step="1"
-        value={preferences.value.cacheLimit}
-        onchange={(e) => {
-          try {
-            preferences.update({ cacheLimit: e.currentTarget.valueAsNumber });
-          } catch (error) {
-            toasts.show(error);
-            e.currentTarget.value = String(preferences.value.cacheLimit);
-          }
-        }}
-      /></label
-    >
-    <p class="text-xs text-zinc-500">
-      The default is 500 tracks. Set this to 0 for unlimited tracks.
-    </p>
-    <label class="block max-w-xs space-y-2 text-xs text-zinc-400"
-      >Maximum cache size (GB)
-      <input
-        class="field"
-        aria-label="Cache size limit in GB"
-        type="number"
-        min="0"
-        max="1024"
-        step="0.1"
-        value={preferences.value.cacheGB}
-        onchange={(e) => {
-          try {
-            preferences.update({ cacheGB: e.currentTarget.valueAsNumber });
-          } catch (error) {
-            toasts.show(error);
-            e.currentTarget.value = String(preferences.value.cacheGB);
-          }
-        }}
-      />
-    </label>
-    <p class="text-xs text-zinc-500">
-      The default is 5 GB (1 GB = 1,024³ bytes). Both cache limits apply together. Set either limit
-      to 0 to disable it. Clearing permanently deletes cached audio and preserves downloads.
-    </p>
+  <SettingsSection title="Online audio cache">
+    <SettingBoolean kind="switch" label="Enable online audio cache"
+      description="Reuse streamed audio to save time and bandwidth. When either limit is reached, the least recently used tracks are removed first."
+      checked={preferences.value.cacheEnabled}
+      onchange={(e) => preferences.update({ cacheEnabled: e.currentTarget.checked })}
+    />
+    <SettingField label="Cached track limit" description="Keep up to 500 streamed tracks by default. Use 0 to remove the track-count limit.">
+      {#snippet children(id, descriptionId)}
+        <input
+          {id}
+          aria-describedby={descriptionId}
+          class="field"
+          type="number"
+          min="0"
+          step="1"
+          value={preferences.value.cacheLimit}
+          onchange={(e) => {
+            try {
+              preferences.update({ cacheLimit: e.currentTarget.valueAsNumber });
+            } catch (error) {
+              toasts.show(error);
+              e.currentTarget.value = String(preferences.value.cacheLimit);
+            }
+          }}
+        />
+      {/snippet}
+    </SettingField>
+    <SettingField label="Cache size limit in GB" description="Use up to 5 GB (1 GB = 1,024³ bytes) by default. Use 0 to remove the size limit.">
+      {#snippet children(id, descriptionId)}
+        <input
+          {id}
+          aria-describedby={descriptionId}
+          class="field"
+          type="number"
+          min="0"
+          max="1024"
+          step="0.1"
+          value={preferences.value.cacheGB}
+          onchange={(e) => {
+            try {
+              preferences.update({ cacheGB: e.currentTarget.valueAsNumber });
+            } catch (error) {
+              toasts.show(error);
+              e.currentTarget.value = String(preferences.value.cacheGB);
+            }
+          }}
+        />
+      {/snippet}
+    </SettingField>
     {#if preferences.cacheStatus}<p class="text-xs text-zinc-400" role="status">
         {preferences.cacheStatus.tracks} tracks cached &middot; {(
           preferences.cacheStatus.bytes /
@@ -521,36 +497,38 @@
         ).toFixed(1)} MB
       </p>{/if}
     <StorageUsage />
-    <button
-      class="button-secondary inline-flex items-center gap-2"
-      aria-label="Clear audio cache"
-      aria-busy={preferences.clearingCache}
-      disabled={preferences.clearingCache}
-      onclick={() => void preferences.clearCache().catch((error) => toasts.show(error))}
-    >
-      {#if preferences.clearingCache}<LoaderCircle class="h-4 w-4 animate-spin" />{:else}<Trash2
-          class="h-4 w-4"
-        />{/if}
-      {preferences.clearingCache ? 'Clearing…' : 'Clear cache'}
-    </button>
-  </section>
-  <section class="panel space-y-4">
-    <h3 class="text-sm font-semibold text-white">YouTube tools</h3>
+    <div class="space-y-2">
+      <p class="text-sm text-zinc-400">Clearing permanently removes cached audio and keeps your downloads.</p>
+      <button
+        class="button-secondary inline-flex items-center gap-2"
+        aria-label="Clear audio cache"
+        aria-busy={preferences.clearingCache}
+        disabled={preferences.clearingCache}
+        onclick={() => void preferences.clearCache().catch((error) => toasts.show(error))}
+      >
+        {#if preferences.clearingCache}
+          <LoaderCircle class="h-4 w-4 animate-spin" />
+        {:else}
+          <Trash2 class="h-4 w-4" />
+        {/if}
+        {preferences.clearingCache ? 'Clearing…' : 'Clear cache'}
+      </button>
+    </div>
+  </SettingsSection>
+  <SettingsSection title="YouTube tools"
+    description="Check the bundled tools for search, playback, and downloads. Application updates also update these tools.">
+    <div class="flex flex-wrap gap-2">
+      <button onclick={() => void checkTools()} disabled={checking} class="button-secondary"
+        >{checking ? 'Checking...' : 'Check online tools'}</button
+      >
+      <button
+        class="button-secondary"
+        disabled={exportingDiagnostics}
+        onclick={() => void exportDiagnostics()}
+        >{exportingDiagnostics ? 'Preparing diagnostics…' : 'Export diagnostics'}</button
+      >
+    </div>
     <p class="text-sm text-zinc-400">
-      The bundled tools handle search, playback, and downloads with automatic fallback. Track
-      metadata is sourced from YouTube Music.
-    </p>
-    <p class="text-xs text-zinc-500">Application updates also update the bundled tools.</p>
-    <button onclick={() => void checkTools()} disabled={checking} class="button-secondary"
-      >{checking ? 'Checking...' : 'Check online tools'}</button
-    >
-    <button
-      class="button-secondary"
-      disabled={exportingDiagnostics}
-      onclick={() => void exportDiagnostics()}
-      >{exportingDiagnostics ? 'Preparing diagnostics…' : 'Export diagnostics'}</button
-    >
-    <p class="text-xs text-zinc-500">
       Diagnostics include tool versions, operation durations, and provider error categories for up
       to 256 operations from this session. They exclude track titles, search queries, and stream
       URLs.
@@ -565,60 +543,33 @@
         </p>
       {/each}
     {/if}
-  </section>
+  </SettingsSection>
 
-  <!-- Section 2: Audio & App Info -->
-  <section class="panel space-y-4" aria-label="Audio preferences">
-    <div class="flex items-center gap-3">
-      <Volume2 class="h-5 w-5 text-emerald-400" />
-      <div>
-        <h3 class="text-sm font-semibold text-white">Audio Engine</h3>
-        <p class="text-xs text-zinc-400">Audio output for streaming and offline playback</p>
-      </div>
-    </div>
-    <div class="max-w-sm space-y-2">
-      <div class="flex items-center justify-between gap-4 text-sm">
-        <label for="settings-volume">Playback volume</label>
-        <output for="settings-volume" class="font-mono text-xs text-zinc-400"
-          >{player.volume}%</output
-        >
-      </div>
-      <input
-        id="settings-volume"
-        aria-label="Playback volume"
-        type="range"
-        min="0"
-        max="100"
-        step="1"
-        value={player.volume}
-        oninput={(event) => player.setVolume(Number(event.currentTarget.value))}
-        class="settings-volume w-full"
-        style={`--volume: ${player.volume}%;`}
-      />
-    </div>
-    <div class="grid grid-cols-2 gap-4 text-xs">
-      <div class="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
-        <span class="text-zinc-500">Output Sink</span>
-        <p class="mt-1 font-medium text-zinc-200">Default OS Audio Device</p>
-      </div>
-      <div class="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
-        <span class="text-zinc-500">Volume Level</span>
-        <p class="mt-1 font-medium text-zinc-200">{player.volume}%</p>
-      </div>
-    </div>
-  </section>
+  <SettingsSection title="Audio playback" label="Audio preferences"
+    description="Resonance plays through the default system audio device.">
+    <SettingField label="Playback volume" description="Set the volume for streaming and offline playback. This also updates the player bar.">
+      {#snippet children(id, descriptionId)}
+        <div class="flex items-center gap-3">
+          <input
+            {id}
+            aria-describedby={descriptionId}
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value={player.volume}
+            oninput={(event) => player.setVolume(Number(event.currentTarget.value))}
+            class="settings-volume min-w-0 flex-1"
+            style={`--volume: ${player.volume}%;`}
+          />
+          <output for={id} class="w-10 shrink-0 text-right font-mono text-xs text-zinc-400">{player.volume}%</output>
+        </div>
+      {/snippet}
+    </SettingField>
+  </SettingsSection>
 
   {#if !mobile}<AppUpdates />{/if}
-  <!-- Section 3: About -->
-  <section class="panel space-y-3">
-    <div class="flex items-center gap-3">
-      <Info class="h-5 w-5 text-emerald-400" />
-      <h3 class="text-sm font-semibold text-white">About Resonance</h3>
-    </div>
-    <p class="text-xs text-zinc-400">
-      Resonance Music Player v{appVersion} • Built with Tauri v2, Rust, Svelte 5 & Tailwind CSS.
-    </p>
-  </section>
+  <SettingsSection title="About Resonance" description={`Resonance Music Player v${appVersion}`} />
   {/if}
 </div>
 

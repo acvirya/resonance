@@ -6,11 +6,17 @@
     label,
     options,
     onchange,
+    id,
+    descriptionId,
+    disabled = false,
   }: {
     value: string;
     label: string;
     options: { value: string; label: string }[];
     onchange: (value: string) => void;
+    id?: string;
+    descriptionId?: string;
+    disabled?: boolean;
   } = $props();
   let expanded = $state(false);
   let trigger: HTMLButtonElement;
@@ -21,6 +27,7 @@
     width = $state(0),
     height = $state(240);
   async function open() {
+    if (disabled) return;
     const rect = trigger.getBoundingClientRect();
     anchorTop = rect.top;
     width = Math.min(Math.max(rect.width, 180), window.innerWidth - 24);
@@ -80,10 +87,13 @@
 <button
   bind:this={trigger}
   type="button"
+  {id}
+  {disabled}
   aria-label={label}
+  aria-describedby={descriptionId}
   aria-haspopup="listbox"
   aria-expanded={expanded}
-  class="field flex min-w-0 items-center justify-between gap-3 text-left text-sm hover:border-zinc-500"
+  class="field flex min-w-0 items-center justify-between gap-3 text-left text-sm enabled:hover:border-zinc-500 disabled:opacity-65"
   onclick={() => (expanded ? close() : void open())}
   onkeydown={(e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

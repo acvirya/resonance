@@ -251,7 +251,7 @@ test('confirms both scan scopes and retains override when automatic extraction i
   await installTauriFixture(page);
   await page.goto('/settings');
   const settings = page.getByRole('region', { name: 'AI metadata' });
-  const auto = settings.getByRole('checkbox', { name: /auto-extract metadata/i });
+  const auto = settings.getByRole('switch', { name: /auto-extract metadata/i });
   const override = settings.getByRole('checkbox', { name: /override youtube music metadata/i });
   const scan = page.getByRole('alertdialog', { name: 'Scan Collections for metadata?' });
   const enable = scan.getByRole('button', { name: 'Enable and scan' });
@@ -305,7 +305,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await installTauriFixture(page);
   await page.goto('/settings');
   const settings = page.getByRole('region', { name: 'AI metadata' });
-  const auto = settings.getByRole('checkbox', { name: /auto-extract metadata/i });
+  const auto = settings.getByRole('switch', { name: /auto-extract metadata/i });
   const override = settings.getByRole('checkbox', { name: /override youtube music metadata/i });
   await expect(auto).not.toBeChecked();
   await expect(override).toBeDisabled();

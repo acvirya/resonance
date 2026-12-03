@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import Modal from '$lib/components/Modal.svelte';
+  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
 
   type Extraction = { id: string; title: string; artist: string; expires: number | null };
@@ -56,17 +57,12 @@
   }
 </script>
 
-<section class="panel space-y-3" aria-label="Extractions outside Collections">
-  <div class="flex flex-wrap items-start justify-between gap-2">
-    <div>
-      <h3 class="text-sm font-semibold">Extractions outside Collections</h3>
-      <p class="mt-1 text-sm text-zinc-400">See when these audio characteristics expire or delete them early.</p>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <button class="button-secondary" disabled={loading || deleting} onclick={() => void load()}>Refresh</button>
-      <button class="button-secondary" disabled={loading || deleting || !items.length}
-        onclick={() => { confirmation = 'all'; }}>Delete all</button>
-    </div>
+<SettingsSection title="Extractions outside Collections"
+  description="See when these audio characteristics expire or delete them early.">
+  <div class="flex flex-wrap gap-2">
+    <button class="button-secondary" disabled={loading || deleting} onclick={() => void load()}>Refresh</button>
+    <button class="button-secondary" disabled={loading || deleting || !items.length}
+      onclick={() => { confirmation = 'all'; }}>Delete all</button>
   </div>
   {#if items.length}
     <ul class="divide-y divide-zinc-800">
@@ -95,7 +91,7 @@
   {#if nextCursor}
     <button class="button-secondary" disabled={loading || deleting} onclick={() => void load(nextCursor)}>Load more extractions</button>
   {/if}
-</section>
+</SettingsSection>
 
 {#if confirmation}
   <Modal title={confirmation === 'all' ? 'Delete all extractions outside Collections?' : 'Delete this extraction?'}

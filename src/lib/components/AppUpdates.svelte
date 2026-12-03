@@ -4,6 +4,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { toasts } from '$lib/stores/toasts.svelte';
   import Drawer from './Drawer.svelte';
+  import SettingsSection from './settings/SettingsSection.svelte';
   type Offer = { id: string; version: string; notes: string; rollback: boolean };
   let status = $state<{ configured: boolean; currentVersion: string; offer: Offer | null } | null>(
     null,
@@ -69,12 +70,9 @@
   }
 </script>
 
-<section class="panel space-y-3" aria-label="Application updates">
-  <h3 class="text-sm font-semibold">Application &amp; extractor updates</h3>
-  <p class="text-sm text-zinc-400">
-    Resonance {status?.currentVersion ?? ''}. Updates include yt-dlp, NewPipe, and supporting tools.
-    Resonance verifies the package and backs up your catalogue before installation.
-  </p>
+<SettingsSection title="Application & extractor updates" label="Application updates"
+  description="Update Resonance and its bundled extractors together. Resonance verifies the package and backs up your catalogue before installation.">
+  {#if status?.currentVersion}<p class="text-sm text-zinc-400">Installed version {status.currentVersion}</p>{/if}
   {#if status && !status.configured}
     <p class="text-xs text-zinc-500">Signed updates are unavailable for this build.</p>
   {/if}
@@ -96,7 +94,7 @@
       >{/if}
   </div>
   {#if message}<p class="text-sm text-zinc-400" role="status">{message}</p>{/if}
-</section>
+</SettingsSection>
 {#if confirm && status?.offer}
   <Drawer
     label="Application update"

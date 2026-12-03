@@ -3,6 +3,9 @@
   import { onMount } from 'svelte';
   import Drawer from '$lib/components/Drawer.svelte';
   import SelectField from '$lib/components/SelectField.svelte';
+  import SettingBoolean from '$lib/components/settings/SettingBoolean.svelte';
+  import SettingField from '$lib/components/settings/SettingField.svelte';
+  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
   import RetainedExtractions from './RetainedExtractions.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { undo } from '$lib/stores/undo.svelte';
@@ -31,6 +34,15 @@
   let saving = $state(false);
   let confirmation = $state<'offlineEnabled' | 'extractionEnabled' | null>(null);
   let current = $derived(preferences.value);
+  let gpuDescription = $derived(
+    status?.gpuDevice
+      ? `${status.gpuDevice}. ${status.gpuPackageAvailable
+          ? 'Use the GPU for the next track and benchmark. Extraction falls back to the CPU if CUDA cannot start.'
+          : 'GPU extraction needs the CUDA-enabled MERT package. Extraction uses the CPU with the CPU-only package.'}`
+      : status
+        ? 'Extraction uses the CPU on this device. GPU extraction requires a compatible NVIDIA GPU.'
+        : 'Prefer a compatible GPU when available.',
+  );
   let poll: Promise<void> | null = null;
   let mounted = false;
 
@@ -117,108 +129,102 @@
   }
 </script>
 
-{#snippet numberInput(label: string, value: number, min: number, max: number, change: (value: number) => void, step = 1)}
-  <label class="grid min-w-0 gap-1.5 text-sm text-zinc-300">
-    {label}
-    <input class="rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 text-white" type="number"
-      {min} {max} {step} {value} disabled={saving} onchange={(event) => {
-        if (event.currentTarget.checkValidity() && event.currentTarget.value !== '') change(event.currentTarget.valueAsNumber);
-        else event.currentTarget.value = String(value);
-      }} />
-  </label>
+{#snippet numberInput(label: string, description: string, value: number, min: number, max: number, change: (value: number) => void, step = 1)}
+  <SettingField {label} {description}>
+    {#snippet children(id, descriptionId)}
+      <input {id} aria-describedby={descriptionId} class="field text-sm" type="number"
+        {min} {max} {step} {value} disabled={saving} onchange={(event) => {
+          if (event.currentTarget.checkValidity() && event.currentTarget.value !== '') change(event.currentTarget.valueAsNumber);
+          else event.currentTarget.value = String(value);
+        }} />
+    {/snippet}
+  </SettingField>
 {/snippet}
 
 {#if current}
-  <section class="panel space-y-4" aria-label="Offline recommendations">
-    <label class="flex items-start gap-3 text-sm font-semibold">
-      <input class="mt-0.5 size-4 accent-emerald-500" type="checkbox" checked={current.offlineEnabled} disabled={saving}
-        onchange={(event) => {
-          const enabled = event.currentTarget.checked;
-          event.currentTarget.checked = Boolean(preferences.value?.offlineEnabled);
-          if (enabled && preferences.desktopExtractor) confirmation = 'offlineEnabled';
-          else void save({ offlineEnabled: enabled });
-        }} />
-      Enable Offline Recommendations
-    </label>
-    <p class="text-sm text-zinc-400">Use saved audio characteristics in Up Next. Recommended tracks can stream when connected.</p>
-    <div class="grid max-w-xl gap-3 sm:grid-cols-2">
-      {@render numberInput('Arousal below current track', current.arousalBelow, 0, 8, (value) => void save({ arousalBelow: value }), 0.1)}
-      {@render numberInput('Arousal above current track', current.arousalAbove, 0, 8, (value) => void save({ arousalAbove: value }), 0.1)}
-    </div>
-  </section>
+  <SettingsSection title="Offline recommendations">
+    <SettingBoolean kind="switch" label="Enable Offline Recommendations"
+      description="Use saved audio characteristics to build Up Next locally. Recommended tracks can stream when connected."
+      checked={current.offlineEnabled} disabled={saving}
+      onchange={(event) => {
+        const enabled = event.currentTarget.checked;
+        event.currentTarget.checked = Boolean(preferences.value?.offlineEnabled);
+        if (enabled && preferences.desktopExtractor) confirmation = 'offlineEnabled';
+        else void save({ offlineEnabled: enabled });
+      }}
+    />
+    {@render numberInput('Arousal below current track', 'Allow recommendations this far below the current track’s energy score.', current.arousalBelow, 0, 8, (value) => void save({ arousalBelow: value }), 0.1)}
+    {@render numberInput('Arousal above current track', 'Allow recommendations this far above the current track’s energy score.', current.arousalAbove, 0, 8, (value) => void save({ arousalAbove: value }), 0.1)}
+  </SettingsSection>
 
   {#if preferences.desktopExtractor}
-    <section class="panel space-y-4" aria-label="Audio extraction">
-      <label class="flex items-start gap-3 text-sm font-semibold">
-        <input type="checkbox" class="mt-0.5 size-4 accent-emerald-500" checked={current.extractionEnabled} disabled={saving || (!status?.available && !current.extractionEnabled)}
-          onchange={(event) => {
-            const enabled = event.currentTarget.checked;
-            event.currentTarget.checked = Boolean(preferences.value?.extractionEnabled);
-            if (enabled) confirmation = 'extractionEnabled';
-            else void save({ extractionEnabled: false });
-          }} />
-        Enable Audio Extraction
-      </label>
+    <SettingsSection title="Audio extraction">
+      <SettingBoolean kind="switch" label="Enable Audio Extraction"
+        description="Analyse queued tracks in the background to create audio characteristics for offline recommendations."
+        checked={current.extractionEnabled} disabled={saving || (!status?.available && !current.extractionEnabled)}
+        onchange={(event) => {
+          const enabled = event.currentTarget.checked;
+          event.currentTarget.checked = Boolean(preferences.value?.extractionEnabled);
+          if (enabled) confirmation = 'extractionEnabled';
+          else void save({ extractionEnabled: false });
+        }}
+      />
       {#if status && !status.available}
         <p class="text-sm text-amber-300">This installation needs the desktop MERT model package to analyse audio.</p>
       {/if}
-      <div class="space-y-1">
-        <label class="flex items-start gap-3 text-sm font-semibold">
-          <input type="checkbox" class="mt-0.5 size-4 accent-emerald-500" checked={current.preferGpu}
-            aria-describedby="extraction-gpu-details" disabled={saving}
-            onchange={(event) => {
-              const enabled = event.currentTarget.checked;
-              event.currentTarget.checked = Boolean(preferences.value?.preferGpu);
-              void save({ preferGpu: enabled });
-            }} />
-          Use GPU for extraction
-        </label>
-        <p id="extraction-gpu-details" class="text-sm text-zinc-400">
-          {#if status?.gpuDevice}
-            {status.gpuDevice}.
-            {#if status.gpuPackageAvailable}
-              Applies to the next track and benchmark. If CUDA cannot start, extraction uses the CPU.
-            {:else}
-              GPU extraction requires the CUDA-enabled MERT package. The CPU is used when only the CPU model is available.
-            {/if}
-          {:else if status}
-            Extraction uses the CPU on this device. GPU extraction requires a compatible NVIDIA GPU.
-          {:else}
-            Prefer a compatible GPU when available.
-          {/if}
-        </p>
-      </div>
-      <div class="grid gap-3 sm:grid-cols-2">
-        <SelectField label="Extraction schedule" value={current.schedule.kind} onchange={selectSchedule} options={[
-          { value: 'hourly', label: 'Every hour' }, { value: 'interval', label: 'Custom interval' },
-          { value: 'daily', label: 'Daily at a set time' }, { value: 'ready', label: 'When enough tracks are ready' },
-        ]} />
+      <SettingBoolean kind="checkbox" label="Use GPU for extraction" description={gpuDescription}
+        checked={current.preferGpu} disabled={saving}
+        onchange={(event) => {
+          const enabled = event.currentTarget.checked;
+          event.currentTarget.checked = Boolean(preferences.value?.preferGpu);
+          void save({ preferGpu: enabled });
+        }}
+      />
+      <div class="space-y-5 border-t border-zinc-800 pt-5">
+        <SettingField label="Extraction schedule" description="Choose when the background worker starts processing ready tracks.">
+          {#snippet children(id, descriptionId)}
+            <SelectField {id} {descriptionId} label="Extraction schedule" value={current.schedule.kind}
+              onchange={selectSchedule} disabled={saving} options={[
+                { value: 'hourly', label: 'Every hour' }, { value: 'interval', label: 'Custom interval' },
+                { value: 'daily', label: 'Daily at a set time' }, { value: 'ready', label: 'When enough tracks are ready' },
+              ]}
+            />
+          {/snippet}
+        </SettingField>
         {#if current.schedule.kind === 'interval'}
-          {@render numberInput('Interval (minutes)', current.schedule.minutes, 1, 10080, (minutes) => void save({ schedule: { kind: 'interval', minutes } }))}
+          {@render numberInput('Interval (minutes)', 'Wait this long between scheduled extraction runs.', current.schedule.minutes, 1, 10080, (minutes) => void save({ schedule: { kind: 'interval', minutes } }))}
         {:else if current.schedule.kind === 'ready'}
-          {@render numberInput('Ready tracks required', current.schedule.count, 1, 100000, (count) => void save({ schedule: { kind: 'ready', count } }))}
+          {@render numberInput('Ready tracks required', 'Start a run when at least this many queued tracks have audio available for analysis.', current.schedule.count, 1, 100000, (count) => void save({ schedule: { kind: 'ready', count } }))}
         {:else if current.schedule.kind === 'daily'}
-          <label class="grid gap-1.5 text-sm text-zinc-300">
-            Local time
-            <input type="time" class="rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 text-white"
-              value={`${String(current.schedule.hour).padStart(2, '0')}:${String(current.schedule.minute).padStart(2, '0')}`}
-              onchange={(event) => {
-                const [hour, minute] = event.currentTarget.value.split(':').map(Number);
-                if (Number.isFinite(hour) && Number.isFinite(minute)) void save({ schedule: { kind: 'daily', hour, minute } });
-              }} />
-          </label>
-        {/if}
-        {@render numberInput('Concurrent chunks', current.concurrentChunks, 1, 4, (concurrentChunks) => void save({ concurrentChunks }))}
-        {@render numberInput('CPU threads', current.cpuThreads, 1, 16, (cpuThreads) => void save({ cpuThreads }))}
-        {@render numberInput('Minimum battery (%)', current.minimumBattery, 0, 100, (minimumBattery) => void save({ minimumBattery }))}
-        {#if status?.worker.thermalTelemetry}
-          {@render numberInput('Maximum temperature (°C)', current.maximumTemperature, 40, 95, (maximumTemperature) => void save({ maximumTemperature }))}
-          {@render numberInput('Thermal cooldown (seconds)', current.thermalCooldownSeconds, 5, 1800, (thermalCooldownSeconds) => void save({ thermalCooldownSeconds }))}
-        {:else}
-          {@render numberInput('Max inference time (seconds)', current.maxInferenceSeconds, 10, 1800, (maxInferenceSeconds) => void save({ maxInferenceSeconds }))}
-          {@render numberInput('Inference cooldown (seconds)', current.inferenceCooldownSeconds, 5, 1800, (inferenceCooldownSeconds) => void save({ inferenceCooldownSeconds }))}
+          {@const { hour, minute } = current.schedule}
+          <SettingField label="Local time" description="Start the daily extraction run at this time in your device’s time zone.">
+            {#snippet children(id, descriptionId)}
+              <input {id} aria-describedby={descriptionId} type="time" class="field text-sm" disabled={saving}
+                value={`${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`}
+                onchange={(event) => {
+                  const [hour, minute] = event.currentTarget.value.split(':').map(Number);
+                  if (Number.isFinite(hour) && Number.isFinite(minute)) void save({ schedule: { kind: 'daily', hour, minute } });
+                }}
+              />
+            {/snippet}
+          </SettingField>
         {/if}
       </div>
+      <div class="space-y-5 border-t border-zinc-800 pt-5">
+        {@render numberInput('Concurrent chunks', 'Process up to this many audio segments at once. Higher values can use more memory.', current.concurrentChunks, 1, 4, (concurrentChunks) => void save({ concurrentChunks }))}
+        {@render numberInput('CPU threads', 'Limit the number of threads used during CPU inference.', current.cpuThreads, 1, 16, (cpuThreads) => void save({ cpuThreads }))}
+        {@render numberInput('Minimum battery (%)', 'Require at least this charge level to extract while running on battery.', current.minimumBattery, 0, 100, (minimumBattery) => void save({ minimumBattery }))}
+        {#if status?.worker.thermalTelemetry}
+          {@render numberInput('Maximum temperature (°C)', 'Pause audio analysis when the reported device temperature reaches this threshold.', current.maximumTemperature, 40, 95, (maximumTemperature) => void save({ maximumTemperature }))}
+          {@render numberInput('Thermal cooldown (seconds)', 'Wait this long before checking whether audio analysis can resume.', current.thermalCooldownSeconds, 5, 1800, (thermalCooldownSeconds) => void save({ thermalCooldownSeconds }))}
+        {:else}
+          {@render numberInput('Max inference time (seconds)', 'Limit continuous inference when the device cannot report its temperature.', current.maxInferenceSeconds, 10, 1800, (maxInferenceSeconds) => void save({ maxInferenceSeconds }))}
+          {@render numberInput('Inference cooldown (seconds)', 'Wait this long after reaching the inference time limit before resuming.', current.inferenceCooldownSeconds, 5, 1800, (inferenceCooldownSeconds) => void save({ inferenceCooldownSeconds }))}
+        {/if}
+      </div>
+    </SettingsSection>
+    <SettingsSection title="Extraction controls"
+      description="Scan Collections and cached tracks for missing data, start or stop a run, or measure how many chunks your device can process at once.">
       <div class="flex flex-wrap gap-2">
         <button class="button-secondary" onclick={() => void action('check')} disabled={status?.counts.scanning}>Check extraction data</button>
         <button class="button-primary" onclick={() => void action('run')} disabled={!current.extractionEnabled || !status?.controls.canRun || benchmarking || pendingAction !== null}>Run now</button>
@@ -246,10 +252,10 @@
           {/if}
         </div>
       {/if}
-    </section>
+    </SettingsSection>
     {#if status}
-      <section class="panel space-y-3" aria-label="Extraction queue">
-        <h3 class="text-sm font-semibold">Extraction queue</h3>
+      <SettingsSection title="Extraction queue"
+        description="View analysis progress and prepare temporary audio for tracks waiting to be analysed.">
         <p class="text-sm text-zinc-400" aria-live="polite">
           {status.counts.ready} ready · {status.counts.waiting} waiting for audio · {status.counts.extracted} analysed · {status.counts.failed} failed
         </p>
@@ -290,7 +296,7 @@
             <button class="button-secondary" disabled={status.jobs.length < 50} onclick={() => { offset += 50; void refresh(); }}>More jobs</button>
           </div>
         {/if}
-      </section>
+      </SettingsSection>
     {/if}
     <RetainedExtractions />
   {/if}
