@@ -206,6 +206,45 @@ mod tests {
         .unwrap();
     }
     #[test]
+    fn removes_collection_candidates_immediately_and_cleans_up_legacy_removals() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let mut db = cat.connect().unwrap();
+        Settings {
+            offline_enabled: true,
+            ..Settings::default()
+        }
+        .write(&db)
+        .unwrap();
+        let seed = "seed0000000";
+        let removed = "song0000000";
+        let legacy = "song0000001";
+        for id in [seed, removed, legacy] {
+            materialize(&db, id, 5., 2, 1., PROFILE, None);
+        }
+        assert_eq!(rank(&cat, seed, vec![], true).unwrap().tracks.len(), 2);
+        let track = cat.get(removed).unwrap().unwrap();
+        cat.track_batch(vec![track], "remove", None).unwrap();
+        assert_eq!(rank(&cat, seed, vec![], true).unwrap().tracks.len(), 1);
+        assert_eq!(
+            rank(&cat, removed, vec![], true).unwrap().reason,
+            Some("seedUnavailable")
+        );
+
+        db.execute_batch("DROP TRIGGER feature_collection_remove")
+            .unwrap();
+        db.execute(
+            "UPDATE tracks SET in_library=0,removed=1 WHERE youtube_id=?1",
+            [legacy],
+        )
+        .unwrap();
+        let before = rank(&cat, seed, vec![], true).unwrap();
+        assert_eq!(before.tracks[0].youtube_id.as_deref(), Some(legacy));
+        crate::audio_features::store::install(&mut db).unwrap();
+        assert!(rank(&cat, seed, vec![], true).unwrap().tracks.is_empty());
+    }
+
+    #[test]
     fn sqlite_range_limits_distance_before_similarity_and_excludes_stale_inputs() {
         let root = tempfile::tempdir().unwrap();
         let cat = Catalogue::new(root.path()).unwrap();

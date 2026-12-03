@@ -134,6 +134,7 @@
     <p class="text-sm font-medium">Remove {confirming.length} tracks from Collections?</p>
     <p class="text-xs leading-relaxed text-zinc-400">
       Selected tracks are also removed from Favorites, all playlists, downloads, and the cache.
+      Their recommendation data is discarded.
       Playback history is preserved. One Undo restores the selection. Audio that exceeds the Undo
       storage limit must be downloaded again.
     </p>

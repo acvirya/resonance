@@ -244,7 +244,7 @@ test('confirms removal of favorites, all playlist memberships and offline audio 
   await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toHaveAccessibleDescription(
-    /Favorites, and all playlists\. Its downloads,\s*cached audio, and saved artwork/,
+    /Favorites, and all playlists\. Its downloads,\s*cached audio, saved artwork, and recommendation data/,
   );
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await expect(

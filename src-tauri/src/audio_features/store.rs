@@ -9,7 +9,20 @@ use std::path::PathBuf;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let tx = db.transaction().map_err(err)?;
+    let has_removal_cleanup: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='feature_collection_remove')",
+        [],
+        |row| row.get(0),
+    ).map_err(err)?;
     tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
+    if !has_removal_cleanup {
+        tx.execute_batch(
+            "DELETE FROM feature_jobs WHERE youtube_id IN (SELECT youtube_id FROM tracks WHERE removed=1);
+             DELETE FROM feature_links WHERE youtube_id IN (SELECT youtube_id FROM tracks WHERE removed=1);
+             DELETE FROM feature_sources WHERE youtube_id IN (SELECT youtube_id FROM tracks WHERE removed=1);",
+        )
+        .map_err(err)?;
+    }
     tx.execute(
         "INSERT INTO feature_scan(singleton,profile) VALUES(1,?1)
         ON CONFLICT(singleton) DO UPDATE SET profile=excluded.profile,cursor='',manual=0,finished=0
@@ -172,10 +185,10 @@ pub(crate) fn interaction(db: &Connection, id: &str, timestamp: i64) -> Result<(
         .map_err(err)?;
     let result = (|| {
         db.execute("INSERT INTO feature_sources(youtube_id,last_interaction)
-            SELECT youtube_id,?2 FROM tracks WHERE youtube_id=?1
+            SELECT youtube_id,?2 FROM tracks WHERE youtube_id=?1 AND removed=0
             ON CONFLICT(youtube_id) DO UPDATE SET last_interaction=max(coalesce(last_interaction,0),excluded.last_interaction)",
             params![id,timestamp]).map_err(err)?;
-        db.execute("INSERT OR IGNORE INTO feature_dirty(youtube_id) SELECT youtube_id FROM tracks WHERE youtube_id=?1",
+        db.execute("INSERT OR IGNORE INTO feature_dirty(youtube_id) SELECT youtube_id FROM tracks WHERE youtube_id=?1 AND removed=0",
             [id]).map_err(err)?;
         Ok(())
     })();
@@ -287,7 +300,7 @@ fn reconcile(
     manual: bool,
     timestamp: i64,
 ) -> Result<()> {
-    let Some(member) = member(db, id)? else {
+    let Some((member, false)) = membership(db, id)? else {
         return Ok(());
     };
     if !member
@@ -399,11 +412,11 @@ fn reconcile(
     Ok(())
 }
 
-pub(super) fn member(db: &Connection, id: &str) -> Result<Option<bool>> {
+fn membership(db: &Connection, id: &str) -> Result<Option<(bool, bool)>> {
     db.query_row(
-        "SELECT in_library=1 AND removed=0 FROM tracks WHERE youtube_id=?1",
+        "SELECT in_library,removed FROM tracks WHERE youtube_id=?1",
         [id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()
     .map_err(err)
@@ -536,8 +549,10 @@ pub(super) fn publish(catalogue: &Catalogue, job: &Job, sha: &str, output: Outpu
     let same_job: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM feature_jobs
         WHERE youtube_id=?1 AND profile=?2 AND state='running' AND audio_sha IS ?3 AND temporary=?4)",
         params![job.id,PROFILE,job.sha,job.temporary], |r| r.get(0)).map_err(err)?;
+    let Some((member, false)) = membership(&tx, &job.id)? else {
+        return Err("The analysis source changed".into());
+    };
     let asset = catalogue.storage().available_on(&tx, &job.id)?;
-    let member = member(&tx, &job.id)?.unwrap_or(false);
     let expires = if member {
         None
     } else {
@@ -769,6 +784,36 @@ mod tests {
             .unwrap();
         maintain(&cat, time + 1).unwrap();
         assert_eq!(counts(&db, time + 1).unwrap().extracted, 2);
+    }
+
+    #[test]
+    fn removing_a_collection_track_cancels_claimed_extraction_and_blocks_a_rescan() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let db = cat.connect().unwrap();
+        let time = now();
+        let sha = "a".repeat(64);
+        track(&db, A, true);
+        asset(&cat, &db, A, &sha);
+        maintain(&cat, time).unwrap();
+        let job = claim(&db, time).unwrap().unwrap();
+        let saved = cat.get(A).unwrap().unwrap();
+        cat.track_batch(vec![saved.clone()], "remove", None)
+            .unwrap();
+        assert!(queue(&db, 0).unwrap().is_empty());
+        assert!(publish(&cat, &job, &sha, output()).is_err());
+
+        // A fresh playback cache and a manual check still respect the removal.
+        asset(&cat, &db, A, &sha);
+        interaction(&db, A, time + 1).unwrap();
+        request_scan(&db).unwrap();
+        while maintain(&cat, time + 1).unwrap() {}
+        assert!(queue(&db, 0).unwrap().is_empty());
+        assert!(retained(&db, None, time + 1).unwrap().items.is_empty());
+
+        cat.track_batch(vec![saved], "add", None).unwrap();
+        maintain(&cat, time + 2).unwrap();
+        assert_eq!(claim(&db, time + 2).unwrap().unwrap().id, A);
     }
 
     #[test]

@@ -21,7 +21,7 @@
     <p class="text-sm font-medium break-words">{track.title}</p>
     <p id={descriptionId} class="text-sm leading-relaxed text-zinc-400">
       This track will be removed from Collections, Favorites, and all playlists. Its downloads,
-      cached audio, and saved artwork will also be removed. Playback history is preserved.
+      cached audio, saved artwork, and recommendation data will also be removed. Playback history is preserved.
     </p>
     <p class="text-xs leading-relaxed text-zinc-500">
       Undo is available in Settings for up to 50 changes within 24 hours. Removed audio

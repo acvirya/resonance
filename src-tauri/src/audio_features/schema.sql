@@ -34,12 +34,14 @@ CREATE TABLE IF NOT EXISTS feature_orphans (
   profile TEXT NOT NULL,
   PRIMARY KEY (audio_sha, profile)
 ) WITHOUT ROWID;
-CREATE TRIGGER IF NOT EXISTS feature_link_delete AFTER DELETE ON feature_links BEGIN
-  INSERT OR IGNORE INTO feature_orphans VALUES(old.audio_sha,old.profile);
+DROP TRIGGER IF EXISTS feature_link_delete;
+DROP TRIGGER IF EXISTS feature_link_replace;
+CREATE TRIGGER feature_link_delete AFTER DELETE ON feature_links BEGIN
+  INSERT INTO feature_orphans VALUES(old.audio_sha,old.profile) ON CONFLICT(audio_sha,profile) DO NOTHING;
 END;
-CREATE TRIGGER IF NOT EXISTS feature_link_replace AFTER UPDATE OF audio_sha ON feature_links
+CREATE TRIGGER feature_link_replace AFTER UPDATE OF audio_sha ON feature_links
 WHEN old.audio_sha != new.audio_sha BEGIN
-  INSERT OR IGNORE INTO feature_orphans VALUES(old.audio_sha,old.profile);
+  INSERT INTO feature_orphans VALUES(old.audio_sha,old.profile) ON CONFLICT(audio_sha,profile) DO NOTHING;
 END;
 CREATE TABLE IF NOT EXISTS feature_sources (
   youtube_id TEXT PRIMARY KEY REFERENCES tracks(youtube_id) ON DELETE CASCADE,
@@ -106,6 +108,12 @@ WHEN (old.in_library = 1 AND old.removed = 0) != (new.in_library = 1 AND new.rem
   INSERT INTO feature_dirty(youtube_id,membership_lost) VALUES(
     new.youtube_id, CASE WHEN new.in_library = 0 OR new.removed = 1 THEN unixepoch()*1000 END
   ) ON CONFLICT(youtube_id) DO UPDATE SET membership_lost=excluded.membership_lost;
+END;
+CREATE TRIGGER IF NOT EXISTS feature_collection_remove AFTER UPDATE OF removed ON tracks
+WHEN new.removed=1 AND old.removed=0 BEGIN
+  DELETE FROM feature_jobs WHERE youtube_id=new.youtube_id;
+  DELETE FROM feature_links WHERE youtube_id=new.youtube_id;
+  DELETE FROM feature_sources WHERE youtube_id=new.youtube_id;
 END;
 CREATE TRIGGER feature_asset_insert AFTER INSERT ON assets BEGIN
   INSERT INTO feature_dirty(youtube_id) SELECT new.youtube_id WHERE EXISTS(
