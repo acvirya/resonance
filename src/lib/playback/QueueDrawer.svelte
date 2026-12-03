@@ -21,6 +21,8 @@
   let upNextStart: HTMLDivElement;
   let topHeight = $state(0);
   let upNextHeight = $state(0);
+  // Share the divider when the two sticky headers meet.
+  const upNextInset = $derived(Math.max(0, topHeight - 1));
 
   const playing = $derived(query ? result?.playing ?? [] : queue.queue);
   const suggestions = $derived(query ? result?.upNext ?? [] : radio.suggestions);
@@ -51,7 +53,7 @@
 
   function jump(toUpNext: boolean) {
     const start = toUpNext
-      ? scroller.scrollTop + upNextStart.getBoundingClientRect().top - scroller.getBoundingClientRect().top - topHeight
+      ? scroller.scrollTop + upNextStart.getBoundingClientRect().top - scroller.getBoundingClientRect().top - upNextInset
       : 0;
     scroller.scrollTo({
       top: start,
@@ -92,7 +94,7 @@
       </div>
     </div>
 
-    <div inert={filtering} aria-busy={filtering} class="pt-2">
+    <div inert={filtering} aria-busy={filtering}>
       {#if playing.length}
         <QueueTrackList tracks={playing} playing filtered={Boolean(query)} stickyHeader={top} bottomInset={upNextHeight} />
       {:else if !filtering}
@@ -101,7 +103,7 @@
     </div>
 
     <div bind:this={upNextStart} aria-hidden="true"></div>
-    <div bind:this={upNext} bind:clientHeight={upNextHeight} style:top={`${topHeight}px`}
+    <div bind:this={upNext} bind:clientHeight={upNextHeight} style:top={`${upNextInset}px`}
       class="sticky bottom-0 z-20 flex min-h-12 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-y border-zinc-800/75 bg-zinc-950 px-3 py-1">
       <h2 class="min-w-0">
         <button type="button" data-up-next-jump onclick={() => jump(true)} title="Jump to Up Next"
@@ -129,7 +131,7 @@
       </div>
     </div>
 
-    <div inert={filtering} aria-busy={filtering} class="pt-2 pb-[max(4px,env(safe-area-inset-bottom))]">
+    <div inert={filtering} aria-busy={filtering} class="pb-[max(4px,env(safe-area-inset-bottom))]">
       {#if suggestions.length}
         <QueueTrackList tracks={suggestions} filtered={Boolean(query)} stickyHeader={upNext} />
       {:else if !filtering}

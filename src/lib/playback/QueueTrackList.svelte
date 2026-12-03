@@ -202,7 +202,7 @@
 <svelte:window onpointermove={pointerMove} onpointerup={finishPress} onpointercancel={finishPress} onblur={() => finishPress()} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div bind:this={root} use:preserveTouchDrag class="min-w-0 px-2 pb-2" onkeydown={selectionKeys}>
+<div bind:this={root} use:preserveTouchDrag class="min-w-0 px-2" onkeydown={selectionKeys}>
   {#if selection.active}
     <TrackSelectionBar
       bind:this={selectionBar}

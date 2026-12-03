@@ -209,9 +209,8 @@ test('desktop dock keeps one scrollbar, jumps between sections and uses desktop 
   const dock = page.getByRole('complementary', { name: 'Queue', exact: true });
   await expect(dock).toBeInViewport();
   await expect(page.getByRole('dialog', { name: 'Playing tracks' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Focus queue search' }).click();
+  await expect(page.getByRole('button', { name: 'Toggle Queue' })).toHaveCount(0);
   const search = dock.getByRole('searchbox', { name: 'Search queue' });
-  await expect(search).toBeFocused();
   const first = dock.getByRole('button', { name: 'Play Queue song 0', exact: true });
   const second = dock.getByRole('button', { name: 'Play Queue song 1', exact: true });
   await expect(first).toHaveAttribute('aria-current', 'true');
@@ -220,6 +219,11 @@ test('desktop dock keeps one scrollbar, jumps between sections and uses desktop 
   await expect(first).toHaveAttribute('aria-current', 'true');
   await second.dblclick();
   await expect(second).toHaveAttribute('aria-current', 'true');
+  await second.press('ArrowDown');
+  const third = dock.getByRole('button', { name: 'Play Queue song 2', exact: true });
+  await expect(third).toBeFocused();
+  await expect(third).toHaveCSS('outline-style', 'none');
+  await expect(third).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await second.press('Control+a');
   await second.click({ button: 'right' });
   const menu = page.getByRole('menu');

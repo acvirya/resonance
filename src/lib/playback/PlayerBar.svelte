@@ -259,15 +259,17 @@
   </button>
 {/snippet}
 {#snippet queueButton()}
-  <button
-    onclick={() => void toggleQueue()}
-    aria-label={queueDocked ? 'Focus queue search' : 'Toggle Queue'}
-    title="Queue"
-    aria-pressed={queueDocked ? undefined : queue.isDrawerOpen}
-    class="icon-button"
-    class:ml-1={!expanded}
-    class:text-emerald-400={queue.isDrawerOpen}><ListMusic class="h-5 w-5" /></button
-  >
+  {#if !queueDocked}
+    <button
+      onclick={() => void toggleQueue()}
+      aria-label="Toggle Queue"
+      title="Queue"
+      aria-pressed={queue.isDrawerOpen}
+      class="icon-button"
+      class:ml-1={!expanded}
+      class:text-emerald-400={queue.isDrawerOpen}><ListMusic class="h-5 w-5" /></button
+    >
+  {/if}
 {/snippet}
 {#snippet actionsButton()}
   <button
