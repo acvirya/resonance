@@ -162,6 +162,71 @@ fn start_event() -> EventDraft {
 }
 
 #[test]
+fn migrates_published_history_in_place_and_indexes_tracks() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let path = root.path().join("data/events.db");
+    let legacy = Connection::open(&path).unwrap();
+    legacy.execute_batch(
+        "CREATE TABLE events(sequence INTEGER PRIMARY KEY,event_id TEXT NOT NULL UNIQUE,
+         action_id TEXT NOT NULL,event_type TEXT NOT NULL,origin TEXT NOT NULL,
+         occurred_at INTEGER NOT NULL,payload TEXT NOT NULL,schema_version INTEGER NOT NULL DEFAULT 1);
+         INSERT INTO events VALUES(6,'legacy','action','collection_add','bootstrap',100,'{\"youtubeId\":\"abcdefghij0\"}',1);
+         INSERT INTO events VALUES(7,'malformed','other','queue_reset','user',101,'legacy text',1);
+         INSERT INTO events VALUES(8,'global','other','queue_shuffle_toggle','user',102,'{\"enabled\":true}',1);",
+    ).unwrap();
+    drop(legacy);
+
+    for _ in 0..2 {
+        let log = EventLog::new(root.path()).unwrap();
+        let db = log.connect().unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        let sql = "SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
+                   FROM events WHERE youtube_id=?1 AND occurred_at>=?2 ORDER BY occurred_at,sequence";
+        let event = db
+            .query_row(sql, params!["abcdefghij0", 0], read_event)
+            .unwrap();
+        assert_eq!(
+            (
+                event.sequence,
+                event.event_id.as_str(),
+                event.schema_version
+            ),
+            (6, "legacy", 1)
+        );
+        let plan: String = db
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {sql}"),
+                params!["abcdefghij0", 0],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("events_track_time"), "{plan}");
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM events WHERE youtube_id IS NULL",
+                [],
+                |row| row.get::<_, u32>(0)
+            )
+            .unwrap(),
+            2
+        );
+    }
+    let db = Connection::open(path).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    assert!(EventLog::new(root.path()).is_err());
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
 fn upgrade_legacy_outbox_preserves_pending_events_and_recovers_playback() {
     let root = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::new(root.path()).unwrap();

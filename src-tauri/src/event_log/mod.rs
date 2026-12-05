@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
+mod schema;
+
 type Result<T> = std::result::Result<T, String>;
 const TRANSFER_LIMIT: i64 = 512;
 
@@ -125,20 +127,7 @@ impl EventLog {
             catalogue: Database::new(root),
             publisher: std::sync::Mutex::new(()),
         };
-        store.connect()?.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             CREATE TABLE IF NOT EXISTS events (
-                sequence INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, action_id TEXT NOT NULL,
-                event_type TEXT NOT NULL, origin TEXT NOT NULL, occurred_at INTEGER NOT NULL,
-                payload TEXT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1);
-             CREATE INDEX IF NOT EXISTS events_action ON events(action_id,sequence);
-             CREATE TABLE IF NOT EXISTS actions (
-                action_id TEXT PRIMARY KEY, label TEXT NOT NULL, origin TEXT NOT NULL,
-                occurred_at INTEGER NOT NULL, last_sequence INTEGER NOT NULL, event_count INTEGER NOT NULL);
-             CREATE INDEX IF NOT EXISTS actions_recent ON actions(last_sequence DESC);
-             CREATE TABLE IF NOT EXISTS active_playback (
-                session_id TEXT PRIMARY KEY, identities TEXT NOT NULL, position_ms INTEGER NOT NULL, played_ms INTEGER NOT NULL);",
-        ).map_err(err)?;
+        schema::migrate(&mut store.connect()?)?;
         Ok(store)
     }
 
