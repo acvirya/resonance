@@ -1,0 +1,485 @@
+use crate::persistence::{Database, err, now};
+use rusqlite::{Connection, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{path::Path, time::Duration};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, String>;
+const TRANSFER_LIMIT: i64 = 512;
+
+pub(crate) fn install(db: &mut Connection) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    tx.execute_batch(include_str!("catalogue.sql"))
+        .map_err(err)?;
+    let at = now();
+    if tx
+        .execute("INSERT OR IGNORE INTO event_log_state VALUES(1,?1)", [at])
+        .map_err(err)?
+        == 1
+    {
+        for (kind, label, only_favorites) in [
+            ("collection_add", "Initial Collections", false),
+            ("favorite_add", "Initial Favorites", true),
+        ] {
+            tx.execute(
+                "INSERT INTO event_outbox(event_id,action_id,label,origin,event_type,occurred_at,payload)
+                 SELECT 'baseline-'||?3||'-'||youtube_id,?1,?2,'bootstrap',?3,?4,json_object('youtubeId',youtube_id)
+                 FROM tracks WHERE in_library=1 AND (?5=0 OR favorite=1) ORDER BY youtube_id",
+                params![Uuid::new_v4().to_string(),label,kind,at,only_favorites],
+            ).map_err(err)?;
+        }
+    }
+    tx.commit().map_err(err)
+}
+
+pub(crate) fn begin(db: &Connection, label: &str, origin: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO event_context VALUES(1,?1,?2,?3)",
+        params![Uuid::new_v4().to_string(), label, origin],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+pub(crate) fn finish(db: &Connection) -> Result<()> {
+    db.execute("DELETE FROM event_context", []).map_err(err)?;
+    Ok(())
+}
+
+pub(crate) struct EventLog {
+    catalogue: Database,
+    publisher: std::sync::Mutex<()>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EventDraft {
+    event_id: String,
+    action_id: String,
+    label: String,
+    origin: String,
+    action_origin: String,
+    event_type: String,
+    occurred_at: i64,
+    payload: Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EventAction {
+    action_id: String,
+    label: String,
+    origin: String,
+    occurred_at: i64,
+    last_sequence: i64,
+    event_count: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Event {
+    sequence: i64,
+    event_id: String,
+    action_id: String,
+    event_type: String,
+    origin: String,
+    occurred_at: i64,
+    schema_version: i64,
+    payload: Value,
+}
+
+fn read_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
+    let raw: String = row.get(6)?;
+    let payload = serde_json::from_str(&raw).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error))
+    })?;
+    Ok(Event {
+        sequence: row.get(0)?,
+        event_id: row.get(1)?,
+        action_id: row.get(2)?,
+        event_type: row.get(3)?,
+        origin: row.get(4)?,
+        occurred_at: row.get(5)?,
+        payload,
+        schema_version: row.get(7)?,
+    })
+}
+
+impl EventLog {
+    pub(crate) fn new(root: &Path) -> Result<Self> {
+        let store = Self {
+            catalogue: Database::new(root),
+            publisher: std::sync::Mutex::new(()),
+        };
+        store.connect()?.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS events (
+                sequence INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, action_id TEXT NOT NULL,
+                event_type TEXT NOT NULL, origin TEXT NOT NULL, occurred_at INTEGER NOT NULL,
+                payload TEXT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1);
+             CREATE INDEX IF NOT EXISTS events_action ON events(action_id,sequence);
+             CREATE TABLE IF NOT EXISTS actions (
+                action_id TEXT PRIMARY KEY, label TEXT NOT NULL, origin TEXT NOT NULL,
+                occurred_at INTEGER NOT NULL, last_sequence INTEGER NOT NULL, event_count INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS actions_recent ON actions(last_sequence DESC);
+             CREATE TABLE IF NOT EXISTS active_playback (
+                session_id TEXT PRIMARY KEY, identities TEXT NOT NULL, position_ms INTEGER NOT NULL, played_ms INTEGER NOT NULL);",
+        ).map_err(err)?;
+        Ok(store)
+    }
+
+    fn connect(&self) -> Result<Connection> {
+        let db = Connection::open(self.catalogue.root().join("data/events.db")).map_err(err)?;
+        db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
+        Ok(db)
+    }
+
+    fn append(&self, events: Vec<EventDraft>) -> Result<()> {
+        if events.len() > 512 {
+            return Err("Event batch exceeds 512 rows".into());
+        }
+        for event in &events {
+            if Uuid::parse_str(&event.event_id).is_err()
+                || Uuid::parse_str(&event.action_id).is_err()
+                || !matches!(event.action_origin.as_str(), "user" | "automatic" | "undo")
+                || !matches!(
+                    event.origin.as_str(),
+                    "user" | "automatic" | "cascade" | "undo"
+                )
+                || !matches!(
+                    event.event_type.as_str(),
+                    "playback_start"
+                        | "playback_end"
+                        | "playback_skip"
+                        | "playback_seek"
+                        | "queue_reset"
+                        | "queue_add"
+                        | "queue_remove"
+                        | "queue_reorder"
+                        | "queue_repeat_toggle"
+                        | "queue_shuffle_toggle"
+                )
+                || event.label.is_empty()
+                || event.label.len() > 120
+                || !event.payload.is_object()
+                || event.payload.to_string().len() > 4096
+                || !(0..=8_640_000_000_000_000).contains(&event.occurred_at)
+            {
+                return Err("Invalid event".into());
+            }
+        }
+        self.stage(events)
+    }
+
+    fn stage(&self, events: Vec<EventDraft>) -> Result<()> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.catalogue.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR IGNORE INTO event_outbox(event_id,action_id,label,origin,event_type,occurred_at,payload,action_origin)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            ).map_err(err)?;
+            for event in events {
+                insert
+                    .execute(params![
+                        event.event_id,
+                        event.action_id,
+                        event.label,
+                        event.origin,
+                        event.event_type,
+                        event.occurred_at,
+                        event.payload.to_string(),
+                        event.action_origin
+                    ])
+                    .map_err(err)?;
+            }
+        }
+        tx.commit().map_err(err)
+    }
+
+    pub(crate) fn publish(&self) -> Result<usize> {
+        let _guard = self.publisher.lock().map_err(err)?;
+        let source = self.catalogue.connect()?;
+        let rows = source
+            .prepare(
+                "SELECT id,event_id,action_id,label,origin,event_type,occurred_at,payload,COALESCE(action_origin,origin)
+             FROM event_outbox ORDER BY id LIMIT ?1",
+            )
+            .map_err(err)?
+            .query_map([TRANSFER_LIMIT], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                ))
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR IGNORE INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
+                 VALUES(?1,?2,?3,?4,?5,?6)",
+            ).map_err(err)?;
+            let mut action = tx.prepare_cached(
+                "INSERT INTO actions VALUES(?1,?2,?3,?4,?5,1)
+                 ON CONFLICT(action_id) DO UPDATE SET last_sequence=excluded.last_sequence,event_count=event_count+1",
+            ).map_err(err)?;
+            for (_, event_id, action_id, label, origin, kind, at, payload, action_origin) in &rows {
+                if insert
+                    .execute(params![event_id, action_id, kind, origin, at, payload])
+                    .map_err(err)?
+                    == 1
+                {
+                    action
+                        .execute(params![
+                            action_id,
+                            label,
+                            action_origin,
+                            at,
+                            tx.last_insert_rowid()
+                        ])
+                        .map_err(err)?;
+                    if matches!(kind.as_str(), "playback_start" | "playback_end") {
+                        let data: Value = serde_json::from_str(payload).map_err(err)?;
+                        if let Some(session) = data["playbackSessionId"].as_str() {
+                            if kind == "playback_start" {
+                                let ids = json!({"youtubeId":data["youtubeId"],"queueId":data["queueId"],
+                                    "queueEntryId":data["queueEntryId"],"playbackSessionId":session});
+                                tx.execute(
+                                    "INSERT OR IGNORE INTO active_playback VALUES(?1,?2,?3,0)",
+                                    params![
+                                        session,
+                                        ids.to_string(),
+                                        data["startPositionMs"].as_i64().unwrap_or(0)
+                                    ],
+                                )
+                                .map_err(err)?;
+                            } else {
+                                tx.execute(
+                                    "DELETE FROM active_playback WHERE session_id=?1",
+                                    [session],
+                                )
+                                .map_err(err)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        tx.commit().map_err(err)?;
+        source
+            .execute(
+                "DELETE FROM event_outbox WHERE id<=?1",
+                [rows.last().unwrap().0],
+            )
+            .map_err(err)?;
+        Ok(rows.len())
+    }
+
+    fn actions(&self, before: Option<i64>) -> Result<Vec<EventAction>> {
+        self.publish()?;
+        let db = self.connect()?;
+        let mut sql = db
+            .prepare(
+                "SELECT action_id,label,origin,occurred_at,last_sequence,event_count FROM actions
+             WHERE last_sequence < ?1 ORDER BY last_sequence DESC LIMIT 30",
+            )
+            .map_err(err)?;
+        sql.query_map([before.unwrap_or(i64::MAX)], |r| {
+            Ok(EventAction {
+                action_id: r.get(0)?,
+                label: r.get(1)?,
+                origin: r.get(2)?,
+                occurred_at: r.get(3)?,
+                last_sequence: r.get(4)?,
+                event_count: r.get(5)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)
+    }
+
+    fn detail(&self, action_id: &str, after: Option<i64>) -> Result<Vec<Event>> {
+        self.publish()?;
+        let db = self.connect()?;
+        let mut sql = db.prepare(
+            "SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
+             FROM events WHERE action_id=?1 AND sequence>?2 ORDER BY sequence LIMIT 100",
+        ).map_err(err)?;
+        sql.query_map(params![action_id, after.unwrap_or(0)], read_event)
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
+    }
+
+    fn checkpoint(&self, session: &str, position: i64, played: i64) -> Result<()> {
+        self.publish()?;
+        self.connect()?.execute(
+            "UPDATE active_playback SET position_ms=?2,played_ms=?3 WHERE session_id=?1 AND played_ms<=?3",
+            params![session,position.max(0),played.max(0)],
+        ).map_err(err)?;
+        Ok(())
+    }
+
+    pub(crate) fn close_sessions(&self, reason: &str) -> Result<()> {
+        let source = self.catalogue.connect()?;
+        while source
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM event_outbox
+            WHERE event_type IN ('playback_start','playback_end'))",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(err)?
+        {
+            self.publish()?;
+        }
+        let db = self.connect()?;
+        let mut query = db.prepare("SELECT session_id,identities,position_ms,played_ms FROM active_playback ORDER BY session_id").map_err(err)?;
+        let action_id = Uuid::new_v4().to_string();
+        let events = query
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?
+            .into_iter()
+            .map(|(session, ids, position, played)| {
+                let mut payload: Value = serde_json::from_str(&ids).map_err(err)?;
+                payload["endPositionMs"] = json!(position);
+                payload["playedMs"] = json!(played);
+                payload["reason"] = json!(reason);
+                payload["positionEstimated"] = json!(true);
+                Ok(EventDraft {
+                    event_id: format!("recovered-{session}"),
+                    action_id: action_id.clone(),
+                    label: match reason {
+                        "app_closed" => "Close application",
+                        "renderer_restarted" => "Restart player",
+                        _ => "Recover playback history",
+                    }
+                    .into(),
+                    origin: "automatic".into(),
+                    action_origin: "automatic".into(),
+                    event_type: "playback_end".into(),
+                    occurred_at: now(),
+                    payload,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if events.is_empty() {
+            return Ok(());
+        }
+        self.stage(events)?;
+        while self.publish()? == TRANSFER_LIMIT as usize {}
+        Ok(())
+    }
+}
+
+pub(crate) fn start_publisher(app: tauri::AppHandle) {
+    use tauri::Manager;
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let handle = app.clone();
+            let full = matches!(
+                tauri::async_runtime::spawn_blocking(move || handle.state::<EventLog>().publish()).await,
+                Ok(Ok(count)) if count == TRANSFER_LIMIT as usize
+            );
+            tokio::time::sleep(if full {
+                Duration::from_millis(25)
+            } else {
+                Duration::from_secs(3)
+            })
+            .await;
+        }
+    });
+}
+
+#[tauri::command]
+pub(crate) async fn events_append(app: tauri::AppHandle, events: Vec<EventDraft>) -> Result<()> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<EventLog>().append(events))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn events_actions(
+    app: tauri::AppHandle,
+    before: Option<i64>,
+) -> Result<Vec<EventAction>> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<EventLog>().actions(before))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn events_detail(
+    app: tauri::AppHandle,
+    action_id: String,
+    after: Option<i64>,
+) -> Result<Vec<Event>> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<EventLog>().detail(&action_id, after))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn events_checkpoint(
+    app: tauri::AppHandle,
+    session_id: String,
+    position_ms: i64,
+    played_ms: i64,
+) -> Result<()> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<EventLog>()
+            .checkpoint(&session_id, position_ms, played_ms)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn events_renderer_started(app: tauri::AppHandle) -> Result<()> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<EventLog>().close_sessions("renderer_restarted")
+    })
+    .await
+    .map_err(err)?
+}
+
+#[cfg(test)]
+mod tests;

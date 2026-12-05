@@ -161,6 +161,7 @@ impl Catalogue {
                     tx.execute("UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END WHERE youtube_id=?1", params![id, now()]).map_err(|e| e.to_string())?;
                 }
                 "playlist-add" => {
+                    Self::admit_to_collection(&tx, &id)?;
                     tx.execute("INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,(SELECT COALESCE(MAX(position),-1)+1 FROM playlist_tracks WHERE playlist_id=?1))",params![playlist,id]).map_err(|e| e.to_string())?;
                 }
                 "playlist-remove" => {

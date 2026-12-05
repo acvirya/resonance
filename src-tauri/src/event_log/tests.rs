@@ -1,0 +1,200 @@
+use super::*;
+use crate::{catalogue::Catalogue, models::Track};
+
+fn track(n: u8) -> Track {
+    serde_json::from_value(json!({"id":format!("youtube:abcdefghij{n}"),
+        "youtubeId":format!("abcdefghij{n}"),"source":"youtube","title":format!("Song {n}"),"duration":30})).unwrap()
+}
+
+#[test]
+fn initial_snapshot_is_collection_first_and_never_backfilled_twice() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let db = catalogue.database().connect().unwrap();
+    let mut drop_triggers = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'event_%'")
+        .unwrap();
+    let triggers = drop_triggers
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    for trigger in triggers {
+        db.execute_batch(&format!("DROP TRIGGER {trigger}"))
+            .unwrap();
+    }
+    db.execute("DELETE FROM event_log_state", []).unwrap();
+    catalogue.remember(track(1), "favorite").unwrap();
+    catalogue.remember(track(0), "add").unwrap();
+    catalogue.remember(track(2), "recent").unwrap();
+    drop(drop_triggers);
+    drop(db);
+    for _ in 0..2 {
+        Catalogue::new(root.path()).unwrap();
+        let log = EventLog::new(root.path()).unwrap();
+        let actions = log.actions(None).unwrap();
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].label, "Initial Favorites");
+        assert_eq!(actions[1].label, "Initial Collections");
+        let collection = log.detail(&actions[1].action_id, None).unwrap();
+        let favorites = log.detail(&actions[0].action_id, None).unwrap();
+        assert_eq!(
+            collection
+                .iter()
+                .map(|e| e.payload["youtubeId"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["abcdefghij0", "abcdefghij1"]
+        );
+        assert_eq!(favorites.len(), 1);
+        assert_eq!(favorites[0].event_type, "favorite_add");
+        assert_eq!(favorites[0].payload["youtubeId"], "abcdefghij1");
+        assert!(
+            collection
+                .iter()
+                .all(|event| event.event_type == "collection_add"
+                    && event.origin == "bootstrap"
+                    && event.sequence < favorites[0].sequence)
+        );
+    }
+}
+
+#[test]
+fn committed_memberships_cascade_and_undo_under_distinct_actions() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    catalogue.remember(track(0), "favorite").unwrap();
+    let playlist = catalogue
+        .track_batch_new_playlist(vec![track(0), track(1)], "Mix")
+        .unwrap();
+    catalogue
+        .track_batch(vec![track(0), track(1)], "add", None)
+        .unwrap();
+    let removed = catalogue
+        .track_batch(vec![track(0), track(0)], "remove", None)
+        .unwrap();
+    catalogue.undo_change(&removed.change_id).unwrap();
+    let actions = log.actions(None).unwrap();
+    assert_eq!(actions.len(), 4);
+    let names = |id: &str| {
+        log.detail(id, None)
+            .unwrap()
+            .into_iter()
+            .map(|event| (event.event_type, event.origin))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&actions[3].action_id),
+        [
+            ("collection_add".into(), "user".into()),
+            ("favorite_add".into(), "user".into())
+        ]
+    );
+    assert_eq!(actions[2].action_id, playlist.change_id);
+    assert_eq!(
+        names(&removed.change_id),
+        [
+            ("collection_remove".into(), "user".into()),
+            ("favorite_remove".into(), "cascade".into()),
+            ("playlist_remove".into(), "cascade".into())
+        ]
+    );
+    let undo = names(&actions[0].action_id);
+    assert_eq!(actions[0].origin, "undo");
+    for kind in ["collection_add", "favorite_add", "playlist_add"] {
+        assert!(undo.contains(&(kind.into(), "undo".into())));
+    }
+    assert!(root.path().join("data/events.db").exists());
+}
+
+#[test]
+fn restoring_catalogue_logs_only_changed_playlist_memberships() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(&root.path().join("target")).unwrap();
+    let log = EventLog::new(catalogue.root()).unwrap();
+    let source = Catalogue::new(&root.path().join("source")).unwrap();
+    for db in [&catalogue, &source] {
+        db.playlist_mutate("mix", "create", Some("Mix".into()), None)
+            .unwrap();
+    }
+    catalogue
+        .track_batch(vec![track(0), track(1)], "playlist-add", Some("mix"))
+        .unwrap();
+    source
+        .track_batch(vec![track(2), track(0)], "playlist-add", Some("mix"))
+        .unwrap();
+    let backup = root.path().join("catalogue.json");
+    source.export_catalogue(&backup).unwrap();
+    catalogue.import_catalogue(&backup).unwrap();
+    catalogue.import_catalogue(&backup).unwrap();
+    let actions = log.actions(None).unwrap();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0].label, "Import catalogue");
+    let changes = log.detail(&actions[0].action_id, None).unwrap();
+    assert_eq!(
+        changes
+            .iter()
+            .map(|e| (
+                e.event_type.as_str(),
+                e.payload["youtubeId"].as_str().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("collection_add", "abcdefghij2"),
+            ("playlist_remove", "abcdefghij1"),
+            ("playlist_add", "abcdefghij2")
+        ]
+    );
+}
+
+fn start_event() -> EventDraft {
+    EventDraft {
+        event_id: Uuid::new_v4().to_string(),
+        action_id: Uuid::new_v4().to_string(),
+        label: "Play track".into(),
+        origin: "user".into(),
+        action_origin: "user".into(),
+        event_type: "playback_start".into(),
+        occurred_at: now(),
+        payload: json!({"youtubeId":"abcdefghij0","queueId":"queue","queueEntryId":"entry",
+            "playbackSessionId":"session","startPositionMs":1000,"durationMs":30000,"trigger":"direct_play"}),
+    }
+}
+
+#[test]
+fn pending_events_retry_and_recover_open_session_exactly_once() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let draft = start_event();
+    let action_id = draft.action_id.clone();
+    log.append(vec![draft]).unwrap();
+    // Simulate a publication failure and keep the durable outbox intact.
+    let published = log.connect().unwrap();
+    published.execute_batch("CREATE TRIGGER stop_publish BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+    assert!(log.publish().is_err());
+    published
+        .execute_batch("DROP TRIGGER stop_publish")
+        .unwrap();
+    // Replaying after destination commit is safe, even if source acknowledgement was lost.
+    let outbox = log.catalogue.connect().unwrap();
+    outbox
+        .execute_batch("CREATE TABLE copied AS SELECT * FROM event_outbox;")
+        .unwrap();
+    log.checkpoint("session", 6789, 5789).unwrap();
+    outbox
+        .execute_batch("INSERT INTO event_outbox SELECT * FROM copied; DROP TABLE copied;")
+        .unwrap();
+    drop(log);
+    let log = EventLog::new(root.path()).unwrap();
+    log.close_sessions("interrupted").unwrap();
+    log.close_sessions("interrupted").unwrap();
+    let actions = log.actions(None).unwrap();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(log.detail(&action_id, None).unwrap().len(), 1);
+    let recovered = log.detail(&actions[0].action_id, None).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].payload["reason"], "interrupted");
+    assert_eq!(recovered[0].payload["endPositionMs"], 6789);
+    assert_eq!(recovered[0].payload["playedMs"], 5789);
+}

@@ -278,6 +278,12 @@ impl Catalogue {
                 .map_err(err)?;
             self.storage().restore_undo_files(&tx, id, &media)?;
             crate::recovery_test::checkpoint("undo-files");
+            let label: String = tx
+                .query_row("SELECT label FROM undo_events WHERE id=?1", [id], |r| {
+                    r.get(0)
+                })
+                .map_err(err)?;
+            crate::event_log::begin(&tx, &format!("Undo {label}"), "undo")?;
             let sql = tx
                 .prepare("SELECT sql FROM undo_changes WHERE event_id=?1 ORDER BY seq DESC")
                 .map_err(err)?
@@ -297,6 +303,7 @@ impl Catalogue {
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(err)?;
             self.storage().reconcile_undo(&tx, sources)?;
+            crate::event_log::finish(&tx)?;
             tx.execute("DELETE FROM undo_events WHERE id=?1", [id])
                 .map_err(err)?;
             tx.commit().map_err(err)?;

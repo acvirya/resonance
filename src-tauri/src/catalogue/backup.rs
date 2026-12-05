@@ -218,14 +218,33 @@ impl Catalogue {
         crate::recovery_test::checkpoint("import-written");
         for p in &backup.playlists {
             tx.execute("INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,cover=excluded.cover",params![p.id,p.name,p.pinned,p.cover.as_ref().map(|v|v.to_string())]).map_err(err)?;
-            tx.execute("DELETE FROM playlist_tracks WHERE playlist_id=?1", [&p.id])
+            let imported: HashSet<&str> = p.tracks.iter().map(String::as_str).collect();
+            let previous = tx
+                .prepare_cached("SELECT youtube_id FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position,youtube_id")
+                .map_err(err)?
+                .query_map([&p.id], |row| row.get::<_, String>(0))
+                .map_err(err)?
+                .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(err)?;
-            for (position, id) in p.tracks.iter().enumerate() {
-                tx.execute(
-                    "INSERT INTO playlist_tracks VALUES(?1,?2,?3)",
-                    params![p.id, id, position as i64],
+            let mut remove = tx
+                .prepare_cached(
+                    "DELETE FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2",
                 )
                 .map_err(err)?;
+            for id in previous.iter().filter(|id| !imported.contains(id.as_str())) {
+                remove.execute(params![p.id, id]).map_err(err)?;
+            }
+            let mut update = tx
+                .prepare_cached(
+                    "INSERT INTO playlist_tracks VALUES(?1,?2,?3)
+              ON CONFLICT(playlist_id,youtube_id) DO UPDATE SET position=excluded.position
+              WHERE playlist_tracks.position<>excluded.position",
+                )
+                .map_err(err)?;
+            for (position, id) in p.tracks.iter().enumerate() {
+                update
+                    .execute(params![p.id, id, position as i64])
+                    .map_err(err)?;
             }
         }
         history::finish(&tx)?;

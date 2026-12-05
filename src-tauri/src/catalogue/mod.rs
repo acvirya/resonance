@@ -200,6 +200,7 @@ impl Catalogue {
         crate::history::install(&mut db)?;
         crate::persistence::migrate_metadata(&mut db)?;
         crate::audio_features::install(&mut db)?;
+        crate::event_log::install(&mut db)?;
         catalogue.storage.recover_on_startup()?;
         Ok(catalogue)
     }
@@ -279,6 +280,7 @@ impl Catalogue {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
+        crate::event_log::begin(&tx, "Migrate playlist", "automatic")?;
         if offset == 0 {
             tx.execute("INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,cover=excluded.cover",params![playlist.id,playlist.name,playlist.pinned.unwrap_or(false),playlist.cover.map(|v|v.to_string())]).map_err(err)?;
             tx.execute(
@@ -292,12 +294,14 @@ impl Catalogue {
                 continue;
             };
             let track = Self::upsert(&tx, track, false)?;
+            Self::admit_to_collection(&tx, track.youtube_id.as_deref().unwrap())?;
             tx.execute(
                 "INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,?3)",
                 params![playlist.id, track.youtube_id, (offset + index) as i64],
             )
             .map_err(err)?;
         }
+        crate::event_log::finish(&tx)?;
         tx.commit().map_err(err)
     }
     pub(crate) fn database(&self) -> &Database {
@@ -470,6 +474,7 @@ impl Catalogue {
                 tx.execute("UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END WHERE youtube_id=?1",params![id,now()]).map_err(err)?;
             }
             "favorite" => {
+                Self::admit_to_collection(&tx, id)?;
                 tx.execute(
                     "UPDATE tracks SET favorite=1-favorite WHERE youtube_id=?1",
                     [id],
@@ -496,6 +501,13 @@ impl Catalogue {
         tx.commit().map_err(err)?;
         self.get(id)?.ok_or("Track not found".into())
     }
+    fn admit_to_collection(db: &Connection, id: &str) -> Result<()> {
+        db.execute(
+            "UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END
+             WHERE youtube_id=?1 AND (in_library=0 OR removed=1)", params![id,now()],
+        ).map_err(err)?;
+        Ok(())
+    }
     pub fn import(&self, tracks: Vec<ImportTrack>) -> Result<()> {
         if tracks.len() > 250 {
             return Err("The migration batch is too large".into());
@@ -504,14 +516,16 @@ impl Catalogue {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
+        crate::event_log::begin(&tx, "Migrate Collections and Favorites", "automatic")?;
         for item in tracks {
             let Ok(track) = canonical(legacy_metadata(item.track)) else {
                 continue;
             };
             let track = Self::upsert(&tx, track, false)?;
             tx.execute("UPDATE tracks SET in_library=MAX(in_library,?2),favorite=MAX(favorite,?3),recent=MAX(recent,?4),added=CASE WHEN added=0 THEN ?5 ELSE added END WHERE youtube_id=?1",
-              params![track.youtube_id,item.library,item.favorite,item.recent.unwrap_or(0),now()]).map_err(err)?;
+              params![track.youtube_id,item.library || item.favorite,item.favorite,item.recent.unwrap_or(0),now()]).map_err(err)?;
         }
+        crate::event_log::finish(&tx)?;
         tx.commit().map_err(err)
     }
     pub fn get(&self, id: &str) -> Result<Option<Track>> {

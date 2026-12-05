@@ -5,6 +5,7 @@ pub mod catalogue_actions;
 pub mod desktop;
 pub mod diagnostics;
 pub mod downloads;
+mod event_log;
 pub mod history;
 pub mod llm_metadata;
 pub mod media_storage;
@@ -93,6 +94,12 @@ pub fn run() {
             );
             let resolver = youtube_resolver::YoutubeResolver::new(tools);
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
+            let events = event_log::EventLog::new(&root).map_err(std::io::Error::other)?;
+            events
+                .close_sessions("interrupted")
+                .map_err(std::io::Error::other)?;
+            app.manage(events);
+            event_log::start_publisher(app.handle().clone());
             let audio_cache = catalogue.audio_cache();
             app.manage(audio_cache.clone());
             catalogue.start_maintenance();
@@ -219,10 +226,24 @@ pub fn run() {
             online::online_status,
             downloads::download_track,
             downloads::cancel_download,
+            event_log::events_append,
+            event_log::events_actions,
+            event_log::events_detail,
+            event_log::events_checkpoint,
+            event_log::events_renderer_started,
             media_storage::commands::configure_audio_cache,
             media_storage::commands::audio_cache_status,
             media_storage::commands::clear_audio_cache,
         ])
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            use tauri::Manager;
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Some(log) = app.try_state::<event_log::EventLog>()
+                && let Err(error) = log.close_sessions("app_closed")
+            {
+                eprintln!("Could not close playback history: {error}");
+            }
+        });
 }
