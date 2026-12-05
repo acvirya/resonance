@@ -162,6 +162,62 @@ fn start_event() -> EventDraft {
 }
 
 #[test]
+fn upgrade_legacy_outbox_preserves_pending_events_and_recovers_playback() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    catalogue.remember(track(0), "favorite").unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let legacy = start_event();
+    let legacy_event_id = legacy.event_id.clone();
+    let legacy_action_id = legacy.action_id.clone();
+    log.append(vec![legacy]).unwrap();
+    log.catalogue
+        .connect()
+        .unwrap()
+        .execute_batch("ALTER TABLE event_outbox DROP COLUMN action_origin")
+        .unwrap();
+    drop(log);
+    drop(catalogue);
+
+    for _ in 0..2 {
+        Catalogue::new(root.path()).unwrap();
+        EventLog::new(root.path())
+            .unwrap()
+            .close_sessions("interrupted")
+            .unwrap();
+    }
+
+    let log = EventLog::new(root.path()).unwrap();
+    let mut event = start_event();
+    event.event_type = "queue_add".into();
+    event.origin = "automatic".into();
+    event.label = "Add to queue".into();
+    event.payload = json!({"youtubeId":"abcdefghij0","queueId":"queue","queueEntryId":"entry"});
+    let action_id = event.action_id.clone();
+    log.append(vec![event]).unwrap();
+
+    let actions = log.actions(None).unwrap();
+    assert_eq!(actions.len(), 4);
+    assert_eq!(actions[0].action_id, action_id);
+    assert_eq!(actions[0].origin, "user");
+    assert_eq!(log.detail(&action_id, None).unwrap()[0].origin, "automatic");
+    let recovered = log.detail(&actions[1].action_id, None).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].event_type, "playback_end");
+    assert_eq!(recovered[0].payload["reason"], "interrupted");
+    assert_eq!(actions[2].action_id, legacy_action_id);
+    assert_eq!(actions[2].origin, "user");
+    let playback = log.detail(&legacy_action_id, None).unwrap();
+    assert_eq!(playback.len(), 1);
+    assert_eq!(playback[0].event_id, legacy_event_id);
+    let membership = log.detail(&actions[3].action_id, None).unwrap();
+    assert_eq!(membership.len(), 2);
+    assert_eq!(membership[0].event_type, "collection_add");
+    assert_eq!(membership[1].event_type, "favorite_add");
+    assert_eq!(log.publish().unwrap(), 0);
+}
+
+#[test]
 fn pending_events_retry_and_recover_open_session_exactly_once() {
     let root = tempfile::tempdir().unwrap();
     Catalogue::new(root.path()).unwrap();

@@ -14,6 +14,17 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
         .map_err(err)?;
     tx.execute_batch(include_str!("catalogue.sql"))
         .map_err(err)?;
+    let has_action_origin: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('event_outbox') WHERE name='action_origin')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if !has_action_origin {
+        tx.execute_batch("ALTER TABLE event_outbox ADD COLUMN action_origin TEXT")
+            .map_err(err)?;
+    }
     let at = now();
     if tx
         .execute("INSERT OR IGNORE INTO event_log_state VALUES(1,?1)", [at])
