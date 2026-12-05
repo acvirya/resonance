@@ -98,18 +98,4 @@ export class PlaybackEvents {
         : undefined,
     );
   }
-
-  seek(action: Action, queueId: string, track: Track, from: number, to: number) {
-    const fromPositionMs = milliseconds(from);
-    const toPositionMs = milliseconds(to);
-    if (fromPositionMs === toPositionMs) return;
-    const ids = queueIds(queueId, track);
-    const session = this.active?.queueEntryId === ids.queueEntryId ? this.active : null;
-    action.record('playback_seek', {
-      ...(session ?? ids),
-      playbackSessionId: session?.playbackSessionId ?? null,
-      fromPositionMs,
-      toPositionMs,
-    });
-  }
 }

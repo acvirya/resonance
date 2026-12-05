@@ -108,14 +108,6 @@ pub(super) fn valid(kind: &str, value: &Value) -> bool {
                 ),
             ],
         ),
-        "playback_seek" => (
-            &track,
-            &[
-                ("playbackSessionId", NullableId),
-                ("fromPositionMs", Integer),
-                ("toPositionMs", Integer),
-            ],
-        ),
         "queue_reset" => (&[], &[("reason", Choice(&["cleared", "replaced"]))]),
         "queue_add" => (
             &track,

@@ -311,6 +311,29 @@ fn invalid_drafts_do_not_block_valid_events_or_forge_catalogue_changes() {
 }
 
 #[test]
+fn retired_seek_event_is_readable_but_not_accepted_from_the_player() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let mut seek = start_event();
+    seek.event_type = "playback_seek".into();
+    seek.payload = json!({"youtubeId":"abcdefghij0","queueId":"queue","queueEntryId":"entry",
+        "playbackSessionId":"session","fromPositionMs":1000,"toPositionMs":6000});
+    let id = seek.action_id.clone();
+    let mut retry = start_event();
+    retry.event_type.clone_from(&seek.event_type);
+    retry.payload = seek.payload.clone();
+    assert_eq!(log.append(vec![retry]).unwrap(), [0]);
+
+    // A previous release already committed this draft to the durable outbox.
+    log.stage(vec![seek]).unwrap();
+    let events = log.detail(&id, None).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "playback_seek");
+    assert_eq!(events[0].payload["toPositionMs"], 6000);
+}
+
+#[test]
 fn export_includes_pending_history_and_excludes_open_session_state() {
     let root = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();

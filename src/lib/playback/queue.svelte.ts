@@ -854,7 +854,7 @@ export class QueueStore {
       if (!current) return false;
 
       if (player.currentTime > 3) {
-        return this.seekCurrent(current, 0, action);
+        return this.seekCurrent(current, 0);
       }
 
       if (!(await this.refreshOffline(this.history))) return false;
@@ -874,7 +874,7 @@ export class QueueStore {
         return this.loadAndCommit(tracks[tracks.length - 1], action, 'previous', false, 0, 'previous');
       }
 
-      return this.seekCurrent(current, 0, action);
+      return this.seekCurrent(current, 0);
     });
   }
 
@@ -910,23 +910,20 @@ export class QueueStore {
   }
 
   seek(seconds: number, expectedTrack: Track | null = this.currentTrack): Promise<boolean> {
-    const action = this.events.history.action('Seek playback');
     return this.serialize(async () => {
       const current = this.currentTrack;
       if (!sameEntry(current, expectedTrack) || !isPlayable(current)) return false;
-      return this.seekCurrent(current, seconds, action);
+      return this.seekCurrent(current, seconds);
     });
   }
 
-  private async seekCurrent(track: Track, seconds: number, action: Action): Promise<boolean> {
+  private async seekCurrent(track: Track, seconds: number): Promise<boolean> {
     if (!Number.isFinite(seconds)) return false;
-    const from = this.sample().position;
     if (player.isLoaded(track)) {
       if (!(await player.seek(seconds, trackIdentity(track)))) return false;
     } else {
       player.restorePosition(seconds);
     }
-    this.events.seek(action, this.queueId, track, from, this.sample().position);
     this.checkpointEvents();
     return true;
   }

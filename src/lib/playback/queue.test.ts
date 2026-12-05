@@ -739,12 +739,18 @@ it('does not overwrite a user action with a late session restoration', () => {
 });
 
 it('allows seeking a restored paused track before requesting a stream', async () => {
-  const queue = new QueueStore();
+  const write = vi.fn().mockResolvedValue(undefined);
+  const history = new EventHistory(write);
+  const queue = new QueueStore(new RadioQueue(), new PlaybackEvents(history));
   queue.setQueue(tracks);
+  await history.flush();
+  write.mockClear();
   queue.currentTrack = tracks[0];
   vi.mocked(player.isLoaded).mockReturnValueOnce(false);
   expect(await queue.seek(3)).toBe(true);
   expect(player.restorePosition).toHaveBeenLastCalledWith(3);
+  await history.flush();
+  expect(write).not.toHaveBeenCalled();
 });
 
 it('does not resurrect an old snapshot after clearing the queue', () => {

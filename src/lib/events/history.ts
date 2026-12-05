@@ -5,7 +5,6 @@ export type EventKind =
   | 'playback_start'
   | 'playback_end'
   | 'playback_skip'
-  | 'playback_seek'
   | 'queue_reset'
   | 'queue_add'
   | 'queue_remove'
@@ -32,14 +31,15 @@ export interface HistoryEvent {
   sequence: number;
   eventId: string;
   actionId: string;
-  eventType: EventKind;
+  eventType: EventKind | 'playback_seek';
   origin: EventOrigin;
   occurredAt: number;
   schemaVersion: number;
   payload: Record<string, string | number | boolean | null>;
 }
 
-type Draft = Omit<HistoryEvent, 'sequence' | 'schemaVersion'> & {
+type Draft = Omit<HistoryEvent, 'sequence' | 'schemaVersion' | 'eventType'> & {
+  eventType: EventKind;
   label: string;
   actionOrigin: EventOrigin;
 };

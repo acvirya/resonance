@@ -59,9 +59,7 @@ test('settings shows the ordered events from one playback action and retains the
   };
   expect(await field('endPositionMs')).toBeGreaterThanOrEqual(16_000);
   expect(await field('playedMs')).toBeLessThan(16_000);
-  const seekAction = page.getByRole('button', { name: /Seek playback.*1 event/ });
-  await seekAction.click();
-  await expect(page.getByText('playback_seek', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Seek playback/ })).toHaveCount(0);
 
   await page.reload();
   await page.getByRole('button', { name: 'Events Log', exact: true }).click();
