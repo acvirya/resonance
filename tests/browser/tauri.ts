@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import type { EventAction, HistoryEvent } from '../../src/lib/events/history';
 import type {
   MetadataConfiguration,
   MetadataEdits,
@@ -219,6 +220,8 @@ export async function installTauriFixture(
       const callbacks = new Map<number, (data: unknown) => void>();
       const listeners = new Map<string, number[]>();
       const calls: { command: string; args: Record<string, unknown> }[] = [];
+      type StoredEvent = HistoryEvent & { label: string; actionOrigin: EventAction['origin'] };
+      const storedEvents: StoredEvent[] = JSON.parse(localStorage.getItem('fixture-event-log') ?? '[]');
       const completedScans: string[] = [];
       const metadataKeys = new Set(metadataRetryAt ? ['openRouter'] : []);
       const metadataConfig: MetadataConfiguration = {
@@ -291,6 +294,37 @@ export async function installTauriFixture(
           async invoke(command: string, args: Record<string, unknown> = {}) {
             calls.push({ command, args });
             switch (command) {
+              case 'events_renderer_started':
+              case 'events_checkpoint':
+                return;
+              case 'events_append': {
+                const known = new Set(storedEvents.map((event) => event.eventId));
+                for (const event of args.events as StoredEvent[]) {
+                  if (known.has(event.eventId)) continue;
+                  known.add(event.eventId);
+                  storedEvents.push({ ...event, sequence: storedEvents.length + 1, schemaVersion: 1 });
+                }
+                localStorage.setItem('fixture-event-log', JSON.stringify(storedEvents));
+                return;
+              }
+              case 'events_actions': {
+                const actions = new Map<string, EventAction>();
+                for (const event of storedEvents) {
+                  const action = actions.get(event.actionId) ?? {
+                    actionId: event.actionId, label: event.label, origin: event.actionOrigin,
+                    occurredAt: event.occurredAt, eventCount: 0, lastSequence: 0,
+                  };
+                  action.eventCount++;
+                  action.lastSequence = event.sequence;
+                  actions.set(event.actionId, action);
+                }
+                return [...actions.values()]
+                  .filter((item) => args.before == null || item.lastSequence < Number(args.before))
+                  .sort((left, right) => right.lastSequence - left.lastSequence).slice(0, 30);
+              }
+              case 'events_detail':
+                return storedEvents.filter((event) => event.actionId === args.actionId &&
+                  event.sequence > Number(args.after ?? 0)).slice(0, 100);
               case 'metadata_settings':
                 return {
                   configuration: { ...metadataConfig },

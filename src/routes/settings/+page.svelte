@@ -25,9 +25,10 @@
   import AppUpdates from '$lib/components/AppUpdates.svelte';
   import { getUiPlatform } from '$lib/platform';
   import RecommendationSettings from '$lib/recommendation/RecommendationSettings.svelte';
+  import EventsLog from '$lib/events/EventsLog.svelte';
 
   const mobile = getUiPlatform() === 'mobile';
-  let tab = $state<'general' | 'recommendation'>('general');
+  let tab = $state<'general' | 'recommendation' | 'events'>('general');
   type RestorePreview = {
     tracks: number;
     playlists: number;
@@ -217,11 +218,15 @@
           aria-pressed={tab === 'general'} onclick={() => tab = 'general'}>General</button>
         <button class={tab === 'recommendation' ? 'button-primary' : 'button-secondary'}
           aria-pressed={tab === 'recommendation'} onclick={() => tab = 'recommendation'}>Recommendation System</button>
+        <button class={tab === 'events' ? 'button-primary' : 'button-secondary'}
+          aria-pressed={tab === 'events'} onclick={() => tab = 'events'}>Events Log</button>
       </div>
     {/if}
   </PageHeader>
   {#if tab === 'recommendation'}
     <RecommendationSettings />
+  {:else if tab === 'events'}
+    <EventsLog />
   {:else}
 
   <SettingsSection title="Undo changes"

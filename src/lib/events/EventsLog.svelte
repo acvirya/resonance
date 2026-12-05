@@ -1,0 +1,190 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { ChevronDown, RefreshCw } from 'lucide-svelte';
+  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
+  import { eventHistory, type EventAction, type HistoryEvent } from './history';
+
+  const actionLimit = 30;
+  let actions = $state.raw<EventAction[]>([]);
+  let openId = $state<string | null>(null);
+  let events = $state.raw<HistoryEvent[]>([]);
+  let loading = $state(false);
+  let loadingEvents = $state(false);
+  let hasOlder = $state(false);
+  let error = $state('');
+  let detailError = $state('');
+  let actionRevision = 0;
+  let detailRevision = 0;
+
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
+  onMount(() => {
+    void loadActions();
+  });
+
+  async function loadActions(older = false) {
+    const revision = ++actionRevision;
+    loading = true;
+    error = '';
+    try {
+      await eventHistory.flush();
+      const page = await invoke<EventAction[]>('events_actions', {
+        before: older ? (actions.at(-1)?.lastSequence ?? null) : null,
+      });
+      if (revision !== actionRevision) return;
+      const known = new Set(actions.map((item) => item.actionId));
+      actions = older ? [...actions, ...page.filter((item) => !known.has(item.actionId))] : page;
+      hasOlder = page.length === actionLimit;
+      if (!older && openId) await loadEvents(openId, true);
+    } catch (cause) {
+      if (revision === actionRevision) error = String(cause);
+    } finally {
+      if (revision === actionRevision) loading = false;
+    }
+  }
+
+  async function loadEvents(actionId: string, more = false) {
+    const revision = ++detailRevision;
+    loadingEvents = true;
+    detailError = '';
+    try {
+      const page = await invoke<HistoryEvent[]>('events_detail', {
+        actionId,
+        after: more ? (events.at(-1)?.sequence ?? null) : null,
+      });
+      if (openId === actionId && revision === detailRevision) {
+        events = more ? [...events, ...page] : page;
+        const index = actions.findIndex((item) => item.actionId === actionId);
+        const current = actions[index];
+        if (current && current.eventCount < events.length) {
+          actions = actions.with(index, { ...current, eventCount: events.length });
+        }
+      }
+    } catch (cause) {
+      if (openId === actionId && revision === detailRevision) detailError = String(cause);
+    } finally {
+      if (revision === detailRevision) loadingEvents = false;
+    }
+  }
+
+  async function toggle(actionId: string) {
+    openId = openId === actionId ? null : actionId;
+    detailRevision += 1;
+    events = [];
+    loadingEvents = false;
+    detailError = '';
+    if (openId) await loadEvents(actionId);
+  }
+</script>
+
+<SettingsSection
+  title="Events Log"
+  description="Inspect playback, queue, and catalogue changes grouped by action. Each action shows its events in recorded order."
+>
+  <button
+    type="button"
+    class="button-secondary self-start"
+    disabled={loading}
+    onclick={() => void loadActions()}
+  >
+    <RefreshCw class="size-4" aria-hidden="true" /> Refresh
+  </button>
+
+  {#if error}<p role="alert" class="text-sm text-rose-400">{error}</p>{/if}
+  {#if actions.length === 0 && !error}
+    <p class="text-sm text-zinc-400" role="status">
+      {loading ? 'Loading events…' : 'No events recorded yet.'}
+    </p>
+  {/if}
+
+  <div class="divide-y divide-zinc-800">
+    {#each actions as action (action.actionId)}
+      <section>
+        <button
+          type="button"
+          class="flex w-full min-w-0 items-center gap-3 py-3 text-left"
+          aria-expanded={openId === action.actionId}
+          aria-controls={`action-${action.actionId}`}
+          onclick={() => void toggle(action.actionId)}
+        >
+          <ChevronDown
+            class={`size-4 shrink-0 text-zinc-400 ${openId === action.actionId ? '' : '-rotate-90'}`}
+            aria-hidden="true"
+          />
+          <span class="min-w-0 grow">
+            <span class="block font-medium wrap-anywhere">{action.label}</span>
+            <span class="block text-xs text-zinc-400">
+              <time datetime={new Date(action.occurredAt).toISOString()}
+                >{date.format(action.occurredAt)}</time
+              >
+              <span class="capitalize"> · {action.origin}</span>
+            </span>
+          </span>
+          <span class="shrink-0 text-xs text-zinc-400"
+            >{action.eventCount} {action.eventCount === 1 ? 'event' : 'events'}</span
+          >
+        </button>
+
+        <div id={`action-${action.actionId}`} hidden={openId !== action.actionId}>
+          {#if openId === action.actionId}
+            <p class="mb-2 text-xs wrap-anywhere text-zinc-400">
+              Action ID <code>{action.actionId}</code>
+            </p>
+            {#if detailError}<p role="alert" class="text-sm text-rose-400">{detailError}</p>{/if}
+            <ol class="grid gap-2 pb-3" aria-label="Recorded events">
+              {#each events as event (event.eventId)}
+                <li class="min-w-0 rounded-lg bg-zinc-900 p-3">
+                  <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+                    <span class="text-xs text-zinc-400">#{event.sequence}</span>
+                    <span class="font-medium wrap-anywhere">{event.eventType}</span>
+                    <time
+                      class="text-xs text-zinc-400"
+                      datetime={new Date(event.occurredAt).toISOString()}
+                      >{date.format(event.occurredAt)}</time
+                    >
+                    <span class="text-xs text-zinc-400 capitalize">{event.origin}</span>
+                  </div>
+                  <p class="mt-1 text-xs wrap-anywhere text-zinc-400">
+                    Event ID <code>{event.eventId}</code> · Schema v{event.schemaVersion}
+                  </p>
+                  <dl
+                    class="mt-2 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]"
+                  >
+                    {#each Object.entries(event.payload) as [field, value] (field)}
+                      <dt class="wrap-anywhere text-zinc-400">{field}</dt>
+                      <dd class="font-mono wrap-anywhere">
+                        {value === null ? 'null' : String(value)}
+                      </dd>
+                    {/each}
+                  </dl>
+                </li>
+              {/each}
+            </ol>
+            {#if loadingEvents}<p role="status" class="pb-3 text-sm text-zinc-400">
+                Loading action events…
+              </p>{/if}
+            {#if !loadingEvents && (detailError || events.length < action.eventCount)}
+              <button
+                type="button"
+                class="button-secondary mb-3"
+                onclick={() => void loadEvents(action.actionId, events.length > 0)}
+              >
+                {detailError ? 'Retry' : 'Load more events'}
+              </button>
+            {/if}
+          {/if}
+        </div>
+      </section>
+    {/each}
+  </div>
+
+  {#if hasOlder}
+    <button
+      type="button"
+      class="button-secondary self-start"
+      disabled={loading}
+      onclick={() => void loadActions(true)}>Load older actions</button
+    >
+  {/if}
+</SettingsSection>
