@@ -6,7 +6,7 @@
 
 - **V1** memberi rekomendasi Up Next berdasarkan karakteristik audio trek. Rentang arousal dan kelas vokal menjaga kesinambungan energi dan tipe musik. Kemiripan bagian dominan menentukan urutan kandidat.
 - **V2** mengeksplorasi preferensi pengguna dan hubungan antar trek di atas hasil v1. V1 menjadi baseline untuk mengukur apakah personalisasi memperbaiki hasil.
-- **Events History** dibahas setelah kriteria selesai v1 terpenuhi. Definisi event, penyimpanan, retensi, dan agregasi menjadi agenda terpisah pada waktu itu.
+- **Events History** menyimpan kejadian mentah untuk inspeksi dan pengembangan v2. Definisi dan penyimpanan tercatat di [Events History](EVENTS_HISTORY.md). Agregasi dan personalisasi dibahas dalam rancangan v2.
 
 Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live version, dan instrumental version dengan ID berbeda bisa memiliki karakteristik dan hasil rekomendasi berbeda. Sasaran integrasi pertama adalah Up Next. Rancangan Home dapat mengikuti setelah perilaku radio lokal teruji.
 

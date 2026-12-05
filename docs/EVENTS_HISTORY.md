@@ -1,0 +1,61 @@
+# Events History v1
+
+Resonance menyimpan kejadian mentah di profil perangkat. **Settings → Events Log** menampilkan aksi terbaru, identitas aksi, dan urutan event di dalamnya. Log mencakup trek YouTube di dalam dan di luar Collections. Personalisasi v2 dan agregasi statistik memiliki rancangan terpisah.
+
+## Identitas dan urutan
+
+| Field | Arti |
+| --- | --- |
+| `eventId` | Identitas unik yang stabil saat penulisan ulang. Perlakukan ID sebagai string opak. |
+| `eventType` | Nama event dari tabel di bawah. |
+| `schemaVersion` | Versi kontrak payload. Event di bawah menggunakan versi 1. |
+| `occurredAt` | Waktu kejadian sebagai milidetik Unix UTC. UI menampilkan waktu lokal. Untuk baseline dan pemulihan, nilainya adalah waktu pencatatan. |
+| `sequence` | Urutan publikasi yang meningkat dalam satu database. Gunakan untuk menyortir event, termasuk bila jam atau timestamp sama. |
+| `actionId` | Identitas aksi yang mengelompokkan semua akibat yang terkait. Aksi independen bisa tersisip di antara dua event yang menunggu resolver atau audio. |
+| `origin` | `user` untuk interaksi, `automatic` untuk kerja otomatis, `cascade` untuk konsekuensi penghapusan katalog, `undo` untuk perubahan kebalikan, dan `bootstrap` untuk pengisian awal. Origin grup mengikuti aksi pemicu. |
+| `payload` | Data khusus event. `youtubeId` mengidentifikasi video, `queueId` mengidentifikasi antrean, dan `queueEntryId` mengidentifikasi satu kemunculan trek. `playbackSessionId` mengidentifikasi satu pemutaran trek, termasuk ketika antrean mengulang kemunculan yang sama. |
+
+Setiap perubahan menghasilkan baris sendiri. Aksi yang memengaruhi beberapa trek memakai `actionId` yang sama. Percobaan tanpa perubahan, pemilihan baris, pemuatan metadata, dan prebuffer tidak membuat event yang meniru interaksi. Trek yang dilewati sebelum audio dimulai dapat mempunyai `playback_skip` tanpa pasangan `playback_start` dan `playback_end`.
+
+## Playback dan antrean
+
+Indeks antrean berbasis nol. Posisi dan durasi dalam payload berupa milidetik. Field nullable disimpan sebagai `null` ketika belum diketahui atau tidak berlaku.
+
+| Event | Payload | Kapan dicatat |
+| --- | --- | --- |
+| `playback_start` | `youtubeId`, `queueId`, `queueEntryId`, `playbackSessionId`, `startPositionMs`, `durationMs` (nullable), `trigger` | Engine mulai memutar trek dalam sesi baru. Trigger bisa berupa `direct_play`, `next`, `previous`, `repeat`, `up_next`, `session_restore`, `playlist`, `queue`, atau `retry`. Melanjutkan sesi yang sudah dimulai setelah pause atau buffering memakai sesi yang sama. |
+| `playback_end` | `youtubeId`, `queueId`, `queueEntryId`, `playbackSessionId`, `endPositionMs`, `playedMs`, `reason`, opsional `positionEstimated` | Satu event saat sesi berakhir. Alasan mencakup `completed`, `skipped`, `stopped`, `error`, `app_closed`, `renderer_restarted`, dan `interrupted`. `playedMs` mengukur waktu media yang berjalan, di luar lompatan seek, pause, dan buffering. Pemulihan menggunakan checkpoint terakhir dan menandainya dengan `positionEstimated: true`. |
+| `playback_skip` | `youtubeId`, `queueId`, `queueEntryId` (nullable untuk saran yang belum masuk antrean), `playbackSessionId` (nullable), `positionMs` (nullable), `reason` | Trek awal ditinggalkan sebelum selesai atau kandidat dilewati dalam navigasi karena offline atau gagal. Alasan mencakup `manual_next`, `direct_play`, `previous`, `queue_removed`, `offline_unavailable`, `source_unavailable`, dan `playback_error`. Satu kandidat muncul paling banyak sekali per aksi. |
+| `playback_seek` | `youtubeId`, `queueId`, `queueEntryId`, `playbackSessionId` (nullable), `fromPositionMs`, `toPositionMs` | Posisi berubah setelah seek dikonfirmasi atau saat Previous mengembalikan posisi ke awal. Pergerakan slider sementara tidak dicatat. |
+| `queue_reset` | `queueId`, `reason` | Antrean sebelumnya yang berisi trek dikosongkan (`cleared`) atau diganti (`replaced`). Antrean penerus memakai ID baru. Reset mewakili pengosongan seluruh antrean. |
+| `queue_add` | `youtubeId`, `queueId`, `queueEntryId`, `index`, `source` | Satu kemunculan masuk ke Playing Tracks. Sumber berupa `direct_play`, `queue_next`, `queue_last`, `playlist`, `up_next`, atau `undo`. Mengisi daftar saran Up Next saja belum menyentuh Playing Tracks. |
+| `queue_remove` | `youtubeId`, `queueId`, `queueEntryId`, `previousIndex` | Kemunculan dihapus dari Playing Tracks. Penghapusan kelompok memakai indeks sebelum aksi. |
+| `queue_reorder` | `youtubeId`, `queueId`, `queueEntryId`, `fromIndex`, `toIndex` | Satu kemunculan dipindah. Pergeseran otomatis kemunculan lain tersirat dari perpindahan itu. |
+| `queue_repeat_toggle` | `queueId`, `fromMode`, `toMode` | Pengguna mengubah repeat. Nilai yang tersimpan `off`, `one`, atau `all`. |
+| `queue_shuffle_toggle` | `queueId`, `fromEnabled`, `toEnabled` | Pengguna mengubah shuffle. Nilai berupa boolean. |
+
+Contoh berganti trek lewat klik ganda saat trek sebelumnya masih berbunyi. Antrean berubah lebih dahulu dan menghasilkan `queue_reset` → `queue_add`. Saat sumber pengganti siap, engine mencatat `playback_skip` → `playback_end` untuk trek lama dan `playback_start` untuk trek baru. Kelima event memiliki `actionId` yang sama. Jika resolver gagal dan audio lama masih berbunyi, aksi dapat berisi event antrean saja. Untuk Next yang berhasil tanpa mengganti antrean, rangkaiannya lazimnya `playback_skip` → `playback_end` → `playback_start`. Jika Next mengambil saran, `queue_add` dengan sumber `up_next` dicatat saat saran masuk ke Playing Tracks.
+
+## Katalog
+
+| Event | Payload | Kapan dicatat |
+| --- | --- | --- |
+| `collection_add` | `youtubeId` | Keanggotaan Collections mulai berlaku, termasuk lewat Favorite, playlist, atau download. |
+| `collection_remove` | `youtubeId` | Keanggotaan Collections berakhir. |
+| `favorite_add` | `youtubeId` | Status Favorite mulai berlaku. |
+| `favorite_remove` | `youtubeId` | Status Favorite berakhir, termasuk dampak penghapusan dari Collections. |
+| `playlist_add` | `youtubeId`, `playlistId` | Trek masuk ke playlist. |
+| `playlist_remove` | `youtubeId`, `playlistId` | Trek keluar dari playlist, termasuk saat playlist atau keanggotaan Collections dihapus. |
+
+Penghapusan dari Collections dapat menghasilkan `collection_remove`, `favorite_remove`, dan beberapa `playlist_remove` untuk trek yang sama. Undo membuat aksi tersendiri dan mencatat keanggotaan yang pulih. Impor katalog mencatat selisih keanggotaan playlist. Jika urutan trek dalam playlist berubah saat impor, keanggotaan tetap sama. Pada pengisian awal, seluruh anggota Collections dicatat terlebih dahulu sebagai `collection_add`, kemudian seluruh favorit yang termasuk Collections sebagai `favorite_add`. Tiap tahap menggunakan satu aksi dengan origin `bootstrap`. Waktu asli penambahan tidak direkonstruksi. Playlist lama mulai dicatat sejak perubahan berikutnya.
+
+## Penyimpanan dan pemulihan
+
+| Domain | Pemilik dan penyimpanan |
+| --- | --- |
+| Track Metadata | Catalogue menyimpan metadata sumber serta edit di tabel `tracks` dan indeks pencarian di `data/local.db`. |
+| Track Characteristics | Audio Features memiliki tabel `feature_*` di `data/local.db`. Transaksi SQLite yang sama menjaga tautan karakteristik saat keanggotaan atau aset berubah. |
+| User Preferences | Pengaturan pengguna dimiliki modul masing-masing. Preferensi native memakai tabel `settings` di `data/local.db`, dan preferensi UI memakai penyimpanan WebView. Ketiganya memiliki batas data terpisah meskipun sejumlah tabel berbagi file SQLite. |
+| Event Logs | `data/events.db` menyimpan event dan indeks aksi. Event katalog masuk ke outbox `local.db` dalam transaksi perubahan katalog. Playback memasukkan batch lewat IPC asinkron. Publisher memindahkan maksimal 512 baris per transaksi dan memakai ID unik untuk deduplikasi saat retry. |
+
+Pemulihan sesi saat tutup aplikasi, reload renderer, dan startup berikutnya menggunakan checkpoint posisi terakhir. Jika proses berhenti sebelum batch playback mencapai penyimpanan native, event pada batch tersebut bisa hilang. Peristiwa katalog yang sudah commit tetap bisa dipublikasikan dari outbox setelah restart. Riwayat bersifat lokal dan bertahan antarsesi. V1 belum memiliki retensi otomatis, sinkronisasi, atau agregasi, dan backup katalog mencakup domain katalog saja.

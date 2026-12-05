@@ -63,6 +63,8 @@ Setup Tauri di `src-tauri/src/lib.rs` merakit Catalogue, Media Storage, YouTube 
 | Rencana dan histori download | IndexedDB. Transfer aktif dan publikasi aset dimiliki native. |
 | Antrean playback dan checkpoint yang sesuai | IndexedDB. localStorage menyimpan checkpoint terkini untuk revisi yang sudah dipublikasikan. |
 | Preferensi dan posisi navigasi | Penyimpanan WebView. Posisi navigasi berlaku selama sesi jendela, termasuk reload. |
+| Karakteristik trek | Tabel `feature_*` milik Audio Features di SQLite. |
+| Events History | `data/events.db`, dengan outbox transaksional untuk perubahan Catalogue. [Kontrak Events History](EVENTS_HISTORY.md) |
 
 Rodio, scanner folder, pemutaran path eksternal dan penulisan tag audio dihapus. HTMLAudioElement memutar sumber online maupun aset internal melalui proxy yang sama. Lofty hanya digunakan untuk validasi gambar dan membaca cover download lama saat migrasi, tidak menulis audio.
 
