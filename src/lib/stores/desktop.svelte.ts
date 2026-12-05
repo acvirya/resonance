@@ -2,7 +2,6 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { queue } from '$lib/playback/queue.svelte';
-import { player } from '$lib/playback/player.svelte';
 
 export async function handleMediaAction(action: string): Promise<void> {
   switch (action) {
@@ -16,7 +15,7 @@ export async function handleMediaAction(action: string): Promise<void> {
       await queue.playPrevious();
       break;
     case 'stop':
-      await player.stop();
+      await queue.stop();
       break;
   }
 }

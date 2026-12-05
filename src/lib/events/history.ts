@@ -1,0 +1,141 @@
+import { invoke, isTauri } from '@tauri-apps/api/core';
+
+export type EventOrigin = 'user' | 'automatic' | 'cascade' | 'undo' | 'bootstrap';
+export type EventKind =
+  | 'playback_start'
+  | 'playback_end'
+  | 'playback_skip'
+  | 'playback_seek'
+  | 'queue_reset'
+  | 'queue_add'
+  | 'queue_remove'
+  | 'queue_reorder'
+  | 'queue_repeat_toggle'
+  | 'queue_shuffle_toggle'
+  | 'collection_add'
+  | 'collection_remove'
+  | 'favorite_add'
+  | 'favorite_remove'
+  | 'playlist_add'
+  | 'playlist_remove';
+
+export interface EventAction {
+  actionId: string;
+  label: string;
+  origin: EventOrigin;
+  occurredAt: number;
+  lastSequence: number;
+  eventCount: number;
+}
+
+export interface HistoryEvent {
+  sequence: number;
+  eventId: string;
+  actionId: string;
+  eventType: EventKind;
+  origin: EventOrigin;
+  occurredAt: number;
+  schemaVersion: number;
+  payload: Record<string, string | number | boolean | null>;
+}
+
+type Draft = Omit<HistoryEvent, 'sequence' | 'schemaVersion'> & {
+  label: string;
+  actionOrigin: EventOrigin;
+};
+
+export interface Action {
+  record(kind: EventKind, payload: HistoryEvent['payload'], origin?: EventOrigin): void;
+}
+
+export class EventHistory {
+  private pending: Draft[] = [];
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private writing: Promise<void> | undefined;
+  private delay = 0;
+
+  constructor(private readonly write?: (events: Draft[]) => Promise<void>) {}
+
+  action(label: string, origin: EventOrigin = 'user'): Action {
+    const actionId = crypto.randomUUID();
+    return {
+      record: (eventType, payload, eventOrigin = origin) => {
+        if (!this.write) return;
+        this.pending.push({
+          eventId: crypto.randomUUID(),
+          actionId,
+          label,
+          origin: eventOrigin,
+          actionOrigin: origin,
+          eventType,
+          occurredAt: Date.now(),
+          payload,
+        });
+        this.schedule();
+      },
+    };
+  }
+
+  private schedule() {
+    if (this.timer || this.writing) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.flush().catch(() => {});
+    }, this.delay);
+  }
+
+  flush(): Promise<void> {
+    if (this.writing) return this.writing;
+    this.writing = this.drain().finally(() => {
+      this.writing = undefined;
+      if (this.pending.length) this.schedule();
+    });
+    return this.writing;
+  }
+
+  private async drain() {
+    while (this.pending.length && this.write) {
+      const batch = this.pending.slice(0, 512);
+      try {
+        await this.write(batch);
+        this.pending.splice(0, batch.length);
+        this.delay = 0;
+      } catch (error) {
+        this.delay = Math.min(this.delay ? this.delay * 2 : 1_000, 30_000);
+        throw error;
+      }
+      if (this.pending.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+}
+
+const native = typeof window !== 'undefined' && typeof isTauri === 'function' && isTauri();
+let ready: Promise<void> | undefined;
+function rendererReady(): Promise<void> {
+  return (ready ??= invoke<void>('events_renderer_started').catch((error) => {
+    ready = undefined;
+    throw error;
+  }));
+}
+export const eventHistory = new EventHistory(
+  native
+    ? async (events) => {
+        await rendererReady();
+        await invoke('events_append', { events });
+      }
+    : undefined,
+);
+
+export function initializeEventHistory() {
+  if (native) void rendererReady().catch(() => {});
+}
+
+export async function checkpointHistory(sessionId: string, positionMs: number, playedMs: number) {
+  if (!native) return;
+  try {
+    await eventHistory.flush();
+    await invoke('events_checkpoint', { sessionId, positionMs, playedMs });
+  } catch {
+    // Subsequent checkpoints can retry after a transient write failure.
+  }
+}

@@ -2,11 +2,14 @@ import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('./player.svelte', () => ({
   player: {
     setOnTrackEnd: vi.fn(),
+    setOnTrackFailure: vi.fn(),
+    playbackSample: vi.fn(),
     loadTrack: vi.fn().mockResolvedValue(true),
     stop: vi.fn(),
     pause: vi.fn(),
     seek: vi.fn().mockResolvedValue(true),
     isFinished: false,
+    isPlaying: true,
     error: null as string | null,
     currentTime: 0,
     isLoaded: vi.fn().mockReturnValue(true),
@@ -23,6 +26,8 @@ import type { Track } from '$lib/types/music';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import { undo } from '$lib/stores/undo.svelte';
+import { EventHistory, type HistoryEvent } from '$lib/events/history';
+import { PlaybackEvents } from './playback-events';
 const tracks = ['a', 'b', 'c'].map((id) => ({
   id,
   title: id,
@@ -37,9 +42,45 @@ beforeEach(() => {
   toasts.clear();
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
   vi.mocked(player.loadTrack).mockResolvedValue(true);
+  vi.mocked(player.playbackSample).mockImplementation(() => ({ position: player.currentTime, playedMs: 0 }));
   Reflect.set(player, 'isFinished', false);
   Reflect.set(player, 'currentTime', 0);
   Reflect.set(player, 'error', null);
+});
+
+it('groups queue edits and transitions while keeping duplicate song occurrences distinct', async () => {
+  const recorded: HistoryEvent[] = [];
+  const history = new EventHistory(async (batch) => {
+    for (const event of batch) recorded.push({ ...event, sequence: recorded.length + 1, schemaVersion: 1 });
+  });
+  const queue = new QueueStore(new RadioQueue(), new PlaybackEvents(history));
+  queue.setQueue([tracks[0], tracks[0], tracks[1]]);
+  const [first, second, third] = queue.queue;
+  const queueId = queue.queueId;
+  await queue.playTrack(first);
+  await queue.playNext();
+  queue.moveTrack(2, 0);
+  queue.removeQueueEntries([third.queueEntryId!]);
+  queue.cycleRepeat();
+  queue.toggleShuffle();
+  queue.clearQueue();
+  await history.flush();
+
+  const adds = recorded.filter((event) => event.eventType === 'queue_add');
+  expect(adds.map((event) => event.payload.queueEntryId)).toEqual([first, second, third].map((track) => track.queueEntryId));
+  expect(new Set(adds.map((event) => event.actionId)).size).toBe(1);
+  const skip = recorded.find((event) => event.eventType === 'playback_skip')!;
+  const transition = recorded.filter((event) => event.actionId === skip.actionId);
+  expect(transition.map((event) => event.eventType)).toEqual(['playback_skip', 'playback_end', 'playback_start']);
+  expect(transition.map((event) => event.payload.queueEntryId)).toEqual([first.queueEntryId, first.queueEntryId, second.queueEntryId]);
+  expect(recorded.filter((event) => event.eventType.startsWith('queue_')).slice(3).map((event) => event.payload)).toEqual([
+    { queueId, youtubeId: third.youtubeId, queueEntryId: third.queueEntryId, fromIndex: 2, toIndex: 0 },
+    { queueId, youtubeId: third.youtubeId, queueEntryId: third.queueEntryId, previousIndex: 0 },
+    { queueId, fromMode: 'off', toMode: 'all' },
+    { queueId, fromEnabled: false, toEnabled: true },
+    { queueId, reason: 'cleared' },
+  ]);
+  expect(recorded.at(-1)?.actionId).toBe(recorded.at(-2)?.actionId);
 });
 
 it('consumes local suggestions through the queue only at the end, with manual play still available', async () => {
@@ -219,6 +260,7 @@ it('uses refreshed metadata for previous tracks and already drawn shuffle choice
   await queue.playPrevious();
   expect(player.loadTrack).toHaveBeenLastCalledWith(
     expect.objectContaining({ queueEntryId: previous.queueEntryId, title: 'Updated ' + previous.id }), 0,
+    expect.any(Function),
   );
 });
 
@@ -231,7 +273,7 @@ it('skips unavailable sources offline, avoids metadata requests, and stops an em
   vi.mocked(player.loadTrack).mockClear();
   expect(await queue.playNext()).toBe(true);
   expect(queue.currentTrack?.id).toBe('c');
-  expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(tracks[2]), 0);
+  expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(tracks[2]), 0, expect.any(Function));
   expect(
     toasts.items.some(
       (toast) => toast.message === 'Offline mode skipped tracks without saved audio.',
@@ -345,10 +387,10 @@ it('retries an errored source at its last position but restarts a naturally fini
   Reflect.set(player, 'currentTime', 3);
   Reflect.set(player, 'error', 'Connection stalled');
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 3);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 3, expect.any(Function));
   Reflect.set(player, 'error', null);
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 0);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 0, expect.any(Function));
 });
 it('peeks the actual next shuffle choice without consuming it and follows repeat modes', async () => {
   const queue = new QueueStore();

@@ -13,6 +13,9 @@ import { sourceFailure } from '$lib/services/source-failure';
 import { undo } from '$lib/stores/undo.svelte';
 import { RadioQueue } from './radio-queue.svelte';
 import { rememberAnalysisInteraction } from '$lib/recommendation/settings.svelte';
+import { checkpointHistory, eventHistory, type Action } from '$lib/events/history';
+import { milliseconds, PlaybackEvents, queueIds, type PlaybackTrigger, type QueueSource,
+  type SkipReason } from './playback-events';
 
 export type RepeatMode = 'off' | 'queue' | 'one';
 
@@ -107,24 +110,88 @@ export class QueueStore {
   private offlineSources = new Set<string>();
   private failedEntries = new Set<string>();
   private unavailableSources = new Set<string>();
-  private rememberChange(label: string): void {
+  queueId = $state<string>(crypto.randomUUID());
+  private restored = false;
+  private pendingStart: { action: Action; trigger: PlaybackTrigger } | null = null;
+
+  private recordAdded(action: Action, tracks: Track[], offset: number, source: QueueSource) {
+    tracks.forEach((track, index) => action.record('queue_add', {
+      ...queueIds(this.queueId, track), index: offset + index, source,
+    }));
+  }
+
+  private resetIdentity(action: Action, reason: 'cleared' | 'replaced') {
+    if (this.queue.length) action.record('queue_reset', { queueId: this.queueId, reason });
+    this.queueId = crypto.randomUUID();
+  }
+
+  private sample() {
+    return player.playbackSample();
+  }
+
+  checkpointEvents(): void {
+    const sessionId = this.events.sessionId;
+    if (!sessionId) return;
+    const sample = this.sample();
+    void checkpointHistory(sessionId, milliseconds(sample.position), sample.playedMs);
+  }
+
+  private stopSession(action: Action, skipReason?: SkipReason): Promise<void> {
+    this.pendingStart = null;
+    const sample = this.sample();
+    const completed = player.isFinished && !player.error;
+    if (!completed && skipReason && this.currentTrack && this.events.sessionId)
+      this.events.skip(action, this.queueId, this.currentTrack, skipReason, sample.position);
+    this.events.end(action, sample, completed ? 'completed' : skipReason ? 'skipped' : 'stopped');
+    return player.stop();
+  }
+
+  stop(): Promise<void> {
+    ++this.generation;
+    return this.stopSession(this.events.history.action('Stop playback'));
+  }
+
+  private rememberChange(label: string, movedFrom?: number): void {
     const items = this.queue,
       current = this.currentTrack,
       history = this.history,
       radioSeed = this.radio.seedId;
     const position = player.currentTime;
     undo.record(label, async () => {
+      const action = this.events.history.action(`Undo ${label.toLowerCase()}`, 'undo');
       this.generation++;
       const interrupted = this.loadingEntry !== null;
       const activePosition = player.currentTime;
       // Cancel a resolving source before restoring the snapshot. It must not start
       // later and replace the audio while the queue still points to another entry.
-      const stopped = interrupted ? player.stop() : undefined;
+      const stopped = interrupted ? this.stopSession(action) : undefined;
       const refresh = (track: Track): Track => ({
         ...library.snapshot(track),
         queueEntryId: track.queueEntryId,
       });
-      this.queue = items.map(refresh);
+      const previous = this.queue;
+      if (label === 'Clear queue') {
+        this.resetIdentity(action, 'replaced');
+        this.queue = items.map(refresh);
+        this.recordAdded(action, this.queue, 0, 'undo');
+      } else {
+        const before = new Set(previous.map((track) => track.queueEntryId));
+        const restored = new Set(items.map((track) => track.queueEntryId));
+        previous.forEach((track, previousIndex) => {
+          if (!restored.has(track.queueEntryId))
+            action.record('queue_remove', { ...queueIds(this.queueId, track), previousIndex });
+        });
+        this.queue = items.map(refresh);
+        this.queue.forEach((track, index) => {
+          if (!before.has(track.queueEntryId)) this.recordAdded(action, [track], index, 'undo');
+        });
+        if (movedFrom !== undefined && items[movedFrom]) {
+          const fromIndex = previous.findIndex((track) => sameEntry(track, items[movedFrom]));
+          if (fromIndex >= 0 && fromIndex !== movedFrom) action.record('queue_reorder', {
+            ...queueIds(this.queueId, items[movedFrom]), fromIndex, toIndex: movedFrom,
+          });
+        }
+      }
       if (this.radio.seedId !== radioSeed) this.radio.reset(radioSeed);
       this.history = history.map(refresh);
       this.shufflePool = [];
@@ -132,7 +199,7 @@ export class QueueStore {
       this.failedEntries.clear();
       this.unavailableSources.clear();
       if (!this.currentTrack || !this.queue.some((track) => sameEntry(track, this.currentTrack))) {
-        await (stopped ?? player.stop());
+        await (stopped ?? this.stopSession(action));
         this.currentTrack = current ? refresh(current) : null;
         player.restorePosition(position);
       } else if (interrupted) {
@@ -159,15 +226,17 @@ export class QueueStore {
         run: async () => {
           this.failedEntries.delete(track.queueEntryId!);
           this.unavailableSources.delete(trackIdentity(track));
-          await this.playTrack(track);
+          await this.playTrack(track, this.events.history.action('Retry playback'), 'retry');
         },
       },
       {
         label: 'Skip',
         run: () =>
           this.serialize(async () => {
+            const action = this.events.history.action('Skip unavailable track');
+            this.events.skip(action, this.queueId, track, 'source_unavailable');
             if (!(await this.refreshOffline([track, ...this.radio.suggestions]))) return false;
-            return this.advance(track, true);
+            return this.advance(track, true, action);
           }),
       },
     ]);
@@ -185,9 +254,16 @@ export class QueueStore {
     return connectivity.online || this.offlineSources.has(track.youtubeId ?? '');
   }
 
-  constructor(readonly radio = new RadioQueue()) {
+  constructor(readonly radio = new RadioQueue(), private readonly events = new PlaybackEvents(eventHistory)) {
     player.setOnTrackEnd((filePath) => {
       void this.playNext(true, filePath);
+    });
+    player.setOnTrackFailure((filePath) => {
+      const track = this.currentTrack;
+      if (!track || trackIdentity(track) !== filePath) return;
+      const action = this.events.history.action('Playback failed', 'automatic');
+      this.events.end(action, this.sample(), 'error');
+      this.reportFailure(track, player.failure ?? player.error);
     });
   }
 
@@ -199,6 +275,8 @@ export class QueueStore {
   restoreSession(tracks: Track[], saved: PlaybackCheckpoint): boolean {
     if (this.generation !== 0 || this.currentTrack || this.queue.length) return false;
     this.generation++;
+    this.queueId = saved.queueId ?? this.queueId;
+    this.restored = true;
     const current = saved.currentTrack;
     const restored = saved.queueEmpty ? [] : tracks;
     // The active checkpoint may already contain newer native metadata than the queue chunks.
@@ -258,15 +336,18 @@ export class QueueStore {
   /** Memulai lagu dari Collections: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
     const seed = isPlayable(startTrack) ? startTrack : tracks.find(isPlayable);
-    this.replaceQueue(tracks, seed?.youtubeId ?? null);
-    if (startTrack) void this.playTrack(startTrack);
+    const action = this.events.history.action('Replace queue');
+    this.replaceQueue(tracks, action, 'direct_play', seed?.youtubeId ?? null);
+    if (startTrack) void this.playTrack(startTrack, action);
   }
 
-  private replaceQueue(tracks: Track[], seed: string | null = null): void {
+  private replaceQueue(tracks: Track[], action: Action, source: QueueSource, seed: string | null = null): void {
     this.generation += 1;
-    if (this.loadingEntry) void player.stop();
+    if (this.loadingEntry) void this.stopSession(action, 'direct_play');
+    this.resetIdentity(action, 'replaced');
     this.radio.reset(null);
     this.queue = tracks.map(newEntry);
+    this.recordAdded(action, this.queue, 0, source);
     this.failedEntries.clear();
     this.unavailableSources.clear();
     this.history = [];
@@ -275,13 +356,20 @@ export class QueueStore {
     if (seed) this.radio.reset(seed);
   }
 
-  playAll(tracks: Track[]): void {
+  playAll(tracks: Track[], action = this.events.history.action('Play playlist'), source: QueueSource = 'playlist'): void {
     const playable = tracks.filter(isPlayable);
     if (!playable.length) return;
-    this.replaceQueue(playable);
+    this.replaceQueue(playable, action, source);
     void this.serialize(async () => {
       if (!(await this.refreshOffline())) return false;
       const available = this.playableQueue();
+      if (!connectivity.online && this.isShuffled) {
+        for (const track of playable) {
+          if (!this.available(track)) this.events.skip(action, this.queueId, track, 'offline_unavailable');
+        }
+      } else {
+        this.firstAllowed(this.queue, action);
+      }
       if (available.length < playable.length)
         toasts.show('Offline mode skipped tracks without saved audio.', 'info');
       if (!available.length) {
@@ -290,7 +378,7 @@ export class QueueStore {
       }
       const first = available[this.isShuffled ? Math.floor(Math.random() * available.length) : 0];
       this.radio.reset(first.youtubeId!);
-      return this.loadAndCommit(first);
+      return this.loadAndCommit(first, action, source === 'playlist' ? 'playlist' : 'queue', true, 0, 'direct_play');
     });
   }
 
@@ -304,23 +392,26 @@ export class QueueStore {
     if (!playable.length) return;
     rememberAnalysisInteraction(playable.map((track) => track.youtubeId));
     this.rememberChange('Add playlist to queue');
+    const action = this.events.history.action(position === 'next' ? 'Queue playlist next' : 'Queue playlist last');
+    const source = position === 'next' ? 'queue_next' : 'queue_last';
     const anchor = this.insertionAnchor();
     if (!this.queue.length || !anchor) {
-      this.playAll(playable);
+      this.playAll(playable, action, source);
       return;
     }
     const index = this.queue.findIndex((t) => sameEntry(t, anchor));
     const insertAt = position === 'next' && index >= 0 ? index + 1 : this.queue.length;
     this.queue = [...this.queue.slice(0, insertAt), ...playable, ...this.queue.slice(insertAt)];
+    this.recordAdded(action, playable, insertAt, source);
     // Rebuild the remaining shuffle cycle to include newly queued tracks.
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
   }
 
   /** Dipanggil saat user mengklik lagu di Collections: buat antrean baru dengan lagu ini */
-  playTrackSolo(track: Track): Promise<boolean> {
-    this.replaceQueue([track], isPlayable(track) ? track.youtubeId! : null);
-    return this.playTrack(track);
+  playTrackSolo(track: Track, action = this.events.history.action('Play track'), source: QueueSource = 'direct_play'): Promise<boolean> {
+    this.replaceQueue([track], action, source, isPlayable(track) ? track.youtubeId! : null);
+    return this.playTrack(track, action);
   }
 
   /** Menyisipkan lagu tepat setelah lagu yang sedang aktif diputar */
@@ -328,11 +419,12 @@ export class QueueStore {
     if (!isPlayable(track)) return;
     rememberAnalysisInteraction([track.youtubeId]);
     this.rememberChange('Queue next');
+    const action = this.events.history.action('Queue next');
     track = newEntry(track);
 
     const anchor = this.insertionAnchor();
     if (!this.queue.length || !anchor) {
-      void this.playTrackSolo(track);
+      void this.playTrackSolo(track, action, 'queue_next');
       return;
     }
 
@@ -342,6 +434,7 @@ export class QueueStore {
     const updated = [...this.queue];
     updated.splice(insertAt, 0, track);
     this.queue = updated;
+    this.recordAdded(action, [track], insertAt, 'queue_next');
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
   }
@@ -351,14 +444,16 @@ export class QueueStore {
     if (!isPlayable(track)) return;
     rememberAnalysisInteraction([track.youtubeId]);
     this.rememberChange('Queue last');
+    const action = this.events.history.action('Queue last');
     track = newEntry(track);
 
     if (!this.queue.length || !this.insertionAnchor()) {
-      void this.playTrackSolo(track);
+      void this.playTrackSolo(track, action, 'queue_last');
       return;
     }
 
     this.queue = [...this.queue, track];
+    this.recordAdded(action, [track], this.queue.length - 1, 'queue_last');
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
   }
@@ -375,15 +470,19 @@ export class QueueStore {
     const items = this.queue;
     if (!items.some(removed)) return;
     this.rememberChange('Remove from queue');
+    const action = this.events.history.action('Remove from queue');
     const isCurrent = this.currentTrack && removed(this.currentTrack);
     const isLoading = this.loadingEntry && removed(this.loadingEntry);
     // Removing an unrelated occurrence must not invalidate an in-flight Next.
     if (isCurrent || isLoading) {
       this.generation += 1;
-      if (this.loadingEntry) void player.stop();
+      if (this.loadingEntry) void this.stopSession(action, isCurrent ? 'queue_removed' : undefined);
     }
 
     this.queue = items.filter((track) => !removed(track));
+    items.forEach((track, previousIndex) => {
+      if (removed(track)) action.record('queue_remove', { ...queueIds(this.queueId, track), previousIndex });
+    });
     if (this.queue.length === 0) this.radio.reset(null);
     this.shufflePool = this.shufflePool.filter((track) => !removed(track));
 
@@ -394,23 +493,25 @@ export class QueueStore {
       );
       const successor = items.slice(index + 1).find((track) => !removed(track)) ?? this.queue.at(-1);
       if (successor) {
-        void this.playTrack(successor);
+        void this.playTrack(successor, action, 'queue', 'queue_removed');
       } else {
+        void this.stopSession(action, isCurrent ? 'queue_removed' : undefined);
         this.currentTrack = null;
-        void player.stop();
       }
     }
   }
 
   clearQueue(): void {
+    const action = this.events.history.action('Clear queue');
     if (this.queue.length) this.rememberChange('Clear queue');
+    this.resetIdentity(action, 'cleared');
     this.generation += 1;
     this.radio.reset(null);
     this.queue = [];
     this.currentTrack = null;
     this.history = [];
     this.shufflePool = [];
-    void player.stop();
+    void this.stopSession(action);
   }
 
   moveTrack(fromIndex: number, toIndex: number): void {
@@ -425,26 +526,35 @@ export class QueueStore {
       return;
     // Jika digeser ke posisi yang sama, abaikan
     if (fromIndex === toIndex || fromIndex + 1 === toIndex) return;
-    this.rememberChange('Reorder queue');
+    const action = this.events.history.action('Reorder queue');
+    const insertAt = toIndex > fromIndex ? toIndex - 1 : toIndex;
+    this.rememberChange('Reorder queue', fromIndex);
     const list = [...this.queue];
     const [moved] = list.splice(fromIndex, 1);
     if (!moved) return;
-    const insertAt = toIndex > fromIndex ? toIndex - 1 : toIndex;
     list.splice(insertAt, 0, moved);
     this.queue = list;
+    action.record('queue_reorder', { ...queueIds(this.queueId, moved), fromIndex, toIndex: insertAt });
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
   }
 
   toggleShuffle(): void {
+    const fromEnabled = this.isShuffled;
     this.isShuffled = !this.isShuffled;
+    this.events.history.action('Change shuffle').record('queue_shuffle_toggle',
+      { queueId: this.queueId, fromEnabled, toEnabled: this.isShuffled });
     this.shufflePool = [];
     this.shuffleCycleStarted = false;
   }
 
   cycleRepeat(): void {
+    const mode = (value: RepeatMode) => value === 'queue' ? 'all' : value;
+    const fromMode = mode(this.repeatMode);
     this.repeatMode =
       this.repeatMode === 'off' ? 'queue' : this.repeatMode === 'queue' ? 'one' : 'off';
+    this.events.history.action('Change repeat').record('queue_repeat_toggle',
+      { queueId: this.queueId, fromMode, toMode: mode(this.repeatMode) });
   }
 
   private shuffledTracks(exclude: Track): Track[] {
@@ -469,20 +579,37 @@ export class QueueStore {
     return this.repeatMode === 'one' && track && this.allowed(track) ? track : null;
   }
 
-  private nextRadioTrack(): Track | undefined {
-    if (this.repeatMode === 'off')
-      return this.radio.suggestions.find((track) => this.allowed(track));
+  private firstAllowed(tracks: Track[], action?: Action): Track | undefined {
+    return tracks.find((track) => {
+      if (this.allowed(track)) return true;
+      if (action) this.events.skip(action, this.queueId, track,
+        this.available(track) ? 'source_unavailable' : 'offline_unavailable');
+      return false;
+    });
   }
-  private chooseNext(current: Track | null, automatic: boolean, consume = true): Track | null {
-    const playable = this.playableQueue();
-    if (playable.length === 0) return null;
-    if (!current) return playable[0];
+
+  private nextRadioTrack(action?: Action): Track | undefined {
+    if (this.repeatMode === 'off')
+      return this.firstAllowed(this.radio.suggestions, action);
+  }
+  private chooseNext(current: Track | null, automatic: boolean, consume = true, action?: Action): Track | null {
+    const ordered = this.queue.filter(isPlayable);
+    if (!current) return this.firstAllowed(ordered, action) ?? null;
 
     // Mode Shuffle
     if (this.isShuffled) {
+      const playable = this.playableQueue();
+      if (!playable.length) {
+        this.firstAllowed(ordered.filter((track) => !sameEntry(track, current)), action);
+        return null;
+      }
       this.shufflePool = this.shufflePool.filter((track) => this.allowed(track));
       if (this.shufflePool.length === 0) {
         if (this.repeatMode === 'off' && this.shuffleCycleStarted) return null;
+        if (action) for (const track of ordered) {
+          if (!sameEntry(current, track) && !this.allowed(track)) this.events.skip(action, this.queueId, track,
+            this.available(track) ? 'source_unavailable' : 'offline_unavailable');
+        }
         this.shufflePool = this.shuffledTracks(current);
         this.shuffleCycleStarted = true;
       }
@@ -497,18 +624,20 @@ export class QueueStore {
     }
 
     // Urutan Sekuensial Normal
-    const ordered = this.queue.filter(isPlayable);
     const index = ordered.findIndex((track) => sameEntry(track, current));
-    if (index < 0) return playable[0];
-    const next = ordered.slice(index + 1).find((track) => this.allowed(track));
+    if (index < 0) return this.firstAllowed(ordered, action) ?? null;
+    const next = this.firstAllowed(ordered.slice(index + 1), action);
     if (next) return next;
 
     return this.repeatMode === 'queue' || (this.repeatMode === 'one' && !automatic)
-      ? playable[0]
+      ? this.firstAllowed(ordered.slice(0, index + 1), action) ?? null
       : null;
   }
 
-  private async loadAndCommit(track: Track, recordHistory = true, startAt = 0): Promise<boolean> {
+  private async loadAndCommit(
+    track: Track, action: Action, trigger: PlaybackTrigger, recordHistory = true, startAt = 0,
+    skipReason?: SkipReason,
+  ): Promise<boolean> {
     if (!isPlayable(track)) return false;
     const generation = this.generation;
     if (!connectivity.online) {
@@ -523,6 +652,7 @@ export class QueueStore {
       )
         return false;
       if (!connectivity.online && !available.has(track.youtubeId!)) {
+        this.events.skip(action, this.queueId, track, 'offline_unavailable');
         toasts.show('Offline mode skipped tracks without saved audio.', 'info');
         return false;
       }
@@ -537,20 +667,42 @@ export class QueueStore {
         ? invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null)
         : Promise.resolve(null);
     this.loadingEntry = track;
+    const previousSample = this.sample();
+    let switched = false;
+    const finishPrevious = (sample: ReturnType<QueueStore['sample']>) => {
+      switched = true;
+      if (!this.events.sessionId) return;
+      if (player.isFinished && !player.error) {
+        this.events.end(action, sample, 'completed');
+      } else {
+        if (previous && skipReason) this.events.skip(action, this.queueId, previous, skipReason, sample.position);
+        this.events.end(action, sample, skipReason ? 'skipped' : 'stopped');
+      }
+    };
     let loaded: boolean;
     try {
-      loaded = await player.loadTrack(track, startAt);
+      loaded = this.events.sessionId
+        ? await player.loadTrack(track, startAt, finishPrevious)
+        : await player.loadTrack(track, startAt);
     } finally {
       this.loadingEntry = null;
     }
     if (!loaded && generation === this.generation && player.error)
       this.reportFailure(track, player.failure ?? player.error);
     if (!loaded || generation !== this.generation) return false;
+    if (!switched) finishPrevious(previousSample);
 
     if (recordHistory && previous && !sameEntry(previous, track)) {
       this.history = [...this.history, previous].slice(-HISTORY_LIMIT);
     }
     this.currentTrack = track;
+    this.restored = false;
+    if (!player.isPlaying) {
+      this.pendingStart = { action, trigger };
+    } else {
+      this.pendingStart = null;
+      this.events.start(action, this.queueId, this.currentTrack!, this.sample(), trigger);
+    }
     this.radio.recordPlayed(track);
     library.recordPlay(track);
     void metadata.then((updated) => {
@@ -569,7 +721,8 @@ export class QueueStore {
     return true;
   }
 
-  playTrack(track: Track): Promise<boolean> {
+  playTrack(track: Track, action = this.events.history.action('Play track'),
+    trigger: PlaybackTrigger = 'direct_play', skipReason: SkipReason = 'direct_play'): Promise<boolean> {
     track =
       this.queue.find((item) =>
         track.queueEntryId ? sameEntry(item, track) : sameTrack(item, track),
@@ -577,7 +730,7 @@ export class QueueStore {
     this.failedEntries.delete(track.queueEntryId!);
     this.unavailableSources.delete(trackIdentity(track));
     return this.serialize(async () => {
-      const loaded = await this.loadAndCommit(track);
+      const loaded = await this.loadAndCommit(track, action, trigger, true, 0, skipReason);
       if (loaded) {
         this.shufflePool = [];
         this.shuffleCycleStarted = false;
@@ -599,6 +752,9 @@ export class QueueStore {
       ) {
         return false;
       }
+      const action = this.events.history.action(automatic ? 'Track completed' : 'Next track',
+        automatic ? 'automatic' : 'user');
+      if (automatic) this.events.end(action, this.sample(), 'completed');
 
       const radioTracks = this.repeatMode === 'off' ? this.radio.suggestions : [];
       if (!(await this.refreshOffline([current, ...radioTracks]))) return false;
@@ -607,29 +763,31 @@ export class QueueStore {
         this.queue.some((track) => isPlayable(track) && !this.available(track))
       )
         toasts.show('Offline mode skipped tracks without saved audio.', 'info');
-      return this.advance(current, automatic);
+      return this.advance(current, automatic, action);
     });
   }
 
-  private async advance(current: Track | null, automatic: boolean, retries = 25): Promise<boolean> {
+  private async advance(current: Track | null, automatic: boolean, action: Action, retries = 25): Promise<boolean> {
     const initialGeneration = this.generation;
     const repeated = automatic ? this.repeatTarget(current) : null;
-    const next = repeated ?? this.chooseNext(current, automatic);
+    const next = repeated ?? this.chooseNext(current, automatic, true, action);
+    const skipReason = automatic ? undefined : 'manual_next';
     if (next) {
-      const loaded = await this.loadAndCommit(next, !repeated);
+      const loaded = await this.loadAndCommit(next, action, repeated ? 'repeat' : 'next', !repeated, 0, skipReason);
       if (loaded || !automatic || initialGeneration !== this.generation ||
         (connectivity.online && this.radio.mode !== 'offline')) return loaded;
       if (!(await this.refreshOffline([next, ...this.radio.suggestions]))) return false;
+      this.events.skip(action, this.queueId, next, this.available(next) ? 'playback_error' : 'offline_unavailable');
       this.failedEntries.add(next.queueEntryId!);
-      if (retries > 0) return this.advance(next, true, retries - 1);
+      if (retries > 0) return this.advance(next, true, action, retries - 1);
       await player.pause();
       return false;
     }
     if (current && this.repeatMode === 'off') {
       this.radio.prepareLocal(current, true);
       if (!(await this.refreshOffline(this.radio.suggestions))) return false;
-      const recommendation = this.nextRadioTrack();
-      if (recommendation) return this.tryRecommendation(recommendation, initialGeneration);
+      const recommendation = this.nextRadioTrack(action);
+      if (recommendation) return this.tryRecommendation(recommendation, initialGeneration, action, skipReason);
       if (connectivity.online || this.radio.mode === 'offline') {
         const generation = this.generation;
         const wasFinished = player.isFinished;
@@ -643,63 +801,67 @@ export class QueueStore {
         // The queue or repeat mode may have changed while waiting for a radio page.
         if (!(await this.refreshOffline(this.radio.suggestions))) return false;
         const repeated = automatic ? this.repeatTarget(current) : null;
-        if (repeated) return this.loadAndCommit(repeated, false);
-        const upcoming = this.chooseNext(current, automatic);
-        if (upcoming) return this.loadAndCommit(upcoming);
-        const refreshed = this.nextRadioTrack();
-        if (refreshed) return this.tryRecommendation(refreshed, initialGeneration);
+        if (repeated) return this.loadAndCommit(repeated, action, 'repeat', false);
+        const upcoming = this.chooseNext(current, automatic, true, action);
+        if (upcoming) return this.loadAndCommit(upcoming, action, 'next', true, 0, skipReason);
+        const refreshed = this.nextRadioTrack(action);
+        if (refreshed) return this.tryRecommendation(refreshed, initialGeneration, action, skipReason);
       }
     }
     await player.pause();
     return false;
   }
 
-  private async tryRecommendation(track: Track, generation: number): Promise<boolean> {
-    const loaded = await this.promoteRadioTrack(track);
+  private async tryRecommendation(track: Track, generation: number, action: Action, skipReason?: SkipReason): Promise<boolean> {
+    const loaded = await this.promoteRadioTrack(track, action, skipReason);
     if (loaded || this.radio.mode !== 'offline' || this.generation !== generation) return loaded;
     this.unavailableSources.add(trackIdentity(track));
+    this.events.skip(action, this.queueId, track, this.available(track) ? 'playback_error' : 'offline_unavailable');
     // A failed stream can coincide with the system switching offline. Re-check durable audio.
     if (!connectivity.online) await this.radio.waitForNext();
     if (this.generation !== generation || this.radio.mode !== 'offline' || this.pendingActions > 1)
       return false;
     if (!(await this.refreshOffline(this.radio.suggestions))) return false;
-    const next = this.nextRadioTrack();
-    if (next) return this.tryRecommendation(next, generation);
+    const next = this.nextRadioTrack(action);
+    if (next) return this.tryRecommendation(next, generation, action, skipReason);
     this.radio.prepareLocal(track, true);
     await player.pause();
     return false;
   }
 
   playRadioTrack(track: Track): Promise<boolean> {
+    const action = this.events.history.action('Play from Up Next');
     return this.serialize(() => {
       if (this.isShuffled && !this.shuffleCycleStarted && this.currentTrack)
         this.chooseNext(this.currentTrack, true, false);
-      return this.promoteRadioTrack(track);
+      return this.promoteRadioTrack(track, action, 'direct_play');
     });
   }
 
-  private promoteRadioTrack(track: Track): Promise<boolean> {
+  private promoteRadioTrack(track: Track, action: Action, skipReason?: SkipReason): Promise<boolean> {
     const picked = this.radio.take(track);
     if (!picked) return Promise.resolve(false);
     const entry = newEntry(picked);
     this.items = [...this.items, entry];
-    return this.loadAndCommit(entry);
+    this.recordAdded(action, [entry], this.items.length - 1, 'up_next');
+    return this.loadAndCommit(entry, action, 'up_next', true, 0, skipReason);
   }
 
   playPrevious(): Promise<boolean> {
+    const action = this.events.history.action('Previous track');
     return this.serialize(async () => {
       const current = this.currentTrack;
       if (!current) return false;
 
       if (player.currentTime > 3) {
-        return player.seek(0, trackIdentity(current));
+        return this.seekCurrent(current, 0, action);
       }
 
       if (!(await this.refreshOffline(this.history))) return false;
       const historyIndex = this.history.findLastIndex((track) => this.allowed(track));
       const historyTrack = this.history[historyIndex];
       if (historyTrack) {
-        const loaded = await this.loadAndCommit(historyTrack, false);
+        const loaded = await this.loadAndCommit(historyTrack, action, 'previous', false, 0, 'previous');
         if (loaded) this.history = this.history.slice(0, historyIndex);
         return loaded;
       }
@@ -707,47 +869,66 @@ export class QueueStore {
       const tracks = this.playableQueue();
       const index = tracks.findIndex((track) => sameEntry(track, current));
       if (index > 0) {
-        return this.loadAndCommit(tracks[index - 1], false);
+        return this.loadAndCommit(tracks[index - 1], action, 'previous', false, 0, 'previous');
       } else if (this.repeatMode === 'queue' && tracks.length > 0) {
-        return this.loadAndCommit(tracks[tracks.length - 1], false);
+        return this.loadAndCommit(tracks[tracks.length - 1], action, 'previous', false, 0, 'previous');
       }
 
-      return player.seek(0, trackIdentity(current));
+      return this.seekCurrent(current, 0, action);
     });
   }
 
-  togglePlay(): Promise<boolean> {
+  togglePlay(automatic = false): Promise<boolean> {
     return this.serialize(async () => {
+      const action = this.events.history.action(automatic ? 'Restore playback' : 'Play or resume',
+        automatic ? 'automatic' : 'user');
       const current = this.currentTrack;
       if (isPlayable(current)) {
         if (!player.isLoaded(current) || player.isFinished) {
           return this.loadAndCommit(
             current,
+            action,
+            this.restored ? 'session_restore' : 'queue',
             false,
             player.isFinished && !player.error ? 0 : player.currentTime,
           );
         }
-        return player.togglePlay();
+        const playing = await player.togglePlay();
+        if (playing && !this.events.sessionId) {
+          const start = this.pendingStart;
+          this.events.start(start?.action ?? action, this.queueId, current, this.sample(), start?.trigger ?? 'queue');
+          this.pendingStart = null;
+        }
+        return playing;
       }
 
       if (!(await this.refreshOffline())) return false;
-      const first = this.playableQueue()[0];
+      const first = this.firstAllowed(this.queue.filter(isPlayable), action);
       if (!first) return false;
-      return this.loadAndCommit(first);
+      return this.loadAndCommit(first, action, 'queue');
     });
   }
 
   seek(seconds: number, expectedTrack: Track | null = this.currentTrack): Promise<boolean> {
+    const action = this.events.history.action('Seek playback');
     return this.serialize(async () => {
       const current = this.currentTrack;
       if (!sameEntry(current, expectedTrack) || !isPlayable(current)) return false;
-      if (!player.isLoaded(current)) {
-        if (!Number.isFinite(seconds)) return false;
-        player.restorePosition(seconds);
-        return true;
-      }
-      return player.seek(seconds, trackIdentity(current));
+      return this.seekCurrent(current, seconds, action);
     });
+  }
+
+  private async seekCurrent(track: Track, seconds: number, action: Action): Promise<boolean> {
+    if (!Number.isFinite(seconds)) return false;
+    const from = this.sample().position;
+    if (player.isLoaded(track)) {
+      if (!(await player.seek(seconds, trackIdentity(track)))) return false;
+    } else {
+      player.restorePosition(seconds);
+    }
+    this.events.seek(action, this.queueId, track, from, this.sample().position);
+    this.checkpointEvents();
+    return true;
   }
 
   get canPlay(): boolean {
@@ -758,5 +939,8 @@ export class QueueStore {
 export const queue = new QueueStore();
 
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => player.setOnTrackEnd(null));
+  import.meta.hot.dispose(() => {
+    player.setOnTrackEnd(null);
+    player.setOnTrackFailure(null);
+  });
 }

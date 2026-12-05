@@ -14,6 +14,7 @@ export interface PlaybackCheckpoint {
   history: Track[];
   wasPlaying: boolean;
   queueEmpty?: boolean;
+  queueId?: string;
   queueRevision?: string;
   metadataRevision?: string;
   radio?: RadioSnapshot;
@@ -62,6 +63,7 @@ function parseCheckpoint(input: unknown): PlaybackCheckpoint | null {
       : [],
     wasPlaying: value.wasPlaying === true,
     queueEmpty: value.queueEmpty === true,
+    queueId: typeof value.queueId === 'string' ? value.queueId : undefined,
     queueRevision: typeof value.queueRevision === 'string' ? value.queueRevision : undefined,
     metadataRevision:
       typeof value.metadataRevision === 'string' ? value.metadataRevision : undefined,

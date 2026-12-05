@@ -16,9 +16,11 @@ import {
   type SavedQueue,
 } from './playback-session';
 import type { Track } from '$lib/types/music';
+import { initializeEventHistory } from '$lib/events/history';
 
 /** Connect once per app shell; route changes leave the playback session untouched. */
 export function connectPlaybackSession(): () => void {
+  initializeEventHistory();
   let ready = $state(false);
   let disposed = false;
   let reported = false;
@@ -63,6 +65,7 @@ export function connectPlaybackSession(): () => void {
       history: queue.sessionHistory,
       wasPlaying: player.isPlaying,
       queueEmpty: queue.queue.length === 0,
+      queueId: queue.queueId,
       radio: queue.queue.length ? queue.radio.snapshot() : undefined,
     };
   }
@@ -104,6 +107,7 @@ export function connectPlaybackSession(): () => void {
       ];
       void state;
       untrack(checkpoint);
+      untrack(() => queue.checkpointEvents());
     });
   });
   void (async () => {
@@ -139,7 +143,7 @@ export function connectPlaybackSession(): () => void {
       const navigation = performance.getEntriesByType('navigation')[0] as
         PerformanceNavigationTiming | undefined;
       // Reloads resume the active session; a fresh launch restores it paused.
-      if (restored && saved.wasPlaying && navigation?.type === 'reload') void queue.togglePlay();
+      if (restored && saved.wasPlaying && navigation?.type === 'reload') void queue.togglePlay(true);
     } catch (error) {
       if (!disposed) {
         report(error);
@@ -147,7 +151,10 @@ export function connectPlaybackSession(): () => void {
       }
     }
   })();
-  const flush = () => checkpoint();
+  const flush = () => {
+    checkpoint();
+    queue.checkpointEvents();
+  };
   window.addEventListener('pagehide', flush);
   window.addEventListener('beforeunload', flush);
   document.addEventListener('visibilitychange', flush);
