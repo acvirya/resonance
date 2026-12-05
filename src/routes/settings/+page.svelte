@@ -26,6 +26,7 @@
   import { getUiPlatform } from '$lib/platform';
   import RecommendationSettings from '$lib/recommendation/RecommendationSettings.svelte';
   import EventsLog from '$lib/events/EventsLog.svelte';
+  import { eventHistory } from '$lib/events/history';
 
   const mobile = getUiPlatform() === 'mobile';
   let tab = $state<'general' | 'recommendation' | 'events'>('general');
@@ -93,6 +94,7 @@
   } | null>(null);
   let cancellingAudit = $state(false);
   let catalogueBusy = $state(false);
+  let exportingSnapshot = $state(false);
   let audit = $state<{
     checked: number;
     missing: number;
@@ -130,6 +132,27 @@
       toasts.show(error);
     } finally {
       catalogueBusy = false;
+    }
+  }
+
+  async function exportSnapshot(kind: 'events' | 'characteristics') {
+    if (exportingSnapshot) return;
+    exportingSnapshot = true;
+    const events = kind === 'events';
+    const label = events ? 'Listening history' : 'Track characteristics';
+    try {
+      const path = await save({
+        defaultPath: events ? 'resonance-events.sqlite' : 'resonance-characteristics.sqlite',
+        filters: [{ name: label, extensions: ['sqlite'] }],
+      });
+      if (!path) return;
+      if (events) await eventHistory.flush();
+      await invoke(events ? 'events_export' : 'recommendation_export', { path });
+      toasts.show(`${label} exported.`, 'info');
+    } catch (error) {
+      toasts.show(error);
+    } finally {
+      exportingSnapshot = false;
     }
   }
   async function checkStorage(repair: boolean) {
@@ -376,6 +399,18 @@
         onclick={() => void previewRestore(selectedBackup).catch((error) => toasts.show(error))}
         >Preview restore</button
       >
+    {/if}
+  </SettingsSection>
+  <SettingsSection title="Data snapshots" label="Data snapshots"
+    description="Save listening history or extracted audio characteristics as separate SQLite files for analysis. These exports contain no audio.">
+    <div class="flex flex-wrap gap-2">
+      <button class="button-secondary" disabled={exportingSnapshot}
+        onclick={() => void exportSnapshot('events')}>Export listening history</button>
+      <button class="button-secondary" disabled={exportingSnapshot}
+        onclick={() => void exportSnapshot('characteristics')}>Export track characteristics</button>
+    </div>
+    {#if exportingSnapshot}
+      <p role="status" class="text-xs text-emerald-400">Exporting data…</p>
     {/if}
   </SettingsSection>
   <SettingsSection title="Storage integrity" label="Storage consistency"

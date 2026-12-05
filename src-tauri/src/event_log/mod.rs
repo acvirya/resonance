@@ -138,6 +138,33 @@ impl EventLog {
         Ok(db)
     }
 
+    fn export(&self, path: &Path) -> Result<()> {
+        let source = self.catalogue.connect()?;
+        let watermark: i64 = source
+            .query_row("SELECT COALESCE(MAX(id),0) FROM event_outbox", [], |row| {
+                row.get(0)
+            })
+            .map_err(err)?;
+        while source
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM event_outbox WHERE id<=?1)",
+                [watermark],
+                |row| row.get(0),
+            )
+            .map_err(err)?
+        {
+            self.publish()?;
+        }
+        let root = self.catalogue.root();
+        crate::persistence::snapshot::export(
+            root,
+            &root.join("data/events.db"),
+            path,
+            0x5245_564c,
+            include_str!("snapshot.sql"),
+        )
+    }
+
     fn append(&self, events: Vec<EventDraft>) -> Result<Vec<usize>> {
         if events.len() > 512 {
             return Err("Event batch exceeds 512 rows".into());
@@ -464,6 +491,14 @@ pub(crate) async fn events_checkpoint(
     })
     .await
     .map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn events_export(app: tauri::AppHandle, path: std::path::PathBuf) -> Result<()> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<EventLog>().export(&path))
+        .await
+        .map_err(err)?
 }
 
 #[tauri::command]

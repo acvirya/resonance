@@ -1,5 +1,6 @@
 //! Shared profile database connection policy.
 mod metadata_migration;
+pub(crate) mod snapshot;
 pub(crate) use metadata_migration::{SCHEMA_VERSION, install as migrate_metadata};
 
 use rusqlite::Connection;

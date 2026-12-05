@@ -309,6 +309,31 @@ fn invalid_drafts_do_not_block_valid_events_or_forge_catalogue_changes() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event_id, event_id);
 }
+
+#[test]
+fn export_includes_pending_history_and_excludes_open_session_state() {
+    let root = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    catalogue.remember(track(0), "favorite").unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    log.append(vec![start_event()]).unwrap();
+
+    let path = output.path().join("events #1.sqlite");
+    log.export(&path).unwrap();
+    let db = Connection::open(path).unwrap();
+    let count = |table| {
+        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+            row.get::<_, u32>(0)
+        })
+    };
+    assert_eq!(count("events").unwrap(), 3);
+    assert_eq!(count("actions").unwrap(), 2);
+    assert!(count("active_playback").is_err());
+    assert!(count("tracks").is_err());
+    assert_eq!(log.publish().unwrap(), 0);
+    assert!(log.export(&root.path().join("data/events.db")).is_err());
+}
 #[test]
 fn pending_events_retry_and_recover_open_session_exactly_once() {
     let root = tempfile::tempdir().unwrap();

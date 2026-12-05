@@ -230,6 +230,8 @@ pub fn run() {
             event_log::events_actions,
             event_log::events_detail,
             event_log::events_checkpoint,
+            event_log::events_export,
+            audio_features::recommendation_export,
             event_log::events_renderer_started,
             media_storage::commands::configure_audio_cache,
             media_storage::commands::audio_cache_status,

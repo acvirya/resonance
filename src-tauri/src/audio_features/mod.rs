@@ -24,6 +24,79 @@ pub(crate) const CHUNK_SAMPLES: usize = 120_000;
 pub(crate) const RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 type Result<T> = std::result::Result<T, String>;
 
+fn export(root: &std::path::Path, path: &std::path::Path) -> Result<()> {
+    crate::persistence::snapshot::export(
+        root,
+        &root.join("data/local.db"),
+        path,
+        0x5243_4841,
+        include_str!("snapshot.sql"),
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn recommendation_export(
+    catalogue: State<'_, Catalogue>,
+    path: std::path::PathBuf,
+) -> Result<()> {
+    catalogue.run(move |cat| export(cat.root(), &path)).await
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use rusqlite::{Connection, params};
+
+    #[test]
+    fn export_keeps_active_feature_links_and_deduplicates_shared_payloads() {
+        let root = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(root.path()).unwrap();
+        let db = catalogue.connect().unwrap();
+        for id in ["snapshot001", "snapshot002", "snapshot003"] {
+            db.execute(
+                "INSERT INTO tracks(youtube_id,json,title,artist,album,duration) VALUES(?1,'{}',?1,'','',0)",
+                [id],
+            ).unwrap();
+        }
+        db.execute(
+            "INSERT INTO feature_payloads VALUES('shared',?1,3,1,'{}',X'01',X'02'),
+             ('expired',?1,4,0,'{}',X'03',X'04')",
+            [PROFILE],
+        )
+        .unwrap();
+        for (id, sha, expiry) in [
+            ("snapshot001", "shared", None),
+            ("snapshot002", "shared", Some(now() + 60_000)),
+            ("snapshot003", "expired", Some(now() - 60_000)),
+        ] {
+            db.execute(
+                "INSERT INTO feature_links VALUES(?1,?2,?3,?4)",
+                params![id, PROFILE, sha, expiry],
+            )
+            .unwrap();
+        }
+        let path = output.path().join("features.sqlite");
+        export(root.path(), &path).unwrap();
+        let archive = Connection::open(path).unwrap();
+        let count = |table| {
+            archive.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get::<_, u32>(0)
+            })
+        };
+        assert_eq!(count("feature_links").unwrap(), 2);
+        assert_eq!(count("feature_payloads").unwrap(), 1);
+        assert!(count("settings").is_err());
+        assert!(count("feature_jobs").is_err());
+        let section: Vec<u8> = archive
+            .query_row("SELECT sections FROM feature_payloads", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(section, [2]);
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn recommendation_settings(
     catalogue: State<'_, Catalogue>,

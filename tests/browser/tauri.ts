@@ -305,7 +305,7 @@ export async function installTauriFixture(
                   storedEvents.push({ ...event, sequence: storedEvents.length + 1, schemaVersion: 1 });
                 }
                 localStorage.setItem('fixture-event-log', JSON.stringify(storedEvents));
-                return;
+                return [];
               }
               case 'events_actions': {
                 const actions = new Map<string, EventAction>();
@@ -797,7 +797,14 @@ export async function installTauriFixture(
                 if (updateInstallFailure) throw new Error('Signature verification failed');
                 return;
               case 'plugin:dialog|save':
+                if (String((args.options as { defaultPath?: string })?.defaultPath).endsWith('.sqlite')) {
+                  return `/backup/${(args.options as { defaultPath: string }).defaultPath}`;
+                }
                 return '/backup/diagnostics.json';
+              case 'events_export':
+              case 'recommendation_export':
+                localStorage.setItem(command, String(args.path));
+                return;
               case 'diagnostics_export':
                 (window as any).__exportedDiagnostics = args.path;
                 return;

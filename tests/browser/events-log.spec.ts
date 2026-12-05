@@ -1,6 +1,19 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('settings exports history and characteristics to separate SQLite files', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 3 });
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Export listening history' }).click();
+  await expect(page.getByText('Listening history exported.')).toBeVisible();
+  await page.getByRole('button', { name: 'Export track characteristics' }).click();
+  await expect(page.getByText('Track characteristics exported.')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('events_export')))
+    .toBe('/backup/resonance-events.sqlite');
+  expect(await page.evaluate(() => localStorage.getItem('recommendation_export')))
+    .toBe('/backup/resonance-characteristics.sqlite');
+});
+
 test('settings shows the ordered events from one playback action and retains them after reload', async ({
   page,
 }) => {
