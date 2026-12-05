@@ -257,7 +257,8 @@ fn upgrade_legacy_outbox_preserves_pending_events_and_recovers_playback() {
     event.event_type = "queue_add".into();
     event.origin = "automatic".into();
     event.label = "Add to queue".into();
-    event.payload = json!({"youtubeId":"abcdefghij0","queueId":"queue","queueEntryId":"entry"});
+    event.payload = json!({"youtubeId":"abcdefghij0","queueId":"queue","queueEntryId":"entry",
+        "index":0,"source":"up_next"});
     let action_id = event.action_id.clone();
     log.append(vec![event]).unwrap();
 
@@ -282,6 +283,32 @@ fn upgrade_legacy_outbox_preserves_pending_events_and_recovers_playback() {
     assert_eq!(log.publish().unwrap(), 0);
 }
 
+#[test]
+fn invalid_drafts_do_not_block_valid_events_or_forge_catalogue_changes() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let event_id = Uuid::new_v4().to_string();
+    let action_id = Uuid::new_v4().to_string();
+    for _ in 0..2 {
+        let mut wrong_type = start_event();
+        wrong_type.payload["startPositionMs"] = json!(-1);
+        let mut valid = start_event();
+        valid.event_id.clone_from(&event_id);
+        valid.action_id.clone_from(&action_id);
+        let mut forged = start_event();
+        forged.event_type = "collection_add".into();
+        forged.payload = json!({"youtubeId":"abcdefghij0"});
+        assert_eq!(
+            log.append(vec![wrong_type, valid, forged]).unwrap(),
+            vec![0, 2]
+        );
+        assert_eq!(log.publish().unwrap(), 1);
+    }
+    let events = log.detail(&action_id, None).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_id, event_id);
+}
 #[test]
 fn pending_events_retry_and_recover_open_session_exactly_once() {
     let root = tempfile::tempdir().unwrap();

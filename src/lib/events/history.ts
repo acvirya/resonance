@@ -121,7 +121,10 @@ export const eventHistory = new EventHistory(
   native
     ? async (events) => {
         await rendererReady();
-        await invoke('events_append', { events });
+        const rejected = await invoke<number[]>('events_append', { events });
+        if (rejected?.length) {
+          console.warn('Events Log rejected invalid drafts', rejected.map((index) => events[index]?.eventType));
+        }
       }
     : undefined,
 );

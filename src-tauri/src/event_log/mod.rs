@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
+mod payload;
 mod schema;
 
 type Result<T> = std::result::Result<T, String>;
@@ -137,11 +138,13 @@ impl EventLog {
         Ok(db)
     }
 
-    fn append(&self, events: Vec<EventDraft>) -> Result<()> {
+    fn append(&self, events: Vec<EventDraft>) -> Result<Vec<usize>> {
         if events.len() > 512 {
             return Err("Event batch exceeds 512 rows".into());
         }
-        for event in &events {
+        let mut rejected = Vec::new();
+        let mut accepted = Vec::new();
+        for (index, event) in events.into_iter().enumerate() {
             if Uuid::parse_str(&event.event_id).is_err()
                 || Uuid::parse_str(&event.action_id).is_err()
                 || !matches!(event.action_origin.as_str(), "user" | "automatic" | "undo")
@@ -149,29 +152,18 @@ impl EventLog {
                     event.origin.as_str(),
                     "user" | "automatic" | "cascade" | "undo"
                 )
-                || !matches!(
-                    event.event_type.as_str(),
-                    "playback_start"
-                        | "playback_end"
-                        | "playback_skip"
-                        | "playback_seek"
-                        | "queue_reset"
-                        | "queue_add"
-                        | "queue_remove"
-                        | "queue_reorder"
-                        | "queue_repeat_toggle"
-                        | "queue_shuffle_toggle"
-                )
-                || event.label.is_empty()
+                || event.label.trim().is_empty()
                 || event.label.len() > 120
-                || !event.payload.is_object()
-                || event.payload.to_string().len() > 4096
+                || !payload::valid(&event.event_type, &event.payload)
                 || !(0..=8_640_000_000_000_000).contains(&event.occurred_at)
             {
-                return Err("Invalid event".into());
+                rejected.push(index);
+            } else {
+                accepted.push(event);
             }
         }
-        self.stage(events)
+        self.stage(accepted)?;
+        Ok(rejected)
     }
 
     fn stage(&self, events: Vec<EventDraft>) -> Result<()> {
@@ -425,7 +417,10 @@ pub(crate) fn start_publisher(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-pub(crate) async fn events_append(app: tauri::AppHandle, events: Vec<EventDraft>) -> Result<()> {
+pub(crate) async fn events_append(
+    app: tauri::AppHandle,
+    events: Vec<EventDraft>,
+) -> Result<Vec<usize>> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || app.state::<EventLog>().append(events))
         .await
