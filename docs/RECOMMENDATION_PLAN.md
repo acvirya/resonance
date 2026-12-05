@@ -5,8 +5,8 @@
 ## Tujuan dan ruang lingkup
 
 - **V1** memberi rekomendasi Up Next berdasarkan karakteristik audio trek. Rentang arousal dan kelas vokal menjaga kesinambungan energi dan tipe musik. Kemiripan bagian dominan menentukan urutan kandidat.
-- **V2** mengeksplorasi preferensi pengguna dan hubungan antar trek di atas hasil v1. V1 menjadi baseline untuk mengukur apakah personalisasi memperbaiki hasil.
-- **Events History** menyimpan kejadian mentah untuk inspeksi dan pengembangan v2. Definisi dan penyimpanan tercatat di [Events History](EVENTS_HISTORY.md). Agregasi dan personalisasi dibahas dalam rancangan v2.
+- **V2** menyiapkan statistik listening berjenjang sebagai dasar personalisasi per trek. V1 menjadi baseline untuk menilai perubahan ranking.
+- **Events History** menyimpan kejadian mentah untuk debugging, recent history, pemrosesan ulang dalam jendela retensi, dan sinkronisasi jika fitur itu tersedia. Kontrak pencatatan ada di [Events History](EVENTS_HISTORY.md).
 
 Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live version, dan instrumental version dengan ID berbeda bisa memiliki karakteristik dan hasil rekomendasi berbeda. Sasaran integrasi pertama adalah Up Next. Rancangan Home dapat mengikuti setelah perilaku radio lokal teruji.
 
@@ -198,50 +198,36 @@ Pada build desktop dengan extractor, tampilkan spesifikasi minimum dan rekomenda
 
 Benchmark PyTorch di folder eksperimen menggunakan RTX 4050 Laptop GPU 6 GB dan cuplikan audio 5 detik. Gunakan angka itu sebagai rujukan eksperimen. Publikasikan kelas perangkat serta angka RAM dan VRAM berdasarkan pengukuran ONNX pada aplikasi desktop terpasang. Ukur waktu ranking dan RAM di mobile dengan fixture hasil ekstraksi yang kompatibel.
 
-## V2 · Preferensi pengguna dan hubungan antar trek
+## V2 · Statistik listening dan retensi
 
-V2 dimulai dengan statistik listening dan Behavioral Track Graph yang bisa diverifikasi dari Events History. Keduanya dibangun sebagai proyeksi yang dapat dihitung ulang. Formula skor dan pengaruh sinyal terhadap Up Next masih membutuhkan keputusan terpisah.
+Semakin tua data, semakin ringkas bentuknya. Statistik dan penghapusan otomatis di bagian ini merupakan rancangan implementasi.
 
-### Statistik listening
+| Lapisan | Retensi | Isi dan kegunaan |
+| --- | --- | --- |
+| Full raw events | 90 hari | Baris Events Log dan kelompok aksi untuk debugging, recent history, pemrosesan ulang dalam jendela yang tersedia, serta sinkronisasi mendatang. Umur dihitung dari waktu kejadian UTC. |
+| Daily Aggregated Track Statistics | 18 bulan kalender | `track_stats_daily`, satu baris per tanggal laporan dan YouTube ID yang memiliki aktivitas. Dipakai untuk rekomendasi serta statistik 7 dan 30 hari. |
+| Global Aggregated Track Statistics | Tanpa batas waktu | `track_stats_lifetime`, satu baris per YouTube ID. Menyimpan total historis per trek. Statistik seumur hidup seluruh katalog dihitung dari tabel ini. |
 
-| Proyeksi | Grain dan kegunaan |
-| --- | --- |
-| `playback_sessions` | Satu baris per `playbackSessionId`. Simpan YouTube ID, waktu mulai/selesai, trigger, durasi bila diketahui, `playedMs`, alasan akhir, dan penanda estimasi dari checkpoint. |
-| `track_stats_daily` | Satu baris per `day, youtube_id`. Simpan `started_count`, `played_ms`, `completed_count`, `manual_skip_count`, `failed_session_count`, dan `estimated_end_count`. Simpan penyebut rasio secara eksplisit saat dibutuhkan, misalnya jumlah sesi dengan akhir yang teramati. |
-| Statistik global | Jumlahkan penghitung dan durasi dari baris harian. Hitung trek unik dengan `COUNT(DISTINCT youtube_id)` untuk periode yang diminta. Untuk hari aktif, hitung tanggal berbeda yang punya `played_ms > 0`. |
-| Statistik per trek | Gunakan baris harian untuk 7 hari, 30 hari, dan total. Tambahkan ringkasan total terindeks hanya bila benchmark membuktikan pembacaan riwayat dari tabel harian terlalu mahal. |
+### Semantik listening
 
-- Satu `playback_start` yang berhasil membentuk satu sesi dan menambah `started_count`. Episode pause, buffering, serta seek tetap pada sesi yang sama. Reset dan penambahan antrean tidak berpengaruh pada statistik listening.
-- Jumlahkan `playedMs` dari satu akhir sesi efektif. Seek mengubah posisi tanpa menambah durasi. Akhir yang dipulihkan dari checkpoint menyumbang waktu dan diberi penanda estimasi. Bila akhir asli datang kemudian, gunakan akhir asli dan koreksi agregat terkait. Sesi tanpa akhir menyumbang satu start dan memiliki waktu dengar yang belum diketahui.
-- Kaitkan skip manual hanya jika ada sesi yang benar-benar mulai. Kelompokkan skip otomatis dan kandidat yang gagal sebelum mulai sebagai diagnostik. Penyebut completion dan skip rate memakai sesi yang memenuhi syarat untuk metrik itu. Jangan menjumlahkan durasi dari `endPositionMs` atau merata-ratakan rasio harian.
-- Gunakan kalender zona waktu laporan yang disimpan untuk profil. Jendela 7 dan 30 hari mencakup hari ini dan 6 atau 29 tanggal sebelumnya. Pada tahap awal, durasi sesi melintasi tengah malam dibukukan seluruhnya ke tanggal mulai. Rebuild tersedia jika definisi atau zona waktu laporan berubah.
-- Pertahankan statistik historis untuk trek di dalam maupun di luar Collections. Gunakan YouTube ID sebagai kunci logis agar penghapusan track dari Catalogue tidak ikut menghapus hasil statistik.
+- `playback_start` yang berhasil menambah satu play count. `playback_end` menambahkan `playedMs` dari satu akhir sesi efektif. Akhir yang dipulihkan dari checkpoint diberi penanda estimasi. Pause, buffering, dan seek tetap berada dalam sesi yang sama. Kandidat yang gagal sebelum audio mulai hanya masuk diagnostik selama raw event tersedia.
+- Simpan penghitung yang dapat dijumlahkan, termasuk jumlah sesi mulai, selesai, skip manual yang terkait dengan sesi, dan sesi gagal. Simpan penyebut metrik yang tepat. Hitung rasio setelah menjumlahkan pembilang dan penyebut untuk periode yang diminta.
+- Gunakan kalender zona waktu laporan profil. Jendela 7 dan 30 hari mencakup hari ini. Untuk tahap awal, waktu dengar sesi yang melintasi tengah malam masuk ke tanggal mulai. Tanggal yang sudah dipadatkan mempertahankan kalender saat penghitungan.
+- Statistik memakai YouTube ID sebagai kunci logis dan mencakup trek di dalam maupun di luar Collections. Global play count dan play time adalah jumlah per trek. Jumlah trek unik dalam periode dihitung dari baris dengan aktivitas yang relevan. Riwayat harian dan jumlah hari aktif tersedia dalam jendela retensi harian.
 
-### Behavioral Track Graph
+### Agregasi, penghapusan, dan pemulihan
 
-Simpan `track_transition_daily` dengan kunci `day, from_youtube_id, to_youtube_id, transition_source` dan hitung jumlah transisi yang teramati. Edge `A → B` terbentuk saat B benar-benar mulai setelah A pada riwayat playback perangkat yang sama. A dan B boleh berada pada aksi yang berbeda. Gunakan tanggal mulai B. Untuk tahap awal, abaikan self-loop dan mulai rangkaian baru setelah jeda 30 menit dari akhir sesi sebelumnya. Pertahankan histori raw untuk menguji ulang batas tersebut.
+1. Worker membaca `events.sequence` dalam batch kecil. Simpan agregat harian, agregat seumur hidup, dan cursor dalam satu transaksi. Gunakan `playbackSessionId` untuk menghubungkan awal, akhir, dan skip. Status pencocokan sesi ditahan selama diperlukan untuk menyelesaikan sesi dan mengoreksi event terlambat dalam jendela yang masih tersedia.
+2. Agregat seumur hidup sudah menerima kontribusi yang sama ketika baris harian diperbarui. Penghapusan baris harian tidak menambah atau mengurangi total lagi. Saat rilis, proses riwayat lama terlebih dahulu agar kontribusinya masuk sebelum kebijakan retensi berlaku.
+3. Hapus raw event yang melewati 90 hari setelah cursor melewatinya. Bersihkan kelompok aksi kosong dan perbarui hitungan kelompok yang hanya tersisa sebagian. Hapus baris harian yang melewati 18 bulan setelah memastikan kontribusi seumur hidup sudah commit. Jalankan penghapusan dalam batch kecil di worker. Pantau halaman SQLite dan ukuran WAL agar ruang yang sudah dibebaskan bisa digunakan ulang tanpa kompaksi berat saat playback.
+4. Pemrosesan ulang hanya mencakup data mentah yang masih disimpan. Perubahan definisi metrik harus diberi versi atau berlaku prospektif. Agregat harian dan seumur hidup perlu ikut backup sebelum pembersihan diaktifkan karena nilai historis yang telah dipadatkan hanya tersedia di sana.
+5. Sinkronisasi nantinya perlu identitas dan cursor per sumber. Tetapkan aturan perangkat yang tertinggal lebih dari 90 hari sebelum mengaktifkan sync. Replay event yang sudah kedaluwarsa tidak boleh menambah statistik lagi.
 
-- Bedakan pilihan eksplisit, kelanjutan antrean atau playlist, dan konsumsi Up Next. Pisahkan pilihan Up Next manual dari konsumsi otomatis serta sumber Radio dari Offline setelah event membawa dua atribut tersebut. Event lama yang ambigu tetap memiliki kategori `unknown`.
-- Abaikan kandidat yang gagal sebelum mulai. Simpan konteks akhir A dan durasi yang teramati sebagai bagian dari bukti transisi agar nanti bisa membedakan perpindahan setelah mendengarkan dari skip cepat. Tentukan ambang engagement saat scoring dibahas.
-- Simpan hitungan dan bukti per kategori. Jangan pakai seluruh transisi dari Up Next sebagai konfirmasi preferensi karena hasil sistem akan ikut memengaruhi data perilaku.
+Uji pengisian awal, deduplikasi, akhir sesi yang terlambat, pemulihan checkpoint, gangguan di antara commit dan pembersihan, serta batas 90 hari dan 18 bulan. Verifikasi bahwa menghapus raw event dan baris harian kedaluwarsa tidak mengubah total seumur hidup.
 
-### Pembaruan dan verifikasi proyeksi
+### Scoring
 
-Worker membaca batch kecil dari cursor `sequence`. Publisher dapat mencatat beberapa aksi secara berselang, sehingga penggabungan sesi menggunakan `playbackSessionId` dan deduplikasi tetap memakai `eventId`. Simpan perubahan proyeksi, cursor, serta versi definisi dalam satu transaksi tujuan. Event yang datang terlambat memperbaiki sesi terkait, tanggal yang terdampak, serta tetangga terdekat untuk edge. Simpan seluruh raw event untuk rebuild dan bandingkan proyeksi incremental dengan rebuild pada fixture yang sama.
-
-Riwayat native tetap berada di Events Log. Statistik dan graph merupakan domain perilaku turunan. Preferensi eksplisit seperti pengaturan player tetap dimiliki modulnya masing-masing. Profil affinity yang dipelajari kemudian bisa dihitung dari proyeksi perilaku dan Catalogue.
-
-Uji pengisian awal, retry event identik, seek dan buffering, pending end, pemulihan checkpoint, kandidat offline yang dilewati, repeat-one, sesi lewat tengah malam, serta perubahan atau penghapusan metadata Catalogue. Tampilkan statistik diagnostik terlebih dahulu sebelum menghubungkan graph ke ranking.
-
-### Scoring untuk diskusi berikutnya
-
-| Komponen | Pertanyaan yang perlu dijawab |
-| --- | --- |
-| Kemiripan audio | Apakah skor section cukup stabil lintas genre, versi, dan tingkat energi? |
-| Affinity | Preferensi apa yang ingin dipertahankan lintas sesi dan apa yang hanya mencerminkan konteks saat ini? |
-| Hubungan antar trek | Bukti apa yang cukup untuk membedakan hubungan yang relevan dari kebetulan muncul berurutan? |
-
-Tahap ranking dapat menghitung skor audio, preferensi, dan hubungan secara terpisah sebelum memilih 25 hasil. Bobot, normalisasi, cold start, keragaman, dan pengaturan pengguna ditentukan melalui eksperimen v2. Bandingkan dengan baseline v1 menggunakan periode uji yang waktunya lebih baru daripada data pembentuk graph.
+V2 menggunakan statistik per trek sebagai calon sinyal personalisasi. Behavioral Track Graph dan pembelajaran preferensi dari interaksi dengan section audio keluar dari cakupan. Kemiripan section audio v1 tetap menjadi baseline. Pemilihan sinyal, ambang, dan bobot untuk ranking dibahas terpisah.
 
 ## Milestone dan kriteria selesai
 
@@ -252,7 +238,7 @@ Tahap ranking dapat menghitung skor audio, preferensi, dan hubungan secara terpi
 | **M3 · Mesin ranking** | Terimplementasi | Pengujian mencakup batas arousal, kelas vokal termasuk ambang 60%, 25%, dan 40%, kelompok kompatibel, cap 500, top 25, pengecualian, seri, dan aset offline yang hilang. Perbandingan presisi FP16/FP32 dicatat di bawah. |
 | **M4 · Integrasi Up Next** | Terimplementasi | Mode Offline dan Radio terhubung ke queue. Pengujian mencakup hasil request yang kedaluwarsa, repeat dan shuffle, pilihan manual, filter koneksi, dan refill dari saran terakhir yang diputar. |
 | **M5 · Pilot dan penerimaan v1** | Pilot installer Windows CPU lulus | Paket model dipasang melalui NSIS, enam trek dianalisis lewat Settings, dan Up Next memutar pilihan saat offline. Uji dengar terstruktur, beban panjang, dan validasi perangkat lain masih menjadi bagian penerimaan. |
-| **Pasca-v1 · Perencanaan v2** | Rancangan agregasi | Konfirmasi semantik statistik, graph, dan kasus uji sebelum mengaktifkan proyeksi. Skor dibahas terpisah. |
+| **Pasca-v1 · Perencanaan v2** | Rancangan agregasi dan retensi | Verifikasi agregasi, backup, dan pengisian awal sebelum mengaktifkan penghapusan. Skor dibahas terpisah. |
 
 ### Hasil M1 di Windows
 
