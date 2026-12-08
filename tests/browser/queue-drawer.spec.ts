@@ -146,6 +146,34 @@ test('the player Next button promotes the first Up Next track at the end of the 
   await expect(upNext.getByRole('button', { name: 'Play Radio B from Up Next', exact: true })).toBeVisible();
 });
 
+test('the player Previous button stays within Playing Tracks and leaves Up Next intact', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await installTauriFixture(page, { platform: 'windows', radioPages: [['Radio A', 'Radio B']] });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).dblclick();
+  const panel = page.getByRole('complementary', { name: 'Queue' });
+  const playing = panel.getByRole('list', { name: 'Playing queue' });
+  const upNext = panel.getByRole('list', { name: 'Up Next' });
+  const original = playing.getByRole('button', { name: 'Play YouTube Fixture', exact: true });
+  const promoted = playing.getByRole('button', { name: 'Play Radio A', exact: true });
+  const next = page.getByRole('button', { name: 'Next', exact: true });
+  const previous = page.getByRole('button', { name: 'Previous', exact: true });
+
+  await expect(upNext.getByRole('listitem')).toHaveCount(2);
+  await next.click();
+  await expect(promoted).toHaveAttribute('data-current', 'true');
+  await previous.click();
+  await expect(original).toHaveAttribute('data-current', 'true');
+  await next.click();
+  await expect(promoted).toHaveAttribute('data-current', 'true');
+  await original.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /remove from queue/i }).click();
+  await expect(playing.getByRole('listitem')).toHaveCount(1);
+  await previous.click();
+  await expect(promoted).toHaveAttribute('data-current', 'true');
+  await expect(upNext.getByRole('listitem')).toContainText(['Radio B']);
+});
+
 test('offline Up Next keeps its order when the playing seed and a suggestion leave Collections', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 });
   await installTauriFixture(page, { platform: 'windows', trackCount: 4, localRecommendations: true });
