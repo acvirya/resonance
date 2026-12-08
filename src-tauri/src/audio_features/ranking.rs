@@ -9,7 +9,7 @@ use crate::{
     models::Track,
     persistence::{err, now},
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -69,12 +69,26 @@ struct Candidate {
 fn rank_batch(
     cat: &Catalogue,
     seed: &str,
+    excluded: Vec<String>,
+    online: bool,
+    batch: &str,
+) -> Result<LocalResponse> {
+    let mut db = cat.connect()?;
+    // Extraction and catalogue edits can commit while we score. Use one WAL
+    // read snapshot for settings, feature links, exclusions and track metadata.
+    let snapshot = db.transaction().map_err(err)?;
+    rank_snapshot(cat, &snapshot, seed, excluded, online, batch)
+}
+
+fn rank_snapshot(
+    cat: &Catalogue,
+    db: &Connection,
+    seed: &str,
     mut excluded: Vec<String>,
     online: bool,
     batch: &str,
 ) -> Result<LocalResponse> {
-    let db = cat.connect()?;
-    let config = Settings::read(&db)?;
+    let config = Settings::read(db)?;
     if !config.offline_enabled {
         return Ok(LocalResponse::empty("disabled"));
     }
@@ -119,7 +133,7 @@ fn rank_batch(
     let mut ranked = Vec::new();
     while let Some(row) = rows.next().map_err(err)? {
         let id: String = row.get(0).map_err(err)?;
-        if exclusion.contains(&id) || (!online && cat.storage().available_on(&db, &id)?.is_none()) {
+        if exclusion.contains(&id) || (!online && cat.storage().available_on(db, &id)?.is_none()) {
             continue;
         }
         let sha: String = row.get(1).map_err(err)?;
@@ -146,7 +160,7 @@ fn rank_batch(
     if config.ranking_version == RankingVersion::V2 && !ranked.is_empty() {
         let ids = serde_json::to_string(&ranked.iter().map(|entry| &entry.id).collect::<Vec<_>>())
             .map_err(err)?;
-        let mut signals = read_memberships(&db, &ids)?;
+        let mut signals = read_memberships(db, &ids)?;
         // Playback can continue using audio similarity while the event database is being prepared.
         let ready = crate::event_log::open_aggregates(cat.root())
             .and_then(|mut events| {
@@ -175,7 +189,7 @@ fn rank_batch(
     });
     let mut tracks = Vec::new();
     for entry in ranked.into_iter().take(RESULTS_LIMIT) {
-        if let Some(track) = cat.get_on(&db, &entry.id)? {
+        if let Some(track) = cat.get_on(db, &entry.id)? {
             tracks.push(track);
         }
     }
@@ -192,7 +206,7 @@ fn rank_batch(
     })
 }
 
-fn read_memberships(db: &rusqlite::Connection, ids: &str) -> Result<HashMap<String, Signals>> {
+fn read_memberships(db: &Connection, ids: &str) -> Result<HashMap<String, Signals>> {
     let mut query = db.prepare("SELECT i.value,coalesce(t.in_library,0),coalesce(t.removed,0),
         coalesce(t.favorite,0),coalesce(nullif(t.added,0),(SELECT baseline_at FROM event_log_state),0),
         (SELECT count(*) FROM playlist_tracks WHERE youtube_id=i.value)
@@ -461,6 +475,36 @@ mod tests {
         assert_eq!(
             ids(rank(&cat, seed, vec![], true).unwrap()),
             [first, favorite]
+        );
+    }
+
+    #[test]
+    fn ranking_keeps_a_consistent_view_across_catalogue_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let mut reader = cat.connect().unwrap();
+        Settings {
+            offline_enabled: true,
+            ..Settings::default()
+        }
+        .write(&reader)
+        .unwrap();
+        let seed = "seed0000000";
+        let candidate = "trck0000000";
+        for id in [seed, candidate] {
+            materialize(&reader, id, 5., 2, 1., PROFILE, None);
+        }
+        let snapshot = reader.transaction().unwrap();
+        assert!(Settings::read(&snapshot).unwrap().offline_enabled);
+
+        let track = cat.get(candidate).unwrap().unwrap();
+        cat.track_batch(vec![track], "remove", None).unwrap();
+
+        let old = rank_snapshot(&cat, &snapshot, seed, vec![], true, "batch").unwrap();
+        assert_eq!(old.tracks[0].youtube_id.as_deref(), Some(candidate));
+        assert_eq!(
+            rank(&cat, seed, vec![], true).unwrap().reason,
+            Some("noCandidates")
         );
     }
 
