@@ -269,6 +269,62 @@ fn aggregates_session_deltas_and_prunes_only_after_restorable_backup() {
 }
 
 #[test]
+fn resumed_retention_only_prunes_events_covered_by_its_backup() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let path = root.path().join("data/test-backup.db");
+    let mut db = log.connect().unwrap();
+    let timestamp = now();
+    let occurred_at = timestamp - 89 * aggregation::DAY_MS;
+    let insert = |db: &Connection, id: &str| {
+        db.execute(
+            "INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
+             VALUES(?1,'action','queue_reset','user',?2,'{}')",
+            params![id, occurred_at],
+        )
+        .unwrap();
+    };
+    insert(&db, "covered");
+    aggregation::aggregate_batch(&mut db, timestamp).unwrap();
+    retention::maintain(&mut db, &path, timestamp).unwrap();
+
+    insert(&db, "newer-than-backup");
+    aggregation::aggregate_batch(&mut db, timestamp).unwrap();
+    db.execute("UPDATE aggregation_state SET next_maintenance=-1", [])
+        .unwrap();
+    drop(db);
+
+    let timestamp = timestamp + 2 * aggregation::DAY_MS;
+    let mut db = log.connect().unwrap();
+    retention::maintain(&mut db, &path, timestamp).unwrap();
+    assert_eq!(
+        db.query_row("SELECT event_id FROM events", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "newer-than-backup"
+    );
+
+    // An unreadable file in the backup slot must be replaced before pruning resumes.
+    std::fs::write(&path, b"invalid backup").unwrap();
+    db.execute("UPDATE aggregation_state SET next_maintenance=-1", [])
+        .unwrap();
+    retention::maintain(&mut db, &path, timestamp).unwrap();
+    assert_eq!(
+        Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT cursor FROM aggregation_state", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
 fn preserves_the_previous_decay_transition_when_catalogue_action_is_undone() {
     let root = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::new(root.path()).unwrap();

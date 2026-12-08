@@ -126,7 +126,25 @@ fn copy_preferences(db: &Connection, source: &str) -> Result<()> {
     Ok(())
 }
 
-fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result<()> {
+fn backup_cursor(path: &Path) -> Result<i64> {
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(err)?;
+    let (application, version, cursor) = db
+        .query_row(
+            "SELECT (SELECT application_id FROM pragma_application_id),
+                (SELECT user_version FROM pragma_user_version),cursor
+         FROM aggregation_state WHERE singleton=1",
+            [],
+            |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?, r.get(2)?)),
+        )
+        .map_err(err)?;
+    if (application, version) != (BACKUP_ID, 1) {
+        return Err("Unrecognized listening statistics backup".into());
+    }
+    Ok(cursor)
+}
+
+fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result<i64> {
     let temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing database folder")?)
         .map_err(err)?;
     let mut db = Connection::open(temp.path()).map_err(err)?;
@@ -159,12 +177,18 @@ fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result
     tx.pragma_update(None, "user_version", 1).map_err(err)?;
     copy_projections(&tx, "source")?;
     copy_preferences(&tx, "catalogue")?;
+    tx.execute(
+        "UPDATE aggregation_state SET verified_at=coalesce(verified_at,?1),maintenance_error=NULL",
+        [timestamp],
+    )
+    .map_err(err)?;
     tx.commit().map_err(err)?;
     db.close().map_err(|(_, error)| err(error))?;
     temp.as_file().sync_all().map_err(err)?;
     restored_copy(temp.path())?;
+    let cursor = backup_cursor(temp.path())?;
     temp.persist(path).map_err(err)?;
-    Ok(())
+    Ok(cursor)
 }
 
 pub(super) fn maintain(db: &mut Connection, path: &Path, timestamp: i64) -> Result<bool> {
@@ -178,18 +202,31 @@ pub(super) fn maintain(db: &mut Connection, path: &Path, timestamp: i64) -> Resu
     if next > timestamp {
         return Ok(false);
     }
-    if next != -1 || !path.is_file() {
+    let resumed_cursor = if next == -1 && verified.is_some() {
+        backup_cursor(path)
+            .ok()
+            .filter(|saved| (0..=cursor).contains(saved))
+    } else {
+        None
+    };
+    let backed_up_through = if let Some(saved) = resumed_cursor {
+        saved
+    } else {
         let source = Path::new(db.path().ok_or("Missing events database path")?);
-        if let Err(error) = backup(source, path, verified.is_none(), timestamp) {
-            db.execute(
-                "UPDATE aggregation_state SET next_maintenance=?1,maintenance_error=?2",
-                params![timestamp + 3_600_000, error],
-            )
-            .map_err(err)?;
-            return Err(error);
-        }
+        let saved = match backup(source, path, verified.is_none(), timestamp) {
+            Ok(saved) => saved,
+            Err(error) => {
+                db.execute(
+                    "UPDATE aggregation_state SET next_maintenance=?1,maintenance_error=?2",
+                    params![timestamp + 3_600_000, error],
+                )
+                .map_err(err)?;
+                return Err(error);
+            }
+        };
         db.execute("UPDATE aggregation_state SET verified_at=coalesce(verified_at,?1),next_maintenance=-1,maintenance_error=NULL", [timestamp]).map_err(err)?;
-    }
+        saved
+    };
     let raw = timestamp.saturating_sub(RAW_AGE);
     let daily = daily_cutoff(timestamp).to_string();
     let tx = db
@@ -202,7 +239,7 @@ pub(super) fn maintain(db: &mut Connection, path: &Path, timestamp: i64) -> Resu
     .map_err(err)?;
     let actions = tx.prepare("DELETE FROM events WHERE sequence IN (
         SELECT sequence FROM events WHERE occurred_at<?1 AND sequence<=?2 ORDER BY occurred_at,sequence LIMIT ?3
-        ) RETURNING action_id").map_err(err)?.query_map(params![raw,cursor,BATCH], |r| r.get::<_,String>(0))
+        ) RETURNING action_id").map_err(err)?.query_map(params![raw,backed_up_through,BATCH], |r| r.get::<_,String>(0))
         .map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     for action in actions.iter().collect::<HashSet<_>>() {
         let changed = tx.execute("UPDATE actions SET
