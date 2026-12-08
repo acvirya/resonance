@@ -5,11 +5,14 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
-pub(crate) mod aggregation;
+mod aggregation;
 mod payload;
+mod ranking_signals;
 mod retention;
 mod schema;
 pub(crate) mod statistics;
+
+pub(crate) use ranking_signals::{MembershipScope, RankingHistory, ranking_history};
 
 type Result<T> = std::result::Result<T, String>;
 const TRANSFER_LIMIT: i64 = 512;
@@ -455,7 +458,7 @@ impl EventLog {
     }
 }
 
-pub(crate) fn open_aggregates(root: &Path) -> Result<Connection> {
+fn open_aggregates(root: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(
         root.join("data/events.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,

@@ -4,6 +4,7 @@ mod personalization;
 use crate::{
     audio_features::{PROFILE, RankingVersion, Section, Settings, decode_sections},
     catalogue::Catalogue,
+    event_log::ranking_history,
     models::Track,
     persistence::{err, now},
 };
@@ -197,23 +198,27 @@ fn rank_snapshot(
     }
     drop(rows);
     if config.ranking_version == RankingVersion::V2 && !ranked.is_empty() {
-        let ids = serde_json::to_string(&ranked.iter().map(|entry| &entry.id).collect::<Vec<_>>())
-            .map_err(err)?;
-        let mut signals = read_memberships(db, &ids)?;
+        let ids: Vec<&str> = ranked.iter().map(|entry| entry.id.as_str()).collect();
         // Playback can continue using audio similarity while the event database is being prepared.
-        let ready = crate::event_log::open_aggregates(cat.root())
-            .and_then(|mut events| {
-                personalization::load(&mut events, &mut signals, &ids, timestamp)
-            })
-            .unwrap_or(false);
-        if ready {
+        if let Ok(Some(history)) = ranking_history(
+            cat.root(),
+            &ids,
+            timestamp,
+            personalization::PLAY_DAYS,
+            timestamp.saturating_sub(personalization::TRANSITION_RETENTION_MS),
+        ) {
+            let mut signals = read_memberships(db, &ids)?;
             let best = ranked
                 .iter()
                 .map(|entry| entry.similarity)
                 .fold(0.0, f64::max);
             for entry in &mut ranked {
-                entry.multiplied = entry.similarity
-                    * (1.0 + signals[&entry.id].adjustment(timestamp, entry.similarity, best));
+                let mut signal = signals.remove(&entry.id).unwrap_or_default();
+                if let Some(history) = history.get(&entry.id) {
+                    signal.apply_history(history, timestamp);
+                }
+                entry.multiplied =
+                    entry.similarity * (1.0 + signal.adjustment(timestamp, entry.similarity, best));
                 entry.score = entry.multiplied + personalization::jitter(batch, &entry.id);
             }
         }
@@ -245,7 +250,8 @@ fn rank_snapshot(
     })
 }
 
-fn read_memberships(db: &Connection, ids: &str) -> Result<HashMap<String, Signals>> {
+fn read_memberships(db: &Connection, ids: &[&str]) -> Result<HashMap<String, Signals>> {
+    let ids = serde_json::to_string(ids).map_err(err)?;
     let mut query = db.prepare("SELECT i.value,coalesce(t.in_library,0),coalesce(t.removed,0),
         coalesce(t.favorite,0),coalesce(nullif(t.added,0),(SELECT baseline_at FROM event_log_state),0),
         (SELECT count(*) FROM playlist_tracks WHERE youtube_id=i.value)

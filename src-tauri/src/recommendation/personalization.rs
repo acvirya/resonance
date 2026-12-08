@@ -1,12 +1,9 @@
-use super::Result;
-use crate::{
-    event_log::aggregation::{DAY_MS, recent_days, report_day},
-    persistence::err,
-};
-use chrono::NaiveDate;
-use rusqlite::{Connection, params};
+use crate::event_log::{MembershipScope, RankingHistory};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+
+const DAY_MS: i64 = 86_400_000;
+pub(super) const PLAY_DAYS: u64 = 30;
+pub(super) const TRANSITION_RETENTION_MS: i64 = 90 * DAY_MS;
 
 #[derive(Default)]
 pub(super) struct Signals {
@@ -29,6 +26,34 @@ fn decay(days: f64, half_life: f64) -> f64 {
 }
 
 impl Signals {
+    pub(super) fn apply_history(&mut self, history: &RankingHistory, timestamp: i64) {
+        self.last_played = history.last_played;
+        self.latest_evaluable = history.latest_evaluable;
+        self.recent_outcomes = history.recent_outcomes;
+        self.queue_weight = history.queue_weight;
+        self.recent_plays = history
+            .daily_plays
+            .iter()
+            .map(|plays| plays.count as f64 * decay(plays.days_ago as f64, 7.0))
+            .sum();
+        for transition in &history.transitions {
+            let age =
+                timestamp.saturating_sub(transition.occurred_at).max(0) as f64 / DAY_MS as f64;
+            let direction = transition.direction as f64;
+            match transition.scope {
+                MembershipScope::Collection => {
+                    self.transition += direction * 0.012 * decay(age, 14.0)
+                }
+                MembershipScope::Favorite => {
+                    self.transition += direction * 0.018 * decay(age, 14.0)
+                }
+                MembershipScope::Playlist => {
+                    self.playlist_transition += direction * 0.006 * decay(age, 7.0)
+                }
+            }
+        }
+    }
+
     pub(super) fn adjustment(&self, timestamp: i64, similarity: f64, best: f64) -> f64 {
         let membership = if self.member {
             0.01
@@ -83,91 +108,6 @@ pub(super) fn jitter(batch: &str, id: &str) -> f64 {
     let bytes = hash.finalize();
     let sample = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     0.01 * (f64::from(sample) / f64::from(u32::MAX) - 0.5)
-}
-
-pub(super) fn load(
-    db: &mut Connection,
-    tracks: &mut HashMap<String, Signals>,
-    ids: &str,
-    timestamp: i64,
-) -> Result<bool> {
-    let tx = db.transaction().map_err(err)?;
-    let ready: bool = tx
-        .query_row(
-            "SELECT verified_at IS NOT NULL FROM aggregation_state",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if !ready {
-        return Ok(false);
-    }
-    let mut query = tx.prepare("SELECT i.value,coalesce(l.last_played_at,0),
-        coalesce((SELECT sum(outcome) FROM (SELECT outcome FROM playback_session_state s
-          WHERE s.youtube_id=i.value AND start_at IS NOT NULL AND ended IS NOT NULL
-          ORDER BY start_at DESC,start_seq DESC LIMIT 3)),0),
-        coalesce((SELECT outcome FROM playback_session_state s WHERE s.youtube_id=i.value AND start_at IS NOT NULL
-          AND ended IS NOT NULL AND estimated=0 AND (ended='completed' OR (ended='skipped' AND manual_skip=1))
-          ORDER BY start_at DESC,start_seq DESC LIMIT 1),0),
-        coalesce((SELECT sum(weight) FROM track_queue_summary WHERE youtube_id=i.value),0)
-        FROM json_each(?1) i LEFT JOIN track_stats_lifetime l ON l.youtube_id=i.value").map_err(err)?;
-    let mut rows = query.query([ids]).map_err(err)?;
-    while let Some(row) = rows.next().map_err(err)? {
-        let id: String = row.get(0).map_err(err)?;
-        if let Some(signal) = tracks.get_mut(&id) {
-            signal.last_played = row.get(1).map_err(err)?;
-            signal.recent_outcomes = row.get(2).map_err(err)?;
-            signal.latest_evaluable = row.get(3).map_err(err)?;
-            signal.queue_weight = row.get(4).map_err(err)?;
-        }
-    }
-    let today = report_day(timestamp);
-    let mut query = tx.prepare("SELECT d.youtube_id,d.report_day,d.qualified_plays FROM json_each(?1) ids
-        JOIN track_stats_daily d ON d.youtube_id=ids.value WHERE d.report_day BETWEEN ?2 AND ?3 AND d.qualified_plays>0").map_err(err)?;
-    let mut rows = query
-        .query(params![
-            ids,
-            recent_days(timestamp, 30).to_string(),
-            today.to_string()
-        ])
-        .map_err(err)?;
-    while let Some(row) = rows.next().map_err(err)? {
-        let id: String = row.get(0).map_err(err)?;
-        let day: String = row.get(1).map_err(err)?;
-        let count: i64 = row.get(2).map_err(err)?;
-        if let Some(signal) = tracks.get_mut(&id) {
-            let age = today
-                .signed_duration_since(day.parse::<NaiveDate>().map_err(err)?)
-                .num_days();
-            signal.recent_plays += count as f64 * decay(age as f64, 7.0);
-        }
-    }
-    let mut query = tx.prepare("SELECT youtube_id,scope,occurred_at,direction FROM (
-        SELECT youtube_id,scope,occurred_at,direction,row_number() OVER (
-          PARTITION BY youtube_id,scope,reference ORDER BY occurred_at DESC,sequence DESC) AS position
-        FROM json_each(?1) ids JOIN track_transitions ON youtube_id=ids.value WHERE occurred_at>?2
-        ) WHERE position=1").map_err(err)?;
-    let mut rows = query
-        .query(params![ids, timestamp - 90 * DAY_MS])
-        .map_err(err)?;
-    while let Some(row) = rows.next().map_err(err)? {
-        let id: String = row.get(0).map_err(err)?;
-        let scope: String = row.get(1).map_err(err)?;
-        let at: i64 = row.get(2).map_err(err)?;
-        let direction: i64 = row.get(3).map_err(err)?;
-        if let Some(signal) = tracks.get_mut(&id) {
-            let age = timestamp.saturating_sub(at).max(0) as f64 / DAY_MS as f64;
-            match scope.as_str() {
-                "collection" => signal.transition += direction as f64 * 0.012 * decay(age, 14.0),
-                "favorite" => signal.transition += direction as f64 * 0.018 * decay(age, 14.0),
-                "playlist" => {
-                    signal.playlist_transition += direction as f64 * 0.006 * decay(age, 7.0)
-                }
-                _ => (),
-            }
-        }
-    }
-    Ok(true)
 }
 
 #[cfg(test)]
