@@ -120,13 +120,13 @@
           aria-pressed={radio.mode === 'offline'}
           disabled={!radio.offlineEnabled}
           title={radio.offlineEnabled ? 'Use on-device recommendations' : 'Enable Offline Recommendations in Settings'}
-          onclick={() => radio.setMode('offline', queue.currentTrack)}
+          onclick={() => queue.setRecommendationMode('offline')}
         >Offline</button>
         <button
           type="button"
           class="rounded-md px-2 py-1.5 aria-pressed:bg-zinc-700 aria-pressed:text-white"
           aria-pressed={radio.mode === 'radio'}
-          onclick={() => radio.setMode('radio', queue.currentTrack)}
+          onclick={() => queue.setRecommendationMode('radio')}
         >Radio</button>
       </div>
     </div>

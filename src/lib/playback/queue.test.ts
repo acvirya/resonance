@@ -44,6 +44,7 @@ beforeEach(() => {
   vi.mocked(player.loadTrack).mockResolvedValue(true);
   vi.mocked(player.playbackSample).mockImplementation(() => ({ position: player.currentTime, playedMs: 0 }));
   Reflect.set(player, 'isFinished', false);
+  Reflect.set(player, 'isPlaying', true);
   Reflect.set(player, 'currentTime', 0);
   Reflect.set(player, 'error', null);
 });
@@ -104,6 +105,29 @@ it('consumes local suggestions through the queue only at the end, with manual pl
   expect(queue.currentTrack?.id).toBe('c');
   expect(queue.queue.map((track) => track.id)).toEqual(['a', 'b', 'c']);
   expect(radio.suggestions).toEqual([]);
+});
+
+it('seeds local suggestions and records listening only when a paused load starts playing', async () => {
+  const fetchLocal = vi.fn().mockResolvedValue({ tracks: [tracks[2]], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  const sink = vi.fn().mockResolvedValue(undefined);
+  const history = new EventHistory(sink);
+  const queue = new QueueStore(radio, new PlaybackEvents(history));
+  Reflect.set(player, 'isPlaying', false);
+  vi.mocked(player.togglePlay).mockResolvedValueOnce(true);
+
+  expect(await queue.playTrackSolo(tracks[0])).toBe(true);
+  queue.setRecommendationMode('offline');
+  await history.flush();
+  expect(fetchLocal).not.toHaveBeenCalled();
+  expect(sink.mock.calls.flatMap(([batch]) => batch).map((event) => event.eventType)).toEqual(['queue_add']);
+
+  expect(await queue.togglePlay()).toBe(true);
+  await radio.waitForNext();
+  await history.flush();
+  expect(fetchLocal.mock.calls.map(([seed]) => seed)).toEqual([tracks[0].youtubeId]);
+  expect(sink.mock.calls.flatMap(([batch]) => batch).map((event) => event.eventType)).toEqual(['queue_add', 'playback_start']);
 });
 it('removes selected occurrences together and undoes them in one step', async () => {
   const queue = new QueueStore();

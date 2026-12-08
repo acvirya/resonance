@@ -131,6 +131,17 @@ export class QueueStore {
     return player.playbackSample();
   }
 
+  private startPlayback(track: Track, action: Action, trigger: PlaybackTrigger): void {
+    this.pendingStart = null;
+    this.events.start(action, this.queueId, track, this.sample(), trigger);
+    this.radio.recordPlayed(track);
+    library.recordPlay(track);
+  }
+
+  setRecommendationMode(mode: 'offline' | 'radio'): void {
+    this.radio.setMode(mode, mode === 'offline' && this.pendingStart ? null : this.currentTrack);
+  }
+
   checkpointEvents(): void {
     const sessionId = this.events.sessionId;
     if (!sessionId) return;
@@ -702,11 +713,8 @@ export class QueueStore {
     if (!player.isPlaying) {
       this.pendingStart = { action, trigger };
     } else {
-      this.pendingStart = null;
-      this.events.start(action, this.queueId, this.currentTrack!, this.sample(), trigger);
+      this.startPlayback(track, action, trigger);
     }
-    this.radio.recordPlayed(track);
-    library.recordPlay(track);
     void metadata.then((updated) => {
       if (
         !updated ||
@@ -903,11 +911,12 @@ export class QueueStore {
             player.isFinished && !player.error ? 0 : player.currentTime,
           );
         }
+        const generation = this.generation;
         const playing = await player.togglePlay();
+        if (generation !== this.generation) return false;
         if (playing && !this.events.sessionId) {
           const start = this.pendingStart;
-          this.events.start(start?.action ?? action, this.queueId, current, this.sample(), start?.trigger ?? 'queue');
-          this.pendingStart = null;
+          this.startPlayback(current, start?.action ?? action, start?.trigger ?? 'queue');
         }
         return playing;
       }
