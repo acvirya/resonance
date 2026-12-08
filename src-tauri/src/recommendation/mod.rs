@@ -8,13 +8,21 @@ use crate::{
     persistence::{err, now},
 };
 use personalization::Signals;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
 type Result<T> = std::result::Result<T, String>;
 const CANDIDATE_LIMIT: usize = 500;
 const RESULTS_LIMIT: usize = 25;
+const ELIGIBLE_LINKS: &str = "
+    JOIN tracks t ON t.youtube_id=l.youtube_id
+    LEFT JOIN assets a ON a.youtube_id=l.youtube_id
+    LEFT JOIN recommendation_exclusions x ON x.youtube_id=l.youtube_id
+    WHERE l.profile=:profile AND t.removed=0
+    AND (l.expires IS NULL OR l.expires>:timestamp)
+    AND (x.youtube_id IS NULL OR t.in_library=1)
+    AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=l.audio_sha)";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +59,38 @@ pub(crate) async fn recommendation_local(
     catalogue
         .run(move |cat| rank_batch(&cat, &seed, excluded, online, &batch))
         .await
+}
+
+#[tauri::command]
+pub(crate) async fn recommendation_filter_saved(
+    catalogue: tauri::State<'_, Catalogue>,
+    ids: Vec<String>,
+) -> Result<Vec<String>> {
+    if ids.len() > RESULTS_LIMIT {
+        return Err("Too many saved offline recommendations".into());
+    }
+    for id in &ids {
+        crate::models::validate_youtube_id(id)?;
+    }
+    catalogue
+        .run(move |cat| filter_saved(&cat.connect()?, &ids, now()))
+        .await
+}
+
+fn filter_saved(db: &Connection, ids: &[String], timestamp: i64) -> Result<Vec<String>> {
+    let ids = serde_json::to_string(ids).map_err(err)?;
+    db.prepare(&format!(
+        "SELECT l.youtube_id FROM json_each(:ids) i JOIN feature_links l ON l.youtube_id=i.value
+         {ELIGIBLE_LINKS} ORDER BY i.key"
+    ))
+    .map_err(err)?
+    .query_map(
+        named_params! {":profile": PROFILE, ":timestamp": timestamp, ":ids": ids},
+        |r| r.get(0),
+    )
+    .map_err(err)?
+    .collect::<rusqlite::Result<_>>()
+    .map_err(err)
 }
 
 #[cfg(test)]
@@ -94,6 +134,7 @@ fn rank_snapshot(
     }
     let timestamp = now();
     let seed_data=db.query_row("SELECT p.arousal,p.vocal_class,p.sections FROM feature_links l JOIN feature_payloads p USING (audio_sha,profile)
+      JOIN tracks t ON t.youtube_id=l.youtube_id AND t.removed=0
       LEFT JOIN assets a ON a.youtube_id=l.youtube_id
       WHERE l.youtube_id=?1 AND l.profile=?2 AND (l.expires IS NULL OR l.expires>?3)
       AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=l.audio_sha)",
@@ -111,24 +152,22 @@ fn rank_snapshot(
     let high = (arousal + config.arousal_above).min(9.0);
     // Read only identifiers and scalar features during the range scan. The audio check
     // filters stale assets before they can displace one of the 500 eligible candidates.
-    let mut query=db.prepare("SELECT l.youtube_id,p.audio_sha,abs(p.arousal-?1) distance
-      FROM feature_payloads p INDEXED BY feature_candidate_range JOIN feature_links l USING(profile,audio_sha)
-      LEFT JOIN assets a ON a.youtube_id=l.youtube_id
-      LEFT JOIN recommendation_exclusions x ON x.youtube_id=l.youtube_id
-      LEFT JOIN tracks t ON t.youtube_id=l.youtube_id
-      WHERE p.profile=?2 AND p.arousal BETWEEN ?3 AND ?4 AND (?5=0 OR p.vocal_class=?5)
-      AND (l.expires IS NULL OR l.expires>?6)
-      AND (?7 OR a.youtube_id IS NOT NULL)
-      AND (x.youtube_id IS NULL OR t.in_library=1)
-      AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=p.audio_sha)
-      ORDER BY distance,l.youtube_id").map_err(err)?;
+    let mut query = db.prepare(&format!(
+        "SELECT l.youtube_id,p.audio_sha,abs(p.arousal-:arousal) distance
+         FROM feature_payloads p INDEXED BY feature_candidate_range JOIN feature_links l USING(profile,audio_sha)
+         {ELIGIBLE_LINKS} AND p.profile=:profile
+         AND p.arousal BETWEEN :low AND :high AND (:class=0 OR p.vocal_class=:class)
+         AND (:online OR a.youtube_id IS NOT NULL)
+         ORDER BY distance,l.youtube_id"
+    )).map_err(err)?;
     let mut vectors = db
         .prepare_cached("SELECT sections FROM feature_payloads WHERE profile=?1 AND audio_sha=?2")
         .map_err(err)?;
     let mut rows = query
-        .query(params![
-            arousal, PROFILE, low, high, class, timestamp, online
-        ])
+        .query(named_params! {
+            ":arousal": arousal, ":profile": PROFILE, ":low": low, ":high": high,
+            ":class": class, ":timestamp": timestamp, ":online": online,
+        })
         .map_err(err)?;
     let mut ranked = Vec::new();
     while let Some(row) = rows.next().map_err(err)? {
@@ -401,10 +440,54 @@ mod tests {
             [legacy],
         )
         .unwrap();
-        let before = rank(&cat, seed, vec![], true).unwrap();
-        assert_eq!(before.tracks[0].youtube_id.as_deref(), Some(legacy));
-        crate::audio_features::install(&mut db).unwrap();
         assert!(rank(&cat, seed, vec![], true).unwrap().tracks.is_empty());
+        crate::audio_features::install(&mut db).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM feature_links", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn restored_suggestions_keep_their_order_and_follow_current_eligibility() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let db = cat.connect().unwrap();
+        let timestamp = 100;
+        let ids = [
+            "second00000",
+            "expired0000",
+            "hidden00000",
+            "changed0000",
+            "first000000",
+        ];
+        for id in ids {
+            materialize(&db, id, 5., 2, 1., PROFILE, None);
+        }
+        db.execute(
+            "UPDATE feature_links SET expires=?1 WHERE youtube_id='expired0000'",
+            [timestamp],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE tracks SET in_library=0 WHERE youtube_id='hidden00000'",
+            [],
+        )
+        .unwrap();
+        set_excluded(&cat, "hidden00000", true).unwrap();
+        db.execute(
+            "INSERT INTO assets VALUES('changed0000','{\"sha256\":\"replacement\"}',0,0)",
+            [],
+        )
+        .unwrap();
+
+        let ids = ids.map(str::to_owned);
+        assert_eq!(
+            filter_saved(&db, &ids, timestamp).unwrap(),
+            ["second00000", "first000000"]
+        );
     }
 
     #[test]

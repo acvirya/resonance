@@ -1,5 +1,5 @@
 import { untrack } from 'svelte';
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { queue } from './queue.svelte';
 import { player } from './player.svelte';
 import { library } from '$lib/stores/library.svelte';
@@ -120,8 +120,21 @@ export function connectPlaybackSession(): () => void {
         return null;
       });
       const saved = selectPlaybackCheckpoint(snapshot, readPlaybackCheckpoint());
-      if (saved?.radio?.mode === 'offline')
+      if (saved?.radio?.mode === 'offline') {
         await recommendationPreferences.load().catch(report);
+        const radio = saved.radio;
+        if (isTauri() && recommendationPreferences.value?.offlineEnabled && radio.suggestions.length) {
+          try {
+            const eligible = new Set(await invoke<string[]>('recommendation_filter_saved', {
+              ids: radio.suggestions.map((track) => track.youtubeId!),
+            }));
+            radio.suggestions = radio.suggestions.filter((track) => eligible.has(track.youtubeId!));
+          } catch (error) {
+            radio.suggestions = [];
+            report(error);
+          }
+        }
+      }
       if (saved?.currentTrack && isTauri()) {
         try {
           [saved.currentTrack] = await library.hydrate([saved.currentTrack]);

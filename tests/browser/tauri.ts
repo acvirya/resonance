@@ -694,6 +694,10 @@ export async function installTauriFixture(
                   reason: null,
                 };
               }
+              case 'recommendation_filter_saved': {
+                const eligible = new Set(all().filter((track) => track.inLibrary).map((track) => track.youtubeId));
+                return (args.ids as string[]).filter((id) => eligible.has(id));
+              }
               case 'recommendation_set_settings':
                 recommendationSettings = { ...recommendationSettings, ...args.value as typeof recommendationSettings };
                 sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.preferGpu));

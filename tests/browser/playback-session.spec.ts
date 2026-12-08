@@ -143,6 +143,12 @@ for (const offline of [false, true]) {
     await next.setViewportSize({ width: 1920, height: 800 });
     await next.route('https://i.ytimg.com/**', (route) => route.abort());
     await installTauriFixture(next, data);
+    if (offline) await next.addInitScript(() => {
+      const key = 'resonance.v1.playback';
+      const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
+      saved.radio.suggestions.unshift({ ...saved.radio.suggestions[0], youtubeId: 'expired0000' });
+      localStorage.setItem(key, JSON.stringify(saved));
+    });
     await next.goto('/collections');
     await expect(next.getByRole('button', { name: offline ? 'Offline' : 'Radio', exact: true }))
       .toHaveAttribute('aria-pressed', 'true');
