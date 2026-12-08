@@ -18,6 +18,7 @@ const PROJECTIONS: &[&str] = &[
     "track_transitions",
     "aggregation_state",
 ];
+const STATE_COLUMNS: &str = "singleton,metrics_version,cursor,verified_at,next_maintenance,maintenance_error,raw_pruned_before";
 const PREFERENCES: &str = "CREATE TABLE recommendation_exclusions(youtube_id TEXT PRIMARY KEY, changed_at INTEGER NOT NULL) WITHOUT ROWID";
 
 pub(super) fn raw_cutoff(db: &Connection) -> Result<i64> {
@@ -38,11 +39,11 @@ impl EventLog {
     }
 }
 
-fn matches(db: &Connection, name: &str, left: &str, right: &str) -> Result<bool> {
+fn matches(db: &Connection, name: &str, columns: &str, left: &str, right: &str) -> Result<bool> {
     db.query_row(
         &format!(
-            "SELECT NOT EXISTS(SELECT * FROM {left}.{name} EXCEPT SELECT * FROM {right}.{name})
-        AND NOT EXISTS(SELECT * FROM {right}.{name} EXCEPT SELECT * FROM {left}.{name})"
+            "SELECT NOT EXISTS(SELECT {columns} FROM {left}.{name} EXCEPT SELECT {columns} FROM {right}.{name})
+        AND NOT EXISTS(SELECT {columns} FROM {right}.{name} EXCEPT SELECT {columns} FROM {left}.{name})"
         ),
         [],
         |r| r.get(0),
@@ -62,13 +63,19 @@ fn copy_projections(db: &Connection, source: &str) -> Result<()> {
         .map_err(err)?;
     db.execute("DELETE FROM aggregation_state", [])
         .map_err(err)?;
-    for table in PROJECTIONS {
+    for &table in PROJECTIONS {
+        // Upgraded databases can store the state columns in a different order.
+        let (columns, target) = if table == "aggregation_state" {
+            (STATE_COLUMNS, format!("{table}({STATE_COLUMNS})"))
+        } else {
+            ("*", table.to_owned())
+        };
         db.execute(
-            &format!("INSERT INTO {table} SELECT * FROM {source}.{table}"),
+            &format!("INSERT INTO {target} SELECT {columns} FROM {source}.{table}"),
             [],
         )
         .map_err(err)?;
-        if !matches(db, table, "main", source)? {
+        if !matches(db, table, columns, "main", source)? {
             return Err(format!(
                 "Listening statistics copy failed validation for {table}"
             ));
@@ -113,7 +120,7 @@ fn copy_preferences(db: &Connection, source: &str) -> Result<()> {
         [],
     )
     .map_err(err)?;
-    if !matches(db, "recommendation_exclusions", "main", source)? {
+    if !matches(db, "recommendation_exclusions", "*", "main", source)? {
         return Err("Recommendation preferences did not match the backup".into());
     }
     Ok(())

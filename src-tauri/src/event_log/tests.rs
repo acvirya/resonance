@@ -316,7 +316,7 @@ fn migrates_published_history_in_place_and_indexes_tracks() {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            2
+            schema::VERSION
         );
         let sql = "SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
                    FROM events WHERE youtube_id=?1 AND occurred_at>=?2 ORDER BY occurred_at,sequence";
@@ -350,12 +350,14 @@ fn migrates_published_history_in_place_and_indexes_tracks() {
         );
     }
     let db = Connection::open(path).unwrap();
-    db.pragma_update(None, "user_version", 3).unwrap();
+    let future_version = schema::VERSION + 1;
+    db.pragma_update(None, "user_version", future_version)
+        .unwrap();
     assert!(EventLog::new(root.path()).is_err());
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        3
+        future_version
     );
 }
 

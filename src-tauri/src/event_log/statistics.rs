@@ -112,6 +112,96 @@ mod tests {
     use rusqlite::params;
 
     #[test]
+    fn upgrades_v2_statistics_and_verifies_backup_with_appended_columns() {
+        let root = tempfile::tempdir().unwrap();
+        Catalogue::new(root.path()).unwrap();
+        let timestamp = now();
+        let watermark = timestamp - 91 * DAY_MS;
+        {
+            let db = EventLog::new(root.path()).unwrap().connect().unwrap();
+            db.execute_batch(
+                "ALTER TABLE aggregation_state DROP COLUMN maintenance_error;
+                 DROP INDEX queued_autoplay_expiry;
+                 PRAGMA user_version=2;",
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE aggregation_state SET cursor=7,verified_at=?1,raw_pruned_before=?2",
+                params![timestamp, watermark],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO events(sequence,event_id,action_id,event_type,origin,occurred_at,payload)
+                 VALUES(7,'legacy','action','queue_reset','user',?1,'{}')",
+                [timestamp],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO track_stats_lifetime VALUES('first',3,120000,2,1,0,3,2,?1)",
+                [timestamp],
+            )
+            .unwrap();
+        }
+
+        for _ in 0..2 {
+            let mut db = EventLog::new(root.path()).unwrap().connect().unwrap();
+            let result = statistics(&mut db, None, timestamp).unwrap();
+            assert_eq!(result.lifetime.play_starts, 3);
+            assert_eq!(result.verified_at, Some(timestamp));
+            assert_eq!(result.maintenance_error, None);
+            assert_eq!(
+                db.query_row(
+                    "SELECT cursor,raw_pruned_before FROM aggregation_state",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap(),
+                (7_i64, watermark)
+            );
+            assert!(
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='queued_autoplay_expiry')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap()
+            );
+        }
+
+        let log = EventLog::new(root.path()).unwrap();
+        assert!(!log.maintain_aggregates().unwrap());
+        let db = log.connect().unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT sequence FROM events WHERE event_id='legacy'",
+                [],
+                |row| { row.get::<_, i64>(0) }
+            )
+            .unwrap(),
+            7
+        );
+        let mut backup = Connection::open_with_flags(
+            root.path().join("data/listening-aggregates.backup.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let result = statistics(&mut backup, None, timestamp).unwrap();
+        assert_eq!(result.lifetime.listened_ms, 120000);
+        assert_eq!(result.verified_at, Some(timestamp));
+        assert_eq!(result.maintenance_error, None);
+        assert_eq!(
+            backup
+                .query_row(
+                    "SELECT raw_pruned_before FROM aggregation_state",
+                    [],
+                    |row| { row.get::<_, i64>(0) }
+                )
+                .unwrap(),
+            watermark
+        );
+    }
+
+    #[test]
     fn reports_independent_windows_and_per_track_totals() {
         let root = tempfile::tempdir().unwrap();
         Catalogue::new(root.path()).unwrap();

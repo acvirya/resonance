@@ -2,7 +2,7 @@ use super::Result;
 use crate::persistence::err;
 use rusqlite::{Connection, TransactionBehavior};
 
-const VERSION: i64 = 2;
+pub(super) const VERSION: i64 = 3;
 
 pub(super) fn migrate(db: &mut Connection) -> Result<()> {
     let pages: i64 = db
@@ -20,25 +20,91 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .map_err(err)?;
     match version {
-        VERSION => {
-            // An early development build did not persist the pruning watermark.
-            let has_watermark: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('aggregation_state') WHERE name='raw_pruned_before')", [], |row| row.get(0)).map_err(err)?;
-            if !has_watermark {
-                tx.execute_batch("ALTER TABLE aggregation_state ADD COLUMN raw_pruned_before INTEGER NOT NULL DEFAULT 0;
-                    CREATE INDEX IF NOT EXISTS queued_autoplay_expiry ON queued_autoplay(added_at)")
-                    .map_err(err)?;
+        VERSION => return tx.commit().map_err(err),
+        2 => upgrade_aggregation_state(&tx)?,
+        0 | 1 => {
+            if version == 0 {
+                tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
             }
-            return tx.commit().map_err(err);
+            tx.execute_batch(include_str!("sequence.sql"))
+                .map_err(err)?;
+            tx.execute_batch(include_str!("aggregation.sql"))
+                .map_err(err)?;
         }
-        0 => tx.execute_batch(include_str!("schema.sql")).map_err(err)?,
-        1 => (),
         _ => return Err(format!("Unsupported Events Log database version {version}")),
     }
-    tx.execute_batch(include_str!("sequence.sql"))
-        .map_err(err)?;
-    tx.execute_batch(include_str!("aggregation.sql"))
-        .map_err(err)?;
     tx.pragma_update(None, "user_version", VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)
+}
+
+fn upgrade_aggregation_state(db: &Connection) -> Result<()> {
+    // Development builds shared schema version 2 while maintenance columns were added.
+    for (column, declaration) in [
+        ("verified_at", "INTEGER"),
+        ("next_maintenance", "INTEGER NOT NULL DEFAULT 0"),
+        ("maintenance_error", "TEXT"),
+        ("raw_pruned_before", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let exists: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('aggregation_state') WHERE name=?1)",
+                [column],
+                |row| row.get(0),
+            )
+            .map_err(err)?;
+        if !exists {
+            db.execute(
+                &format!("ALTER TABLE aggregation_state ADD COLUMN {column} {declaration}"),
+                [],
+            )
+            .map_err(err)?;
+        }
+    }
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS queued_autoplay_expiry ON queued_autoplay(added_at)",
+        [],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restores_defaults_for_v2_without_maintenance_state() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db).unwrap();
+        db.execute_batch(
+            "ALTER TABLE aggregation_state DROP COLUMN verified_at;
+             ALTER TABLE aggregation_state DROP COLUMN next_maintenance;
+             ALTER TABLE aggregation_state DROP COLUMN raw_pruned_before;
+             ALTER TABLE aggregation_state DROP COLUMN maintenance_error;
+             UPDATE aggregation_state SET cursor=42;
+             PRAGMA user_version=2;",
+        )
+        .unwrap();
+
+        migrate(&mut db).unwrap();
+
+        let state = db
+            .query_row(
+                "SELECT cursor,verified_at,next_maintenance,maintenance_error,raw_pruned_before
+                 FROM aggregation_state",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(state, (42, None, 0, None, 0));
+    }
 }
