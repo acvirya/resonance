@@ -21,7 +21,8 @@ pub(crate) fn export(
     {
         return Err("Save the backup outside Resonance's internal storage".into());
     }
-    let mut uri = reqwest::Url::from_file_path(source).map_err(|_| "Invalid source database path")?;
+    let mut uri =
+        reqwest::Url::from_file_path(source).map_err(|_| "Invalid source database path")?;
     uri.query_pairs_mut().append_pair("mode", "ro");
     let temp = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
     let mut db = Connection::open(temp.path()).map_err(err)?;
