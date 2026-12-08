@@ -33,7 +33,7 @@ Indeks antrean berbasis nol. Posisi dan durasi dalam payload berupa milidetik. F
 | `queue_repeat_toggle` | `queueId`, `fromMode`, `toMode` | Pengguna mengubah repeat. Nilai yang tersimpan `off`, `one`, atau `all`. |
 | `queue_shuffle_toggle` | `queueId`, `fromEnabled`, `toEnabled` | Pengguna mengubah shuffle. Nilai berupa boolean. |
 
-Seek dan tindakan Previous yang hanya mengembalikan posisi ke awal tetap memperbarui checkpoint. `playback_seek` dari versi lama tetap terbaca dalam riwayat dan ekspor.
+Seek memperbarui checkpoint. Previous menavigasi kemunculan yang masih berada di Playing Tracks. `playback_seek` dari versi lama tetap terbaca dalam riwayat dan ekspor.
 
 Contoh berganti trek lewat klik ganda saat trek sebelumnya masih berbunyi. Antrean berubah lebih dahulu dan menghasilkan `queue_reset` → `queue_add`. Saat sumber pengganti siap, engine mencatat `playback_skip` → `playback_end` untuk trek lama dan `playback_start` untuk trek baru. Kelima event memiliki `actionId` yang sama. Jika resolver gagal dan audio lama masih berbunyi, aksi dapat berisi event antrean saja. Untuk Next yang berhasil tanpa mengganti antrean, rangkaiannya lazimnya `playback_skip` → `playback_end` → `playback_start`. Jika Next mengambil saran, `queue_add` dengan sumber `up_next` dicatat saat saran masuk ke Playing Tracks.
 

@@ -853,28 +853,35 @@ export class QueueStore {
       const current = this.currentTrack;
       if (!current) return false;
 
-      if (player.currentTime > 3) {
-        return this.seekCurrent(current, 0);
-      }
-
-      if (!(await this.refreshOffline(this.history))) return false;
-      const historyIndex = this.history.findLastIndex((track) => this.allowed(track));
-      const historyTrack = this.history[historyIndex];
-      if (historyTrack) {
-        const loaded = await this.loadAndCommit(historyTrack, action, 'previous', false, 0, 'previous');
-        if (loaded) this.history = this.history.slice(0, historyIndex);
+      if (!(await this.refreshOffline())) return false;
+      const tracks = this.queue.filter(isPlayable);
+      const index = tracks.findIndex((track) => sameEntry(track, current));
+      if (index < 0) return false;
+      const repeat = this.repeatMode !== 'off';
+      if (this.isShuffled) {
+        const active = new Map(tracks.map((track) => [track.queueEntryId, track]));
+        const trail = this.history.map((track) => active.get(track.queueEntryId) ?? null);
+        const historyIndex = trail.findLastIndex((track) =>
+          track !== null && !sameEntry(track, current) && this.allowed(track));
+        const previous = trail[historyIndex] ?? (repeat
+          ? (this.shufflePool.findLast((track) => this.allowed(track) && active.has(track.queueEntryId))
+            ?? this.firstAllowed(tracks.toReversed(), action))
+          : undefined);
+        if (!previous) return false;
+        const loaded = await this.loadAndCommit(previous, action, 'previous', false, 0, 'previous');
+        if (loaded && !sameEntry(current, previous)) {
+          if (historyIndex >= 0) this.history = this.history.slice(0, historyIndex);
+          this.shuffleCycleStarted = true;
+          this.shufflePool = [current, ...this.shufflePool.filter((track) =>
+            !sameEntry(track, current) && !sameEntry(track, previous))];
+        }
         return loaded;
       }
 
-      const tracks = this.playableQueue();
-      const index = tracks.findIndex((track) => sameEntry(track, current));
-      if (index > 0) {
-        return this.loadAndCommit(tracks[index - 1], action, 'previous', false, 0, 'previous');
-      } else if (this.repeatMode === 'queue' && tracks.length > 0) {
-        return this.loadAndCommit(tracks[tracks.length - 1], action, 'previous', false, 0, 'previous');
-      }
-
-      return this.seekCurrent(current, 0);
+      const previous = this.firstAllowed(tracks.slice(0, index).reverse(), action) ?? (repeat
+        ? this.firstAllowed(tracks.slice(index).reverse(), action)
+        : undefined);
+      return previous ? this.loadAndCommit(previous, action, 'previous', false, 0, 'previous') : false;
     });
   }
 

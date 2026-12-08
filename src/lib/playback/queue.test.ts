@@ -195,7 +195,34 @@ it('navigates, removes and reorders duplicate occurrences by entry identity', as
     second.queueEntryId,
   ]);
   await queue.playPrevious();
-  expect(queue.currentTrack?.queueEntryId).toBe(first.queueEntryId);
+  expect(queue.currentTrack?.queueEntryId).toBe(last.queueEntryId);
+});
+
+it.each(['off', 'one', 'queue'] as const)('mirrors Next at the queue boundary with repeat %s', async (repeat) => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  queue.repeatMode = repeat;
+  await queue.playTrack(queue.queue[0]);
+  Reflect.set(player, 'currentTime', 42);
+  expect(await queue.playPrevious()).toBe(repeat !== 'off');
+  expect(queue.currentTrack?.queueEntryId).toBe(queue.queue.at(repeat === 'off' ? 0 : -1)?.queueEntryId);
+  expect(player.seek).not.toHaveBeenCalled();
+});
+
+it('walks back through active shuffle history and queues the departed entry for Next', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  const [a, b, c] = queue.queue;
+  await queue.playTrack(a);
+  await queue.playTrack(b);
+  await queue.playTrack(c);
+  queue.toggleShuffle();
+  queue.removeFromQueue(b.queueEntryId!);
+  expect(await queue.playPrevious()).toBe(true);
+  expect(queue.currentTrack?.queueEntryId).toBe(a.queueEntryId);
+  expect(await queue.playPrevious()).toBe(false);
+  expect(await queue.playNext()).toBe(true);
+  expect(queue.currentTrack?.queueEntryId).toBe(c.queueEntryId);
 });
 
 it('preserves the active duplicate and all entry IDs across session restore and metadata refresh', async () => {
