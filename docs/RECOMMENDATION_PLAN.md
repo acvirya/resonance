@@ -217,9 +217,10 @@ Aggregation Engine adalah worker native yang membaca event yang sudah dipublikas
 | `track_stats_daily` | `report_day`, `youtube_id` | Penghitung per trek per hari, total `listened_ms`, dan `last_played_at` dalam UTC. Buat baris hanya untuk tanggal dengan aktivitas. |
 | `track_stats_lifetime` | `youtube_id` | Penghitung dan waktu dengar kumulatif per trek, serta `last_played_at`. |
 | `playback_session_state` | `playback_session_id` | YouTube ID, waktu dan tanggal mulai, akhir dan skip yang efektif, serta kontribusi yang sudah diterapkan. Pertahankan sesi terbuka sampai diselesaikan atau dipulihkan. Bersihkan sesi selesai setelah jendela koreksi dan replay berakhir. |
+| Ringkasan preferensi | `youtube_id` serta `playlist_id` untuk transisi playlist | Tiga hasil sesi mulai yang sudah ditutup, sepuluh `queueId` terakhir yang memuat trek beserta asalnya, dan transisi keanggotaan terakhir untuk setiap sinyal decay. Simpan identitas dan waktu yang diperlukan untuk deduplikasi, koreksi, dan Undo. |
 | `aggregation_state` | Nama agregasi | Cursor `last_processed_sequence`, versi definisi metrik, dan status pengisian awal. |
 
-Statistik harian menyediakan jendela 7 dan 30 hari, termasuk hari ini. Ambil kandidat dengan satu pembacaan kelompok per batch Up Next. Hitung rasio dari jumlah pembilang dan penyebut pada jendela yang sama. Total global dijumlahkan dari tabel seumur hidup. Simpan penghitung dasar, lalu hitung rasio dan skor saat dibutuhkan.
+Statistik harian menyediakan jendela 7 dan 30 hari, termasuk hari ini. Ambil statistik dan ringkasan kandidat dengan pembacaan kelompok per batch Up Next. Hitung rasio dari jumlah pembilang dan penyebut pada jendela yang sama. Total global dijumlahkan dari tabel seumur hidup. Simpan penghitung dasar, lalu hitung rasio dan skor saat dibutuhkan. Ringkasan sesi dan antrean berukuran tetap per trek dan bertahan ketika raw events kedaluwarsa. Transisi yang meluruh dapat dibersihkan setelah jendela 90 hari. Catalogue memiliki status eksplisit dikeluarkan dari Collections serta preferensi **Don't recommend this track**. Sertakan ringkasan dan preferensi ini dalam backup v2.
 
 ### Semantik listening
 
@@ -231,7 +232,7 @@ Statistik harian menyediakan jendela 7 dan 30 hari, termasuk hari ini. Ambil kan
 ### Agregasi, penghapusan, dan pemulihan
 
 1. Migrasikan `events.sequence` ke `INTEGER PRIMARY KEY AUTOINCREMENT` sebelum retensi aktif. Pertahankan nomor event yang sudah ada. Cursor harus tetap bisa membaca event baru setelah tabel raw dibersihkan, termasuk jika semua baris lama terhapus. [Dokumentasi SQLite](https://www.sqlite.org/autoinc.html)
-2. Worker membaca event baru menurut `sequence` dalam batch kecil di luar thread UI. `actionId` dipakai untuk audit, dan `playbackSessionId` menghubungkan awal, akhir, dan skip. Untuk event terlambat dalam jendela koreksi, hitung delta dari kontribusi sesi lama ke kontribusi efektif terbaru. Simpan status sesi, agregat harian, agregat seumur hidup, dan cursor dalam satu transaksi singkat. Jika tabel harian untuk tanggal itu sudah melewati retensi, kontribusinya hanya masuk ke agregat seumur hidup.
+2. Worker membaca event baru menurut `sequence` dalam batch kecil di luar thread UI. `actionId` dipakai untuk audit, dan `playbackSessionId` menghubungkan awal, akhir, dan skip. Untuk event terlambat dalam jendela koreksi, hitung delta dari kontribusi sesi lama ke kontribusi efektif terbaru. Simpan status sesi, agregat harian, agregat seumur hidup, ringkasan preferensi, dan cursor dalam satu transaksi singkat. Jika tabel harian untuk tanggal itu sudah melewati retensi, kontribusinya hanya masuk ke agregat seumur hidup.
 3. Hapus raw event yang melewati 90 hari setelah cursor melewatinya. Bersihkan kelompok aksi kosong dan perbarui hitungan kelompok yang hanya tersisa sebagian. Hapus baris harian yang melewati 18 bulan setelah memastikan kontribusi seumur hidup sudah commit. Jalankan penghapusan dalam batch kecil di worker. Pantau halaman SQLite dan ukuran WAL agar ruang yang sudah dibebaskan bisa digunakan ulang tanpa kompaksi berat saat playback.
 4. Saat rilis, proses riwayat lama terlebih dahulu agar kontribusinya masuk sebelum retensi aktif. Penghapusan baris harian tidak mengubah total seumur hidup. Pemrosesan ulang hanya mencakup data mentah yang masih disimpan. Perubahan definisi metrik harus diberi versi atau berlaku prospektif. Sertakan agregat harian, seumur hidup, cursor, dan status pencocokan sesi dalam backup yang konsisten sebelum pembersihan diaktifkan. Data historis yang telah dipadatkan hanya tersedia dalam agregat.
 5. Sinkronisasi nantinya perlu identitas dan cursor per sumber. Tetapkan aturan perangkat yang tertinggal lebih dari 90 hari sebelum mengaktifkan sync. Replay event yang sudah kedaluwarsa tidak boleh menambah statistik lagi.
@@ -242,24 +243,49 @@ Uji pengisian awal, deduplikasi, skip dan akhir pada sesi yang sama, repeat, ses
 
 V2 mempertahankan filter arousal, kelas vokal, ketersediaan audio, dan pengecualian antrean v1. Hitung kemiripan audio untuk hingga 500 kandidat yang lolos dan terapkan personalisasi sebelum memilih 25 saran. Behavioral Track Graph dan pembelajaran preferensi dari interaksi dengan section audio keluar dari cakupan.
 
-Gunakan kemiripan audio sebagai dasar dan personalisasi sebagai pengali terbatas. Kemiripan section v1 berasal dari dot product vektor ternormalisasi dan dapat bernilai negatif. Petakan rentangnya secara tetap ke `[0, 1]` agar penalty selalu menurunkan skor. Pemetaan ini menjaga urutan v1 saat seluruh penyesuaian bernilai nol.
+Gunakan kemiripan audio sebagai dasar dan personalisasi sebagai pengali terbatas. Kemiripan section v1 berasal dari dot product vektor ternormalisasi dan dapat bernilai negatif. Petakan rentangnya secara tetap ke `[0, 1]` agar penalti selalu menurunkan skor. Pemetaan ini menjaga urutan v1 saat penyesuaian dan variasi bernilai nol.
 
 ```text
 embedding_similarity = (clamp(section_similarity, -1, 1) + 1) / 2
-adjustment = clamp(weighted_signal_sum, -max_penalty, max_boost)
+adjustment = clamp(catalogue_adjustment + listening_adjustment + context_adjustment, -0.10, 0.10)
 ranking_score = embedding_similarity × (1 + adjustment)
+up_next_score = ranking_score + batch_jitter
 ```
 
-`max_penalty` harus di bawah `1` agar faktor pengali tetap positif. Angka `±0,10` bisa dipakai sebagai contoh pilot. Kemiripan `0,80` dengan penyesuaian `+0,05` menghasilkan `0,84`. Dengan penyesuaian `−0,05`, hasilnya `0,76`. `ranking_score` dipakai untuk pengurutan dan dapat melebihi `1`. Jika nilai akhir sama, prioritaskan kemiripan audio, lalu jarak arousal dan YouTube ID.
+Batasi total penyesuaian ke **±10%** untuk pilot. Kemiripan `0,80` dengan penyesuaian `+5%` menghasilkan `0,84` sebelum jitter. Dengan penyesuaian `−5%`, hasilnya `0,76`. Persentase berikut adalah kontribusi aditif terhadap `adjustment`. Skor akhir dipakai untuk pengurutan dan dapat melebihi `1`.
 
-| Sinyal awal | Perlakuan |
+#### Nilai awal pilot · Catalogue
+
+| Sinyal | Tetap | Perubahan terakhir dan waktu paruh |
+| --- | --- | --- |
+| Collections | `+1,0%` saat menjadi anggota, `−2,0%` setelah penghapusan eksplisit, `0%` di luar Collections secara default | Tambah `+1,2%`, hapus `−1,2%`. Waktu paruh 14 hari. |
+| Favorites | `+2,0%` saat favorit, `0%` saat tidak aktif | Tambah `+1,8%`, hapus `−1,8%`. Waktu paruh 14 hari. |
+| Playlist | Maksimum `+1,0%` dengan diminishing return. Rumus `0.01 × (1 − 2^−n)` dengan `n` jumlah playlist unik aktif. | Tambah `+0,6%`, hapus `−0,6%` per playlist. Waktu paruh 7 hari. Jumlah kontribusi decay playlist dibatasi ke `±1,2%`. |
+| **Don't recommend this track** | Filter tegas per YouTube ID untuk Up Next lokal, tersedia lewat menu trek di luar Collections. Pengguna dapat membatalkannya. Pencarian dan putar manual tetap tersedia. | Tanpa decay. |
+
+Untuk perubahan katalog, `kontribusi = nilai_awal × 2^(−umur_hari / waktu_paruh_hari)`. Gunakan waktu kejadian dalam UTC, lalu jadikan kontribusi nol saat umurnya mencapai 90 hari. Simpan transisi efektif terakhir per jenis keanggotaan dan `playlistId`. Add lalu remove pada playlist yang sama mengganti kontribusi positif dengan negatif. Batasi jumlah seluruh sinyal Catalogue ke **±7%** sebelum menjumlahkannya dengan sinyal lain.
+
+Setiap perubahan tetap tercatat sendiri. Menghapus trek favorit dari Collections dapat memicu `collection_remove`, `favorite_remove`, dan beberapa `playlist_remove` dengan satu `actionId`. Terapkan setiap perubahan, termasuk cascade yang benar-benar mengubah keanggotaan, dan deduplikasi lewat identitas event. Batas kelompok mengendalikan skor akhirnya. Undo memulihkan status serta transisi efektif sebelumnya sejauh masih dalam jendela decay. Undo perlu merujuk aksi yang dibalik agar pemulihan tidak menghasilkan bonus penambahan baru atau menimpa aksi independen yang lebih baru. Penambahan kembali secara eksplisit menghapus penanda dikeluarkan dari Collections. Bootstrap dan restore baseline mengisi status tetap tanpa membuat sinyal baru masuk. [Kontrak Events History](EVENTS_HISTORY.md)
+
+#### Nilai awal pilot · Listening dan konteks
+
+| Sinyal | Default dan perlakuan |
 | --- | --- |
-| Favorit | Gunakan status Catalogue saat ini sebagai sinyal eksplisit. Status Collections dapat dibandingkan sebagai sinyal terpisah saat evaluasi. |
-| Histori 7 dan 30 hari | Gunakan completion atau skip yang memenuhi syarat dengan bobot kepercayaan sesuai jumlah sesi. Dekatkan pengaruh ke nol ketika bukti masih sedikit. Dengan definisi awal, rasio completion dan skip saling melengkapi, jadi pakai salah satu atau satu komponen gabungan. |
-| Trek yang baru didengar | Pertahankan pengecualian antrean v1. Uji pengaruh waktu putar terakhir untuk trek di luar daftar pengecualian jika hasil masih terlalu sering berulang. |
-| Histori kosong | Komponen perilaku bernilai nol. Jika semua sinyal personal netral, urutan mengikuti v1. |
+| Putar terbaru dengan diminishing return | Maksimum `+2,0%`. Sesi memenuhi ambang jika waktu dengar mencapai `min(30 detik, 40% durasi)`, atau 30 detik jika durasi belum diketahui. Hitung `p` sebagai jumlah sesi yang memenuhi syarat dalam 30 hari laporan, dengan bobot harian `2^(−umur_hari / 7)`. Bonus `0.02 × (1 − 2^(−p / 3))`. Satu sesi baru memberi sekitar `+0,41%` dan tiga sesi baru memberi `+1,0%`. Akhir estimasi dan sesi gagal tidak menyumbang bonus ini. |
+| Jarang atau belum diputar | Maksimum `+1,0%`, mulai setelah 14 hari sejak pemutaran terakhir. Untuk trek yang belum diputar, gunakan usia keanggotaan Collections. Pakai tanggal pertama kali keanggotaan tercatat jika tanggal tambah tidak diketahui. Trek luar Collections yang belum diputar memberi nol. Bonus `0.01 × (1 − 2^(−max(0, umur_hari − 14) / 14))`, sehingga pada hari ke-28 nilainya `+0,5%`. Hanya untuk kandidat dalam selisih `0,03` dari kemiripan audio terbaik di batch yang memenuhi syarat, tanpa penanda penghapusan dan tanpa skip manual pada sesi terakhir yang dapat dinilai. |
+| Tiga sesi terakhir | `+1,0%` per selesai alami dan `−1,0%` per `manual_next` yang memenuhi syarat. Rentang `−3,0%` sampai `+3,0%`. Ambil maksimal tiga sesi yang benar-benar mulai dan sudah ditutup, berdasarkan waktu mulai dan sequence untuk memutus seri. Sesi error, ditutup, atau dipulihkan memberi nol dan tetap menempati slot. Sampel tunggal otomatis punya pengaruh terbatas. |
+| Sepuluh antrean terakhir yang memuat trek | Per `queueId` unik, `+0,30%` untuk penambahan trek eksplisit, `+0,15%` untuk saran Up Next yang dipilih langsung, `+0,05%` untuk saran yang dikonsumsi otomatis dan mencapai ambang dengar. Penambahan sebagai bagian dari playlist atau batch memberi `0%`. Jika satu trek muncul beberapa kali dalam antrean yang sama, gunakan kontribusi tertinggi yang berlaku. Dengan sepuluh antrean, batasnya `+3,0%`. Pemulihan entri lewat Undo mengembalikan kontribusi sebelumnya. |
+| Cooldown setelah diputar | `−2,5%` saat baru diputar, berkurang linear hingga nol setelah 24 jam. Pengecualian v1 untuk antrean aktif dan saran terbaru tetap berlaku. Cooldown memengaruhi trek yang masih lolos pengecualian tersebut. |
 
-Hitung skor dari satu pembacaan statistik per kandidat dan perbarui hanya saat membuat batch Up Next baru. Pertahankan saran yang sudah dipublikasikan saat statistik berubah. Bandingkan v1 dan v2 dengan seed dan kandidat yang sama. Catat kemiripan, kontribusi tiap sinyal, faktor pengali, dan pergeseran ranking selama evaluasi. Verifikasi urutan dengan histori kosong, penalty pada kemiripan mentah negatif, sampel kecil, dan penyesuaian yang mencapai batas. Bobot dan batas produksi ditentukan setelah evaluasi.
+Simpan jumlah sesi yang mencapai ambang dengar per hari untuk bonus putar terbaru. Jendela 7 dan 30 hari tetap bisa dipakai untuk pelaporan dan evaluasi. Default scoring menggunakan satu jendela 30 hari berbobot sehingga bukti yang sama tidak dihitung lagi lewat komponen 7 hari terpisah. Urutkan sepuluh antrean unik berdasarkan waktu terakhir trek masuk ke masing-masing antrean, lalu gunakan `sequence` untuk memutus seri. Rapikan kontrak `queue_add` sebelum mengaktifkan sinyal antrean. `source: up_next` saat ini dipakai untuk pemilihan manual dan konsumsi otomatis. Simpan pemicu yang stabil beserta konteks penambahan trek tunggal atau kelompok. Next pada ujung antrean yang membuat aplikasi memilih saran tetap dihitung sebagai konsumsi otomatis. Gunakan `queueEntryId` untuk menghubungkan konsumsi dengan sesi dengarnya. Event lama tanpa rincian yang diperlukan memberi kontribusi antrean nol saat pengisian awal. [Kontrak event antrean](EVENTS_HISTORY.md#playback-dan-antrean)
+
+#### Variasi batch Up Next
+
+Tambahkan jitter **±0,005 poin skor** hanya saat membentuk batch. Turunkan satu nilai pseudorandom stabil per kandidat dari ID batch dan YouTube ID. Jitter diterapkan setelah filter kelayakan dan scoring, sebelum mengambil 25 saran. Dua kandidat dengan selisih skor lebih dari `0,010` tidak dapat bertukar urutan karena jitter. Jika skor akhir tepat sama, gunakan skor sebelum jitter, kemiripan audio, jarak arousal, lalu YouTube ID. Pertahankan batch yang sudah dipublikasikan dan gunakan ID batch yang sama untuk retry permintaan. Refill mendapat ID baru. [Referensi re-ranking](https://developers.google.com/machine-learning/recommendation/overview/types#re-ranking)
+
+#### Evaluasi default
+
+Bandingkan baseline v1, multiplier saja, dan multiplier dengan jitter dari seed dan kandidat yang sama. Catat kemiripan, kontribusi tiap sinyal dan pembatasnya, jitter, serta pergeseran ranking. Periksa hasil untuk histori kosong, satu sesi, autoplay yang belum sempat didengar, pembatalan aksi, dan batas waktu decay. Uji bahwa retry stabil dan semua filter tetap berlaku saat jitter aktif. Nilai di atas adalah usulan default pilot. Pilih nilai produksi setelah evaluasi.
 
 ## Milestone dan kriteria selesai
 
