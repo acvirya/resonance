@@ -899,33 +899,17 @@ impl Worker {
         else {
             return Ok(false);
         };
-        let temp = if job.temporary && job.sha.is_none() {
-            self.display("Downloading for analysis", None);
-            let downloads = app.state::<Downloads>();
-            let transfer =
-                tokio::time::timeout(Duration::from_secs(900), downloads.analysis_audio(&job.id));
-            tokio::pin!(transfer);
-            loop {
-                tokio::select! {
-                    result=&mut transfer=>break result.map_err(|_|"Temporary download timed out".into()).and_then(|r|r),
-                    _=tokio::time::sleep(Duration::from_millis(500))=>{
-                        if self.cancelled() {break Ok(None);}
-                    }
-                }
-            }
-        } else {
-            Ok(None)
-        };
+        let temp = self.temporary_audio(app, catalogue, &job).await;
         let config = self.model_config(&settings).await;
         let worker = self.clone();
         catalogue
             .run(move |cat| {
-                match temp.and_then(|temp| {
-                    if worker.cancelled() {
-                        return Ok(false);
-                    }
+                let result = if worker.cancelled() {
+                    Ok(false)
+                } else {
                     worker.extract(&cat, &job, temp, &settings, config)
-                }) {
+                };
+                match result {
                     Ok(true) => Ok(true),
                     Ok(false) => {
                         store::stop_job(&cat.connect()?, &job, None)?;
@@ -938,6 +922,40 @@ impl Worker {
                 }
             })
             .await
+    }
+
+    async fn temporary_audio<R: Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+        catalogue: &Catalogue,
+        job: &Job,
+    ) -> Result<Option<tempfile::NamedTempFile>> {
+        if !job.temporary || job.sha.is_some() || self.cancelled() {
+            return Ok(None);
+        }
+        let id = job.id.clone();
+        let local = catalogue
+            .run(move |cat| Ok(store::durable(&cat, &id)?.is_some()))
+            .await?;
+        if local || self.cancelled() {
+            return Ok(None);
+        }
+
+        self.display("Downloading for analysis", None);
+        let downloads = app.state::<Downloads>();
+        let transfer =
+            tokio::time::timeout(Duration::from_secs(900), downloads.analysis_audio(&job.id));
+        tokio::pin!(transfer);
+        loop {
+            tokio::select! {
+                result = &mut transfer => return result.map_err(|_| "Temporary download timed out")?,
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                    if self.cancelled() {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
     }
 
     fn check_budget(&self, settings: &Settings, temperature: Option<u8>) -> Result<bool> {
@@ -978,24 +996,11 @@ impl Worker {
         &self,
         cat: &Catalogue,
         job: &Job,
-        temp: Option<tempfile::NamedTempFile>,
+        temp: Result<Option<tempfile::NamedTempFile>>,
         settings: &Settings,
         config: ModelConfig,
     ) -> Result<bool> {
-        let durable = store::durable(cat, &job.id)?;
-        let (sha, path) = match (durable, temp.as_ref()) {
-            (Some((sha, path)), _) => (sha, path),
-            (None, Some(file)) => (hash(file.path())?, file.path().to_path_buf()),
-            _ => {
-                let db = cat.connect()?;
-                db.execute(
-                    "INSERT OR IGNORE INTO feature_dirty(youtube_id) VALUES(?1)",
-                    [&job.id],
-                )
-                .map_err(err)?;
-                return Err("The complete audio is no longer available".into());
-            }
-        };
+        let (sha, path) = extraction_source(cat, &job.id, &temp)?;
         if job.sha.as_ref().is_some_and(|value| value != &sha) {
             return Err("The analysis source changed".into());
         }
@@ -1061,6 +1066,27 @@ impl Worker {
         store::publish(cat, job, &sha, output)?;
         Ok(true)
     }
+}
+
+fn extraction_source(
+    cat: &Catalogue,
+    id: &str,
+    temporary: &Result<Option<tempfile::NamedTempFile>>,
+) -> Result<(String, PathBuf)> {
+    // A playback download may have finished since the worker claimed this job.
+    if let Some(asset) = store::durable(cat, id)? {
+        return Ok(asset);
+    }
+    if let Some(file) = temporary.as_ref().map_err(Clone::clone)? {
+        return Ok((hash(file.path())?, file.path().to_path_buf()));
+    }
+    cat.connect()?
+        .execute(
+            "INSERT OR IGNORE INTO feature_dirty(youtube_id) VALUES(?1)",
+            [id],
+        )
+        .map_err(err)?;
+    Err("The complete audio is no longer available".into())
 }
 
 fn runtime_override() -> Option<PathBuf> {
@@ -1174,6 +1200,38 @@ fn save_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_a_local_asset_published_after_a_temporary_download_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(root.path()).unwrap();
+        let id = "track000001";
+        catalogue
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO tracks(youtube_id,json,title,artist,album,duration)
+                 VALUES(?1,'{}','Song','','',30)",
+                [id],
+            )
+            .unwrap();
+        let storage = catalogue.storage();
+        let failure = Err("Temporary download timed out".into());
+        assert_eq!(
+            extraction_source(&catalogue, id, &failure).unwrap_err(),
+            "Temporary download timed out"
+        );
+
+        let staged = storage.stage().unwrap();
+        std::fs::write(staged.path(), b"saved audio").unwrap();
+        let asset = storage
+            .publish(id, staged.path(), "wav", "audio/wav", false, 0, None)
+            .unwrap();
+
+        let (sha, path) = extraction_source(&catalogue, id, &failure).unwrap();
+        assert_eq!(sha, asset.sha256);
+        assert_eq!(std::fs::read(path).unwrap(), b"saved audio");
+    }
 
     #[test]
     fn resumes_only_the_contiguous_prefix_for_the_current_backend() {
