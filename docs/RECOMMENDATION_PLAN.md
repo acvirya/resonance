@@ -18,10 +18,11 @@ Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live versi
 | Media Storage | Audio terbit, hash, generasi aset, akses baca, cache, unduhan, dan ketersediaan offline. |
 | Downloads | Transfer audio yang diminta pengguna, termasuk transfer sementara untuk analisis. |
 | Audio Feature Extractor | Antrean analisis, preprocessing, inferensi, dan penyimpanan hasil berversi. |
+| Events Log | Proyeksi sesi, interaksi antrean, dan transisi keanggotaan. Menyediakan snapshot riwayat per batch. |
 | Recommendation | Kelayakan kandidat, dua tahap ranking, serta diagnosis hasil. |
 | Playback | Seed, batch Up Next, konsumsi saran, aturan shuffle dan repeat, serta pembatalan request lama. |
 
-Recommendation membaca proyeksi karakteristik dan status katalog. Playback menjalankan hasilnya melalui kontrol queue yang sudah ada. Queue Drawer menyediakan pilihan sumber **Offline** dan **Radio**. Kedua sumber menggunakan alur Up Next, deduplikasi, dan pembatalan ketika antrean diganti. [Arsitektur radio saat ini](ARCHITECTURE.md#ui-playback-dan-desktop)
+Recommendation membaca karakteristik, pengaturan, dan status katalog dalam satu snapshot SQLite. Untuk V2, Events Log menyediakan snapshot terpisah dari proyeksi listening yang sudah diverifikasi. Recommendation menghitung decay dan skor dari sinyal tersebut. V1 menangani batch ketika riwayat belum siap atau gagal dibaca. Playback menjalankan hasil ranking melalui kontrol queue yang sudah ada. Queue Drawer menyediakan pilihan sumber **Offline** dan **Radio**. Kedua sumber menggunakan alur Up Next, deduplikasi, dan pembatalan ketika antrean diganti. [Arsitektur radio saat ini](ARCHITECTURE.md#ui-playback-dan-desktop)
 
 ```mermaid
 flowchart LR
@@ -29,6 +30,7 @@ flowchart LR
     Media -->|Audio lengkap dan hash| Extractor["Audio Feature Extractor"]
     Extractor --> Store["Karakteristik audio berversi"]
     Catalogue["Catalogue"] -->|Identitas dan status trek| Recommendation
+    Events["Events Log"] -->|Sinyal listening terverifikasi| Recommendation
     Store --> Recommendation
     Playback -->|Seed dan pengecualian sesi| Recommendation
     Recommendation -->|Hingga 25 trek| UpNext["Up Next"]
@@ -86,7 +88,7 @@ Jalankan pemeriksaan dalam batch dengan transaksi pendek dan cursor yang tersimp
 
 Gunakan **ONNX Runtime** dengan graf **MERT-95M FP16** pada GPU yang lolos uji kompatibilitas. Ekspor keluaran L6–L10 yang dipakai v1. Untuk CPU, siapkan graf FP32 dari checkpoint yang sama dan jalankan fallback dengan batas thread CPU. Validasi kesetaraan output dan ranking terhadap referensi Python sebelum hasil dari kedua backend boleh dibandingkan dalam ruang embedding yang sama. Pooling dan penghitungan probe menggunakan FP32. Presisi penyimpanan embedding diuji tersendiri. [Presisi FP16 di ONNX Runtime](https://onnxruntime.ai/docs/performance/model-optimizations/float16.html) · [Execution providers](https://onnxruntime.ai/docs/execution-providers/)
 
-Producer membaca PCM dari FFmpeg, menormalisasi chunk, dan menyiapkan FP16 ketika memakai CUDA. Worker inferensi mengambil batch berurutan. Kanal menampung satu batch siap dan memberi tekanan balik jika inferensi tertinggal. Audio dibaca per chunk dan pembatalan menghentikan decoder serta menyimpan checkpoint chunk yang selesai. Saat antrean masih siap, worker segera mengambil trek berikutnya setelah publikasi berhasil. Pemeriksaan baterai, suhu, dan cooldown tetap berlaku sebelum inferensi.
+Producer membaca PCM dari FFmpeg, menormalisasi chunk, dan menyiapkan FP16 ketika memakai CUDA. Worker inferensi mengambil batch berurutan. Kanal menampung satu batch siap dan memberi tekanan balik jika inferensi tertinggal. Audio dibaca per chunk dan pembatalan menghentikan decoder serta menyimpan checkpoint chunk yang selesai. Resume memakai urutan chunk tanpa celah dari awal audio dengan hash, profil, dan backend yang sama. Saat antrean masih siap, worker segera mengambil trek berikutnya setelah publikasi berhasil. Pemeriksaan baterai, suhu, dan cooldown tetap berlaku sebelum inferensi.
 
 | Artefak di `MERT-95M-Analysis` | Keluaran |
 | --- | --- |
@@ -143,6 +145,7 @@ Rentang dihitung ulang dari seed tiap batch. Ini menahan perubahan besar relatif
 - Ketika sumber berubah, batalkan request Up Next sebelumnya dan buang saran lama yang belum dikonsumsi. Tentukan batch untuk sumber baru dari trek yang sedang diputar, atau tunggu playback berikutnya jika belum ada seed. Pertahankan Playing Tracks, posisi, dan entri aktif. Abaikan hasil asinkron dari sumber sebelumnya, termasuk saat switch digunakan berulang kali.
 - Saat rekomendasi offline dinonaktifkan dari Settings, posisi **Offline** tidak bisa dipilih dan UI menunjukkan cara mengaktifkannya. Jika sumber aktif dinonaktifkan, kembali ke **Radio**. Untuk hasil lokal kosong, usulannya adalah tampilkan alasan di Up Next dan biarkan pengguna memilih Radio.
 - Mode **Offline** menghitung rekomendasi di perangkat dan tetap mengizinkan streaming saat perangkat online. Contohnya, karakteristik yang dipertahankan setelah Delete Download masih dapat menghasilkan saran yang diputar lewat streaming. Ketika perangkat offline, aturan ketersediaan Playback membatasi pemutaran ke audio setempat.
+- Playback memeriksa kembali kelayakan saran lokal saat memulihkan sesi dan sebelum saran masuk Playing Tracks. Validasi menjaga urutan saran yang masih memenuhi syarat dan membuang kandidat yang dihapus, dikecualikan, kedaluwarsa, atau memakai karakteristik dari aset lama.
 
 ### Settings · Recommendation System
 

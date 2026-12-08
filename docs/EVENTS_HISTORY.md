@@ -1,6 +1,6 @@
-# Events History v1
+# Events History
 
-Resonance menyimpan kejadian mentah di profil perangkat. **Settings → Events Log** menampilkan aksi terbaru, identitas aksi, dan urutan event di dalamnya. Log mencakup trek YouTube di dalam dan di luar Collections. Personalisasi v2 dan agregasi statistik memiliki rancangan terpisah.
+Resonance menyimpan kejadian mentah di profil perangkat. **Settings → Events Log** menampilkan aksi terbaru, identitas aksi, dan urutan event di dalamnya. Log mencakup trek YouTube di dalam dan di luar Collections. Events Log juga memproyeksikan kejadian untuk statistik listening dan ranking Up Next V2.
 
 ## Identitas dan urutan
 
@@ -59,9 +59,9 @@ Penghapusan dari Collections dapat menghasilkan `collection_remove`, `favorite_r
 | User Preferences | Pengaturan eksplisit dimiliki modul masing-masing. Preferensi native memakai tabel `settings` di `data/local.db`, dan preferensi UI memakai penyimpanan WebView. |
 | Event Logs | `data/events.db` menyimpan event dan indeks aksi. Event katalog masuk ke outbox `local.db` dalam transaksi perubahan katalog. Playback memasukkan batch lewat IPC asinkron. Publisher memindahkan maksimal 512 baris per transaksi dan memakai ID unik untuk deduplikasi saat retry. |
 
-Skema fisik `events.db` memakai SQLite `user_version=1`. Migrasi dari versi 0 mempertahankan urutan dan payload mentah, serta menambah indeks per YouTube ID dan waktu. `schemaVersion` pada event tetap menetapkan kontrak payload. Playback memvalidasi draft saat masuk IPC. Draft individual yang gagal validasi dilaporkan melalui indeks dalam batch. Draft yang valid tetap dipublikasikan, dan kegagalan transaksi penyimpanan tetap dapat dicoba ulang.
+Skema fisik `events.db` memakai SQLite `user_version=3`. Migrasi basis data lama mempertahankan urutan dan payload mentah, menambah indeks per YouTube ID dan waktu, serta menyiapkan tabel proyeksi dan status pemeliharaan. Nomor urut memakai `AUTOINCREMENT` agar cursor proyeksi tetap maju setelah retensi menghapus event. `schemaVersion` pada event tetap menetapkan kontrak payload. Playback memvalidasi draft saat masuk IPC. Draft individual yang gagal validasi dilaporkan melalui indeks dalam batch. Draft yang valid tetap dipublikasikan, dan kegagalan transaksi penyimpanan tetap dapat dicoba ulang.
 
-Pemulihan sesi saat tutup aplikasi, reload renderer, dan startup berikutnya menggunakan checkpoint posisi terakhir. Jika proses berhenti sebelum batch playback mencapai penyimpanan native, event pada batch tersebut bisa hilang. Peristiwa katalog yang sudah commit tetap bisa dipublikasikan dari outbox setelah restart. Riwayat bersifat lokal dan bertahan antarsesi. V1 belum memiliki retensi otomatis, sinkronisasi, atau agregasi.
+Pemulihan sesi saat tutup aplikasi, reload renderer, dan startup berikutnya menggunakan checkpoint posisi terakhir. Jika proses berhenti sebelum batch playback mencapai penyimpanan native, event pada batch tersebut bisa hilang. Peristiwa katalog yang sudah commit tetap bisa dipublikasikan dari outbox setelah restart. Riwayat bersifat lokal dan bertahan antarsesi.
 
 V2 menyimpan raw event selama 90 hari, statistik harian selama 18 bulan kalender, dan total historis per trek tanpa batas waktu. Penghapusan dimulai otomatis setelah verifikasi pengisian awal dan pemulihan backup agregat berhasil. Event katalog yang dihasilkan Undo menyimpan `undoOfActionId` untuk mengembalikan sinyal decay sebelumnya. [Retensi dan agregasi](RECOMMENDATION_PLAN.md#v2--statistik-listening-dan-retensi)
 
