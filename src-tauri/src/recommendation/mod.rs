@@ -62,22 +62,22 @@ pub(crate) async fn recommendation_local(
 }
 
 #[tauri::command]
-pub(crate) async fn recommendation_filter_saved(
+pub(crate) async fn recommendation_filter_candidates(
     catalogue: tauri::State<'_, Catalogue>,
     ids: Vec<String>,
 ) -> Result<Vec<String>> {
     if ids.len() > RESULTS_LIMIT {
-        return Err("Too many saved offline recommendations".into());
+        return Err("Too many offline recommendation candidates".into());
     }
     for id in &ids {
         crate::models::validate_youtube_id(id)?;
     }
     catalogue
-        .run(move |cat| filter_saved(&cat.connect()?, &ids, now()))
+        .run(move |cat| filter_candidates(&cat.connect()?, &ids, now()))
         .await
 }
 
-fn filter_saved(db: &Connection, ids: &[String], timestamp: i64) -> Result<Vec<String>> {
+fn filter_candidates(db: &Connection, ids: &[String], timestamp: i64) -> Result<Vec<String>> {
     let ids = serde_json::to_string(ids).map_err(err)?;
     db.prepare(&format!(
         "SELECT l.youtube_id FROM json_each(:ids) i JOIN feature_links l ON l.youtube_id=i.value
@@ -485,7 +485,7 @@ mod tests {
 
         let ids = ids.map(str::to_owned);
         assert_eq!(
-            filter_saved(&db, &ids, timestamp).unwrap(),
+            filter_candidates(&db, &ids, timestamp).unwrap(),
             ["second00000", "first000000"]
         );
     }

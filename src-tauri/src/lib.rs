@@ -143,7 +143,7 @@ pub fn run() {
             audio_features::recommendation_settings,
             audio_features::recommendation_set_settings,
             recommendation::recommendation_local,
-            recommendation::recommendation_filter_saved,
+            recommendation::recommendation_filter_candidates,
             recommendation::recommendation_excluded,
             recommendation::recommendation_set_excluded,
             #[cfg(any(target_os = "windows", target_os = "linux"))]

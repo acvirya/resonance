@@ -36,11 +36,20 @@ const tracks = ['a', 'b', 'c'].map((id) => ({
   duration: 5,
   filePath: `/${id}`,
 }));
+
+function mockRecommendationAvailability(availableAudio?: (string | undefined)[]) {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'recommendation_filter_candidates' && args && 'ids' in args) return args.ids;
+    if (command === 'available_audio_ids') return availableAudio;
+  });
+}
+
 beforeEach(() => {
   undo.entries = [];
   connectivity.online = true;
   toasts.clear();
-  vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
+  vi.mocked(invoke).mockReset();
+  mockRecommendationAvailability();
   vi.mocked(player.loadTrack).mockResolvedValue(true);
   vi.mocked(player.playbackSample).mockImplementation(() => ({ position: player.currentTime, playedMs: 0 }));
   Reflect.set(player, 'isFinished', false);
@@ -105,6 +114,31 @@ it('consumes local suggestions through the queue only at the end, with manual pl
   expect(queue.currentTrack?.id).toBe('c');
   expect(queue.queue.map((track) => track.id)).toEqual(['a', 'b', 'c']);
   expect(radio.suggestions).toEqual([]);
+});
+
+it('drops ineligible local suggestions before either manual selection or autoplay', async () => {
+  const [seed, stale, eligible] = tracks;
+  const fetchLocal = vi.fn().mockResolvedValue({ tracks: [stale, eligible], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline');
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(seed);
+  await radio.waitForNext();
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'recommendation_filter_candidates' ? [eligible.youtubeId] : undefined,
+  );
+
+  expect(await queue.playRadioTrack(stale)).toBe(false);
+  expect(queue.queue.map((track) => track.id)).toEqual([seed.id]);
+  expect(radio.suggestions).toEqual([eligible]);
+
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'recommendation_filter_candidates' ? [] : undefined,
+  );
+  expect(await queue.playNext()).toBe(false);
+  expect(queue.queue.map((track) => track.id)).toEqual([seed.id]);
+  expect(radio.reason).toBe('noCandidates');
 });
 
 it('seeds local suggestions and records listening only when a paused load starts playing', async () => {
@@ -629,7 +663,7 @@ it.each(['radio', 'offline'] as const)('only promotes %s suggestions with saved 
   await queue.playTrackSolo(tracks[0]);
   await vi.waitFor(() => expect(radio.suggestions).toHaveLength(2));
   connectivity.online = false;
-  vi.mocked(invoke).mockResolvedValue([tracks[0].youtubeId, tracks[2].youtubeId]);
+  mockRecommendationAvailability([tracks[0].youtubeId, tracks[2].youtubeId]);
   Reflect.set(player, 'isFinished', true);
 
   expect(await queue.playNext(true, `youtube:${tracks[0].youtubeId}`)).toBe(true);
@@ -655,7 +689,7 @@ it.each([
   expect(queue.currentTrack?.id).toBe('b');
   expect(radio.suggestions).toEqual([tracks[2]]);
 
-  vi.mocked(invoke).mockResolvedValue([tracks[0].youtubeId, tracks[1].youtubeId, nextBatch.youtubeId]);
+  mockRecommendationAvailability([tracks[0].youtubeId, tracks[1].youtubeId, nextBatch.youtubeId]);
   if (failure === 'unavailable offline') connectivity.online = false;
   if (failure !== 'unavailable offline') vi.mocked(player.loadTrack).mockImplementationOnce(async () => {
     if (failure === 'interrupted by disconnect') connectivity.online = false;
@@ -679,7 +713,7 @@ it('ends local autoplay when none of the batch was played', async () => {
   await queue.playTrackSolo(tracks[0]);
   await radio.waitForNext();
   connectivity.online = false;
-  vi.mocked(invoke).mockResolvedValue([tracks[0].youtubeId]);
+  mockRecommendationAvailability([tracks[0].youtubeId]);
 
   expect(await queue.playNext()).toBe(false);
   expect(queue.currentTrack?.id).toBe('a');

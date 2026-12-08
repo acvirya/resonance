@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { isPlayable } from '$lib/services/tracks';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { recommendationPreferences } from '$lib/recommendation/settings.svelte';
+import { eligibleLocalCandidateIds } from '$lib/recommendation/local-candidates';
 import type { Track } from '$lib/types/music';
 import {
   RADIO_CURSOR_LIMIT, RADIO_MAX_EMPTY_PAGES, RADIO_PROMOTED_LIMIT, RADIO_RECENT_LIMIT, RADIO_VISIBLE_TRACKS,
@@ -226,6 +227,25 @@ export class RadioQueue {
     const updated = this.suggestions.map(project);
     if (updated.some((track, i) => track !== this.suggestions[i])) this.suggestions = updated;
     this.backlog = this.backlog.map(project);
+  }
+
+  async revalidateLocalSuggestions(): Promise<boolean> {
+    const session = this.local;
+    if (!session || !this.suggestions.length) return true;
+    const suggestions = this.suggestions;
+    const checked = new Set(suggestions.map((track) => track.youtubeId));
+    const eligible = await eligibleLocalCandidateIds(suggestions);
+    // A replacement batch can arrive while the catalogue read is in flight.
+    if (session !== this.local || this.suggestions.some((track) => !checked.has(track.youtubeId)))
+      return false;
+    const remaining = this.suggestions.filter((track) => eligible.has(track.youtubeId!));
+    if (remaining.length === this.suggestions.length) return true;
+    this.suggestions = remaining;
+    if (!remaining.length) {
+      this.reason = 'noCandidates';
+      this.phase = 'empty';
+    }
+    return true;
   }
 
   take(track: Track): Track | undefined {

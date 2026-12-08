@@ -263,6 +263,17 @@ export class QueueStore {
     this.offlineSources = available;
     return true;
   }
+
+  private async revalidateSuggestions(): Promise<boolean> {
+    try {
+      const generation = this.generation;
+      return await this.radio.revalidateLocalSuggestions() && generation === this.generation;
+    } catch (error) {
+      toasts.show(`Could not check offline recommendations: ${String(error)}`);
+      return false;
+    }
+  }
+
   private available(track: Track): boolean {
     return connectivity.online || this.offlineSources.has(track.youtubeId ?? '');
   }
@@ -801,6 +812,7 @@ export class QueueStore {
   private async advanceRadio(current: Track, automatic: boolean, action: Action): Promise<boolean> {
     const generation = this.generation;
     if (this.radio.suggestions.length && !(await this.refreshOffline(this.radio.suggestions))) return false;
+    if (!(await this.revalidateSuggestions())) return false;
     const recommendation = this.nextRadioTrack(action);
     if (recommendation) return this.tryRecommendation(recommendation, generation, automatic, action);
 
@@ -816,6 +828,7 @@ export class QueueStore {
       if (repeated) return this.loadAndCommit(repeated, action, 'repeat', false);
       const upcoming = this.chooseNext(current, automatic, true, action);
       if (upcoming) return this.loadAndCommit(upcoming, action, 'next', true, 0, automatic ? undefined : 'manual_next');
+      if (!(await this.revalidateSuggestions())) return false;
       const refreshed = this.nextRadioTrack(action);
       if (refreshed) return this.tryRecommendation(refreshed, generation, automatic, action);
     }
@@ -835,7 +848,8 @@ export class QueueStore {
 
   playRadioTrack(track: Track): Promise<boolean> {
     const action = this.events.history.action('Play from Up Next');
-    return this.serialize(() => {
+    return this.serialize(async () => {
+      if (!(await this.revalidateSuggestions())) return false;
       if (this.isShuffled && !this.shuffleCycleStarted && this.currentTrack)
         this.chooseNext(this.currentTrack, true, false);
       return this.promoteRadioTrack(track, action, 'suggestion', 'direct_play');
