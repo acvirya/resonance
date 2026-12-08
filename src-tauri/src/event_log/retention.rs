@@ -158,6 +158,16 @@ fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result
     )
     .map_err(err)?;
     let tx = db.transaction().map_err(err)?;
+    let cursor: i64 = tx
+        .query_row("SELECT cursor FROM source.aggregation_state", [], |row| {
+            row.get(0)
+        })
+        .map_err(err)?;
+    if backup_cursor(path).is_ok_and(|saved| saved > cursor) {
+        return Err(
+            "The listening history backup contains newer events than the current database.".into(),
+        );
+    }
     if first_run {
         let verified: bool = tx
             .query_row(
@@ -186,7 +196,6 @@ fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result
     db.close().map_err(|(_, error)| err(error))?;
     temp.as_file().sync_all().map_err(err)?;
     restored_copy(temp.path())?;
-    let cursor = backup_cursor(temp.path())?;
     temp.persist(path).map_err(err)?;
     Ok(cursor)
 }

@@ -325,6 +325,43 @@ fn resumed_retention_only_prunes_events_covered_by_its_backup() {
 }
 
 #[test]
+fn preserves_the_verified_backup_when_the_live_history_is_recreated() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let backup = root.path().join("data/listening-aggregates.backup.db");
+    let events = root.path().join("data/events.db");
+    let timestamp = now();
+
+    catalogue.remember(track(0), "favorite").unwrap();
+    log.publish().unwrap();
+    log.aggregate().unwrap();
+    retention::maintain(&mut log.connect().unwrap(), &backup, timestamp).unwrap();
+    let saved = std::fs::read(&backup).unwrap();
+
+    std::fs::rename(&events, events.with_extension("previous.db")).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let mut db = log.connect().unwrap();
+    let error = retention::maintain(&mut db, &backup, timestamp + aggregation::DAY_MS).unwrap_err();
+    assert!(error.contains("newer events"));
+    assert_eq!(std::fs::read(&backup).unwrap(), saved);
+    let state = db
+        .query_row(
+            "SELECT verified_at,raw_pruned_before,maintenance_error FROM aggregation_state",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, Option<i64>>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(state, (None, 0, error));
+}
+
+#[test]
 fn preserves_the_previous_decay_transition_when_catalogue_action_is_undone() {
     let root = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::new(root.path()).unwrap();
