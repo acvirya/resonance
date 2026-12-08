@@ -1079,20 +1079,31 @@ fn runtime_override() -> Option<PathBuf> {
 fn load_progress(db: &Connection, job: &Job, sha: &str, backend: &str) -> Result<Vec<Chunk>> {
     let mut query = db
         .prepare(
-            "SELECT samples,pooled FROM feature_progress WHERE youtube_id=?1
+            "SELECT chunk_index,samples,pooled FROM feature_progress WHERE youtube_id=?1
         AND profile=?2 AND audio_sha=?3 AND backend=?4 ORDER BY chunk_index LIMIT ?5",
         )
         .map_err(err)?;
     let rows = query
         .query_map(
             params![job.id, PROFILE, sha, backend, MAX_CHUNKS as i64],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            },
         )
         .map_err(err)?;
     let mut chunks = Vec::new();
     for row in rows {
-        let (samples, blob) = row.map_err(err)?;
-        if samples != CHUNK_SAMPLES as i64 || blob.len() != POOLED * 4 {
+        let (index, samples, blob) = row.map_err(err)?;
+        // Another backend can replace only part of a checkpoint. The decoder
+        // skips a prefix of the input, so later rows cannot fill a gap in it.
+        if index != chunks.len() as i64
+            || samples != CHUNK_SAMPLES as i64
+            || blob.len() != POOLED * 4
+        {
             break;
         }
         chunks.push(Chunk {
@@ -1163,6 +1174,55 @@ fn save_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resumes_only_the_contiguous_prefix_for_the_current_backend() {
+        let root = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(root.path()).unwrap();
+        let db = catalogue.connect().unwrap();
+        let id = "track000001";
+        db.execute(
+            "INSERT INTO tracks(youtube_id,json,title,artist,album,duration)
+             VALUES(?1,'{}','Song','','',30)",
+            [id],
+        )
+        .unwrap();
+        let job = Job {
+            id: id.into(),
+            sha: Some("audio".into()),
+            temporary: false,
+            attempts: 0,
+        };
+        db.execute(
+            "INSERT INTO feature_jobs(youtube_id,profile,audio_sha,state) VALUES(?1,?2,'audio','running')",
+            params![id, PROFILE],
+        )
+        .unwrap();
+        for (index, backend) in [(0, "cpu"), (1, "cuda"), (2, "cpu")] {
+            db.execute(
+                "INSERT INTO feature_progress VALUES(?1,?2,'audio',?3,?4,?5,zeroblob(?6))",
+                params![
+                    id,
+                    PROFILE,
+                    backend,
+                    index,
+                    CHUNK_SAMPLES as i64,
+                    (POOLED * 4) as i64
+                ],
+            )
+            .unwrap();
+        }
+
+        assert_eq!(load_progress(&db, &job, "audio", "cpu").unwrap().len(), 1);
+        assert!(
+            load_progress(&db, &job, "audio", "cuda")
+                .unwrap()
+                .is_empty()
+        );
+        db.execute("UPDATE feature_progress SET backend='cpu'", [])
+            .unwrap();
+        assert_eq!(load_progress(&db, &job, "audio", "cpu").unwrap().len(), 3);
+    }
 
     #[test]
     fn cancelling_a_cooldown_stops_the_drain_but_preserves_the_safety_gate() {
