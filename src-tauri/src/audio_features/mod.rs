@@ -4,13 +4,15 @@ mod analysis;
 mod codec;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod extractor;
-mod personalization;
-pub(crate) mod ranking;
 mod settings;
 mod store;
 
+#[cfg(test)]
+pub(crate) use codec::{Precision, encode as encode_sections};
+pub(crate) use codec::{Section, decode as decode_sections};
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use extractor::Worker;
+pub(crate) use settings::{RankingVersion, Settings};
 pub(crate) use store::install;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use store::interaction;

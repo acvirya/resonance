@@ -1,18 +1,18 @@
-use super::{
-    PROFILE, Result,
-    codec::{self, Section},
-    personalization::{self, Signals},
-    settings::{RankingVersion, Settings},
-};
+//! Candidate eligibility and ranking for on-device Up Next batches.
+mod personalization;
+
 use crate::{
+    audio_features::{PROFILE, RankingVersion, Section, Settings, decode_sections},
     catalogue::Catalogue,
     models::Track,
     persistence::{err, now},
 };
+use personalization::Signals;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
+type Result<T> = std::result::Result<T, String>;
 const CANDIDATE_LIMIT: usize = 500;
 const RESULTS_LIMIT: usize = 25;
 
@@ -102,7 +102,7 @@ fn rank_snapshot(
     let Some((arousal, class, seed_blob)) = seed_data else {
         return Ok(LocalResponse::empty("seedUnavailable"));
     };
-    let Ok(seed_vectors) = codec::decode(&seed_blob) else {
+    let Ok(seed_vectors) = decode_sections(&seed_blob) else {
         return Ok(LocalResponse::empty("seedUnavailable"));
     };
     excluded.push(seed.into());
@@ -141,7 +141,7 @@ fn rank_snapshot(
         let blob = vectors
             .query_row(params![PROFILE, sha], |r| r.get::<_, Vec<u8>>(0))
             .map_err(err)?;
-        if let Ok(sections) = codec::decode(&blob) {
+        if let Ok(sections) = decode_sections(&blob) {
             let raw_similarity = f64::from(score(&seed_vectors, &sections));
             let similarity = (raw_similarity.clamp(-1.0, 1.0) + 1.0) / 2.0;
             ranked.push(Candidate {
@@ -329,8 +329,7 @@ fn score(a: &[Section], b: &[Section]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio_features::SECTION_WIDTH;
-    use codec::Precision;
+    use crate::audio_features::{Precision, SECTION_WIDTH, encode_sections};
     fn section(value: f32, duration: u64) -> Section {
         let mut vector = vec![0.; SECTION_WIDTH];
         vector[0] = value;
@@ -357,7 +356,7 @@ mod tests {
     ) {
         let track=serde_json::json!({"id":id,"youtubeId":id,"title":id,"duration":30,"source":"youtube","inLibrary":true}).to_string();
         db.execute("INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library) VALUES(?1,?2,?1,'','',30,1)",params![id,track]).unwrap();
-        let vectors = codec::encode(&[section(value, 100)], Precision::F32).unwrap();
+        let vectors = encode_sections(&[section(value, 100)], Precision::F32).unwrap();
         db.execute(
             "INSERT INTO feature_payloads VALUES(?1,?2,?3,?4,'{}',X'',?5)",
             params![id, profile, arousal, class, vectors],
@@ -404,7 +403,7 @@ mod tests {
         .unwrap();
         let before = rank(&cat, seed, vec![], true).unwrap();
         assert_eq!(before.tracks[0].youtube_id.as_deref(), Some(legacy));
-        crate::audio_features::store::install(&mut db).unwrap();
+        crate::audio_features::install(&mut db).unwrap();
         assert!(rank(&cat, seed, vec![], true).unwrap().tracks.is_empty());
     }
 

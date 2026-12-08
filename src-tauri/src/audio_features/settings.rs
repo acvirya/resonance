@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum RankingVersion {
+pub(crate) enum RankingVersion {
     V1,
     #[default]
     V2,
@@ -31,7 +31,7 @@ pub(crate) enum Schedule {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
     pub offline_enabled: bool,
-    pub(super) ranking_version: RankingVersion,
+    pub ranking_version: RankingVersion,
     pub extraction_enabled: bool,
     // The old useGpu value was saved even if the user never changed the CPU default.
     pub prefer_gpu: bool,
@@ -72,14 +72,14 @@ const KEY: &str = "recommendation.settings.v1";
 pub(super) const NEXT_RUN: &str = "recommendation.nextRun.v1";
 
 impl Settings {
-    pub(super) fn read(db: &Connection) -> Result<Self> {
+    pub(crate) fn read(db: &Connection) -> Result<Self> {
         get(db, KEY)?.map_or_else(
             || Ok(Self::default()),
             |value| serde_json::from_str(&value).map_err(|error| error.to_string()),
         )
     }
 
-    pub(super) fn write(&self, db: &Connection) -> Result<()> {
+    pub(crate) fn write(&self, db: &Connection) -> Result<()> {
         self.validate()?;
         put(
             db,
