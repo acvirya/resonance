@@ -573,7 +573,8 @@ pub(super) fn publish(catalogue: &Catalogue, job: &Job, sha: &str, output: Outpu
         return Err("The analysis source changed".into());
     }
     tx.execute(
-        "INSERT OR IGNORE INTO feature_payloads VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        "INSERT INTO feature_payloads VALUES(?1,?2,?3,?4,?5,?6,?7)
+         ON CONFLICT(audio_sha,profile) DO NOTHING",
         params![
             sha,
             PROFILE,
@@ -585,7 +586,9 @@ pub(super) fn publish(catalogue: &Catalogue, job: &Job, sha: &str, output: Outpu
         ],
     )
     .map_err(err)?;
-    link_payload(&tx, &job.id, sha, expires)?;
+    if !link_payload(&tx, &job.id, sha, expires)? {
+        return Err("The extracted audio features could not be linked".into());
+    }
     tx.execute(
         "DELETE FROM feature_jobs WHERE youtube_id=?1 AND profile=?2",
         params![job.id, PROFILE],
@@ -677,6 +680,30 @@ mod tests {
         install(&mut db).unwrap();
         asset(&cat, &db, A, &"b".repeat(64));
         assert_eq!(membership_lost(&db), lost);
+    }
+
+    #[test]
+    fn rejects_invalid_output_without_completing_the_extraction_job() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let db = cat.connect().unwrap();
+        let timestamp = now();
+        let sha = "a".repeat(64);
+        track(&db, A, true);
+        asset(&cat, &db, A, &sha);
+        maintain(&cat, timestamp).unwrap();
+        let job = claim(&db, timestamp).unwrap().unwrap();
+        let invalid = Output {
+            arousal: f32::NAN,
+            ..output()
+        };
+
+        assert!(publish(&cat, &job, &sha, invalid).is_err());
+        let status = counts(&db, timestamp).unwrap();
+        assert_eq!((status.running, status.extracted), (1, 0));
+
+        publish(&cat, &job, &sha, output()).unwrap();
+        assert_eq!(counts(&db, timestamp).unwrap().extracted, 1);
     }
 
     #[test]
