@@ -595,9 +595,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let cat = Catalogue::new(root.path()).unwrap();
         let mut db = cat.connect().unwrap();
-        let mut settings = Settings::default();
-        settings.offline_enabled = true;
-        settings.write(&db).unwrap();
+        Settings {
+            offline_enabled: true,
+            ..Settings::default()
+        }
+        .write(&db)
+        .unwrap();
         let tx = db.transaction().unwrap();
         materialize(&tx, "seed0000000", 5., 2, 1., PROFILE, None);
         for n in 0..500 {

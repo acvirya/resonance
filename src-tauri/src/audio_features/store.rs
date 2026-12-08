@@ -395,15 +395,15 @@ fn reconcile(
         .map_err(err)?;
         return Ok(());
     }
-    if let Some(sha) = &current {
-        if link_payload(db, id, sha, expires)? {
-            db.execute(
-                "DELETE FROM feature_jobs WHERE youtube_id=?1 AND profile=?2",
-                params![id, PROFILE],
-            )
-            .map_err(err)?;
-            return Ok(());
-        }
+    if let Some(sha) = &current
+        && link_payload(db, id, sha, expires)?
+    {
+        db.execute(
+            "DELETE FROM feature_jobs WHERE youtube_id=?1 AND profile=?2",
+            params![id, PROFILE],
+        )
+        .map_err(err)?;
+        return Ok(());
     }
     db.execute("INSERT INTO feature_jobs(youtube_id,profile,audio_sha,state) VALUES(?1,?2,?3,?4)
         ON CONFLICT(youtube_id,profile) DO UPDATE SET audio_sha=excluded.audio_sha,state=excluded.state,attempts=0,retry_at=0,error=NULL
