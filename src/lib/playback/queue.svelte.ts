@@ -793,51 +793,44 @@ export class QueueStore {
       await player.pause();
       return false;
     }
-    if (current && this.repeatMode === 'off') {
-      this.radio.prepareLocal(current, true);
-      if (this.radio.suggestions.length && !(await this.refreshOffline(this.radio.suggestions)))
+    if (current && this.repeatMode === 'off') return this.advanceRadio(current, automatic, action);
+    await player.pause();
+    return false;
+  }
+
+  private async advanceRadio(current: Track, automatic: boolean, action: Action): Promise<boolean> {
+    const generation = this.generation;
+    if (this.radio.suggestions.length && !(await this.refreshOffline(this.radio.suggestions))) return false;
+    const recommendation = this.nextRadioTrack(action);
+    if (recommendation) return this.tryRecommendation(recommendation, generation, automatic, action);
+
+    if (this.repeatMode === 'off') this.radio.finishLocalBatch(current);
+    if (connectivity.online || this.radio.mode === 'offline') {
+      const wasFinished = player.isFinished;
+      await this.radio.waitForNext();
+      if (generation !== this.generation || this.pendingActions > 1 || (wasFinished && !player.isFinished))
         return false;
-      const recommendation = this.nextRadioTrack(action);
-      if (recommendation) return this.tryRecommendation(recommendation, initialGeneration, action, skipReason);
-      if (connectivity.online || this.radio.mode === 'offline') {
-        const generation = this.generation;
-        const wasFinished = player.isFinished;
-        await this.radio.waitForNext();
-        if (
-          generation !== this.generation ||
-          this.pendingActions > 1 ||
-          (wasFinished && !player.isFinished)
-        )
-          return false;
-        // The queue or repeat mode may have changed while waiting for a radio page.
-        if (!(await this.refreshOffline(this.radio.suggestions))) return false;
-        const repeated = automatic ? this.repeatTarget(current) : null;
-        if (repeated) return this.loadAndCommit(repeated, action, 'repeat', false);
-        const upcoming = this.chooseNext(current, automatic, true, action);
-        if (upcoming) return this.loadAndCommit(upcoming, action, 'next', true, 0, skipReason);
-        const refreshed = this.nextRadioTrack(action);
-        if (refreshed) return this.tryRecommendation(refreshed, initialGeneration, action, skipReason);
-      }
+      // The queue or repeat mode may have changed while waiting for a radio page.
+      if (!(await this.refreshOffline(this.radio.suggestions))) return false;
+      const repeated = automatic ? this.repeatTarget(current) : null;
+      if (repeated) return this.loadAndCommit(repeated, action, 'repeat', false);
+      const upcoming = this.chooseNext(current, automatic, true, action);
+      if (upcoming) return this.loadAndCommit(upcoming, action, 'next', true, 0, automatic ? undefined : 'manual_next');
+      const refreshed = this.nextRadioTrack(action);
+      if (refreshed) return this.tryRecommendation(refreshed, generation, automatic, action);
     }
     await player.pause();
     return false;
   }
 
-  private async tryRecommendation(track: Track, generation: number, action: Action, skipReason?: SkipReason): Promise<boolean> {
+  private async tryRecommendation(track: Track, generation: number, automatic: boolean, action: Action): Promise<boolean> {
+    const skipReason = automatic ? undefined : 'manual_next';
     const loaded = await this.promoteRadioTrack(track, action, 'autoplay', skipReason);
     if (loaded || this.radio.mode !== 'offline' || this.generation !== generation) return loaded;
     this.unavailableSources.add(trackIdentity(track));
     this.events.skip(action, this.queueId, track, this.available(track) ? 'playback_error' : 'offline_unavailable');
-    // A failed stream can coincide with the system switching offline. Re-check durable audio.
-    if (!connectivity.online) await this.radio.waitForNext();
-    if (this.generation !== generation || this.radio.mode !== 'offline' || this.pendingActions > 1)
-      return false;
-    if (!(await this.refreshOffline(this.radio.suggestions))) return false;
-    const next = this.nextRadioTrack(action);
-    if (next) return this.tryRecommendation(next, generation, action, skipReason);
-    this.radio.prepareLocal(track, true);
-    await player.pause();
-    return false;
+    if (this.pendingActions > 1) return false;
+    return this.advanceRadio(this.currentTrack ?? track, automatic, action);
   }
 
   playRadioTrack(track: Track): Promise<boolean> {

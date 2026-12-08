@@ -637,6 +637,57 @@ it.each(['radio', 'offline'] as const)('only promotes %s suggestions with saved 
   expect(radio.suggestions).toEqual([tracks[1]]);
   expect(mode === 'radio' ? fetchPage : fetchLocal).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  'unavailable offline', 'unplayable online', 'interrupted by disconnect',
+])('continues a local batch when the last suggestion is %s', async (failure) => {
+  const nextBatch = { ...tracks[2], id: 'd', title: 'd', youtubeId: 'ddddddddddd', filePath: '/d' };
+  const fetchLocal = vi.fn()
+    .mockResolvedValueOnce({ tracks: tracks.slice(1), reason: null })
+    .mockResolvedValueOnce({ tracks: [nextBatch], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline');
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(tracks[0]);
+  await radio.waitForNext();
+  expect(await queue.playNext()).toBe(true);
+  expect(queue.currentTrack?.id).toBe('b');
+  expect(radio.suggestions).toEqual([tracks[2]]);
+
+  vi.mocked(invoke).mockResolvedValue([tracks[0].youtubeId, tracks[1].youtubeId, nextBatch.youtubeId]);
+  if (failure === 'unavailable offline') connectivity.online = false;
+  if (failure !== 'unavailable offline') vi.mocked(player.loadTrack).mockImplementationOnce(async () => {
+    if (failure === 'interrupted by disconnect') connectivity.online = false;
+    return false;
+  });
+  Reflect.set(player, 'isFinished', true);
+
+  expect(await queue.playNext(true, `youtube:${tracks[1].youtubeId}`)).toBe(true);
+  expect(queue.currentTrack?.id).toBe(nextBatch.id);
+  expect(fetchLocal.mock.calls.map(([seed, , online]) => [seed, online])).toEqual([
+    [tracks[0].youtubeId, true], [tracks[1].youtubeId, connectivity.online],
+  ]);
+});
+
+it('ends local autoplay when none of the batch was played', async () => {
+  const fetchLocal = vi.fn().mockResolvedValue({ tracks: tracks.slice(1), reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline');
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(tracks[0]);
+  await radio.waitForNext();
+  connectivity.online = false;
+  vi.mocked(invoke).mockResolvedValue([tracks[0].youtubeId]);
+
+  expect(await queue.playNext()).toBe(false);
+  expect(queue.currentTrack?.id).toBe('a');
+  expect(radio.suggestions).toEqual([]);
+  expect(radio.reason).toBe('noOfflineAudio');
+  expect(fetchLocal).toHaveBeenCalledTimes(1);
+});
+
 it('stops automatic navigation at the end and honors repeat one', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);

@@ -301,6 +301,17 @@ export class RadioQueue {
     });
   }
 
+  /** Release the next local batch after Playback exhausts the playable suggestions. */
+  finishLocalBatch(track: Track): void {
+    if (this.mode !== 'offline' || !this.local) return;
+    if (this.suggestions.length) {
+      this.suggestions = [];
+      this.reason = connectivity.online ? 'noCandidates' : 'noOfflineAudio';
+      this.phase = 'empty';
+    }
+    this.prepareLocal(track, true);
+  }
+
   /** Prepare the next batch from the last actually played suggestion. */
   prepareLocal(track: Track | null, release: boolean): void {
     const local = this.local;
