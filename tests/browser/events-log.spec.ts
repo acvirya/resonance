@@ -1,6 +1,25 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('listening totals are available globally and for an individual track', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 3 });
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Events Log', exact: true }).click();
+  const global = page.getByRole('region', { name: 'Listening statistics' });
+  await expect(global.getByText('Unique tracks')).toHaveCount(3);
+  await expect(global.getByText('8', { exact: true })).toHaveCount(3);
+
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click({ button: 'right' });
+  await page.getByText('Listening statistics', { exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Listening statistics' });
+  await expect(dialog.getByText('Song 00000')).toBeVisible();
+  await expect(dialog.getByText('2', { exact: true })).toHaveCount(3);
+  await expect(dialog.getByText('Unique tracks')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
 test('settings exports history and characteristics to separate SQLite files', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 3 });
   await page.goto('/settings');

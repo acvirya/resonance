@@ -153,6 +153,15 @@
         else void save({ offlineEnabled: enabled });
       }}
     />
+    <SettingField label="Offline ranking" description="V2 personalizes new Up Next batches with listening history. V1 ranks by audio similarity. Existing suggestions stay in place.">
+      {#snippet children(id, descriptionId)}
+        <select {id} aria-describedby={descriptionId} class="field text-sm" disabled={saving}
+          value={current.rankingVersion ?? 'v2'} onchange={(event) => void save({ rankingVersion: event.currentTarget.value === 'v1' ? 'v1' : 'v2' })}>
+          <option value="v2">V2 · Personalized</option>
+          <option value="v1">V1 · Audio similarity</option>
+        </select>
+      {/snippet}
+    </SettingField>
     {@render numberInput('Arousal below current track', 'How far below the current track’s energy score the next recommendation batch can go.', current.arousalBelow, 0, 8, (value) => void save({ arousalBelow: value }), 0.1)}
     {@render numberInput('Arousal above current track', 'How far above the current track’s energy score the next recommendation batch can go.', current.arousalAbove, 0, 8, (value) => void save({ arousalAbove: value }), 0.1)}
   </SettingsSection>

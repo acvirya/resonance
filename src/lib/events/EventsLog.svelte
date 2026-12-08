@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { ChevronDown, RefreshCw } from 'lucide-svelte';
   import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
+  import ListeningStats from './ListeningStats.svelte';
   import { eventHistory, type EventAction, type HistoryEvent } from './history';
 
   const actionLimit = 30;
@@ -77,6 +78,10 @@
     if (openId) await loadEvents(actionId);
   }
 </script>
+
+<SettingsSection title="Listening statistics" description="Listening totals across all tracks.">
+  <ListeningStats />
+</SettingsSection>
 
 <SettingsSection
   title="Events Log"

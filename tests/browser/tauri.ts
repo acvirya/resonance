@@ -258,8 +258,10 @@ export async function installTauriFixture(
       let playing = false;
       let loaded: string | null = null;
       let maximized = false;
+      const recommendationExclusions = new Set<string>();
       let recommendationSettings = {
         offlineEnabled: localRecommendations,
+        rankingVersion: sessionStorage.getItem('fixture-ranking-version') ?? 'v2',
         extractionEnabled: false,
         preferGpu: sessionStorage.getItem('fixture-extraction-gpu') !== 'false',
         arousalBelow: 1,
@@ -325,6 +327,12 @@ export async function installTauriFixture(
               case 'events_detail':
                 return storedEvents.filter((event) => event.actionId === args.actionId &&
                   event.sequence > Number(args.after ?? 0)).slice(0, 100);
+              case 'listening_statistics': {
+                const totals = { playStarts: args.youtubeId ? 2 : 8, listenedMs: 90_000,
+                  naturalCompletions: 1, manualSkips: 1, uniqueTracks: 3 };
+                return { lastSevenDays: totals, lastThirtyDays: totals, lifetime: totals,
+                  verifiedAt: Date.now(), maintenanceError: null };
+              }
               case 'metadata_settings':
                 return {
                   configuration: { ...metadataConfig },
@@ -673,6 +681,12 @@ export async function installTauriFixture(
                 return platform;
               case 'recommendation_settings':
                 return recommendationSettings;
+              case 'recommendation_excluded':
+                return recommendationExclusions.has(String(args.youtubeId));
+              case 'recommendation_set_excluded':
+                if (args.excluded) recommendationExclusions.add(String(args.youtubeId));
+                else recommendationExclusions.delete(String(args.youtubeId));
+                return;
               case 'recommendation_local': {
                 const excluded = new Set([args.seed, ...(args.excluded as string[])]);
                 return {
@@ -683,6 +697,7 @@ export async function installTauriFixture(
               case 'recommendation_set_settings':
                 recommendationSettings = { ...recommendationSettings, ...args.value as typeof recommendationSettings };
                 sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.preferGpu));
+                sessionStorage.setItem('fixture-ranking-version', recommendationSettings.rankingVersion);
                 return recommendationSettings;
               case 'recommendation_extraction_status': {
                 const state = sessionStorage.getItem('fixture-extraction-state');

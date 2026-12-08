@@ -200,7 +200,11 @@ Benchmark PyTorch di folder eksperimen menggunakan RTX 4050 Laptop GPU 6 GB dan 
 
 ## V2 · Statistik listening dan retensi
 
-Semakin tua data, semakin ringkas bentuknya. Statistik dan penghapusan otomatis di bagian ini merupakan rancangan implementasi.
+Implementasi berjalan bertahap melalui proyeksi Events Log, verifikasi backup dan retensi, personalisasi Up Next, lalu pelaporan statistik. **Settings → Events Log** menampilkan angka global. Menu **Listening statistics** pada trek menampilkan angka untuk YouTube ID terkait. Kedua tampilan memakai jendela 7 hari, 30 hari, dan seumur hidup.
+
+Worker menyimpan satu backup agregat terverifikasi di `data/listening-aggregates.backup.db` dan menggantinya setelah salinan baru berhasil dibuka serta dipulihkan ke database sementara. Retensi menunggu verifikasi ini dan berjalan otomatis dalam batch. Basis data baru mengembalikan halaman bebas secara inkremental. Basis data lama menggunakan ulang halaman bebas sehingga upgrade tidak perlu menyalin ulang seluruh file di perangkat pengguna. Hari laporan ditentukan dari zona waktu perangkat saat proyeksi awal sesi dan disimpan agar bucket lama tetap stabil jika zona waktu berubah.
+
+Semakin tua data, semakin ringkas bentuk penyimpanannya.
 
 | Lapisan | Retensi | Isi dan kegunaan |
 | --- | --- | --- |
@@ -314,7 +318,7 @@ Perubahan pilihan berlaku saat refill berikutnya. Batch Up Next yang sudah dipub
 | **M3 · Mesin ranking** | Terimplementasi | Pengujian mencakup batas arousal, kelas vokal termasuk ambang 60%, 25%, dan 40%, kelompok kompatibel, cap 500, top 25, pengecualian, seri, dan aset offline yang hilang. Perbandingan presisi FP16/FP32 dicatat di bawah. |
 | **M4 · Integrasi Up Next** | Terimplementasi | Mode Offline dan Radio terhubung ke queue. Pengujian mencakup hasil request yang kedaluwarsa, repeat dan shuffle, pilihan manual, filter koneksi, dan refill dari saran terakhir yang diputar. |
 | **M5 · Pilot dan penerimaan v1** | Pilot installer Windows CPU lulus | Paket model dipasang melalui NSIS, enam trek dianalisis lewat Settings, dan Up Next memutar pilihan saat offline. Uji dengar terstruktur, beban panjang, dan validasi perangkat lain masih menjadi bagian penerimaan. |
-| **Pasca-v1 · Perencanaan v2** | Rancangan agregasi, retensi, dan scoring | Verifikasi pengisian dan pemulihan backup sebelum retensi otomatis. Validasi default V2, pilihan V1, stabilitas batch, dan ambang sinyal Next. |
+| **V2 · Agregasi dan personalisasi** | Terimplementasi | Uji database mencakup migrasi, koreksi sesi, backup yang bisa dibuka dan dipulihkan, retensi otomatis, serta V1 sebelum pengisian dan sebagai pilihan. Uji Up Next mencakup stabilitas retry dan pergantian versi tanpa mengganti saran yang tampil. Penilaian dengar dengan katalog nyata masih perlu dilakukan sebelum mengubah bobot pilot. |
 
 ### Hasil M1 di Windows
 

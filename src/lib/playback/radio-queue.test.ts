@@ -118,6 +118,32 @@ it('refills exactly once from the last recommendation played and publishes at qu
   expect(fetchRadio).not.toHaveBeenCalled();
 });
 
+it('keeps the batch ID for retry and the published order across ranking changes', async () => {
+  const fetchLocal = vi.fn()
+    .mockRejectedValueOnce(new Error('temporary failure'))
+    .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null })
+    .mockResolvedValueOnce({ tracks: [song(3)], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline', song(0));
+  await radio.waitForNext();
+  expect(radio.phase).toBe('error');
+  radio.retry();
+  await radio.waitForNext();
+  expect(fetchLocal.mock.calls[1][3]).toBe(fetchLocal.mock.calls[0][3]);
+  radio.configureOffline(true, 1, 1, 'v1');
+  expect(radio.suggestions).toEqual([song(1), song(2)]);
+  expect(fetchLocal).toHaveBeenCalledTimes(2);
+  for (const track of [song(1), song(2)]) {
+    radio.take(track);
+    radio.recordPlayed(track);
+  }
+  radio.prepareLocal(song(2), true);
+  await radio.waitForNext();
+  expect(fetchLocal.mock.calls[2][3]).not.toBe(fetchLocal.mock.calls[1][3]);
+  expect(radio.suggestions).toEqual([song(3)]);
+});
+
 it('discards a stale local result when switching sources and clears results when disabled', async () => {
   let complete!: (response: { tracks: Track[]; reason: null }) => void;
   const fetchLocal = vi.fn().mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));

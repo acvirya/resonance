@@ -2,6 +2,14 @@ use super::Result;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum RankingVersion {
+    V1,
+    #[default]
+    V2,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub(crate) enum Schedule {
@@ -23,6 +31,7 @@ pub(crate) enum Schedule {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
     pub offline_enabled: bool,
+    pub(super) ranking_version: RankingVersion,
     pub extraction_enabled: bool,
     // The old useGpu value was saved even if the user never changed the CPU default.
     pub prefer_gpu: bool,
@@ -42,6 +51,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             offline_enabled: false,
+            ranking_version: RankingVersion::V2,
             extraction_enabled: false,
             prefer_gpu: true,
             arousal_below: 1.0,

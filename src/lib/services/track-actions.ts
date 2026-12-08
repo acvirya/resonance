@@ -2,6 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import {
   CornerDownRight,
   Download,
+  Ban,
+  BarChart3,
   ExternalLink,
   Library,
   ListChecks,
@@ -11,6 +13,7 @@ import {
 import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import { downloads } from '$lib/downloads/downloads.svelte';
+import { listeningStats } from '$lib/events/listening-stats.svelte';
 import { editor } from '$lib/stores/editor.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { queue } from '$lib/playback/queue.svelte';
@@ -64,7 +67,7 @@ export function trackMenu(
       contextMenu.open(event, [...removeFromQueue, ...selection]);
     return;
   }
-  contextMenu.open(event, [
+  const items: ContextMenuItem[] = [
     ...removeFromQueue,
     ...selection,
     {
@@ -112,6 +115,26 @@ export function trackMenu(
       { label: 'Queue Next', icon: CornerDownRight, action: () => queue.queueNext(track) },
       { label: 'Queue Last', icon: ListPlus, action: () => queue.queueLast(track) },
     ] : []),
-    ...youtubeLinkItems(track),
-  ]);
+    ...(isTauri() && track.youtubeId ? [{
+      label: 'Listening statistics', icon: BarChart3, action: () => (listeningStats.track = track),
+    }] : []),
+  ];
+  const youtube = youtubeLinkItems(track);
+  if (!isTauri() || !track.youtubeId || library.isInLibrary(track)) {
+    contextMenu.open(event, [...items, ...youtube]);
+    return;
+  }
+  const youtubeId = track.youtubeId;
+  void contextMenu.openDeferred(event, async () => {
+    const excluded = await invoke<boolean>('recommendation_excluded', { youtubeId }).catch(() => null);
+    if (typeof excluded !== 'boolean') return [...items, ...youtube];
+    return [...items, {
+      label: excluded ? 'Allow in recommendations' : "Don't recommend this track",
+      icon: Ban,
+      action: () => void invoke('recommendation_set_excluded', { youtubeId, excluded: !excluded })
+        .then(() => {
+          if (!excluded) queue.radio.hideLocalSuggestion(youtubeId);
+        }).catch((error) => toasts.show(error)),
+    }, ...youtube];
+  });
 }

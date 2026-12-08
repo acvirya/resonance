@@ -1,7 +1,8 @@
 use super::{
     PROFILE, Result,
     codec::{self, Section},
-    settings::Settings,
+    personalization::{self, Signals},
+    settings::{RankingVersion, Settings},
 };
 use crate::{
     catalogue::Catalogue,
@@ -10,7 +11,7 @@ use crate::{
 };
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const CANDIDATE_LIMIT: usize = 500;
 const RESULTS_LIMIT: usize = 25;
@@ -37,21 +38,40 @@ pub(crate) async fn recommendation_local(
     seed: String,
     excluded: Vec<String>,
     online: bool,
+    batch_id: Option<String>,
 ) -> Result<LocalResponse> {
     crate::models::validate_youtube_id(&seed)?;
     if excluded.len() > 100_000 {
         return Err("Too many queue entries for offline recommendations".into());
     }
+    let batch = batch_id.unwrap_or_else(|| seed.clone());
+    if batch.len() > 128 {
+        return Err("Invalid recommendation batch ID".into());
+    }
     catalogue
-        .run(move |cat| rank(&cat, &seed, excluded, online))
+        .run(move |cat| rank_batch(&cat, &seed, excluded, online, &batch))
         .await
 }
 
-fn rank(
+#[cfg(test)]
+fn rank(cat: &Catalogue, seed: &str, excluded: Vec<String>, online: bool) -> Result<LocalResponse> {
+    rank_batch(cat, seed, excluded, online, seed)
+}
+
+struct Candidate {
+    id: String,
+    similarity: f64,
+    distance: f64,
+    multiplied: f64,
+    score: f64,
+}
+
+fn rank_batch(
     cat: &Catalogue,
     seed: &str,
     mut excluded: Vec<String>,
     online: bool,
+    batch: &str,
 ) -> Result<LocalResponse> {
     let db = cat.connect()?;
     let config = Settings::read(&db)?;
@@ -80,9 +100,12 @@ fn rank(
     let mut query=db.prepare("SELECT l.youtube_id,p.audio_sha,abs(p.arousal-?1) distance
       FROM feature_payloads p INDEXED BY feature_candidate_range JOIN feature_links l USING(profile,audio_sha)
       LEFT JOIN assets a ON a.youtube_id=l.youtube_id
+      LEFT JOIN recommendation_exclusions x ON x.youtube_id=l.youtube_id
+      LEFT JOIN tracks t ON t.youtube_id=l.youtube_id
       WHERE p.profile=?2 AND p.arousal BETWEEN ?3 AND ?4 AND (?5=0 OR p.vocal_class=?5)
       AND (l.expires IS NULL OR l.expires>?6)
       AND (?7 OR a.youtube_id IS NOT NULL)
+      AND (x.youtube_id IS NULL OR t.in_library=1)
       AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=p.audio_sha)
       ORDER BY distance,l.youtube_id").map_err(err)?;
     let mut vectors = db
@@ -105,21 +128,54 @@ fn rank(
             .query_row(params![PROFILE, sha], |r| r.get::<_, Vec<u8>>(0))
             .map_err(err)?;
         if let Ok(sections) = codec::decode(&blob) {
-            ranked.push((score(&seed_vectors, &sections), distance, id));
+            let raw_similarity = f64::from(score(&seed_vectors, &sections));
+            let similarity = (raw_similarity.clamp(-1.0, 1.0) + 1.0) / 2.0;
+            ranked.push(Candidate {
+                id,
+                similarity,
+                distance,
+                multiplied: raw_similarity,
+                score: raw_similarity,
+            });
             if ranked.len() == CANDIDATE_LIMIT {
                 break;
             }
         }
     }
     drop(rows);
+    if config.ranking_version == RankingVersion::V2 && !ranked.is_empty() {
+        let ids = serde_json::to_string(&ranked.iter().map(|entry| &entry.id).collect::<Vec<_>>())
+            .map_err(err)?;
+        let mut signals = read_memberships(&db, &ids)?;
+        // Playback can continue using audio similarity while the event database is being prepared.
+        let ready = crate::event_log::open_aggregates(cat.root())
+            .and_then(|mut events| {
+                personalization::load(&mut events, &mut signals, &ids, timestamp)
+            })
+            .unwrap_or(false);
+        if ready {
+            let best = ranked
+                .iter()
+                .map(|entry| entry.similarity)
+                .fold(0.0, f64::max);
+            for entry in &mut ranked {
+                entry.multiplied = entry.similarity
+                    * (1.0 + signals[&entry.id].adjustment(timestamp, entry.similarity, best));
+                entry.score = entry.multiplied + personalization::jitter(batch, &entry.id);
+            }
+        }
+    }
     ranked.sort_unstable_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then(a.1.total_cmp(&b.1))
-            .then(a.2.cmp(&b.2))
+        b.score
+            .total_cmp(&a.score)
+            .then(b.multiplied.total_cmp(&a.multiplied))
+            .then(b.similarity.total_cmp(&a.similarity))
+            .then(a.distance.total_cmp(&b.distance))
+            .then(a.id.cmp(&b.id))
     });
     let mut tracks = Vec::new();
-    for (_, _, id) in ranked.into_iter().take(RESULTS_LIMIT) {
-        if let Some(track) = cat.get_on(&db, &id)? {
+    for entry in ranked.into_iter().take(RESULTS_LIMIT) {
+        if let Some(track) = cat.get_on(&db, &entry.id)? {
             tracks.push(track);
         }
     }
@@ -134,6 +190,100 @@ fn rank(
         tracks,
         reason: None,
     })
+}
+
+fn read_memberships(db: &rusqlite::Connection, ids: &str) -> Result<HashMap<String, Signals>> {
+    let mut query = db.prepare("SELECT i.value,coalesce(t.in_library,0),coalesce(t.removed,0),
+        coalesce(t.favorite,0),coalesce(nullif(t.added,0),(SELECT baseline_at FROM event_log_state),0),
+        (SELECT count(*) FROM playlist_tracks WHERE youtube_id=i.value)
+        FROM json_each(?1) i LEFT JOIN tracks t ON t.youtube_id=i.value").map_err(err)?;
+    query
+        .query_map([ids], |row| {
+            let mut signal = Signals::default();
+            signal.member = row.get(1)?;
+            signal.removed = row.get(2)?;
+            signal.favorite = row.get(3)?;
+            signal.added = row.get(4)?;
+            signal.playlists = row.get(5)?;
+            Ok((row.get(0)?, signal))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn recommendation_excluded(
+    catalogue: tauri::State<'_, Catalogue>,
+    youtube_id: String,
+) -> Result<bool> {
+    crate::models::validate_youtube_id(&youtube_id)?;
+    catalogue
+        .run(move |cat| {
+            cat.connect()?
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM recommendation_exclusions WHERE youtube_id=?1)",
+                    [&youtube_id],
+                    |row| row.get(0),
+                )
+                .map_err(err)
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn recommendation_set_excluded(
+    catalogue: tauri::State<'_, Catalogue>,
+    youtube_id: String,
+    excluded: bool,
+) -> Result<()> {
+    crate::models::validate_youtube_id(&youtube_id)?;
+    catalogue
+        .run(move |cat| set_excluded(&cat, &youtube_id, excluded))
+        .await
+}
+
+fn set_excluded(cat: &Catalogue, id: &str, excluded: bool) -> Result<()> {
+    let mut db = cat.connect()?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    if excluded
+        && tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tracks WHERE youtube_id=?1 AND in_library=1)",
+                [id],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(err)?
+    {
+        return Err(
+            "Remove this track from Collections before excluding it from recommendations.".into(),
+        );
+    }
+    crate::history::begin(
+        &tx,
+        if excluded {
+            "Exclude track from recommendations"
+        } else {
+            "Allow track in recommendations"
+        },
+    )?;
+    if excluded {
+        tx.execute(
+            "INSERT OR IGNORE INTO recommendation_exclusions VALUES(?1,?2)",
+            params![id, now()],
+        )
+        .map_err(err)?;
+    } else {
+        tx.execute(
+            "DELETE FROM recommendation_exclusions WHERE youtube_id=?1",
+            [id],
+        )
+        .map_err(err)?;
+    }
+    crate::history::finish(&tx)?;
+    tx.commit().map_err(err)
 }
 
 fn score(a: &[Section], b: &[Section]) -> f32 {
@@ -242,6 +392,76 @@ mod tests {
         assert_eq!(before.tracks[0].youtube_id.as_deref(), Some(legacy));
         crate::audio_features::store::install(&mut db).unwrap();
         assert!(rank(&cat, seed, vec![], true).unwrap().tracks.is_empty());
+    }
+
+    #[test]
+    fn verified_history_enables_personalization_and_keeps_v1_available() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let db = cat.connect().unwrap();
+        let mut settings = Settings {
+            offline_enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(settings.ranking_version, RankingVersion::V2);
+        settings.write(&db).unwrap();
+        let seed = "seed0000000";
+        let first = "aaaa0000000";
+        let favorite = "bbbb0000000";
+        for id in [seed, first, favorite] {
+            materialize(&db, id, 5., 2, 1., PROFILE, None);
+        }
+        db.execute(
+            "UPDATE tracks SET favorite=1 WHERE youtube_id=?1",
+            [favorite],
+        )
+        .unwrap();
+        crate::event_log::EventLog::new(root.path()).unwrap();
+        let events = rusqlite::Connection::open(root.path().join("data/events.db")).unwrap();
+        let ids = |tracks: LocalResponse| {
+            tracks
+                .tracks
+                .into_iter()
+                .map(|t| t.youtube_id.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(rank(&cat, seed, vec![], true).unwrap()),
+            [first, favorite]
+        );
+        events
+            .execute("UPDATE aggregation_state SET verified_at=?1", [now()])
+            .unwrap();
+        assert_eq!(
+            ids(rank_batch(&cat, seed, vec![], true, "stable").unwrap()),
+            [favorite, first]
+        );
+        assert_eq!(
+            ids(rank_batch(&cat, seed, vec![], true, "stable").unwrap()),
+            [favorite, first]
+        );
+        assert_eq!(
+            ids(rank(&cat, seed, vec![favorite.into()], true).unwrap()),
+            [first]
+        );
+        settings.ranking_version = RankingVersion::V1;
+        settings.write(&db).unwrap();
+        assert_eq!(
+            ids(rank(&cat, seed, vec![], true).unwrap()),
+            [first, favorite]
+        );
+        db.execute(
+            "UPDATE tracks SET in_library=0 WHERE youtube_id=?1",
+            [first],
+        )
+        .unwrap();
+        set_excluded(&cat, first, true).unwrap();
+        assert_eq!(ids(rank(&cat, seed, vec![], true).unwrap()), [favorite]);
+        set_excluded(&cat, first, false).unwrap();
+        assert_eq!(
+            ids(rank(&cat, seed, vec![], true).unwrap()),
+            [first, favorite]
+        );
     }
 
     #[test]

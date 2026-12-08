@@ -13,6 +13,9 @@
   import BottomNavigation from '$lib/components/BottomNavigation.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import TagEditor from '$lib/components/TagEditor.svelte';
+  import Modal from '$lib/components/Modal.svelte';
+  import ListeningStats from '$lib/events/ListeningStats.svelte';
+  import { listeningStats } from '$lib/events/listening-stats.svelte';
   import RemoveFromLibrary from '$lib/components/RemoveFromLibrary.svelte';
   import Toasts from '$lib/components/Toasts.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -211,5 +214,11 @@
   <Toasts />
   {#if library.pendingRemoval}{#key library.pendingRemoval.id}<RemoveFromLibrary />{/key}{/if}
   {#if editor.track}{#key editor.track.id}<TagEditor />{/key}{/if}
+  {#if listeningStats.track}
+    <Modal title="Listening statistics" width="2xl" onclose={() => (listeningStats.track = null)}>
+      <p class="mb-4 truncate font-medium text-zinc-100">{listeningStats.track.title}</p>
+      <ListeningStats youtubeId={listeningStats.track.youtubeId} />
+    </Modal>
+  {/if}
   <ContextMenu />
 </div>

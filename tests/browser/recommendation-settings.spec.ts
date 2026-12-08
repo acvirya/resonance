@@ -3,6 +3,20 @@ import { installTauriFixture } from './tauri';
 
 const device = 'NVIDIA GeForce RTX 4050 Laptop GPU';
 
+test('offline ranking defaults to V2 and remembers an explicit V1 choice', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings');
+  const settings = page.getByRole('button', { name: 'Recommendation System' });
+  await settings.click();
+  const ranking = page.getByLabel('Offline ranking', { exact: true });
+  await expect(ranking).toHaveValue('v2');
+  await ranking.selectOption('v1');
+  await expect(ranking).toBeEnabled();
+  await page.reload();
+  await settings.click();
+  await expect(ranking).toHaveValue('v1');
+});
+
 test('GPU extraction is preferred by default and a CPU override survives reload', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', extractionGpu: { device, packageAvailable: true } });
   await page.goto('/settings');

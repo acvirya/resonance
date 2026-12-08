@@ -12,7 +12,7 @@ type RadioPage = { tracks: Track[]; continuation: string | null };
 type FetchPage = (youtubeId: string, continuation: string | null) => Promise<RadioPage>;
 type Phase = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 type LocalPage = { tracks: Track[]; reason: string | null };
-type FetchLocal = (seed: string, excluded: string[], online: boolean) => Promise<LocalPage>;
+type FetchLocal = (seed: string, excluded: string[], online: boolean, batchId: string) => Promise<LocalPage>;
 type LocalSession = {
   seed: string;
   recent: Set<string>;
@@ -20,9 +20,11 @@ type LocalSession = {
   lastPlayed: string | null;
   nextSeed: string | null;
   requestedSeed: string | null;
+  batchId?: string;
   buffer: LocalPage | null;
   pending: Promise<void> | null;
   removedDuringRequest: Set<string>;
+  excludedDuringRequest?: Set<string>;
   publish: boolean;
 };
 type Session = {
@@ -59,6 +61,7 @@ export class RadioQueue {
   private local: LocalSession | null = null;
   private lastActive: string | null = null;
   private range = '';
+  private rankingVersion: 'v1' | 'v2' = 'v2';
   private session: Session | null = null;
   private pending: Promise<void> | null = null;
   private backlog: Track[] = [];
@@ -67,8 +70,8 @@ export class RadioQueue {
   constructor(
     private readonly fetchPage: FetchPage = (youtubeId, continuation) =>
       invoke('online_radio', { youtubeId, continuation }),
-    private readonly fetchLocal: FetchLocal = (seed, excluded, online) =>
-      invoke('recommendation_local', { seed, excluded, online }),
+    private readonly fetchLocal: FetchLocal = (seed, excluded, online, batchId) =>
+      invoke('recommendation_local', { seed, excluded, online, batchId }),
   ) {}
 
   get seedId(): string | null {
@@ -140,7 +143,7 @@ export class RadioQueue {
       else if (online) this.retry();
     });
     const unsubscribePrefs = recommendationPreferences.connect((settings) => {
-      this.configureOffline(settings.offlineEnabled, settings.arousalBelow, settings.arousalAbove);
+      this.configureOffline(settings.offlineEnabled, settings.arousalBelow, settings.arousalAbove, settings.rankingVersion);
     });
     void recommendationPreferences.load().catch(() => {});
     return () => {
@@ -150,13 +153,15 @@ export class RadioQueue {
     };
   }
 
-  configureOffline(enabled: boolean, below: number, above: number): void {
+  configureOffline(enabled: boolean, below: number, above: number, rankingVersion: 'v1' | 'v2' = 'v2'): void {
     const range = `${below}:${above}`;
     const changed = this.range !== range;
+    const rankingChanged = this.rankingVersion !== rankingVersion;
     this.range = range;
+    this.rankingVersion = rankingVersion;
     this.offlineEnabled = enabled;
     if (!enabled && this.mode === 'offline') this.setMode('radio');
-    else if (changed && this.mode === 'offline') this.updateLocalQuery();
+    else if ((changed || rankingChanged) && this.mode === 'offline') this.updateLocalQuery();
   }
 
   setMode(mode: 'offline' | 'radio', active?: Track | null): void {
@@ -348,6 +353,21 @@ export class RadioQueue {
     this.requestLocal(local, seed);
   }
 
+  hideLocalSuggestion(id: string): void {
+    const local = this.local;
+    if (this.mode !== 'offline' || !local) return;
+    if (local.pending) (local.excludedDuringRequest ??= new Set()).add(id);
+    if (local.buffer) local.buffer = { ...local.buffer, tracks: local.buffer.tracks.filter((track) => track.youtubeId !== id) };
+    const remaining = this.suggestions.filter((track) => track.youtubeId !== id);
+    if (remaining.length !== this.suggestions.length) {
+      this.suggestions = remaining;
+      if (!remaining.length) {
+        local.publish = true;
+        if (!local.pending) void this.requestLocal(local, local.lastPlayed ?? local.seed);
+      }
+    }
+  }
+
   private updateLocalQuery(): void {
     const local = this.local;
     // Updated filters apply to the next batch. Playback checks availability for published tracks.
@@ -376,12 +396,14 @@ export class RadioQueue {
     const excluded = [...new Set([...this.queued, ...session.recent])];
     const online = connectivity.online;
     const range = this.range;
-    const filtersChanged = () => online !== connectivity.online || range !== this.range;
+    const ranking = this.rankingVersion;
+    const filtersChanged = () => online !== connectivity.online || range !== this.range || ranking !== this.rankingVersion;
+    if (session.requestedSeed !== seed || !session.batchId) session.batchId = crypto.randomUUID();
     session.requestedSeed = seed;
     session.nextSeed = seed;
     session.buffer = null;
     this.phase = 'loading';
-    session.pending = this.fetchLocal(seed, excluded, online).catch(() => null).then((response) => {
+    session.pending = this.fetchLocal(seed, excluded, online, session.batchId).catch(() => null).then((response) => {
       if (session !== this.local || this.mode !== 'offline') return;
       if (session.lastPlayed && session.lastPlayed !== seed) return;
       const removed = session.removedDuringRequest;
@@ -390,7 +412,8 @@ export class RadioQueue {
       const page = seedRemoved
         ? { tracks: [], reason: 'seedUnavailable' }
         : response && {
-            ...response, tracks: response.tracks.filter((track) => !removed.has(track.youtubeId!)),
+            ...response, tracks: response.tracks.filter((track) =>
+              !removed.has(track.youtubeId!) && !session.excludedDuringRequest?.has(track.youtubeId!)),
           };
       if (!page) {
         this.phase = 'error';
@@ -401,6 +424,7 @@ export class RadioQueue {
     }).finally(() => {
       const seedRemoved = session.removedDuringRequest.has(seed);
       session.removedDuringRequest.clear();
+      session.excludedDuringRequest?.clear();
       session.pending = null;
       if (session !== this.local) return;
       if (session.lastPlayed && session.lastPlayed !== seed) {
@@ -422,6 +446,7 @@ export class RadioQueue {
     session.seed = seed;
     session.publish = false;
     session.buffer = null;
+    session.batchId = undefined;
     session.lastPlayed = null;
     session.promoted.clear();
     this.suggestions = accepted;
