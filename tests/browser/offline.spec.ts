@@ -87,6 +87,7 @@ test('Downloaded replaces the Collections offline filter and queue skips unavail
   );
   await page.locator('footer').getByRole('button', { name: 'Next', exact: true }).click();
   await expect(page.getByText('Offline mode skipped tracks without saved audio.')).toBeVisible();
+  await expect(page.locator('footer').getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -95,7 +96,7 @@ test('Downloaded replaces the Collections offline filter and queue skips unavail
           .map((call: any) => call.args.ids.length),
       ),
     )
-    .toEqual([2, 1]);
+    .toEqual([2]);
   expect(
     await page.evaluate(
       () =>

@@ -787,7 +787,8 @@ export class QueueStore {
     }
     if (current && this.repeatMode === 'off') {
       this.radio.prepareLocal(current, true);
-      if (!(await this.refreshOffline(this.radio.suggestions))) return false;
+      if (this.radio.suggestions.length && !(await this.refreshOffline(this.radio.suggestions)))
+        return false;
       const recommendation = this.nextRadioTrack(action);
       if (recommendation) return this.tryRecommendation(recommendation, initialGeneration, action, skipReason);
       if (connectivity.online || this.radio.mode === 'offline') {
