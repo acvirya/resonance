@@ -26,6 +26,7 @@ type LocalSession = {
   removedDuringRequest: Set<string>;
   excludedDuringRequest?: Set<string>;
   publish: boolean;
+  abort: AbortController;
 };
 type Session = {
   initialId: string;
@@ -59,6 +60,7 @@ export class RadioQueue {
   reason = $state<string | null>(null);
   revision = $state(0);
   private local: LocalSession | null = null;
+  private localRequest: Promise<LocalPage | null> | null = null;
   private lastActive: string | null = null;
   private range = '';
   private rankingVersion: 'v1' | 'v2' = 'v2';
@@ -105,6 +107,7 @@ export class RadioQueue {
     this.lastActive = active;
     this.mode = saved.mode;
     this.session?.abort.abort();
+    this.local?.abort.abort();
     this.session = null;
     this.local = null;
     this.backlog = [];
@@ -127,6 +130,7 @@ export class RadioQueue {
       this.local = {
         seed: saved.seed, recent, promoted, lastPlayed: saved.lastPlayed, nextSeed: null,
         requestedSeed: null, buffer: null, pending: null, removedDuringRequest: new Set(), publish: shouldFetch,
+        abort: new AbortController(),
       };
       this.phase = this.suggestions.length ? 'ready' : 'idle';
       if (shouldFetch) this.requestLocal(this.local, saved.seed);
@@ -170,6 +174,7 @@ export class RadioQueue {
     const id = this.lastActive;
     this.mode = mode;
     this.session?.abort.abort();
+    this.local?.abort.abort();
     this.session = null;
     this.local = null;
     if (mode === 'offline') this.startLocal(id);
@@ -271,20 +276,11 @@ export class RadioQueue {
   }
 
   async waitForNext(): Promise<void> {
-    if (this.mode === 'offline') {
-      const pending = this.local?.pending;
-      if (!pending || this.suggestions.length) return;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([pending, new Promise<void>((resolve) => { timer = setTimeout(resolve, END_WAIT_MS); })]);
-      } finally {
-        clearTimeout(timer);
-      }
-      return;
-    }
-    const signal = this.session?.abort.signal;
-    if (!signal || !this.pending || this.suggestions.length) return;
-    // Give the metadata request a short head start at the end of a very short track.
+    const local = this.mode === 'offline' ? this.local : null;
+    const pending = () => local ? local.pending : this.pending;
+    const signal = (local ?? this.session)?.abort.signal;
+    if (!signal || !pending() || this.suggestions.length) return;
+    // Give an in-flight request a short head start at the end of a very short track.
     await new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
@@ -295,7 +291,8 @@ export class RadioQueue {
       };
       const check = () => {
         if (settled) return;
-        if (this.pending && !this.suggestions.length) void this.pending.then(check);
+        const request = pending();
+        if (request && !this.suggestions.length) void request.then(check);
         else done();
       };
       const timer = setTimeout(done, END_WAIT_MS);
@@ -381,10 +378,11 @@ export class RadioQueue {
 
   private startLocal(id: string | null): void {
     const previous = this.local;
+    previous?.abort.abort();
     this.local = id ? {
       seed: id, recent: previous?.recent ?? new Set([id]), promoted: new Set(),
       lastPlayed: null, nextSeed: null, requestedSeed: null, buffer: null,
-      pending: null, removedDuringRequest: new Set(), publish: true,
+      pending: null, removedDuringRequest: new Set(), publish: true, abort: new AbortController(),
     } : null;
     this.suggestions = [];
     this.reason = null;
@@ -393,7 +391,6 @@ export class RadioQueue {
   }
 
   private requestLocal(session: LocalSession, seed: string): Promise<void> {
-    const excluded = [...new Set([...this.queued, ...session.recent])];
     const online = connectivity.online;
     const range = this.range;
     const ranking = this.rankingVersion;
@@ -403,7 +400,24 @@ export class RadioQueue {
     session.nextSeed = seed;
     session.buffer = null;
     this.phase = 'loading';
-    session.pending = this.fetchLocal(seed, excluded, online, session.batchId).catch(() => null).then((response) => {
+    const batchId = session.batchId;
+    const fetch = async () => {
+      // A native ranking call may outlive its renderer session. Skip superseded
+      // sessions before dispatch and let the latest session use the next slot.
+      if (this.localRequest) await this.localRequest;
+      if (session.abort.signal.aborted || filtersChanged() || session.removedDuringRequest.has(seed) ||
+          (session.lastPlayed && session.lastPlayed !== seed)) return null;
+      const excluded = [...new Set([...this.queued, ...session.recent])];
+      try {
+        this.localRequest = this.fetchLocal(seed, excluded, online, batchId).catch(() => null);
+        return await this.localRequest;
+      } catch {
+        return null;
+      } finally {
+        this.localRequest = null;
+      }
+    };
+    session.pending = fetch().then((response) => {
       if (session !== this.local || this.mode !== 'offline') return;
       if (session.lastPlayed && session.lastPlayed !== seed) return;
       const removed = session.removedDuringRequest;

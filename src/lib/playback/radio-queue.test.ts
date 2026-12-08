@@ -278,6 +278,31 @@ it('applies an arousal range change to the next local batch', async () => {
   expect(fetchLocal.mock.calls.at(-1)?.[0]).toBe(song(2).youtubeId);
 });
 
+it('releases the old wait and dispatches only the latest offline seed after a queue replacement', async () => {
+  let finish!: (response: { tracks: Track[]; reason: null }) => void;
+  const fetchLocal = vi.fn()
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce({ tracks: [song(6)], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline', song(0));
+  const oldWait = radio.waitForNext();
+
+  radio.reset(null);
+  radio.recordPlayed(song(1));
+  radio.reset(null);
+  radio.recordPlayed(song(2));
+  radio.updateQueue([song(2), song(4)]);
+  await oldWait;
+  expect(fetchLocal).toHaveBeenCalledTimes(1);
+
+  finish({ tracks: [song(5)], reason: null });
+  await radio.waitForNext();
+  expect(radio.suggestions).toEqual([song(6)]);
+  expect(fetchLocal.mock.calls.map(([seed]) => seed)).toEqual([song(0).youtubeId, song(2).youtubeId]);
+  expect(fetchLocal.mock.calls[1][1]).toContain(song(4).youtubeId);
+});
+
 it('keeps a small visible queue, continues with the same seed, and deduplicates across pages', async () => {
   const seed = song(0);
   const manual = song(1);
