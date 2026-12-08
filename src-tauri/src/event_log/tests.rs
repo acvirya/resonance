@@ -162,6 +162,139 @@ fn start_event() -> EventDraft {
 }
 
 #[test]
+fn aggregates_session_deltas_and_prunes_only_after_restorable_backup() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let mut db = log.connect().unwrap();
+    let timestamp = now();
+    let start_at = timestamp - (100 * aggregation::DAY_MS);
+    let start = start_event();
+    let mut end = start.payload.clone();
+    end["reason"] = json!("skipped");
+    end["playedMs"] = json!(5000);
+    end["positionEstimated"] = json!(true);
+    let mut correction = end.clone();
+    correction["playedMs"] = json!(24000);
+    correction["positionEstimated"] = json!(false);
+    let mut skip = start.payload.clone();
+    skip["reason"] = json!("manual_next");
+    for (id, kind, at, payload) in [
+        ("start", "playback_start", start_at, start.payload.clone()),
+        ("duplicate-start", "playback_start", start_at, start.payload),
+        ("estimated", "playback_end", start_at + 100, end),
+        ("correction", "playback_end", start_at + 100, correction),
+        ("skip", "playback_skip", start_at + 100, skip),
+        ("recent", "queue_reset", timestamp, json!({})),
+    ] {
+        db.execute("INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload) VALUES(?1,'action',?2,'user',?3,?4)",
+                   params![id,kind,at,payload.to_string()]).unwrap();
+    }
+    db.execute(
+        "INSERT INTO actions VALUES('action','Test','user',?1,6,6)",
+        [start_at],
+    )
+    .unwrap();
+    aggregation::aggregate_batch(&mut db, timestamp).unwrap();
+    aggregation::aggregate_batch(&mut db, timestamp).unwrap();
+    let stats = |db: &Connection| {
+        db.query_row(
+            "SELECT play_starts,listened_ms,manual_skips,evaluable_sessions,qualified_plays
+        FROM track_stats_lifetime",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(stats(&db), (1, 24000, 1, 1, 1));
+    assert_eq!(
+        db.query_row("SELECT outcome FROM playback_session_state", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    let path = root.path().join("data/test-backup.db");
+    db.execute("UPDATE track_stats_lifetime SET listened_ms=1", [])
+        .unwrap();
+    assert!(retention::maintain(&mut db, &path, timestamp).is_err());
+    assert!(!path.exists());
+    assert_eq!(retention::raw_cutoff(&db).unwrap(), 0);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        6
+    );
+    db.execute("UPDATE track_stats_lifetime SET listened_ms=24000", [])
+        .unwrap();
+    retention::maintain(&mut db, &path, timestamp + 2 * 3_600_000).unwrap();
+    assert_eq!(
+        retention::raw_cutoff(&db).unwrap(),
+        timestamp + 2 * 3_600_000 - 90 * aggregation::DAY_MS
+    );
+    assert_eq!(stats(&Connection::open(&path).unwrap()), stats(&db));
+    assert_eq!(
+        db.query_row("SELECT event_count FROM actions", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    retention::maintain(&mut db, &path, timestamp + 600 * aggregation::DAY_MS).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM track_stats_daily", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(stats(&db), (1, 24000, 1, 1, 1));
+    db.execute(
+        "INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
+                VALUES('later','more','queue_reset','user',?1,'{}')",
+        [timestamp],
+    )
+    .unwrap();
+    assert!(db.last_insert_rowid() > 6);
+}
+
+#[test]
+fn preserves_the_previous_decay_transition_when_catalogue_action_is_undone() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    catalogue.remember(track(0), "add").unwrap();
+    catalogue.remember(track(0), "favorite").unwrap();
+    let undo = catalogue.undo_history().unwrap();
+    catalogue.undo_change(&undo[0].id).unwrap();
+    log.publish().unwrap();
+    log.aggregate().unwrap();
+    let db = log.connect().unwrap();
+    assert_eq!(
+        db.query_row("SELECT scope FROM track_transitions", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "collection"
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM track_transitions", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
 fn migrates_published_history_in_place_and_indexes_tracks() {
     let root = tempfile::tempdir().unwrap();
     Catalogue::new(root.path()).unwrap();
@@ -183,7 +316,7 @@ fn migrates_published_history_in_place_and_indexes_tracks() {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            1
+            2
         );
         let sql = "SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
                    FROM events WHERE youtube_id=?1 AND occurred_at>=?2 ORDER BY occurred_at,sequence";
@@ -217,12 +350,12 @@ fn migrates_published_history_in_place_and_indexes_tracks() {
         );
     }
     let db = Connection::open(path).unwrap();
-    db.pragma_update(None, "user_version", 2).unwrap();
+    db.pragma_update(None, "user_version", 3).unwrap();
     assert!(EventLog::new(root.path()).is_err());
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        2
+        3
     );
 }
 

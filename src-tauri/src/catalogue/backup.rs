@@ -210,6 +210,7 @@ impl Catalogue {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(err)?;
         history::begin(&tx, "Import catalogue")?;
+        crate::event_log::begin(&tx, "Import catalogue", "automatic")?;
         crate::recovery_test::disk_failure("import-write")?;
         for item in &backup.tracks {
             let t = &item.track;
@@ -247,6 +248,7 @@ impl Catalogue {
                     .map_err(err)?;
             }
         }
+        crate::event_log::finish(&tx)?;
         history::finish(&tx)?;
         tx.commit().map_err(err)?;
         Ok(Summary {

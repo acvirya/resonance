@@ -114,9 +114,11 @@ export class QueueStore {
   private restored = false;
   private pendingStart: { action: Action; trigger: PlaybackTrigger } | null = null;
 
-  private recordAdded(action: Action, tracks: Track[], offset: number, source: QueueSource) {
+  private recordAdded(action: Action, tracks: Track[], offset: number, source: QueueSource,
+    suggestion?: 'autoplay' | 'suggestion') {
+    const intent = suggestion ?? (tracks.length !== 1 || source === 'playlist' || source === 'undo' ? 'group' : 'single');
     tracks.forEach((track, index) => action.record('queue_add', {
-      ...queueIds(this.queueId, track), index: offset + index, source,
+      ...queueIds(this.queueId, track), index: offset + index, source, intent,
     }));
   }
 
@@ -813,7 +815,7 @@ export class QueueStore {
   }
 
   private async tryRecommendation(track: Track, generation: number, action: Action, skipReason?: SkipReason): Promise<boolean> {
-    const loaded = await this.promoteRadioTrack(track, action, skipReason);
+    const loaded = await this.promoteRadioTrack(track, action, 'autoplay', skipReason);
     if (loaded || this.radio.mode !== 'offline' || this.generation !== generation) return loaded;
     this.unavailableSources.add(trackIdentity(track));
     this.events.skip(action, this.queueId, track, this.available(track) ? 'playback_error' : 'offline_unavailable');
@@ -834,16 +836,16 @@ export class QueueStore {
     return this.serialize(() => {
       if (this.isShuffled && !this.shuffleCycleStarted && this.currentTrack)
         this.chooseNext(this.currentTrack, true, false);
-      return this.promoteRadioTrack(track, action, 'direct_play');
+      return this.promoteRadioTrack(track, action, 'suggestion', 'direct_play');
     });
   }
 
-  private promoteRadioTrack(track: Track, action: Action, skipReason?: SkipReason): Promise<boolean> {
+  private promoteRadioTrack(track: Track, action: Action, intent: 'autoplay' | 'suggestion', skipReason?: SkipReason): Promise<boolean> {
     const picked = this.radio.take(track);
     if (!picked) return Promise.resolve(false);
     const entry = newEntry(picked);
     this.items = [...this.items, entry];
-    this.recordAdded(action, [entry], this.items.length - 1, 'up_next');
+    this.recordAdded(action, [entry], this.items.length - 1, 'up_next', intent);
     return this.loadAndCommit(entry, action, 'up_next', true, 0, skipReason);
   }
 

@@ -135,7 +135,18 @@ pub(super) fn valid(kind: &str, value: &Value) -> bool {
         "queue_shuffle_toggle" => (&[], &[("fromEnabled", Boolean), ("toEnabled", Boolean)]),
         _ => return false,
     };
-    payload.len() == 1 + identity.len() + specific.len()
+    let intent = payload.get("intent");
+    let valid_intent = match (kind, payload.get("source").and_then(Value::as_str), intent) {
+        (_, _, None) => true,
+        ("queue_add", Some("up_next"), Some(value)) => {
+            Choice(&["autoplay", "suggestion"]).accepts(value)
+        }
+        ("queue_add", Some("playlist" | "undo"), Some(value)) => Choice(&["group"]).accepts(value),
+        ("queue_add", _, Some(value)) => Choice(&["single", "group"]).accepts(value),
+        _ => false,
+    };
+    valid_intent
+        && payload.len() == 1 + identity.len() + specific.len() + usize::from(intent.is_some())
         && fields(payload, &[("queueId", Id)])
         && fields(payload, identity)
         && fields(payload, specific)

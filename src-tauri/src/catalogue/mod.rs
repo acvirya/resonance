@@ -150,6 +150,7 @@ impl Catalogue {
             DELETE FROM search WHERE rowid=old.rowid;
             INSERT INTO search(rowid,youtube_id,title,artist,album) VALUES(new.rowid,new.youtube_id,new.title,new.artist,new.album); END;
           CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS recommendation_exclusions(youtube_id TEXT PRIMARY KEY, changed_at INTEGER NOT NULL) WITHOUT ROWID;
           CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,name TEXT NOT NULL,pinned INTEGER NOT NULL,cover TEXT);
           CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
             youtube_id TEXT NOT NULL REFERENCES tracks(youtube_id),position INTEGER NOT NULL,

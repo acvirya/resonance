@@ -80,6 +80,11 @@ fn install_schema(db: &Connection) -> Result<()> {
         ),
         ("playlists", vec!["id"], vec!["name", "pinned", "cover"]),
         (
+            "recommendation_exclusions",
+            vec!["youtube_id"],
+            vec!["changed_at"],
+        ),
+        (
             "playlist_tracks",
             vec!["playlist_id", "youtube_id"],
             vec!["position"],
@@ -283,7 +288,7 @@ impl Catalogue {
                     r.get(0)
                 })
                 .map_err(err)?;
-            crate::event_log::begin(&tx, &format!("Undo {label}"), "undo")?;
+            crate::event_log::begin_undo(&tx, &format!("Undo {label}"), id)?;
             let sql = tx
                 .prepare("SELECT sql FROM undo_changes WHERE event_id=?1 ORDER BY seq DESC")
                 .map_err(err)?

@@ -228,6 +228,7 @@ pub fn run() {
             downloads::cancel_download,
             event_log::events_append,
             event_log::events_actions,
+            event_log::statistics::listening_statistics,
             event_log::events_detail,
             event_log::events_checkpoint,
             event_log::events_export,

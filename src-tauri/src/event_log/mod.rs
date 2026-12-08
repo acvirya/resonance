@@ -5,8 +5,11 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
+pub(crate) mod aggregation;
 mod payload;
+mod retention;
 mod schema;
+pub(crate) mod statistics;
 
 type Result<T> = std::result::Result<T, String>;
 const TRANSFER_LIMIT: i64 = 512;
@@ -28,6 +31,20 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
         tx.execute_batch("ALTER TABLE event_outbox ADD COLUMN action_origin TEXT")
             .map_err(err)?;
     }
+    let has_undo_reference: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('event_context') WHERE name='undo_of_action_id')",
+        [], |row| row.get(0),
+    ).map_err(err)?;
+    if !has_undo_reference {
+        tx.execute_batch("ALTER TABLE event_context ADD COLUMN undo_of_action_id TEXT")
+            .map_err(err)?;
+    }
+    tx.execute_batch("CREATE TRIGGER IF NOT EXISTS event_outbox_undo_reference AFTER INSERT ON event_outbox
+        WHEN new.origin='undo' AND EXISTS(SELECT 1 FROM event_context WHERE undo_of_action_id IS NOT NULL)
+        BEGIN
+          UPDATE event_outbox SET payload=json_set(payload,'$.undoOfActionId',
+            (SELECT undo_of_action_id FROM event_context WHERE singleton=1)) WHERE id=new.id;
+        END;").map_err(err)?;
     let at = now();
     if tx
         .execute("INSERT OR IGNORE INTO event_log_state VALUES(1,?1)", [at])
@@ -51,8 +68,18 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
 
 pub(crate) fn begin(db: &Connection, label: &str, origin: &str) -> Result<()> {
     db.execute(
-        "INSERT INTO event_context VALUES(1,?1,?2,?3)",
+        "INSERT INTO event_context(singleton,action_id,label,origin) VALUES(1,?1,?2,?3)",
         params![Uuid::new_v4().to_string(), label, origin],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+pub(crate) fn begin_undo(db: &Connection, label: &str, original: &str) -> Result<()> {
+    begin(db, label, "undo")?;
+    db.execute(
+        "UPDATE event_context SET undo_of_action_id=?1 WHERE singleton=1",
+        [original],
     )
     .map_err(err)?;
     Ok(())
@@ -257,6 +284,7 @@ impl EventLog {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
         {
+            let raw_cutoff = retention::raw_cutoff(&tx)?;
             let mut insert = tx.prepare_cached(
                 "INSERT OR IGNORE INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
                  VALUES(?1,?2,?3,?4,?5,?6)",
@@ -266,6 +294,9 @@ impl EventLog {
                  ON CONFLICT(action_id) DO UPDATE SET last_sequence=excluded.last_sequence,event_count=event_count+1",
             ).map_err(err)?;
             for (_, event_id, action_id, label, origin, kind, at, payload, action_origin) in &rows {
+                if *at < raw_cutoff {
+                    continue;
+                }
                 if insert
                     .execute(params![event_id, action_id, kind, origin, at, payload])
                     .map_err(err)?
@@ -424,14 +455,35 @@ impl EventLog {
     }
 }
 
+pub(crate) fn open_aggregates(root: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        root.join("data/events.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(err)?;
+    db.busy_timeout(Duration::from_secs(1)).map_err(err)?;
+    Ok(db)
+}
+
 pub(crate) fn start_publisher(app: tauri::AppHandle) {
     use tauri::Manager;
     tauri::async_runtime::spawn(async move {
         loop {
             let handle = app.clone();
             let full = matches!(
-                tauri::async_runtime::spawn_blocking(move || handle.state::<EventLog>().publish()).await,
-                Ok(Ok(count)) if count == TRANSFER_LIMIT as usize
+                tauri::async_runtime::spawn_blocking(move || {
+                    let log = handle.state::<EventLog>();
+                    let publishing = log.publish()? == TRANSFER_LIMIT as usize;
+                    let aggregating = log.aggregate()?;
+                    let maintaining = if !publishing && !aggregating {
+                        log.maintain_aggregates()?
+                    } else {
+                        false
+                    };
+                    Ok::<_, String>(publishing || aggregating || maintaining)
+                })
+                .await,
+                Ok(Ok(true))
             );
             tokio::time::sleep(if full {
                 Duration::from_millis(25)
