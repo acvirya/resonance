@@ -98,11 +98,11 @@ try {
     await gpu.click();
     await expect(gpu).not.toBeChecked();
   }
-  const offline = page.getByRole('checkbox', { name: 'Enable Offline Recommendations' });
+  const offline = page.getByRole('switch', { name: 'Enable Offline Recommendations' });
   await offline.click();
   await page.getByRole('button', { name: 'Use existing data' }).click();
   await expect(offline).toBeChecked();
-  const extraction = page.getByRole('checkbox', { name: 'Enable Audio Extraction' });
+  const extraction = page.getByRole('switch', { name: 'Enable Audio Extraction' });
   await extraction.click();
   await page.getByRole('button', { name: 'Enable extraction', exact: true }).click();
   await expect(extraction).toBeChecked();
@@ -159,7 +159,7 @@ try {
   const suggestion = page.getByRole('button', { name: /^Play Song .* from Up Next$/ }).first();
   await expect(suggestion).toBeVisible();
   const title = (await suggestion.getAttribute('aria-label')).replace(/^Play | from Up Next$/g, '');
-  await suggestion.click();
+  await suggestion.press('Enter');
   await expect(page.locator('footer').getByText(title, { exact: true })).toBeVisible();
   report.benchmark = await benchmark;
   expect(report.benchmark.backend).toBe(backend);
