@@ -35,7 +35,37 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
         [],
     )
     .map_err(err)?;
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    recover_disk_failures(&tx)?;
     tx.commit().map_err(err)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn recover_disk_failures(db: &Connection) -> Result<()> {
+    let mut query = db
+        .prepare(
+            "SELECT youtube_id,error FROM feature_jobs
+                  WHERE profile=?1 AND state='failed' AND error IS NOT NULL",
+        )
+        .map_err(err)?;
+    let failed = query
+        .query_map([PROFILE], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(err)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(err)?;
+    for (id, error) in failed {
+        if is_disk_full(&error) {
+            db.execute(
+                "UPDATE feature_jobs SET state='ready',retry_at=0,attempts=0
+                 WHERE youtube_id=?1 AND profile=?2",
+                params![id, PROFILE],
+            )
+            .map_err(err)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default, Serialize)]
@@ -489,9 +519,32 @@ pub(super) fn request_audio(db: &Connection, id: &str) -> Result<()> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(super) fn is_disk_full(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    [
+        "disk space is low",
+        "disk is full",
+        "disk full",
+        "not enough space on the disk",
+        "no space left on device",
+        "disk quota",
+        "enospc",
+        "sqlite_full",
+        "(os error 28)",
+        "(os error 39)",
+        "(os error 112)",
+    ]
+    .iter()
+    .any(|needle| error.contains(needle))
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn stop_job(db: &Connection, job: &Job, error: Option<&str>) -> Result<()> {
-    let attempts = job.attempts + u32::from(error.is_some());
-    let next = if error.is_some() {
+    let disk_full = error.is_some_and(is_disk_full);
+    let attempts = job.attempts + u32::from(error.is_some() && !disk_full);
+    let next = if disk_full {
+        now() + 15_000
+    } else if error.is_some() {
         now() + 60_000 * i64::from(attempts)
     } else {
         0
@@ -502,7 +555,11 @@ pub(super) fn stop_job(db: &Connection, job: &Job, error: Option<&str>) -> Resul
         params![
             job.id,
             PROFILE,
-            if attempts >= 3 { "failed" } else { "ready" },
+            if attempts >= 3 && !disk_full {
+                "failed"
+            } else {
+                "ready"
+            },
             attempts,
             error,
             next,
@@ -650,6 +707,27 @@ mod tests {
             genre_logits: vec![0; 96],
             sections: vec![0],
         }
+    }
+
+    #[test]
+    fn reopens_legacy_disk_failures_but_keeps_permanent_failures() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let mut db = cat.connect().unwrap();
+        for (id, error) in [(A, "database or disk is full"), (B, "Unsupported audio")] {
+            track(&db, id, true);
+            db.execute(
+                "INSERT INTO feature_jobs(youtube_id,profile,state,attempts,error)
+                 VALUES(?1,?2,'failed',3,?3)",
+                params![id, PROFILE, error],
+            )
+            .unwrap();
+        }
+        install(&mut db).unwrap();
+        let job = claim(&db, now()).unwrap().unwrap();
+        assert_eq!(job.id, A);
+        assert_eq!(job.attempts, 0);
+        assert!(claim(&db, now()).unwrap().is_none());
     }
     #[test]
     fn install_replaces_legacy_notification_trigger_and_preserves_pending_membership_loss() {

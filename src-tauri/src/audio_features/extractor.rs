@@ -2,7 +2,7 @@ use super::{
     CHUNK_SAMPLES, PROFILE, Result,
     analysis::{Chunk, MAX_CHUNKS, POOLED, Probes},
     settings::{self, Settings},
-    store::{self, Job},
+    store::{self, Job, is_disk_full},
 };
 use crate::{
     catalogue::Catalogue,
@@ -695,6 +695,9 @@ impl Worker {
                                 match result {
                                     Ok(true) => continue,
                                     Ok(false) => {}
+                                    Err(error) if is_disk_full(&error) => {
+                                        self.display("Waiting for disk space", Some(error));
+                                    }
                                     Err(error) => self.display("Extraction delayed", Some(error)),
                                 }
                             }
@@ -720,7 +723,9 @@ impl Worker {
                             }
                         }
                         let drain = self.run.lock().is_ok_and(|run| run.draining);
-                        if more {
+                        if self.status().phase == "Waiting for disk space" {
+                            Duration::from_secs(15)
+                        } else if more {
                             Duration::from_millis(200)
                         } else if drain {
                             Duration::from_secs(2)
@@ -894,7 +899,10 @@ impl Worker {
             return Ok(false);
         }
         let Some(job) = catalogue
-            .run(|cat| store::claim(&cat.connect()?, now()))
+            .run(|cat| {
+                cat.storage().ensure_space(0)?;
+                store::claim(&cat.connect()?, now())
+            })
             .await?
         else {
             return Ok(false);
@@ -902,26 +910,41 @@ impl Worker {
         let temp = self.temporary_audio(app, catalogue, &job).await;
         let config = self.model_config(&settings).await;
         let worker = self.clone();
-        catalogue
+        let job = Arc::new(job);
+        let claimed = job.clone();
+        let result = catalogue
             .run(move |cat| {
-                let result = if worker.cancelled() {
+                if worker.cancelled() {
                     Ok(false)
                 } else {
-                    worker.extract(&cat, &job, temp, &settings, config)
-                };
-                match result {
-                    Ok(true) => Ok(true),
-                    Ok(false) => {
-                        store::stop_job(&cat.connect()?, &job, None)?;
-                        Ok(false)
-                    }
-                    Err(error) => {
-                        store::stop_job(&cat.connect()?, &job, Some(&error))?;
-                        Err(error)
-                    }
+                    worker.extract(&cat, &claimed, temp, &settings, config)
                 }
             })
-            .await
+            .await;
+        if !matches!(result, Ok(true)) {
+            self.settle_job(catalogue, job, result.as_ref().err().map(String::as_str))
+                .await;
+        }
+        result
+    }
+
+    async fn settle_job(&self, catalogue: &Catalogue, job: Arc<Job>, error: Option<&str>) {
+        let mut retry = Duration::from_secs(2);
+        loop {
+            let job = job.clone();
+            let error = error.map(str::to_owned);
+            match catalogue
+                .run(move |cat| store::stop_job(&cat.connect()?, &job, error.as_deref()))
+                .await
+            {
+                Ok(()) => return,
+                Err(failure) => {
+                    self.display("Recovering extraction queue", Some(failure));
+                    tokio::time::sleep(retry).await;
+                    retry = (retry * 2).min(Duration::from_secs(30));
+                }
+            }
+        }
     }
 
     async fn temporary_audio<R: Runtime>(
@@ -1151,14 +1174,12 @@ fn save_progress(
     offset: usize,
     chunks: &[Chunk],
 ) -> Result<()> {
-    if chunks.is_empty()
-        || catalogue
-            .storage()
-            .ensure_space((chunks.len() * POOLED * 8) as u64)
-            .is_err()
-    {
+    if chunks.is_empty() {
         return Ok(());
     }
+    catalogue
+        .storage()
+        .ensure_space((chunks.len() * POOLED * 8) as u64)?;
     let mut db = catalogue.connect()?;
     // Keep each write transaction short even after a long inference period.
     for (page, batch) in chunks.chunks(16).enumerate() {
@@ -1200,6 +1221,59 @@ fn save_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn retries_a_failed_queue_write_without_restarting_the_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(root.path()).unwrap();
+        let worker = Worker::new(root.path().into(), "ffmpeg".into());
+        let db = catalogue.connect().unwrap();
+        let id = "track000001";
+        db.execute(
+            "INSERT INTO tracks(youtube_id,json,title,artist,album,duration)
+             VALUES(?1,'{}','Song','','',30)",
+            [id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO feature_jobs(youtube_id,profile,state,attempts)
+             VALUES(?1,?2,'ready',2)",
+            params![id, PROFILE],
+        )
+        .unwrap();
+        let job = Arc::new(store::claim(&db, now()).unwrap().unwrap());
+        db.execute_batch(
+            "CREATE TRIGGER test_disk_full BEFORE UPDATE ON feature_jobs
+             BEGIN SELECT RAISE(ABORT,'database or disk is full'); END;",
+        )
+        .unwrap();
+        let settle = worker.settle_job(
+            &catalogue,
+            job.clone(),
+            Some("There is not enough space on the disk. (os error 112)"),
+        );
+        let remove_fault = async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while worker.status().phase != "Recovering extraction queue" {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(store::ready(&db, i64::MAX).unwrap(), 0);
+            db.execute_batch("DROP TRIGGER test_disk_full").unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::join!(settle, remove_fault);
+        })
+        .await
+        .unwrap();
+        let retry = store::claim(&db, i64::MAX).unwrap().unwrap();
+        assert_eq!(retry.id, job.id);
+        assert_eq!(retry.attempts, 2);
+        store::stop_job(&db, &retry, Some("Unsupported audio")).unwrap();
+        assert_eq!(store::ready(&db, i64::MAX).unwrap(), 0);
+    }
 
     #[test]
     fn uses_a_local_asset_published_after_a_temporary_download_fails() {
