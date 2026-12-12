@@ -83,20 +83,21 @@
         >
           YouTube is unreachable. Downloads will retry up to three times with increasing delays.
         </p>{/if}
-      {#if downloads.automaticPaused}
+      {#if downloads.storagePaused}
         <p role="status" class="text-sm text-amber-300">
-          Automatic downloads are paused. Free up disk space, then resume interrupted downloads.
+          Downloads are waiting for disk space. They will resume automatically when space is
+          available.
         </p>
       {/if}
       <div class="flex flex-wrap gap-2">
-        {#if downloads.hasInterrupted || downloads.automaticPaused}<button
+        {#if downloads.hasInterrupted || downloads.storagePaused}<button
             class="button-secondary"
             onclick={() => void downloads.resumeInterrupted().catch((error) => toasts.show(error))}
             >Resume interrupted downloads</button
           >{/if}
         <button
           class="button-secondary"
-          disabled={!downloads.activeCount}
+          disabled={!downloads.canCancel}
           onclick={() => void downloads.cancelAll()}>Cancel all downloads</button
         >
         <button
@@ -123,8 +124,11 @@
               <div class="min-w-0 flex-1 space-y-2">
                 <p class="truncate text-sm font-medium">{job.title}</p>
                 <p class="truncate text-xs text-zinc-400" title={error}>
-                  {job.stage === 'waiting' ? 'Waiting for connection' : job.stage}{job.percent ===
-                  null
+                  {job.storageBlocked && job.stage === 'interrupted'
+                    ? 'Waiting for disk space'
+                    : job.stage === 'waiting'
+                      ? 'Waiting for connection'
+                      : job.stage}{job.percent === null
                     ? ''
                     : ` · ${job.percent.toFixed(0)}%`}{job.stage === 'failed' && error
                     ? ` · ${error}`
@@ -137,7 +141,7 @@
                     class="h-1.5 w-full accent-emerald-400"
                   ></progress>{/if}
               </div>
-              {#if ['failed', 'cancelled', 'interrupted'].includes(job.stage)}
+              {#if ['failed', 'cancelled', 'interrupted'].includes(job.stage) && !job.storageBlocked}
                 <button
                   class="icon-button"
                   aria-label={`Retry download ${job.title}`}

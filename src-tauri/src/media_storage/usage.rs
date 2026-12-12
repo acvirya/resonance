@@ -37,14 +37,18 @@ pub fn available(root: &Path) -> Result<u64, String> {
     fs2::available_space(root).map_err(|e| e.to_string())
 }
 pub fn check_space(available: u64, additional: u64) -> Result<(), String> {
-    if available < DISK_RESERVE.saturating_add(additional) {
-        return Err("Disk space is low. Free up space to continue downloading. The app reserves at least 256 MB.".into());
+    let required = DISK_RESERVE.saturating_add(additional);
+    if available < required {
+        return Err(format!(
+            "Disk space is low. Free up space to continue downloading. Required free space: {required} bytes."
+        ));
     }
     Ok(())
 }
 pub fn ensure_space(root: &Path, additional: u64) -> Result<(), String> {
     check_space(available(root)?, additional)
 }
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageUsage {
@@ -157,6 +161,16 @@ pub async fn storage_usage(state: tauri::State<'_, MediaStorage>) -> Result<Stor
     state.run(|db| db.storage_usage()).await
 }
 
+#[tauri::command]
+pub async fn storage_can_resume(
+    state: tauri::State<'_, MediaStorage>,
+    required_bytes: u64,
+) -> Result<bool, String> {
+    state
+        .run(move |storage| Ok(available(storage.root())? >= DISK_RESERVE.max(required_bytes)))
+        .await
+}
+
 // Loaded once per cleanup pass: avoids rescanning the complete Undo journal for each removed asset.
 pub(crate) struct Quarantine {
     owners: std::collections::HashMap<PathBuf, PathBuf>,
@@ -262,7 +276,14 @@ mod tests {
     fn reserves_headroom_and_handles_overflow_without_wrapping() {
         assert!(check_space(DISK_RESERVE + 100, 100).is_ok());
         assert!(check_space(DISK_RESERVE - 1, 0).is_err());
-        assert!(check_space(DISK_RESERVE + 100, 101).is_err());
+        assert!(
+            check_space(DISK_RESERVE + 100, 101)
+                .unwrap_err()
+                .contains(&format!(
+                    "Required free space: {} bytes.",
+                    DISK_RESERVE + 101
+                ))
+        );
         assert!(check_space(100, u64::MAX).is_err());
     }
 }

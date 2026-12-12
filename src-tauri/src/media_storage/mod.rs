@@ -505,6 +505,7 @@ impl MediaStorage {
         }
         tx.execute("INSERT INTO assets(youtube_id,json,accessed,pinned) VALUES(?1,?2,?3,?4) ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,accessed=excluded.accessed,pinned=excluded.pinned",params![id,json,now(),asset.pinned]).map_err(err)?;
         crate::history::finish(&tx)?;
+        crate::recovery_test::disk_failure("publish-index")?;
         tx.commit().map_err(err)?;
         for entry in fs::read_dir(&directory).map_err(err)?.flatten() {
             let name = entry.file_name();

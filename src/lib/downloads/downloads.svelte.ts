@@ -6,9 +6,10 @@ import { library, type TrackBatchResult } from '$lib/stores/library.svelte';
 import type { Track } from '$lib/types/music';
 import { downloadRepository, type DownloadRepository } from './download-session';
 import { undo } from '$lib/stores/undo.svelte';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sourceFailure } from '$lib/services/source-failure';
+import { storageFailure } from './storage-failure';
 import {
   matchesDownloadScope,
   type AutomaticDownloadMode,
@@ -24,30 +25,48 @@ export class DownloadStore {
   private automaticScope?: AutomaticDownloadMode;
   private automaticRevision = 0;
   private automaticScan: Promise<void> = Promise.resolve();
-  automaticPaused = $state(false);
+  storagePaused = $state(false);
+  private storageWaiting = new SvelteSet<string>();
+  private storageTimer?: ReturnType<typeof setTimeout>;
+  private storageRecovery?: Promise<boolean>;
+  private storageRequired = 0;
+  private storageDelay = 5000;
+  private storageWatch = false;
+  private automaticRescan = false;
   private connectionWaiting = new Set<string>();
   private wakeTimer?: ReturnType<typeof setTimeout>;
   connectConnectivity(): () => void {
+    this.storageWatch = true;
     const release = connectivity.subscribe(() => {
       this.scheduleWake();
       this.pump();
     });
     this.scheduleWake();
+    this.scheduleStorageProbe();
     return () => {
       release();
+      this.storageWatch = false;
+      clearTimeout(this.storageTimer);
+      this.storageTimer = undefined;
       clearTimeout(this.wakeTimer);
       this.wakeTimer = undefined;
     };
   }
   private scheduleWake(): void {
-    if (!connectivity.online || !this.connectionWaiting.size || this.wakeTimer) return;
+    if (
+      this.storagePaused ||
+      !connectivity.online ||
+      !this.connectionWaiting.size ||
+      this.wakeTimer
+    )
+      return;
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = undefined;
       void this.wake().catch((error) => toasts.show(error));
     }, 1000);
   }
   private async wake(): Promise<void> {
-    if (!connectivity.online) return;
+    if (this.storagePaused || !connectivity.online) return;
     const batch: DownloadJob[] = [];
     for (const id of this.connectionWaiting) {
       const job = this.index.get(id)!;
@@ -124,6 +143,8 @@ export class DownloadStore {
       this.connectionWaiting.add(job.jobId);
       this.scheduleWake();
     } else this.connectionWaiting.delete(job.jobId);
+    if (job.stage === 'interrupted' && job.storageBlocked) this.storageWaiting.add(job.jobId);
+    else this.storageWaiting.delete(job.jobId);
     if (this.terminal(job) && job.stage !== 'interrupted' && !job.cancelledByChange)
       this.history.add(job.jobId);
     else this.history.delete(job.jobId);
@@ -149,6 +170,7 @@ export class DownloadStore {
     this.waiting.delete(id);
     this.automaticWaiting.delete(id);
     this.connectionWaiting.delete(id);
+    this.storageWaiting.delete(id);
     this.history.delete(id);
     this.dirty.delete(id);
     if (dirty) this.removed.add(id);
@@ -232,18 +254,25 @@ export class DownloadStore {
         for (const job of this.jobs) merged.set(job.jobId, job);
         this.replace([...merged.values()], true);
         this.restored = true;
+        if (this.storageWaiting.size) this.pauseForStorage();
       }
       await this.reconcile();
-      if (this.jobs.some((job) => job.stage === 'interrupted' && !job.automatic))
+      if (
+        this.jobs.some(
+          (job) => job.stage === 'interrupted' && !job.automatic && !job.storageBlocked,
+        )
+      )
         toasts.show(
           'Download queue restored. Choose Resume to restart interrupted transfers.',
           'info',
         );
     })();
     this.initialization = attempt;
-    void attempt.catch(() => {
+    void attempt.catch((error) => {
       // A rejected IDB open/read or reconciliation is retryable in this session.
       if (this.initialization === attempt) this.initialization = null;
+      const failure = storageFailure(error);
+      if (failure) this.pauseForStorage(failure);
     });
     return attempt;
   }
@@ -286,16 +315,78 @@ export class DownloadStore {
         for (const job of upsert)
           if (this.dirty.get(job.jobId) === job) this.dirty.delete(job.jobId);
         for (const id of remove) this.removed.delete(id);
+      })
+      .catch((error) => {
+        const failure = storageFailure(error);
+        if (failure) this.pauseForStorage(failure);
+        throw error;
       });
     this.persistence = write;
     return write;
   }
+  private pauseForStorage(failure?: ReturnType<typeof storageFailure>): void {
+    this.storageRequired = Math.max(this.storageRequired, failure?.requiredBytes ?? 0);
+    if (!this.storagePaused) {
+      this.storagePaused = true;
+      toasts.show('Downloads paused. They will resume automatically when disk space is available.');
+    }
+    this.scheduleStorageProbe();
+  }
+  private scheduleStorageProbe(): void {
+    if (!this.storageWatch || !this.storagePaused || this.storageTimer || this.storageRecovery)
+      return;
+    this.storageTimer = setTimeout(() => {
+      this.storageTimer = undefined;
+      this.storageDelay = Math.min(60_000, this.storageDelay * 2);
+      void this.recoverStorage();
+    }, this.storageDelay);
+  }
+  private recoverStorage(): Promise<boolean> {
+    if (this.storageRecovery) return this.storageRecovery;
+    clearTimeout(this.storageTimer);
+    this.storageTimer = undefined;
+    const recovery = this.resumeStorage()
+      .catch(() => false)
+      .finally(() => {
+        this.storageRecovery = undefined;
+        this.scheduleStorageProbe();
+      });
+    this.storageRecovery = recovery;
+    return recovery;
+  }
+  private async resumeStorage(): Promise<boolean> {
+    const requiredBytes = this.storageThreshold();
+    if (!(await invoke<boolean>('storage_can_resume', { requiredBytes }))) return false;
+    await this.initialize();
+    if (requiredBytes < this.storageThreshold()) return false;
+    // A successful filesystem probe can still leave WebView storage out of quota.
+    await this.persist();
+    if (this.automaticScope) this.pruneAutomatic();
+    const jobs = [...this.storageWaiting].map((id) => this.index.get(id)!);
+    await this.resumeJobs(jobs);
+    if (this.storageWaiting.size || requiredBytes < this.storageRequired) return false;
+    this.storageRequired = 0;
+    this.storagePaused = false;
+    this.scheduleWake();
+    this.pump();
+    if (this.automaticRescan) void this.scanAutomatic().catch((error) => toasts.show(error));
+    return true;
+  }
+  private storageThreshold(): number {
+    let required = this.storageRequired;
+    for (const id of this.storageWaiting)
+      required = Math.max(required, storageFailure(this.index.get(id)?.error)?.requiredBytes ?? 0);
+    return required;
+  }
   async resumeInterrupted(): Promise<void> {
+    if (this.storagePaused && !(await this.recoverStorage())) return;
     if (this.repository) await this.initialize();
     this.pruneAutomatic();
-    const jobs = this.jobs.filter((job) => job.stage === 'interrupted');
+    const jobs = this.jobs.filter((job) => job.stage === 'interrupted' && !job.storageBlocked);
     if (jobs.length) this.rememberChange('Resume downloads');
-    this.automaticPaused = false;
+    await this.resumeJobs(jobs);
+  }
+  private async resumeJobs(jobs: DownloadJob[]): Promise<void> {
     const revision = this.batchRevision;
     for (let offset = 0; offset < jobs.length && revision === this.batchRevision; offset += 100) {
       const batch: DownloadJob[] = [];
@@ -335,6 +426,8 @@ export class DownloadStore {
       return;
     const duplicate = this.activeSources.get(track.youtubeId);
     if (duplicate) return this.completions.get(duplicate)?.promise;
+    if ([...(this.sources.get(track.youtubeId) ?? [])].some((id) => this.storageWaiting.has(id)))
+      return;
     const jobId = crypto.randomUUID();
     let done!: () => void;
     const promise = new Promise<void>((resolve) => {
@@ -356,7 +449,6 @@ export class DownloadStore {
   configureAutomatic(scope: AutomaticDownloadMode): Promise<void> {
     if (scope === this.automaticScope) return Promise.resolve();
     this.automaticScope = scope;
-    this.automaticPaused = false;
     this.pruneAutomatic();
     this.pump();
     return this.scanAutomatic();
@@ -370,23 +462,52 @@ export class DownloadStore {
         await this.initialize();
         if (revision !== this.automaticRevision) return;
         this.pruneAutomatic();
+        this.automaticRescan = false;
+        if (this.storagePaused) {
+          this.automaticRescan = !!scope && scope !== 'off';
+          return;
+        }
         await this.persist();
         if (!scope || scope === 'off') return;
         let after: string | undefined;
-        while (revision === this.automaticRevision) {
+        while (revision === this.automaticRevision && !this.storagePaused) {
           const tracks = await invoke<Track[]>('automatic_download_candidates', { scope, after });
-          if (revision !== this.automaticRevision || !tracks?.length) break;
+          if (revision !== this.automaticRevision || this.storagePaused) break;
+          if (!tracks?.length) return;
           await this.enqueueAutomatic(tracks, scope);
           after = tracks.at(-1)!.youtubeId;
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
+        if (revision === this.automaticRevision) this.automaticRescan = this.storagePaused;
+      })
+      .catch((error) => {
+        if (revision === this.automaticRevision && this.deferAutomatic(error)) return;
+        throw error;
       });
     this.automaticScan = scan;
     return scan;
   }
   async updateAutomaticMembership(tracks: Track[]): Promise<void> {
+    try {
+      await this.applyAutomaticMembership(tracks);
+    } catch (error) {
+      if (!this.deferAutomatic(error)) throw error;
+    }
+  }
+  private deferAutomatic(error: unknown): boolean {
+    const failure = storageFailure(error);
+    if (!failure) return false;
+    this.automaticRescan = !!this.automaticScope && this.automaticScope !== 'off';
+    this.pauseForStorage(failure);
+    return true;
+  }
+  private async applyAutomaticMembership(tracks: Track[]): Promise<void> {
     const scope = this.automaticScope;
     if (!scope || scope === 'off') return;
+    if (this.storagePaused) {
+      this.automaticRescan = true;
+      return;
+    }
     const revision = this.automaticRevision;
     await this.initialize();
     if (scope !== this.automaticScope || revision !== this.automaticRevision) return;
@@ -435,7 +556,12 @@ export class DownloadStore {
       if (existing?.size) {
         for (const id of existing) {
           const job = this.index.get(id)!;
-          if (job.automatic && job.stage === 'interrupted' && !this.automaticPaused) {
+          if (
+            job.automatic &&
+            job.stage === 'interrupted' &&
+            !job.storageBlocked &&
+            !this.storagePaused
+          ) {
             this.update(id, { track });
             if (this.queueRetry(this.index.get(id)!, true, true)) resumed.push(this.index.get(id)!);
           }
@@ -459,7 +585,12 @@ export class DownloadStore {
         const job = this.index.get(queued.jobId);
         if (job !== queued || job.stage !== 'queued') continue;
         this.releaseJob(job);
-        this.update(job.jobId, { stage: 'interrupted', error: String(error) });
+        const failure = storageFailure(error);
+        this.update(job.jobId, {
+          stage: 'interrupted',
+          error: failure?.message ?? String(error),
+          storageBlocked: failure || job.storageBlocked ? true : undefined,
+        });
       }
       throw error;
     }
@@ -531,7 +662,12 @@ export class DownloadStore {
       // A failed catalogue mutation must leave a recoverable plan, never restart it silently.
       for (const job of jobs)
         if (this.index.get(job.jobId)?.stage === 'cancelled')
-          this.update(job.jobId, { stage: 'interrupted', percent: null });
+          this.update(job.jobId, {
+            stage: 'interrupted',
+            percent: null,
+            storageBlocked: job.storageBlocked,
+            error: job.error,
+          });
       await this.persist().catch((failure) => toasts.show(failure));
       throw error;
     } finally {
@@ -581,6 +717,10 @@ export class DownloadStore {
   }
   retry(jobId: string): void {
     const job = this.index.get(jobId);
+    if (job?.storageBlocked && this.storagePaused) {
+      void this.recoverStorage();
+      return;
+    }
     if (job && ['failed', 'cancelled', 'interrupted'].includes(job.stage)) {
       this.rememberChange('Retry download');
       void this.restart(job).catch((error) => toasts.show(error));
@@ -596,11 +736,19 @@ export class DownloadStore {
       !source ||
       this.blockedSources.has(source) ||
       this.running.has(job.jobId) ||
-      this.activeSources.has(source)
+      this.activeSources.has(source) ||
+      [...(this.sources.get(source) ?? [])].some(
+        (id) => id !== job.jobId && this.storageWaiting.has(id),
+      )
     )
       return;
     if (library.snapshot(job.track).downloaded) {
-      this.update(job.jobId, { stage: 'completed', percent: 100, error: undefined });
+      this.update(job.jobId, {
+        stage: 'completed',
+        percent: 100,
+        error: undefined,
+        storageBlocked: undefined,
+      });
       return;
     }
     let done!: () => void;
@@ -613,7 +761,7 @@ export class DownloadStore {
       stage: 'queued',
       automatic,
       percent: null,
-      error: undefined,
+      error: job.storageBlocked ? job.error : undefined,
       filePath: undefined,
       undoGroupId: preserveGroup ? job.undoGroupId : undefined,
       cancelledByChange: undefined,
@@ -636,9 +784,9 @@ export class DownloadStore {
     void this.persist().catch((error) => toasts.show(error));
   }
   private pump(): void {
-    if (this.suspended) return;
+    if (this.suspended || this.storagePaused) return;
     this.pumpWaiting(this.waiting);
-    if (!this.automaticPaused && this.automaticScope && this.automaticScope !== 'off')
+    if (this.automaticScope && this.automaticScope !== 'off')
       this.pumpWaiting(this.automaticWaiting, this.automaticScope);
   }
   private pumpWaiting(waiting: Set<string>, scope?: AutomaticDownloadScope): void {
@@ -671,6 +819,10 @@ export class DownloadStore {
     try {
       // Commit queued/preparing identities before starting external work.
       if (this.repository) await this.persist();
+      if (this.storagePaused && !this.cancelled.has(jobId)) {
+        this.update(jobId, { stage: 'interrupted', storageBlocked: true, percent: null });
+        return;
+      }
       unlisten = await listen<DownloadProgress>('download-progress', ({ payload }) => {
         if (payload.jobId !== jobId) return;
         if (this.cancelled.has(jobId)) void this.sendCancel(jobId);
@@ -693,28 +845,33 @@ export class DownloadStore {
         automaticScope,
       });
       library.applyTrack(downloaded);
+      this.storageDelay = 5000;
+      this.update(jobId, {
+        stage: 'completed',
+        percent: 100,
+        filePath: downloaded.filePath,
+        error: undefined,
+        storageBlocked: undefined,
+      });
       if (!automaticScope) await undo.refresh();
-      this.update(jobId, { stage: 'completed', percent: 100, filePath: downloaded.filePath });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const cancelled = this.cancelled.has(jobId) || message.startsWith('Download cancelled');
       const continueAutomatic =
         automaticScope &&
         matchesDownloadScope(library.snapshot(track), this.automaticScope ?? 'off');
-      if (!cancelled) connectivity.failed(e);
+      const storage = storageFailure(e);
+      if (!cancelled && !storage) connectivity.failed(e);
       const retries = this.index.get(jobId)?.networkRetries ?? 0;
-      if (
-        !cancelled &&
-        continueAutomatic &&
-        /disk space is low|disk (?:is )?full|not enough space on the disk|os error 112|no space left on device/i.test(
-          message,
-        )
-      ) {
-        this.automaticPaused = true;
-        this.update(jobId, { stage: 'interrupted', error: message, retryAt: undefined });
-        toasts.show(
-          'Automatic downloads paused. Free up disk space, then choose Resume in Downloads.',
-        );
+      if (!cancelled && storage && (!automaticScope || continueAutomatic)) {
+        this.update(jobId, {
+          stage: 'interrupted',
+          storageBlocked: true,
+          error: message,
+          retryAt: undefined,
+          percent: null,
+        });
+        this.pauseForStorage();
       } else if (
         !cancelled &&
         sourceFailure(e).retryable &&
@@ -723,6 +880,7 @@ export class DownloadStore {
       ) {
         this.update(jobId, {
           stage: 'waiting',
+          storageBlocked: undefined,
           error: sourceFailure(e).message,
           networkRetries: retries + 1,
           retryAt: Date.now() + [2000, 8000, 30_000][retries],
@@ -731,6 +889,7 @@ export class DownloadStore {
         if (!cancelled) toasts.show(sourceFailure(e).message);
         this.update(jobId, {
           stage: cancelled ? 'cancelled' : 'failed',
+          storageBlocked: undefined,
           error: sourceFailure(e).message,
           retryAt: undefined,
         });
@@ -750,9 +909,10 @@ export class DownloadStore {
         dropped.add(id);
       }
       if (dropped.size) this.order = this.order.filter((id) => !dropped.has(id));
-      await this.persist().catch((error) =>
-        toasts.show(`Could not save the download queue: ${String(error)}`),
-      );
+      await this.persist().catch((error) => {
+        if (!storageFailure(error))
+          toasts.show(`Could not save the download queue: ${String(error)}`);
+      });
       this.pump();
     }
   }
@@ -767,9 +927,10 @@ export class DownloadStore {
     }
     this.saveTimer ??= setTimeout(() => {
       this.saveTimer = undefined;
-      void this.persist().catch((error) =>
-        toasts.show(`Could not save the download queue: ${String(error)}`),
-      );
+      void this.persist().catch((error) => {
+        if (!storageFailure(error))
+          toasts.show(`Could not save the download queue: ${String(error)}`);
+      });
     }, 1000);
   }
   async cancel(jobId: string, record = true): Promise<void> {
@@ -778,7 +939,7 @@ export class DownloadStore {
     if (record) this.rememberChange('Cancel download');
     this.cancelled.add(jobId);
     if (!this.running.has(jobId)) {
-      this.update(jobId, { stage: 'cancelled' });
+      this.update(jobId, { stage: 'cancelled', storageBlocked: undefined });
       this.releaseJob(job);
       this.cancelled.delete(jobId);
       await this.persist().catch((error) => toasts.show(error));
@@ -789,22 +950,23 @@ export class DownloadStore {
     await this.sendCancel(jobId);
   }
   async cancelAll(): Promise<void> {
-    if (this.activeCount) this.rememberChange('Cancel all downloads');
+    if (this.canCancel) this.rememberChange('Cancel all downloads');
     this.batchRevision++;
     this.automaticRevision++;
+    this.automaticRescan = false;
     this.suspended = true;
     try {
       const cancellations: Promise<void>[] = [];
       // Publish one list update, even when thousands of waiting jobs are cancelled.
       this.jobs = this.jobs.map((job) => {
-        if (this.terminal(job)) return job;
+        if (this.terminal(job) && !(job.stage === 'interrupted' && job.storageBlocked)) return job;
         if (this.running.has(job.jobId)) {
           this.cancelled.add(job.jobId);
           if (this.started.has(job.jobId)) cancellations.push(this.sendCancel(job.jobId));
           return { ...job, stage: 'cancelling' };
         }
         this.releaseJob(job);
-        return { ...job, stage: 'cancelled' };
+        return { ...job, stage: 'cancelled', storageBlocked: undefined };
       });
       await Promise.all(cancellations);
       await this.persist().catch((error) => toasts.show(error));
@@ -812,6 +974,9 @@ export class DownloadStore {
       this.suspended = false;
       this.pump();
     }
+  }
+  get canCancel(): boolean {
+    return this.activeCount > 0 || this.storageWaiting.size > 0;
   }
   private async sendCancel(jobId: string): Promise<void> {
     try {

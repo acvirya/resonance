@@ -1,5 +1,6 @@
 import { persistedTrack } from '$lib/services/persisted-track';
 import type { DownloadJob } from './download-job';
+import { storageFailure } from './storage-failure';
 
 export interface DownloadRepository {
   read(): Promise<DownloadJob[]>;
@@ -83,6 +84,7 @@ function portableJob(job: DownloadJob) {
     undoGroupId: job.undoGroupId,
     cancelledByChange: job.cancelledByChange,
     automatic: job.automatic,
+    storageBlocked: job.storageBlocked,
     track:
       track && job.automatic
         ? { ...track, inLibrary: job.track.inLibrary, isFavorite: job.track.isFavorite }
@@ -95,8 +97,13 @@ function portableJob(job: DownloadJob) {
 }
 function complete(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
+    let requestError: DOMException | null;
     tx.oncomplete = () => resolve();
-    tx.onabort = tx.onerror = () => reject(tx.error);
+    tx.onerror = (event) => {
+      if (event.target instanceof IDBRequest) requestError ??= event.target.error;
+    };
+    tx.onabort = () =>
+      reject(requestError ?? tx.error ?? new Error('Download queue write was aborted.'));
   });
 }
 export function recoverJobs(values: unknown[]): DownloadJob[] {
@@ -114,7 +121,12 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
     )
       return [];
     const stage = job.stage === 'cancelling' ? 'cancelled' : job.stage;
-    const interrupted = !['completed', 'failed', 'cancelled'].includes(stage);
+    const storageBlocked =
+      stage !== 'completed' &&
+      stage !== 'cancelled' &&
+      (job.storageBlocked === true ||
+        (typeof job.error === 'string' && !!storageFailure(job.error)));
+    const interrupted = storageBlocked || !['completed', 'failed', 'cancelled'].includes(stage);
     if (interrupted && sources.has(track.youtubeId!)) return [];
     seen.add(job.jobId);
     if (interrupted) sources.add(track.youtubeId!);
@@ -125,6 +137,7 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
           ? { undoGroupId: job.undoGroupId }
           : {}),
         ...(job.automatic === true ? { automatic: true } : {}),
+        ...(storageBlocked ? { storageBlocked: true } : {}),
         track:
           job.automatic === true
             ? {

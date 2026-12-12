@@ -65,7 +65,7 @@ it('discards stale scan results and deduplicates current and restored jobs acros
   }
 });
 
-it('pauses automatic transfers on simulated low disk and reuses the same job on resume', async () => {
+it('automatically resumes low-disk transfers with the same IDs after the disk has enough room', async () => {
   const favorite = { ...track, inLibrary: true, isFavorite: true };
   const other = {
     ...favorite,
@@ -78,27 +78,138 @@ it('pauses automatic transfers on simulated low disk and reuses the same job on 
   vi.mocked(listen).mockResolvedValue(vi.fn());
   const transfer = vi.fn(async (snapshot: Track) => ({ ...snapshot, downloaded: true }));
   transfer.mockRejectedValueOnce(
-    new Error('Disk space is low. Free up space to continue downloading.'),
+    new Error('Disk space is low. Required free space: 300000000 bytes.'),
   );
+  let diskReady = false;
   vi.mocked(invoke).mockImplementation(async (command, input) => {
     const args = input as { after?: string; metadataSnapshot?: Track } | undefined;
     if (command === 'automatic_download_candidates') return args?.after ? [] : [favorite, other];
     if (command === 'download_track') return transfer(args?.metadataSnapshot as Track);
+    if (command === 'storage_can_resume') return diskReady;
     return [];
   });
   const store = new DownloadStore();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const release = store.connectConnectivity();
+  try {
+    const scan = store.configureAutomatic('favorites');
+    await vi.advanceTimersByTimeAsync(20);
+    await scan;
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(store.storagePaused).toBe(true);
+    expect(store.jobs.map((job) => job.stage)).toEqual(['interrupted', 'queued']);
+    const ids = [...store.jobIds];
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(invoke).toHaveBeenCalledWith('storage_can_resume', { requiredBytes: 300000000 });
+    expect(transfer).toHaveBeenCalledTimes(1);
+    diskReady = true;
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(store.jobs.map((job) => job.stage)).toEqual(['completed', 'completed']);
+    expect(store.jobIds).toEqual(ids);
+    expect(store.storagePaused).toBe(false);
+    expect(transfer).toHaveBeenCalledTimes(3);
+  } finally {
+    release();
+    vi.useRealTimers();
+  }
+});
+
+it('replays the latest automatic scan after SQLite filled up before any job could be created', async () => {
+  const candidate = { ...track, title: 'Recovered scan', inLibrary: true, downloaded: false };
+  library.remember(candidate);
+  const fetchCandidates = vi.fn(async () => [candidate]);
+  fetchCandidates.mockRejectedValueOnce('database or disk is full');
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'storage_can_resume') return true;
+    if (command === 'automatic_download_candidates')
+      return (args as { after?: string }).after ? [] : fetchCandidates();
+    if (command === 'download_track') return { ...candidate, downloaded: true };
+    return [];
+  });
+  const store = new DownloadStore();
+  await store.configureAutomatic('collections');
+  expect(store.storagePaused).toBe(true);
+  expect(store.jobs).toHaveLength(0);
   await store.configureAutomatic('favorites');
-  expect(transfer).toHaveBeenCalledTimes(1);
-  expect(store.automaticPaused).toBe(true);
-  expect(store.jobs.map((job) => job.stage)).toEqual(['interrupted', 'queued']);
-  const ids = [...store.jobIds];
+  await store.configureAutomatic('collections');
   await store.resumeInterrupted();
-  await vi.waitFor(() =>
-    expect(store.jobs.map((job) => job.stage)).toEqual(['completed', 'completed']),
-  );
-  expect(store.jobIds).toEqual(ids);
-  expect(store.automaticPaused).toBe(false);
-  expect(transfer).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => expect(store.jobs).toMatchObject([{ stage: 'completed' }]));
+  expect(fetchCandidates).toHaveBeenCalledTimes(2);
+});
+
+it('drops the space requirement of a cancelled job so smaller downloads can resume', async () => {
+  const blocked = { ...track, inLibrary: true };
+  const remaining = { ...blocked, id: 'youtube:33334444444', youtubeId: '33334444444' };
+  library.remember(blocked);
+  library.remember(remaining);
+  const store = new DownloadStore({
+    read: async () =>
+      recoverJobs([
+        {
+          jobId: 'large',
+          track: blocked,
+          stage: 'failed',
+          error: 'Disk space is low. Required free space: 1500000000 bytes.',
+        },
+      ]),
+    apply: async () => {},
+  });
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'storage_can_resume')
+      return (args as { requiredBytes: number }).requiredBytes === 0;
+    if (command === 'download_track') return { ...remaining, downloaded: true };
+    return [];
+  });
+  await store.initialize();
+  const transfer = store.start(remaining, false);
+  await store.resumeInterrupted();
+  expect(store.storagePaused).toBe(true);
+  await store.cancel('large', false);
+  await store.resumeInterrupted();
+  await transfer;
+  expect(store.jobs.map((job) => job.stage)).toEqual(['cancelled', 'completed']);
+});
+
+it('keeps the same durable job through repeated IndexedDB quota errors', async () => {
+  let writable = false;
+  const apply = vi.fn(async () => {
+    if (!writable) throw new DOMException('Storage exhausted', 'QuotaExceededError');
+  });
+  const store = new DownloadStore({ read: async () => [], apply });
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  const transfer = vi.fn(async () => ({ ...track, downloaded: true }));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'storage_can_resume') return true;
+    if (command === 'download_track') return transfer();
+    return [];
+  });
+  await expect(store.start(track, false)).rejects.toThrow('Storage exhausted');
+  const [id] = store.jobIds;
+  await store.resumeInterrupted();
+  expect(store.getJob(id)).toMatchObject({ stage: 'interrupted', storageBlocked: true });
+  expect(transfer).not.toHaveBeenCalled();
+  writable = true;
+  await store.resumeInterrupted();
+  await vi.waitFor(() => expect(store.getJob(id).stage).toBe('completed'));
+  expect(store.jobIds).toEqual([id]);
+  expect(transfer).toHaveBeenCalledTimes(1);
+});
+
+it('recovers only disk-blocked rows and leaves explicitly cancelled jobs alone after reopening', () => {
+  const old = { track, error: 'There is not enough space on the disk. (os error 112)' };
+  expect(
+    recoverJobs([
+      { ...old, jobId: 'disk', stage: 'failed' },
+      { ...old, jobId: 'cancelled', stage: 'cancelled' },
+      { track, jobId: 'other', stage: 'failed', error: 'Private video' },
+    ]),
+  ).toMatchObject([
+    { jobId: 'disk', stage: 'interrupted', storageBlocked: true },
+    { jobId: 'cancelled', stage: 'cancelled' },
+    { jobId: 'other', stage: 'failed' },
+  ]);
 });
 it('only actual network transfer progress can clear a source outage, not cache promotion', async () => {
   connectivity.online = true;
@@ -641,9 +752,10 @@ it('coalesces progress and persists only the changed job without replacing termi
 
 it('keeps a queued transfer interruptible when another scheduler runs during a failing write', async () => {
   let rejectWrite!: (error: Error) => void;
-  const apply = vi.fn().mockImplementationOnce(
-    () => new Promise<void>((_, reject) => (rejectWrite = reject)),
-  ).mockResolvedValue(undefined);
+  const apply = vi
+    .fn()
+    .mockImplementationOnce(() => new Promise<void>((_, reject) => (rejectWrite = reject)))
+    .mockResolvedValue(undefined);
   vi.mocked(listen).mockResolvedValue(vi.fn());
   vi.mocked(invoke).mockResolvedValue({ ...track, downloaded: true });
   const store = new DownloadStore({ read: async () => [], apply });

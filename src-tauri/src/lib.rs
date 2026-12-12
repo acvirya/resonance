@@ -195,6 +195,7 @@ pub fn run() {
             media_storage::audit::catalogue_audit,
             media_storage::audit::cancel_catalogue_audit,
             media_storage::usage::storage_usage,
+            media_storage::usage::storage_can_resume,
             history::undo_history,
             history::undo_change,
             catalogue::commands::playlist_catalogue,

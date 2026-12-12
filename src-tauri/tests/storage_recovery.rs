@@ -146,6 +146,7 @@ fn disk_full_and_low_headroom_do_not_publish_assets_or_remove_collections() {
     for (name, value) in [
         ("RESONANCE_TEST_AVAILABLE_BYTES", "0"),
         ("RESONANCE_TEST_DISK_FULL_AT", "publish-write"),
+        ("RESONANCE_TEST_DISK_FULL_AT", "publish-index"),
     ] {
         let root = tempfile::tempdir().unwrap();
         let db = seed(root.path());
@@ -160,6 +161,21 @@ fn disk_full_and_low_headroom_do_not_publish_assets_or_remove_collections() {
         assert!(db.storage().asset("abcdefghijk").unwrap().is_none());
         assert!(db.get("abcdefghijk").unwrap().unwrap().in_library);
         assert_eq!(db.undo_history().unwrap().len(), changes);
+        let storage = db.storage();
+        storage
+            .publish(
+                "abcdefghijk",
+                &root.path().join("staging/source"),
+                "m4a",
+                "audio/mp4",
+                true,
+                storage.generation("abcdefghijk").unwrap().unwrap(),
+                None,
+            )
+            .unwrap();
+        assert!(db.get("abcdefghijk").unwrap().unwrap().downloaded);
+        let audit = storage.audit_catalogue(false).unwrap();
+        assert_eq!((audit.missing, audit.corrupt, audit.manifests), (0, 0, 0));
     }
 }
 #[test]

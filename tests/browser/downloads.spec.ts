@@ -2,6 +2,44 @@ import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 import { navigate } from './navigation';
 
+test('automatic downloads recover from a full disk without reloading or creating duplicate jobs', async ({
+  page,
+}) => {
+  await installTauriFixture(page, {
+    lowDisk: true,
+    downloadFailures: 1,
+    downloadFailureMessage: 'Disk space is low. Required free space: 300000000 bytes.',
+  });
+  await page.goto('/collections');
+  await navigate(page, 'Settings');
+  await page.getByRole('button', { name: 'Automatic downloads', exact: true }).click();
+  await page.getByRole('option', { name: 'All Collections', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm automatic downloads' }).click();
+  await navigate(page, 'Downloads');
+  await page.getByRole('tab', { name: 'Download History' }).click();
+  const jobs = page.getByRole('list', { name: 'Download jobs' });
+  await expect(jobs).toContainText('Waiting for disk space');
+  const calls = (command: string) =>
+    page.evaluate((name) => {
+      const scope = window as Window & {
+        __calls?: { command: string; args: { jobId?: string; requiredBytes?: number } }[];
+      };
+      return scope.__calls!.filter((call) => call.command === name).map((call) => call.args);
+    }, command);
+  await expect
+    .poll(() => calls('storage_can_resume'), { timeout: 10_000 })
+    .toMatchObject([{ requiredBytes: 300000000 }]);
+  expect(await calls('download_track')).toHaveLength(1);
+  await page.evaluate(() => {
+    (window as Window & { __diskReady?: boolean }).__diskReady = true;
+  });
+  await expect(jobs).toContainText('completed', { timeout: 15_000 });
+  const transfers = await calls('download_track');
+  expect(transfers).toHaveLength(2);
+  expect(transfers[0].jobId).toBe(transfers[1].jobId);
+  await expect(jobs.getByRole('listitem')).toHaveCount(1);
+});
+
 test('transient source failures wait and recover on the same durable download job', async ({
   page,
 }) => {

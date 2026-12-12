@@ -7,6 +7,7 @@ export interface DownloadProgress {
 }
 export interface DownloadJob extends DownloadProgress {
   automatic?: true;
+  storageBlocked?: true;
   undoGroupId?: string;
   cancelledByChange?: { id: string; at: number };
   title: string;

@@ -844,6 +844,8 @@ export async function installTauriFixture(
               case 'cancel_catalogue_audit':
                 cancelAudit?.();
                 return;
+              case 'storage_can_resume':
+                return (window as Window & { __diskReady?: boolean }).__diskReady ?? !lowDisk;
               case 'storage_usage':
                 return {
                   cacheTracks: cachedTracks,
