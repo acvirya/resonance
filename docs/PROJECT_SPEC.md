@@ -4,7 +4,7 @@
 
 Resonance adalah pemutar musik desktop yang berfokus pada YouTube dan YouTube Music. Semua audio berasal dari streaming atau download YouTube; aplikasi tidak lagi mengindeks folder musik eksternal. Satu track memiliki ID video dan dapat memiliki path aset offline secara bersamaan.
 
-Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru menggantikan rancangan lama berupa pemutar file lokal, scanner folder dan editor tag fisik. Petunjuk penggunaan/build ada di [README](../README.md); keputusan penyimpanan dan alur data ada di [ARCHITECTURE.md](ARCHITECTURE.md).
+Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru menggantikan rancangan lama berupa pemutar file lokal, scanner folder dan editor tag fisik. Lihat [README](../README.md) untuk penggunaan, [panduan pengembangan](DEVELOPMENT.md) untuk build, serta [arsitektur](ARCHITECTURE.md) untuk keputusan penyimpanan dan alur data.
 
 ## 2. Fitur
 

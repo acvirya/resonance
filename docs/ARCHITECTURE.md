@@ -1,6 +1,6 @@
 # Arsitektur Resonance
 
-Implementasi desktop sampai Phase 3 berfokus pada YouTube dan YouTube Music. [PROJECT_SPEC.md](PROJECT_SPEC.md) menjadi sumber cakupan/verifikasi; [README](../README.md) menjelaskan penggunaan dan build.
+Implementasi desktop sampai Phase 3 berfokus pada YouTube dan YouTube Music. Lihat [spesifikasi proyek](PROJECT_SPEC.md) untuk cakupan dan verifikasi, [README](../README.md) untuk penggunaan, serta [panduan pengembangan](DEVELOPMENT.md) untuk build dan pengujian.
 
 Urutan pemisahan modul dan progresnya dicatat di [ARCHITECTURE_TRANSITION.md](ARCHITECTURE_TRANSITION.md).
 
