@@ -3,6 +3,7 @@ use super::{
     analysis::{Chunk, MAX_CHUNKS, POOLED, Probes},
     settings::{self, Settings},
     store::{self, Job, is_disk_full},
+    tagging::inference::Mood,
 };
 use crate::{
     catalogue::Catalogue,
@@ -28,6 +29,7 @@ use tauri::{Manager, Runtime};
 use tokio::sync::{Notify, OnceCell};
 
 const PROBE_HASH: &str = "1b331a9899c3ed8febfc3558ddd6dd8462ab885401052f0db43b94c0a14d7e13";
+const MOOD_HASH: &str = "7999a89b6832a3561409f0547a5dec64280cd1114b4d89a673bf92d95284f98f";
 const GRAPH_FP16_HASH: &str = "695fc067c671eea4242a75155bf82a5d6a3f3351e3154127b7eea1cdd87a128f";
 const GRAPH_FP32_HASH: &str = "fc89af0ee940f3d27554df41e5926f4f9d83bff4564f514ecef8f6ab9516f9c6";
 const ORT_LIBRARY: &str = if cfg!(windows) {
@@ -62,6 +64,20 @@ fn hash(path: &Path) -> Result<String> {
     let mut digest = Sha256::new();
     std::io::copy(&mut file, &mut digest).map_err(err)?;
     Ok(format!("{:x}", digest.finalize()))
+}
+
+fn open_mood(root: &Path) -> Result<Option<Mood>> {
+    let bytes = match std::fs::read(root.join("mood-probe.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(err(error)),
+    };
+    if format!("{:x}", Sha256::digest(&bytes)) != MOOD_HASH {
+        return Err("MERT mood probe integrity check failed".into());
+    }
+    let mood: Mood = serde_json::from_slice(&bytes).map_err(err)?;
+    mood.validate()?;
+    Ok(Some(mood))
 }
 
 struct Model {
@@ -491,6 +507,7 @@ pub(crate) struct Worker {
     budget: Mutex<Budget>,
     thermal: Mutex<Thermal>,
     model: Mutex<Option<(ModelConfig, Model)>>,
+    mood: Result<Option<Mood>>,
     gpu_device: OnceCell<Option<String>>,
 }
 
@@ -499,6 +516,7 @@ impl Worker {
         if let Some(path) = runtime_override() {
             root = path;
         }
+        let mood = open_mood(&root);
         Arc::new(Self {
             root,
             ffmpeg,
@@ -508,6 +526,7 @@ impl Worker {
             budget: Mutex::new(Budget::default()),
             thermal: Mutex::new(Thermal::default()),
             model: Mutex::new(None),
+            mood,
             gpu_device: OnceCell::new(),
         })
     }
@@ -516,6 +535,14 @@ impl Worker {
         self.root.join("probes.json").is_file()
             && self.root.join("mert-fp32.onnx").is_file()
             && self.root.join(ORT_LIBRARY).is_file()
+    }
+
+    pub(super) fn tagging_available(&self) -> bool {
+        self.available() && self.mood.as_ref().is_ok_and(Option::is_some)
+    }
+
+    pub(super) fn tagging_error(&self) -> Option<&str> {
+        self.mood.as_ref().err().map(String::as_str)
     }
 
     pub(super) fn gpu_package_available(&self) -> bool {
@@ -652,14 +679,15 @@ impl Worker {
         catalogue: Catalogue,
     ) {
         tauri::async_runtime::spawn(async move {
+            let tagging = self.tagging_available();
             loop {
                 let current = catalogue
-                    .run(|catalogue| {
+                    .run(move |catalogue| {
                         let time = now();
-                        let more = store::maintain(&catalogue, time)?;
+                        let more = store::maintain(&catalogue, time, tagging)?;
                         let db = catalogue.connect()?;
                         let settings = Settings::read(&db)?;
-                        let ready = store::ready(&db, time)?;
+                        let ready = store::ready(&db, time, tagging)?;
                         let deadline = settings::get(&db, settings::NEXT_RUN)?
                             .and_then(|n| n.parse().ok())
                             .unwrap_or_else(|| settings.schedule.next(time));
@@ -898,10 +926,11 @@ impl Worker {
         if self.check_budget(&settings, known_temperature)? {
             return Ok(false);
         }
+        let tagging = self.tagging_available();
         let Some(job) = catalogue
-            .run(|cat| {
+            .run(move |cat| {
                 cat.storage().ensure_space(0)?;
-                store::claim(&cat.connect()?, now())
+                store::claim(&cat.connect()?, now(), tagging)
             })
             .await?
         else {
@@ -1082,11 +1111,13 @@ impl Worker {
             save_progress(cat, job, &sha, backend, checkpoint, &chunks[checkpoint..])?;
             return Ok(false);
         }
-        let output = model.probes.score(&chunks)?;
+        let mood = self.mood.as_ref().ok().and_then(Option::as_ref);
+        let reuse = job.tag_only && job.sha.as_deref() == Some(sha.as_str());
+        let (output, tags) = model.probes.score(&chunks, mood, reuse)?;
         if self.cancelled() {
             return Ok(false);
         }
-        store::publish(cat, job, &sha, output)?;
+        store::publish(cat, job, &sha, output, tags)?;
         Ok(true)
     }
 }
@@ -1220,6 +1251,17 @@ fn save_progress(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mood_probe_can_be_absent_and_rejects_content_with_the_wrong_hash() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(open_mood(root.path()).unwrap().is_none());
+        std::fs::write(root.path().join("mood-probe.json"), b"{}").unwrap();
+        assert!(matches!(
+            open_mood(root.path()),
+            Err(error) if error == "MERT mood probe integrity check failed"
+        ));
+    }
+
     use super::*;
 
     #[tokio::test]
@@ -1241,7 +1283,7 @@ mod tests {
             params![id, PROFILE],
         )
         .unwrap();
-        let job = Arc::new(store::claim(&db, now()).unwrap().unwrap());
+        let job = Arc::new(store::claim(&db, now(), false).unwrap().unwrap());
         db.execute_batch(
             "CREATE TRIGGER test_disk_full BEFORE UPDATE ON feature_jobs
              BEGIN SELECT RAISE(ABORT,'database or disk is full'); END;",
@@ -1260,7 +1302,7 @@ mod tests {
             })
             .await
             .unwrap();
-            assert_eq!(store::ready(&db, i64::MAX).unwrap(), 0);
+            assert_eq!(store::ready(&db, i64::MAX, false).unwrap(), 0);
             db.execute_batch("DROP TRIGGER test_disk_full").unwrap();
         };
         tokio::time::timeout(Duration::from_secs(15), async {
@@ -1268,11 +1310,11 @@ mod tests {
         })
         .await
         .unwrap();
-        let retry = store::claim(&db, i64::MAX).unwrap().unwrap();
+        let retry = store::claim(&db, i64::MAX, false).unwrap().unwrap();
         assert_eq!(retry.id, job.id);
         assert_eq!(retry.attempts, 2);
         store::stop_job(&db, &retry, Some("Unsupported audio")).unwrap();
-        assert_eq!(store::ready(&db, i64::MAX).unwrap(), 0);
+        assert_eq!(store::ready(&db, i64::MAX, false).unwrap(), 0);
     }
 
     #[test]
@@ -1323,6 +1365,7 @@ mod tests {
             id: id.into(),
             sha: Some("audio".into()),
             temporary: false,
+            tag_only: false,
             attempts: 0,
         };
         db.execute(

@@ -2,6 +2,10 @@ use super::{
     Result, WIDTH,
     codec::{self, Precision, Section},
     store::Output,
+    tagging::{
+        TrackTags,
+        inference::{self, Mood},
+    },
 };
 use half::f16;
 use serde::Deserialize;
@@ -17,7 +21,7 @@ pub(super) struct Chunk {
 }
 
 impl Chunk {
-    fn layer(&self, index: usize) -> &[f32] {
+    pub(super) fn layer(&self, index: usize) -> &[f32] {
         &self.pooled[index * WIDTH..(index + 1) * WIDTH]
     }
 }
@@ -36,10 +40,24 @@ struct Linear {
 }
 
 #[derive(Deserialize)]
-struct Genre {
+pub(super) struct Genre {
+    pub(super) labels: Vec<String>,
     center: Vec<f32>,
     weights: Vec<Vec<f32>>,
     bias: Vec<f32>,
+}
+
+impl Genre {
+    pub(super) fn logits(&self, mut values: Vec<f32>) -> impl Iterator<Item = f32> + '_ {
+        for (value, center) in values.iter_mut().zip(&self.center) {
+            *value -= center;
+        }
+        normalize(&mut values, (WIDTH as f32).sqrt());
+        self.weights
+            .iter()
+            .zip(&self.bias)
+            .map(move |(weights, bias)| dot(&values, weights) + bias)
+    }
 }
 
 pub(super) fn dot(a: &[f32], b: &[f32]) -> f32 {
@@ -88,7 +106,12 @@ pub(super) fn vocal_class(triggered: usize, chunks: usize) -> u8 {
 }
 
 impl Probes {
-    pub fn score(&self, chunks: &[Chunk]) -> Result<Output> {
+    pub fn score(
+        &self,
+        chunks: &[Chunk],
+        mood: Option<&Mood>,
+        reuse: bool,
+    ) -> Result<(Option<Output>, Option<TrackTags>)> {
         if chunks.is_empty()
             || chunks.len() > MAX_CHUNKS
             || chunks.iter().any(|chunk| {
@@ -99,11 +122,16 @@ impl Probes {
             || self.arousal.coefficients.len() != WIDTH
             || self.vocal.coefficients.len() != WIDTH
             || self.genre.center.len() != WIDTH
+            || self.genre.labels.len() != 24
             || self.genre.weights.len() != 24
             || self.genre.bias.len() != 24
             || self.genre.weights.iter().any(|w| w.len() != WIDTH)
         {
             return Err("Invalid audio feature inputs".into());
+        }
+        let tags = mood.map(|mood| inference::score(chunks, &self.genre, mood));
+        if reuse {
+            return Ok((None, tags));
         }
         let arousal = (dot(&average([chunks], 3, false), &self.arousal.coefficients)
             + self.arousal.intercept)
@@ -120,26 +148,22 @@ impl Probes {
             mean += probability * chunk.samples as f32 / samples as f32;
             peak = peak.max(probability);
         }
-        let mut genre = average([chunks], 0, true);
-        for (value, center) in genre.iter_mut().zip(&self.genre.center) {
-            *value -= center;
-        }
-        normalize(&mut genre, (WIDTH as f32).sqrt());
         let genre_logits = self
             .genre
-            .weights
-            .iter()
-            .zip(&self.genre.bias)
-            .flat_map(|(weights, bias)| (dot(&genre, weights) + bias).to_le_bytes())
+            .logits(average([chunks], 0, true))
+            .flat_map(f32::to_le_bytes)
             .collect();
         let vocal_summary = serde_json::json!({"triggered":triggered,"chunks":chunks.len(),"mean":mean,"peak":peak}).to_string();
-        Ok(Output {
-            arousal,
-            vocal_class: vocal_class(triggered, chunks.len()),
-            vocal_summary,
-            genre_logits,
-            sections: codec::encode(&sections(chunks), Precision::F16)?,
-        })
+        Ok((
+            Some(Output {
+                arousal,
+                vocal_class: vocal_class(triggered, chunks.len()),
+                vocal_summary,
+                genre_logits,
+                sections: codec::encode(&sections(chunks), Precision::F16)?,
+            }),
+            tags,
+        ))
     }
 }
 

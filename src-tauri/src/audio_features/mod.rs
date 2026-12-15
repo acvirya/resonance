@@ -6,6 +6,7 @@ mod codec;
 mod extractor;
 mod settings;
 mod store;
+mod tagging;
 
 #[cfg(test)]
 pub(crate) use codec::{Precision, encode as encode_sections};
@@ -45,6 +46,17 @@ pub(crate) async fn recommendation_export(
     catalogue.run(move |cat| export(cat.root(), &path)).await
 }
 
+#[tauri::command]
+pub(crate) async fn recommendation_track_tags(
+    catalogue: State<'_, Catalogue>,
+    youtube_id: String,
+) -> Result<Option<tagging::TrackTags>> {
+    crate::models::validate_youtube_id(&youtube_id)?;
+    catalogue
+        .run(move |cat| store::tags(&cat.connect()?, &youtube_id, now()))
+        .await
+}
+
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
@@ -79,6 +91,12 @@ mod snapshot_tests {
             )
             .unwrap();
         }
+        db.execute(
+            "INSERT INTO feature_tags VALUES('shared',?1,?2,'{\"genres\":[],\"moods\":[]}'),
+               ('expired',?1,?2,'{\"genres\":[],\"moods\":[]}')",
+            params![PROFILE, tagging::VERSION],
+        )
+        .unwrap();
         let path = output.path().join("features.sqlite");
         export(root.path(), &path).unwrap();
         let archive = Connection::open(path).unwrap();
@@ -89,6 +107,15 @@ mod snapshot_tests {
         };
         assert_eq!(count("feature_links").unwrap(), 2);
         assert_eq!(count("feature_payloads").unwrap(), 1);
+        assert_eq!(count("feature_tags").unwrap(), 1);
+        let tag_version: String = archive
+            .query_row(
+                "SELECT version FROM feature_tags WHERE audio_sha='shared'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tag_version, tagging::VERSION);
         assert!(count("settings").is_err());
         assert!(count("feature_jobs").is_err());
         let section: Vec<u8> = archive
@@ -152,6 +179,8 @@ pub(crate) async fn recommendation_set_settings<R: Runtime>(
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExtractionStatus {
     available: bool,
+    tagging_available: bool,
+    tagging_error: Option<String>,
     gpu_device: Option<String>,
     gpu_package_available: bool,
     counts: store::Counts,
@@ -169,6 +198,8 @@ pub(crate) async fn recommendation_extraction_status(
     offset: u32,
 ) -> Result<ExtractionStatus> {
     let available = worker.available();
+    let tagging = worker.tagging_available();
+    let tagging_error = worker.tagging_error().map(str::to_owned);
     let gpu_device = worker.gpu_device().await.map(str::to_owned);
     let gpu_package_available = worker.gpu_package_available();
     let worker = worker.inner().clone();
@@ -179,15 +210,17 @@ pub(crate) async fn recommendation_extraction_status(
             let settings = settings::Settings::read(&db)?;
             let next_run = settings::get(&db, settings::NEXT_RUN)?.and_then(|n| n.parse().ok());
             let (worker, controls, next_run) =
-                worker.snapshot(&settings, store::ready(&db, time)? > 0, next_run)?;
+                worker.snapshot(&settings, store::ready(&db, time, tagging)? > 0, next_run)?;
             Ok(ExtractionStatus {
                 available,
+                tagging_available: tagging,
+                tagging_error,
                 gpu_device,
                 gpu_package_available,
-                counts: store::counts(&db, time)?,
+                counts: store::counts(&db, time, tagging)?,
                 worker,
                 controls,
-                jobs: store::queue(&db, offset)?,
+                jobs: store::queue(&db, offset, tagging)?,
                 next_run,
             })
         })
@@ -264,7 +297,7 @@ pub(crate) async fn recommendation_extraction_action(
                     let db = cat.connect()?;
                     worker.run_now(
                         &settings::Settings::read(&db)?,
-                        store::ready(&db, now())? > 0,
+                        store::ready(&db, now(), worker.tagging_available())? > 0,
                     )
                 })
                 .await?;
@@ -275,8 +308,9 @@ pub(crate) async fn recommendation_extraction_action(
             if !worker.available() {
                 return Err("The desktop MERT package is unavailable".into());
             }
+            let tagging = worker.tagging_available();
             catalogue
-                .run(move |cat| store::request_audio(&cat.connect()?, &id))
+                .run(move |cat| store::request_audio(&cat.connect()?, &id, tagging))
                 .await?;
         }
     }

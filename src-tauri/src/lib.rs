@@ -238,6 +238,7 @@ pub fn run() {
             event_log::events_checkpoint,
             event_log::events_export,
             audio_features::recommendation_export,
+            audio_features::recommendation_track_tags,
             event_log::events_renderer_started,
             media_storage::commands::configure_audio_cache,
             media_storage::commands::audio_cache_status,

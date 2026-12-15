@@ -9,6 +9,14 @@ CREATE TABLE IF NOT EXISTS feature_payloads (
   PRIMARY KEY (audio_sha, profile)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS feature_candidate_range ON feature_payloads(profile, arousal, audio_sha);
+CREATE TABLE IF NOT EXISTS feature_tags (
+  audio_sha TEXT NOT NULL,
+  profile TEXT NOT NULL,
+  version TEXT NOT NULL,
+  tags TEXT NOT NULL CHECK(json_valid(tags)),
+  PRIMARY KEY (audio_sha, profile),
+  FOREIGN KEY (audio_sha, profile) REFERENCES feature_payloads(audio_sha, profile) ON DELETE CASCADE
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS feature_links (
   youtube_id TEXT NOT NULL REFERENCES tracks(youtube_id) ON DELETE CASCADE,
   profile TEXT NOT NULL,
@@ -57,6 +65,7 @@ CREATE TABLE IF NOT EXISTS feature_jobs (
   retry_at INTEGER NOT NULL DEFAULT 0,
   attempts INTEGER NOT NULL DEFAULT 0,
   temporary INTEGER NOT NULL DEFAULT 0,
+  tag_only INTEGER NOT NULL DEFAULT 0,
   error TEXT,
   PRIMARY KEY (youtube_id, profile)
 ) WITHOUT ROWID;

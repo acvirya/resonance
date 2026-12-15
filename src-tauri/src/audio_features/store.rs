@@ -1,3 +1,4 @@
+use super::tagging::{TrackTags, VERSION as TAG_VERSION};
 use super::{PROFILE, RETENTION_MS, Result};
 use crate::{
     catalogue::Catalogue,
@@ -7,6 +8,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use std::path::PathBuf;
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const TAG_SCAN: &str = "recommendationTagScanVersion";
+
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let tx = db.transaction().map_err(err)?;
     let has_removal_cleanup: bool = tx.query_row(
@@ -15,6 +19,22 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
         |row| row.get(0),
     ).map_err(err)?;
     tx.execute_batch(include_str!("schema.sql")).map_err(err)?;
+    if !tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('feature_jobs') WHERE name='tag_only')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(err)?
+    {
+        tx.execute_batch("ALTER TABLE feature_jobs ADD COLUMN tag_only INTEGER NOT NULL DEFAULT 0")
+            .map_err(err)?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS feature_job_tag_audio ON feature_jobs(profile,audio_sha)
+         WHERE tag_only=1 AND audio_sha IS NOT NULL",
+    )
+    .map_err(err)?;
     if !has_removal_cleanup {
         tx.execute_batch(
             "DELETE FROM feature_jobs WHERE youtube_id IN (SELECT youtube_id FROM tracks WHERE removed=1);
@@ -79,16 +99,16 @@ pub(super) struct Counts {
     scanning: bool,
 }
 
-pub(super) fn counts(db: &Connection, timestamp: i64) -> Result<Counts> {
+pub(super) fn counts(db: &Connection, timestamp: i64, tagging: bool) -> Result<Counts> {
     db.query_row(
         "SELECT
-        (SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='ready'),
-        (SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='waiting'),
-        (SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='running'),
-        (SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='failed'),
+        (SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='ready' AND (?3 OR tag_only=0)),
+        (SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='waiting' AND (?3 OR tag_only=0)),
+        (SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='running' AND (?3 OR tag_only=0)),
+        (SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='failed' AND (?3 OR tag_only=0)),
         (SELECT count(*) FROM feature_links WHERE profile=?1 AND (expires IS NULL OR expires>?2)),
         EXISTS(SELECT 1 FROM feature_scan WHERE finished=0)",
-        params![PROFILE, timestamp],
+        params![PROFILE, timestamp, tagging],
         |r| {
             Ok(Counts {
                 ready: r.get(0)?,
@@ -231,9 +251,12 @@ pub(crate) fn interaction(db: &Connection, id: &str, timestamp: i64) -> Result<(
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(super) fn maintain(catalogue: &Catalogue, timestamp: i64) -> Result<bool> {
+pub(super) fn maintain(catalogue: &Catalogue, timestamp: i64, tagging: bool) -> Result<bool> {
     const BATCH: i64 = 48;
     let mut db = catalogue.connect()?;
+    let scan_version = super::settings::get(&db, TAG_SCAN)?;
+    let start_tag_scan = tagging && scan_version.as_deref() != Some(TAG_VERSION);
+    let forget_tag_scan = !tagging && scan_version.is_some();
     let changed: bool = db
         .query_row(
             "SELECT
@@ -245,12 +268,21 @@ pub(super) fn maintain(catalogue: &Catalogue, timestamp: i64) -> Result<bool> {
             |row| row.get(0),
         )
         .map_err(err)?;
-    if !changed {
+    if !changed && !start_tag_scan && !forget_tag_scan {
         return Ok(false);
     }
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
+    if start_tag_scan {
+        // Preserve a manual scan's retention policy if a check is already in progress.
+        tx.execute("UPDATE feature_scan SET cursor='',manual=CASE WHEN finished=1 THEN 0 ELSE manual END,finished=0", [])
+            .map_err(err)?;
+        super::settings::put(&tx, TAG_SCAN, TAG_VERSION)?;
+    } else if forget_tag_scan {
+        tx.execute("DELETE FROM settings WHERE key=?1", [TAG_SCAN])
+            .map_err(err)?;
+    }
     let (cursor, manual, finished): (String, bool, bool) = tx
         .query_row(
             "SELECT cursor,manual,finished FROM feature_scan WHERE singleton=1",
@@ -270,7 +302,7 @@ pub(super) fn maintain(catalogue: &Catalogue, timestamp: i64) -> Result<bool> {
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     for (id, lost) in &dirty {
-        reconcile(catalogue, &tx, id, *lost, false, timestamp)?;
+        reconcile(catalogue, &tx, id, *lost, false, timestamp, tagging)?;
         tx.execute("DELETE FROM feature_dirty WHERE youtube_id=?1", [id])
             .map_err(err)?;
     }
@@ -283,7 +315,7 @@ pub(super) fn maintain(catalogue: &Catalogue, timestamp: i64) -> Result<bool> {
             .query_map(params![cursor,BATCH,PROFILE], |r| r.get::<_, String>(0)).map_err(err)?
             .collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
         for id in &ids {
-            reconcile(catalogue, &tx, id, None, manual, timestamp)?;
+            reconcile(catalogue, &tx, id, None, manual, timestamp, tagging)?;
         }
         tx.execute(
             "UPDATE feature_scan SET cursor=?1,finished=?2",
@@ -329,6 +361,7 @@ fn reconcile(
     lost: Option<i64>,
     manual: bool,
     timestamp: i64,
+    tagging: bool,
 ) -> Result<()> {
     let Some((member, false)) = membership(db, id)? else {
         return Ok(());
@@ -414,10 +447,7 @@ fn reconcile(
         )
         .map_err(err)?;
     }
-    if complete
-        || (!member && current.is_none())
-        || expires.is_some_and(|expiry| expiry <= timestamp)
-    {
+    if (!member && current.is_none()) || expires.is_some_and(|expiry| expiry <= timestamp) {
         db.execute(
             "DELETE FROM feature_jobs WHERE youtube_id=?1 AND profile=?2",
             params![id, PROFILE],
@@ -425,9 +455,26 @@ fn reconcile(
         .map_err(err)?;
         return Ok(());
     }
-    if let Some(sha) = &current
-        && link_payload(db, id, sha, expires)?
-    {
+    let tag_only = if complete {
+        true
+    } else if let Some(sha) = &current {
+        link_payload(db, id, sha, expires)?
+    } else {
+        false
+    };
+    if tag_only && !tagging {
+        // Keep persisted tagging jobs dormant when running with an older model package.
+        db.execute(
+            "DELETE FROM feature_jobs WHERE youtube_id=?1 AND profile=?2 AND tag_only=0",
+            params![id, PROFILE],
+        )
+        .map_err(err)?;
+        return Ok(());
+    }
+    let linked_sha = current
+        .as_deref()
+        .or_else(|| link.as_ref().map(|(sha, _)| sha.as_str()));
+    if tag_only && has_tags(db, linked_sha.ok_or("Missing linked audio for tagging")?)? {
         db.execute(
             "DELETE FROM feature_jobs WHERE youtube_id=?1 AND profile=?2",
             params![id, PROFILE],
@@ -435,10 +482,12 @@ fn reconcile(
         .map_err(err)?;
         return Ok(());
     }
-    db.execute("INSERT INTO feature_jobs(youtube_id,profile,audio_sha,state) VALUES(?1,?2,?3,?4)
-        ON CONFLICT(youtube_id,profile) DO UPDATE SET audio_sha=excluded.audio_sha,state=excluded.state,attempts=0,retry_at=0,error=NULL
-        WHERE feature_jobs.audio_sha IS NOT excluded.audio_sha OR (feature_jobs.state='failed' AND ?5)",
-        params![id,PROFILE,current,if current.is_some() {"ready"} else {"waiting"},manual]).map_err(err)?;
+    db.execute("INSERT INTO feature_jobs(youtube_id,profile,audio_sha,state,tag_only) VALUES(?1,?2,?3,?4,?5)
+        ON CONFLICT(youtube_id,profile) DO UPDATE SET audio_sha=excluded.audio_sha,state=excluded.state,
+            tag_only=excluded.tag_only,attempts=0,retry_at=0,error=NULL
+        WHERE feature_jobs.audio_sha IS NOT excluded.audio_sha OR feature_jobs.tag_only!=excluded.tag_only
+            OR (feature_jobs.state='failed' AND ?6)",
+        params![id,PROFILE,current,if current.is_some() {"ready"} else {"waiting"},tag_only,manual]).map_err(err)?;
     Ok(())
 }
 
@@ -450,6 +499,29 @@ fn membership(db: &Connection, id: &str) -> Result<Option<(bool, bool)>> {
     )
     .optional()
     .map_err(err)
+}
+
+pub(super) fn tags(db: &Connection, id: &str, time: i64) -> Result<Option<TrackTags>> {
+    db.query_row(
+        "SELECT tags FROM feature_links JOIN feature_tags USING(audio_sha,profile)
+         JOIN tracks USING(youtube_id)
+         WHERE youtube_id=?1 AND profile=?2 AND version=?3 AND tracks.removed=0
+           AND (expires IS NULL OR expires>?4)",
+        params![id, PROFILE, TAG_VERSION, time],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(err)?
+    .map(|value| serde_json::from_str(&value).map_err(err))
+    .transpose()
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn has_tags(db: &Connection, sha: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM feature_tags WHERE audio_sha=?1 AND profile=?2 AND version=?3)",
+        params![sha, PROFILE, TAG_VERSION], |r| r.get(0),
+    ).map_err(err)
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -466,34 +538,36 @@ pub(super) struct Job {
     pub id: String,
     pub sha: Option<String>,
     pub temporary: bool,
+    pub tag_only: bool,
     pub(crate) attempts: u32,
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(super) fn ready(db: &Connection, timestamp: i64) -> Result<u64> {
+pub(super) fn ready(db: &Connection, timestamp: i64, tagging: bool) -> Result<u64> {
     db.query_row(
-        "SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='ready' AND retry_at<=?2",
-        params![PROFILE, timestamp],
+        "SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='ready' AND retry_at<=?2 AND (?3 OR tag_only=0)",
+        params![PROFILE, timestamp, tagging],
         |r| Ok(r.get::<_, i64>(0)? as u64),
     )
     .map_err(err)
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(super) fn claim(db: &Connection, timestamp: i64) -> Result<Option<Job>> {
+pub(super) fn claim(db: &Connection, timestamp: i64, tagging: bool) -> Result<Option<Job>> {
     db.query_row(
         "UPDATE feature_jobs SET state='running' WHERE profile=?1 AND youtube_id=(
         SELECT j.youtube_id FROM feature_jobs j JOIN tracks t USING(youtube_id)
-        WHERE j.profile=?1 AND j.state='ready' AND j.retry_at<=?2
-        ORDER BY t.in_library DESC,j.temporary ASC,j.retry_at,j.youtube_id LIMIT 1)
-        RETURNING youtube_id,audio_sha,temporary,attempts",
-        params![PROFILE, timestamp],
+        WHERE j.profile=?1 AND j.state='ready' AND j.retry_at<=?2 AND (?3 OR j.tag_only=0)
+        ORDER BY (j.audio_sha IS NULL) ASC,j.tag_only ASC,t.in_library DESC,j.retry_at,j.youtube_id LIMIT 1)
+        RETURNING youtube_id,audio_sha,temporary,attempts,tag_only",
+        params![PROFILE, timestamp, tagging],
         |r| {
             Ok(Job {
                 id: r.get(0)?,
                 sha: r.get(1)?,
                 temporary: r.get(2)?,
                 attempts: r.get(3)?,
+                tag_only: r.get(4)?,
             })
         },
     )
@@ -502,13 +576,13 @@ pub(super) fn claim(db: &Connection, timestamp: i64) -> Result<Option<Job>> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(super) fn request_audio(db: &Connection, id: &str) -> Result<()> {
+pub(super) fn request_audio(db: &Connection, id: &str, tagging: bool) -> Result<()> {
     if db
         .execute(
             "UPDATE feature_jobs SET temporary=1,state='ready',retry_at=0,attempts=0,error=NULL
-        WHERE youtube_id=?1 AND profile=?2 AND audio_sha IS NULL AND state IN ('waiting','failed')
+        WHERE youtube_id=?1 AND profile=?2 AND audio_sha IS NULL AND state IN ('waiting','failed') AND (?3 OR tag_only=0)
         AND EXISTS(SELECT 1 FROM tracks WHERE youtube_id=?1 AND in_library=1 AND removed=0)",
-            params![id, PROFILE],
+            params![id, PROFILE, tagging],
         )
         .map_err(err)?
         == 0
@@ -551,7 +625,7 @@ pub(super) fn stop_job(db: &Connection, job: &Job, error: Option<&str>) -> Resul
     };
     db.execute(
         "UPDATE feature_jobs SET state=?3,attempts=?4,error=?5,retry_at=?6
-       WHERE youtube_id=?1 AND profile=?2 AND state='running' AND audio_sha IS ?7",
+       WHERE youtube_id=?1 AND profile=?2 AND state='running' AND audio_sha IS ?7 AND tag_only=?8",
         params![
             job.id,
             PROFILE,
@@ -563,7 +637,8 @@ pub(super) fn stop_job(db: &Connection, job: &Job, error: Option<&str>) -> Resul
             attempts,
             error,
             next,
-            job.sha
+            job.sha,
+            job.tag_only
         ],
     )
     .map_err(err)?;
@@ -578,13 +653,14 @@ pub(super) struct QueueRow {
     state: String,
     temporary: bool,
     error: Option<String>,
+    tag_only: bool,
 }
 
-pub(super) fn queue(db: &Connection, offset: u32) -> Result<Vec<QueueRow>> {
-    db.prepare_cached("SELECT j.youtube_id,t.title,j.state,j.temporary,j.error FROM feature_jobs j JOIN tracks t USING(youtube_id)
-      WHERE j.profile=?1 ORDER BY CASE j.state WHEN 'running' THEN 0 WHEN 'ready' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,
+pub(super) fn queue(db: &Connection, offset: u32, tagging: bool) -> Result<Vec<QueueRow>> {
+    db.prepare_cached("SELECT j.youtube_id,t.title,j.state,j.temporary,j.error,j.tag_only FROM feature_jobs j JOIN tracks t USING(youtube_id)
+      WHERE j.profile=?1 AND (?3 OR j.tag_only=0) ORDER BY CASE j.state WHEN 'running' THEN 0 WHEN 'ready' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,
       j.youtube_id LIMIT 50 OFFSET ?2").map_err(err)?
-      .query_map(params![PROFILE,offset], |r| Ok(QueueRow{id:r.get(0)?,title:r.get(1)?,state:r.get(2)?,temporary:r.get(3)?,error:r.get(4)?}))
+      .query_map(params![PROFILE,offset,tagging], |r| Ok(QueueRow{id:r.get(0)?,title:r.get(1)?,state:r.get(2)?,temporary:r.get(3)?,error:r.get(4)?,tag_only:r.get(5)?}))
       .map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
 }
 
@@ -597,15 +673,21 @@ pub(super) struct Output {
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(super) fn publish(catalogue: &Catalogue, job: &Job, sha: &str, output: Output) -> Result<()> {
+pub(super) fn publish(
+    catalogue: &Catalogue,
+    job: &Job,
+    sha: &str,
+    output: Option<Output>,
+    tags: Option<TrackTags>,
+) -> Result<()> {
     let _asset_guard = catalogue.storage().lock_assets()?;
     let mut db = catalogue.connect()?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     let same_job: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM feature_jobs
-        WHERE youtube_id=?1 AND profile=?2 AND state='running' AND audio_sha IS ?3 AND temporary=?4)",
-        params![job.id,PROFILE,job.sha,job.temporary], |r| r.get(0)).map_err(err)?;
+        WHERE youtube_id=?1 AND profile=?2 AND state='running' AND audio_sha IS ?3 AND temporary=?4 AND tag_only=?5)",
+        params![job.id,PROFILE,job.sha,job.temporary,job.tag_only], |r| r.get(0)).map_err(err)?;
     let Some((member, false)) = membership(&tx, &job.id)? else {
         return Err("The analysis source changed".into());
     };
@@ -614,9 +696,10 @@ pub(super) fn publish(catalogue: &Catalogue, job: &Job, sha: &str, output: Outpu
         None
     } else {
         tx.query_row(
-            "SELECT max(coalesce(last_interaction,0),coalesce(first_cached,0))+?2
-            FROM feature_sources WHERE youtube_id=?1",
-            params![job.id, RETENTION_MS],
+            "SELECT max(coalesce(last_interaction,0)+?2,coalesce(first_cached,0)+?2,coalesce(l.expires,0))
+            FROM feature_sources s LEFT JOIN feature_links l ON l.youtube_id=s.youtube_id AND l.profile=?3
+            WHERE s.youtube_id=?1",
+            params![job.id, RETENTION_MS, PROFILE],
             |r| r.get::<_, i64>(0),
         )
         .optional()
@@ -629,22 +712,37 @@ pub(super) fn publish(catalogue: &Catalogue, job: &Job, sha: &str, output: Outpu
     {
         return Err("The analysis source changed".into());
     }
-    tx.execute(
-        "INSERT INTO feature_payloads VALUES(?1,?2,?3,?4,?5,?6,?7)
+    if let Some(output) = output {
+        tx.execute(
+            "INSERT INTO feature_payloads VALUES(?1,?2,?3,?4,?5,?6,?7)
          ON CONFLICT(audio_sha,profile) DO NOTHING",
-        params![
-            sha,
-            PROFILE,
-            output.arousal,
-            output.vocal_class,
-            output.vocal_summary,
-            output.genre_logits,
-            output.sections
-        ],
-    )
-    .map_err(err)?;
+            params![
+                sha,
+                PROFILE,
+                output.arousal,
+                output.vocal_class,
+                output.vocal_summary,
+                output.genre_logits,
+                output.sections
+            ],
+        )
+        .map_err(err)?;
+    }
     if !link_payload(&tx, &job.id, sha, expires)? {
         return Err("The extracted audio features could not be linked".into());
+    }
+    if let Some(tags) = tags {
+        let json = serde_json::to_string(&tags).map_err(err)?;
+        tx.execute(
+            "INSERT INTO feature_tags VALUES(?1,?2,?3,?4) ON CONFLICT(audio_sha,profile)
+             DO UPDATE SET version=excluded.version,tags=excluded.tags WHERE feature_tags.version!=excluded.version",
+            params![sha, PROFILE, TAG_VERSION, json],
+        ).map_err(err)?;
+        tx.execute(
+            "DELETE FROM feature_jobs WHERE profile=?1 AND tag_only=1 AND audio_sha=?2",
+            params![PROFILE, sha],
+        )
+        .map_err(err)?;
     }
     tx.execute(
         "DELETE FROM feature_jobs WHERE youtube_id=?1 AND profile=?2",
@@ -710,6 +808,78 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_and_backfills_once_without_removing_saved_features() {
+        let root = tempfile::tempdir().unwrap();
+        let mut cat = Catalogue::new(root.path()).unwrap();
+        let mut db = cat.connect().unwrap();
+        let time = now();
+        let sha = "a".repeat(64);
+        let other_sha = "b".repeat(64);
+        let without_local_audio = "track000003";
+        for (id, hash) in [(A, &sha), (B, &sha), (without_local_audio, &other_sha)] {
+            track(&db, id, true);
+            asset(&cat, &db, id, hash);
+        }
+        while maintain(&cat, time, false).unwrap() {}
+        while let Some(job) = claim(&db, time, false).unwrap() {
+            publish(
+                &cat,
+                &job,
+                job.sha.as_deref().unwrap(),
+                Some(output()),
+                None,
+            )
+            .unwrap();
+        }
+        db.execute(
+            "DELETE FROM assets WHERE youtube_id=?1",
+            [without_local_audio],
+        )
+        .unwrap();
+        db.execute_batch(
+            "DROP INDEX feature_job_tag_audio; ALTER TABLE feature_jobs DROP COLUMN tag_only; DROP TABLE feature_tags;",
+        ).unwrap();
+        drop(db);
+        cat = Catalogue::new(root.path()).unwrap();
+        db = cat.connect().unwrap();
+
+        while maintain(&cat, time, true).unwrap() {}
+        assert_eq!(counts(&db, time, true).unwrap().extracted, 3);
+        assert_eq!(ready(&db, time, true).unwrap(), 2);
+        assert_eq!(ready(&db, time, false).unwrap(), 0);
+        assert_eq!(counts(&db, time, true).unwrap().waiting, 1);
+        assert!(tags(&db, A, time).unwrap().is_none());
+        let job = claim(&db, time, true).unwrap().unwrap();
+        assert!(job.tag_only);
+        assert!(!job.temporary);
+        publish(&cat, &job, &sha, None, Some(TrackTags::default())).unwrap();
+        assert_eq!(ready(&db, time, true).unwrap(), 0);
+        assert_eq!(tags(&db, A, time).unwrap(), Some(TrackTags::default()));
+        assert_eq!(tags(&db, B, time).unwrap(), Some(TrackTags::default()));
+        assert_eq!(tags(&db, without_local_audio, time).unwrap(), None);
+        assert_eq!(counts(&db, time, true).unwrap().extracted, 3);
+
+        request_scan(&db).unwrap();
+        while maintain(&cat, time, true).unwrap() {}
+        assert_eq!(ready(&db, time, true).unwrap(), 0);
+        assert_eq!(counts(&db, time, true).unwrap().waiting, 1);
+        assert!(request_audio(&db, without_local_audio, false).is_err());
+        request_audio(&db, without_local_audio, true).unwrap();
+        let job = claim(&db, time, true).unwrap().unwrap();
+        assert!(job.temporary);
+        assert!(job.tag_only);
+        publish(
+            &cat,
+            &job,
+            &other_sha,
+            Some(output()),
+            Some(TrackTags::default()),
+        )
+        .unwrap();
+        assert_eq!(counts(&db, time, true).unwrap().extracted, 3);
+    }
+
+    #[test]
     fn reopens_legacy_disk_failures_but_keeps_permanent_failures() {
         let root = tempfile::tempdir().unwrap();
         let cat = Catalogue::new(root.path()).unwrap();
@@ -724,10 +894,10 @@ mod tests {
             .unwrap();
         }
         install(&mut db).unwrap();
-        let job = claim(&db, now()).unwrap().unwrap();
+        let job = claim(&db, now(), false).unwrap().unwrap();
         assert_eq!(job.id, A);
         assert_eq!(job.attempts, 0);
-        assert!(claim(&db, now()).unwrap().is_none());
+        assert!(claim(&db, now(), false).unwrap().is_none());
     }
     #[test]
     fn install_replaces_legacy_notification_trigger_and_preserves_pending_membership_loss() {
@@ -769,19 +939,19 @@ mod tests {
         let sha = "a".repeat(64);
         track(&db, A, true);
         asset(&cat, &db, A, &sha);
-        maintain(&cat, timestamp).unwrap();
-        let job = claim(&db, timestamp).unwrap().unwrap();
+        maintain(&cat, timestamp, false).unwrap();
+        let job = claim(&db, timestamp, false).unwrap().unwrap();
         let invalid = Output {
             arousal: f32::NAN,
             ..output()
         };
 
-        assert!(publish(&cat, &job, &sha, invalid).is_err());
-        let status = counts(&db, timestamp).unwrap();
+        assert!(publish(&cat, &job, &sha, Some(invalid), None).is_err());
+        let status = counts(&db, timestamp, false).unwrap();
         assert_eq!((status.running, status.extracted), (1, 0));
 
-        publish(&cat, &job, &sha, output()).unwrap();
-        assert_eq!(counts(&db, timestamp).unwrap().extracted, 1);
+        publish(&cat, &job, &sha, Some(output()), None).unwrap();
+        assert_eq!(counts(&db, timestamp, false).unwrap().extracted, 1);
     }
 
     #[test]
@@ -792,40 +962,50 @@ mod tests {
         let time = now();
         track(&db, A, true);
         track(&db, B, false);
-        maintain(&cat, time).unwrap();
-        assert_eq!(counts(&db, time).unwrap().waiting, 1);
+        maintain(&cat, time, false).unwrap();
+        assert_eq!(counts(&db, time, false).unwrap().waiting, 1);
         let sha = "a".repeat(64);
         asset(&cat, &db, A, &sha);
         asset(&cat, &db, B, &sha);
-        maintain(&cat, time).unwrap();
-        assert_eq!(claim(&db, time).unwrap().unwrap().id, A);
+        maintain(&cat, time, false).unwrap();
+        assert_eq!(claim(&db, time, false).unwrap().unwrap().id, A);
         drop(cat);
         let cat = Catalogue::new(root.path()).unwrap();
-        let a = claim(&db, time).unwrap().unwrap();
+        let a = claim(&db, time, false).unwrap().unwrap();
         assert_eq!(a.id, A);
-        publish(&cat, &a, &sha, output()).unwrap();
+        publish(&cat, &a, &sha, Some(output()), None).unwrap();
         interaction(&db, B, time).unwrap();
-        maintain(&cat, time).unwrap();
-        assert_eq!(counts(&db, time).unwrap().extracted, 2);
-        assert_eq!(ready(&db, time).unwrap(), 0);
+        maintain(&cat, time, false).unwrap();
+        assert_eq!(counts(&db, time, false).unwrap().extracted, 2);
+        assert_eq!(ready(&db, time, false).unwrap(), 0);
         db.execute("DELETE FROM assets WHERE youtube_id=?1", [A])
             .unwrap();
-        maintain(&cat, time).unwrap();
-        assert_eq!(counts(&db, time).unwrap().extracted, 2);
+        maintain(&cat, time, false).unwrap();
+        assert_eq!(counts(&db, time, false).unwrap().extracted, 2);
         let replacement = "b".repeat(64);
         asset(&cat, &db, A, &replacement);
-        maintain(&cat, time).unwrap();
-        let a = claim(&db, time).unwrap().unwrap();
+        maintain(&cat, time, false).unwrap();
+        let a = claim(&db, time, false).unwrap().unwrap();
         asset(&cat, &db, A, &sha);
-        assert!(publish(&cat, &a, &replacement, output()).is_err());
-        maintain(&cat, time).unwrap();
-        assert_eq!(counts(&db, time).unwrap().extracted, 2);
-        maintain(&cat, time + RETENTION_MS + 10).unwrap();
-        assert_eq!(counts(&db, time + RETENTION_MS + 10).unwrap().extracted, 1);
-        assert_eq!(ready(&db, time + RETENTION_MS + 10).unwrap(), 0);
+        assert!(publish(&cat, &a, &replacement, Some(output()), None).is_err());
+        maintain(&cat, time, false).unwrap();
+        assert_eq!(counts(&db, time, false).unwrap().extracted, 2);
+        maintain(&cat, time + RETENTION_MS + 10, false).unwrap();
+        assert_eq!(
+            counts(&db, time + RETENTION_MS + 10, false)
+                .unwrap()
+                .extracted,
+            1
+        );
+        assert_eq!(ready(&db, time + RETENTION_MS + 10, false).unwrap(), 0);
         request_scan(&db).unwrap();
-        maintain(&cat, time + RETENTION_MS + 10).unwrap();
-        assert_eq!(counts(&db, time + RETENTION_MS + 10).unwrap().extracted, 2);
+        maintain(&cat, time + RETENTION_MS + 10, false).unwrap();
+        assert_eq!(
+            counts(&db, time + RETENTION_MS + 10, false)
+                .unwrap()
+                .extracted,
+            2
+        );
     }
     #[test]
     fn retained_deletion_survives_scans_and_preserves_shared_collection_features_and_audio() {
@@ -844,15 +1024,15 @@ mod tests {
             track(&db, id, is_member);
             asset(&cat, &db, id, hash);
         }
-        maintain(&cat, time).unwrap();
-        let job = claim(&db, time).unwrap().unwrap();
+        maintain(&cat, time, false).unwrap();
+        let job = claim(&db, time, false).unwrap().unwrap();
         assert_eq!(job.id, A);
-        publish(&cat, &job, &sha, output()).unwrap();
+        publish(&cat, &job, &sha, Some(output()), None).unwrap();
         interaction(&db, B, time).unwrap();
-        maintain(&cat, time).unwrap();
-        let job = claim(&db, time).unwrap().unwrap();
+        maintain(&cat, time, false).unwrap();
+        let job = claim(&db, time, false).unwrap().unwrap();
         assert_eq!(job.id, third);
-        publish(&cat, &job, &standalone_sha, output()).unwrap();
+        publish(&cat, &job, &standalone_sha, Some(output()), None).unwrap();
 
         let page = retained(&db, None, time).unwrap();
         assert_eq!(
@@ -875,10 +1055,10 @@ mod tests {
 
         interaction(&db, B, time + 1).unwrap();
         request_scan(&db).unwrap();
-        while maintain(&cat, time + 1).unwrap() {}
+        while maintain(&cat, time + 1, false).unwrap() {}
         assert!(retained(&db, None, time + 1).unwrap().items.is_empty());
-        assert_eq!(counts(&db, time + 1).unwrap().extracted, 1);
-        assert_eq!(ready(&db, time + 1).unwrap(), 0);
+        assert_eq!(counts(&db, time + 1, false).unwrap().extracted, 1);
+        assert_eq!(ready(&db, time + 1, false).unwrap(), 0);
         assert!(cat.storage().available_asset(B).unwrap().is_some());
         assert!(cat.storage().available_asset(third).unwrap().is_some());
         let payloads: i64 = db
@@ -887,8 +1067,8 @@ mod tests {
         assert_eq!(payloads, 1);
         db.execute("UPDATE tracks SET in_library=1 WHERE youtube_id=?1", [B])
             .unwrap();
-        maintain(&cat, time + 1).unwrap();
-        assert_eq!(counts(&db, time + 1).unwrap().extracted, 2);
+        maintain(&cat, time + 1, false).unwrap();
+        assert_eq!(counts(&db, time + 1, false).unwrap().extracted, 2);
     }
 
     #[test]
@@ -900,25 +1080,25 @@ mod tests {
         let sha = "a".repeat(64);
         track(&db, A, true);
         asset(&cat, &db, A, &sha);
-        maintain(&cat, time).unwrap();
-        let job = claim(&db, time).unwrap().unwrap();
+        maintain(&cat, time, false).unwrap();
+        let job = claim(&db, time, false).unwrap().unwrap();
         let saved = cat.get(A).unwrap().unwrap();
         cat.track_batch(vec![saved.clone()], "remove", None)
             .unwrap();
-        assert!(queue(&db, 0).unwrap().is_empty());
-        assert!(publish(&cat, &job, &sha, output()).is_err());
+        assert!(queue(&db, 0, false).unwrap().is_empty());
+        assert!(publish(&cat, &job, &sha, Some(output()), None).is_err());
 
         // A fresh playback cache and a manual check still respect the removal.
         asset(&cat, &db, A, &sha);
         interaction(&db, A, time + 1).unwrap();
         request_scan(&db).unwrap();
-        while maintain(&cat, time + 1).unwrap() {}
-        assert!(queue(&db, 0).unwrap().is_empty());
+        while maintain(&cat, time + 1, false).unwrap() {}
+        assert!(queue(&db, 0, false).unwrap().is_empty());
         assert!(retained(&db, None, time + 1).unwrap().items.is_empty());
 
         cat.track_batch(vec![saved], "add", None).unwrap();
-        maintain(&cat, time + 2).unwrap();
-        assert_eq!(claim(&db, time + 2).unwrap().unwrap().id, A);
+        maintain(&cat, time + 2, false).unwrap();
+        assert_eq!(claim(&db, time + 2, false).unwrap().unwrap().id, A);
     }
 
     #[test]
@@ -927,18 +1107,18 @@ mod tests {
         let cat = Catalogue::new(root.path()).unwrap();
         let db = cat.connect().unwrap();
         track(&db, A, true);
-        maintain(&cat, now()).unwrap();
-        request_audio(&db, A).unwrap();
-        assert!(request_audio(&db, A).is_err());
-        let job = claim(&db, now()).unwrap().unwrap();
+        maintain(&cat, now(), false).unwrap();
+        request_audio(&db, A, false).unwrap();
+        assert!(request_audio(&db, A, false).is_err());
+        let job = claim(&db, now(), false).unwrap().unwrap();
         assert!(job.temporary);
         let file = cat.storage().stage_analysis().unwrap().keep().unwrap();
         drop(file.0);
         let cat = Catalogue::new(root.path()).unwrap();
         assert!(!file.1.exists());
-        let job = claim(&db, now()).unwrap().unwrap();
-        publish(&cat, &job, &"a".repeat(64), output()).unwrap();
+        let job = claim(&db, now(), false).unwrap().unwrap();
+        publish(&cat, &job, &"a".repeat(64), Some(output()), None).unwrap();
         assert!(cat.storage().available_asset(A).unwrap().is_none());
-        assert_eq!(counts(&db, now()).unwrap().extracted, 1);
+        assert_eq!(counts(&db, now(), false).unwrap().extracted, 1);
     }
 }

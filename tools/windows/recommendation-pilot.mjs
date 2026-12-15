@@ -74,6 +74,10 @@ try {
   await expect.poll(async () => (await status()).counts.ready, { timeout: 10_000 }).toBe(6);
   expect((await status()).available).toBe(true);
   expect((await status()).counts.running).toBe(0);
+  const tagging = (await status()).taggingAvailable;
+  const sampleId = '00000000000';
+  if (tagging)
+    expect(await invoke('recommendation_track_tags', { youtubeId: sampleId })).toBeNull();
 
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
@@ -124,6 +128,14 @@ try {
   };
   expect(report.extraction.status.worker.backend).toBe(backend);
   expect(report.extraction.status.worker.gpuFallback).toBe(mode === '--gpu-fallback');
+  if (tagging) {
+    report.tags = await invoke('recommendation_track_tags', { youtubeId: sampleId });
+    expect(report.tags).toEqual({ genres: expect.any(Array), moods: expect.any(Array) });
+    for (const tag of [...report.tags.genres, ...report.tags.moods]) {
+      expect(tag.label).toBeTruthy();
+      expect(['primary', 'secondary']).toContain(tag.tier);
+    }
+  }
   if (mode === '--gpu-fallback')
     await expect(page.getByText('CUDA initialization failed.', { exact: false })).toBeVisible();
   report.processTreeDuringExtraction = await extractionMemory;

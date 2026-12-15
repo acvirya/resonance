@@ -17,3 +17,12 @@ INSERT INTO feature_payloads
     FROM source.feature_payloads AS p WHERE EXISTS (
         SELECT 1 FROM feature_links AS l WHERE l.audio_sha = p.audio_sha AND l.profile = p.profile
     );
+
+CREATE TABLE feature_tags (
+    audio_sha TEXT NOT NULL, profile TEXT NOT NULL, version TEXT NOT NULL, tags TEXT NOT NULL,
+    PRIMARY KEY (audio_sha, profile),
+    FOREIGN KEY (audio_sha, profile) REFERENCES feature_payloads(audio_sha, profile) ON DELETE CASCADE
+) WITHOUT ROWID;
+INSERT INTO feature_tags
+    SELECT audio_sha, profile, version, tags FROM source.feature_tags
+    JOIN feature_payloads USING(audio_sha, profile);
