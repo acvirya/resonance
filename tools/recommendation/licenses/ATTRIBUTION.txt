@@ -19,3 +19,11 @@ Training data MTG-Jamendo Dataset, Music Technology Group and Jamendo.
 https://github.com/MTG/mtg-jamendo-dataset#license
 Resonance exported the trained genre probe from SafeTensors to JSON.
 The probe is provided as-is under the disclaimer in the license.
+
+Mood probe, mood-probe.json
+Trained by the Resonance project on features from the frozen MERT backbone.
+License CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/
+Training data MTG-Jamendo Dataset, Music Technology Group and Jamendo.
+https://github.com/MTG/mtg-jamendo-dataset#license
+Resonance exported the trained mood probe from a PyTorch checkpoint to JSON.
+The probe is provided as-is under the disclaimer in the license.

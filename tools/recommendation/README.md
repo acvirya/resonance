@@ -1,6 +1,6 @@
 # MERT artifacts and parity checks
 
-The exporter builds a desktop artifact package from the local `MERT-95M-Analysis` experiment. It exports a GPU FP16 graph and a CPU FP32 graph from the same FP16 checkpoint. Both return FP32 frame means for layers 6–10. The package includes the three probe payloads, the graph and source digests, the preprocessing contract, and license notices. Model weights and audio fixtures are generated or supplied locally.
+The exporter builds a desktop artifact package from the local `MERT-95M-Analysis` experiment. It exports a GPU FP16 graph and a CPU FP32 graph from the same FP16 checkpoint. Both return FP32 frame means for layers 6–10. The package includes the genre, mood, arousal, and vocal probes, the graph and source digests, the preprocessing contract, and license notices. Model weights and audio fixtures are generated or supplied locally.
 
 Use Python 3.11 with the experiment's dependencies, including PyTorch 2.8 and Transformers 4.46.3. The parity check uses the original FP16 PyTorch reference on a CUDA GPU for both backends. FFmpeg must be on PATH. Keep the output directory outside the worktree and allow about 460 MiB for both ONNX graphs.
 
@@ -43,7 +43,7 @@ $index = Join-Path $experiment 'exploration\01. Representation Analysis\outputs\
 
 The optional desktop build overlay packages the pinned MERT graphs and probes with ONNX Runtime 1.23.2 libraries and their redistribution notices. Use a runtime distribution for the target architecture. Pass `--cuda` to include the FP16 graph and CUDA provider. **Settings → Recommendation System → Use GPU for extraction** prefers CUDA by default when the package is present and the NVIDIA driver exposes a GPU through `nvidia-smi`. Turning it off selects CPU FP32 for the next track and benchmark. The worker also falls back to CPU if CUDA cannot initialize. The CUDA provider needs compatible CUDA and cuDNN libraries. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
-`manifest.json` records CC BY-NC 4.0 for the MERT backbone, CC BY-NC-SA 4.0 for the genre probe, and the Resonance Head License for the arousal and vocal probes. That license permits noncommercial inference in official Resonance releases. The packager adds `ATTRIBUTION.txt` and `RESONANCE-HEAD-LICENSE.txt` and also updates license metadata when preparing older exports. The copies of the graphs and `probes.json` retain their original hashes. [Artifact attribution](licenses/ATTRIBUTION.txt) · [Resonance Head License](licenses/RESONANCE-HEAD-LICENSE.txt)
+`manifest.json` records CC BY-NC 4.0 for the MERT backbone, CC BY-NC-SA 4.0 for the genre and mood probes, and the Resonance Head License for the arousal and vocal probes. That license permits noncommercial inference in official Resonance releases. The packager adds `ATTRIBUTION.txt` and `RESONANCE-HEAD-LICENSE.txt` and also updates license metadata when preparing older exports. The copies of the graphs and `probes.json` retain their original hashes. [Artifact attribution](licenses/ATTRIBUTION.txt) · [Resonance Head License](licenses/RESONANCE-HEAD-LICENSE.txt)
 
 Before public distribution, confirm the training-data permissions for the packaged weights, including Jamendo's written authorization for use outside noncommercial research and academia where applicable. [MTG-Jamendo terms](https://github.com/MTG/mtg-jamendo-dataset#license)
 
@@ -51,6 +51,16 @@ Before public distribution, confirm the training-data permissions for the packag
 node tools/recommendation/prepare-package.mjs $package $runtimeLibraryDir $runtimeNoticeDir
 npm run tauri -- build --bundles nsis --config src-tauri/tauri.recommendation.conf.json
 ```
+
+To add tags to an older export, generate only the pinned mood probe. Append `--cuda` before `--mood-probe` to include the GPU graph.
+
+```powershell
+$moodProbe = Join-Path $scratch 'mood-probe.json'
+& $python -B tools/recommendation/export_mert.py --experiment $experiment --output $moodProbe --mood-only
+node tools/recommendation/prepare-package.mjs $package $runtimeLibraryDir $runtimeNoticeDir --mood-probe $moodProbe
+```
+
+Older packages can continue extracting recommendation characteristics. Desktop builds with the mood probe use the existing extraction queue to fill in tags, prioritizing tracks with downloaded or fully cached audio. In Recommendation System settings, a collection track without stored audio can be analyzed using a temporary download. Track details shows the saved tags after extraction. Each genre (L6) and mood (L7) label activates independently on a 5-second chunk when its sigmoid probability reaches 0.40. Coverage counts decoded samples, including the actual length of the final chunk. Labels with at least 70% coverage are primary. Labels with 30% to below 70% coverage are secondary. A track can have no tags or several in each tier.
 
 Omit the overlay for mobile builds and desktop builds that ship without inference. On Windows and Linux, the Recommendation System subtab reports when the model package is unavailable. Android and iOS expose local recommendation settings without installing the model or showing extraction controls. Future synchronization can supply compatible characteristics.
 
