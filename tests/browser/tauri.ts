@@ -681,6 +681,10 @@ export async function installTauriFixture(
                 return platform;
               case 'recommendation_settings':
                 return recommendationSettings;
+              case 'recommendation_track_tags': {
+                const tags = JSON.parse(sessionStorage.getItem('fixture-track-tags') ?? '{}');
+                return tags[String(args.youtubeId)] ?? null;
+              }
               case 'recommendation_excluded':
                 return recommendationExclusions.has(String(args.youtubeId));
               case 'recommendation_set_excluded':
@@ -709,6 +713,8 @@ export async function installTauriFixture(
                 const active = state === 'running' || state === 'cooldown';
                 return {
                   available: true,
+                  taggingAvailable: true,
+                  taggingError: null,
                   gpuDevice: extractionGpu?.device ?? null,
                   gpuPackageAvailable: extractionGpu?.packageAvailable ?? false,
                   counts: { ready: state ? 1 : 0, waiting: 0, running: Number(state === 'running'), failed: 0, extracted: 0, scanning: false },

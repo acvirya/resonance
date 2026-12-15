@@ -16,6 +16,8 @@
   import Modal from '$lib/components/Modal.svelte';
   import ListeningStats from '$lib/events/ListeningStats.svelte';
   import { listeningStats } from '$lib/events/listening-stats.svelte';
+  import TrackDetails from '$lib/recommendation/TrackDetails.svelte';
+  import { trackDetails } from '$lib/recommendation/track-details.svelte';
   import RemoveFromLibrary from '$lib/components/RemoveFromLibrary.svelte';
   import Toasts from '$lib/components/Toasts.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -219,6 +221,11 @@
       <p class="mb-4 truncate font-medium text-zinc-100">{listeningStats.track.title}</p>
       <ListeningStats youtubeId={listeningStats.track.youtubeId} />
     </Modal>
+  {/if}
+  {#if trackDetails.track}
+    {#key trackDetails.track.id}
+      <TrackDetails track={trackDetails.track} onclose={() => (trackDetails.track = null)} />
+    {/key}
   {/if}
   <ContextMenu />
 </div>

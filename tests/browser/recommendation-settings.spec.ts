@@ -3,6 +3,37 @@ import { installTauriFixture } from './tauri';
 
 const device = 'NVIDIA GeForce RTX 4050 Laptop GPU';
 
+test('track details distinguish primary, secondary, empty and pending audio tags', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', trackCount: 3 });
+  await page.goto('/collections');
+  const dialog = page.getByRole('dialog', { name: 'Track details' });
+  const openDetails = async () => {
+    await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click({ button: 'right' });
+    await page.getByText('Track details', { exact: true }).click();
+  };
+  await openDetails();
+  await expect(dialog.getByText('Audio tags are not available for this track yet.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => sessionStorage.setItem('fixture-track-tags', JSON.stringify({
+    '00000000000': {
+      genres: [{ label: 'Rock', tier: 'primary' }, { label: 'Pop', tier: 'secondary' }],
+      moods: [{ label: 'Energetic', tier: 'primary' }],
+    },
+  })));
+  await openDetails();
+  await expect(dialog.getByRole('list', { name: 'Primary genre' })).toHaveText('Rock');
+  await expect(dialog.getByRole('list', { name: 'Secondary genre' })).toHaveText('Pop');
+  await expect(dialog.getByRole('list', { name: 'Primary mood' })).toHaveText('Energetic');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => sessionStorage.setItem('fixture-track-tags', JSON.stringify({
+    '00000000000': { genres: [], moods: [] },
+  })));
+  await openDetails();
+  await expect(dialog.getByText('No genre met the duration threshold.')).toBeVisible();
+  await expect(dialog.getByText('No mood met the duration threshold.')).toBeVisible();
+});
+
 test('offline ranking defaults to V2 and remembers an explicit V1 choice', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');

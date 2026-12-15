@@ -11,9 +11,11 @@
   import { undo } from '$lib/stores/undo.svelte';
   import { recommendationPreferences as preferences, type ExtractionSchedule, type RecommendationSettings } from './settings.svelte';
 
-  type Job = { id: string; title: string; state: 'ready' | 'waiting' | 'running' | 'failed'; temporary: boolean; error: string | null };
+  type Job = { id: string; title: string; state: 'ready' | 'waiting' | 'running' | 'failed'; temporary: boolean; tagOnly: boolean; error: string | null };
   type Status = {
     available: boolean;
+    taggingAvailable: boolean;
+    taggingError: string | null;
     gpuDevice: string | null;
     gpuPackageAvailable: boolean;
     counts: Record<'ready' | 'waiting' | 'running' | 'failed' | 'extracted', number> & { scanning: boolean };
@@ -283,6 +285,11 @@
           <p class="text-sm text-amber-300">CUDA initialization failed. The last analysis or benchmark used the CPU.</p>
         {/if}
         {#if status.worker.error}<p class="break-words text-sm text-amber-300">{status.worker.error}</p>{/if}
+        {#if status.taggingError}
+          <p class="break-words text-sm text-amber-300">{status.taggingError}</p>
+        {:else if status.available && status.taggingAvailable === false}
+          <p class="text-sm text-zinc-400">Genre and mood tagging requires a MERT package with the mood probe.</p>
+        {/if}
         <ul class="max-h-96 divide-y divide-zinc-800 overflow-y-auto">
           {#each status.jobs as job (job.id)}
             <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
@@ -290,6 +297,7 @@
                 <p class="truncate">{job.title}</p>
                 <p class="text-xs text-zinc-400">
                   {job.state === 'waiting' ? 'Waiting for audio' : job.state === 'running' ? 'Analysing' : job.state === 'ready' ? (job.temporary ? 'Temporary download queued' : 'Ready') : 'Failed'}
+                  {#if job.tagOnly} · Genre and mood tags{/if}
                   {#if job.error} · {job.error}{/if}
                 </p>
               </div>
