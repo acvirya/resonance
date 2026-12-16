@@ -8,6 +8,10 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 use std::path::Path;
 
+pub(crate) fn day_key(timestamp: i64) -> NaiveDate {
+    report_day(timestamp)
+}
+
 /// A read-only attachment lets bounded Home queries join the two owned stores.
 pub(crate) fn attach(db: &Connection, root: &Path) -> Result<bool> {
     let file = root.join("data/events.db");
@@ -76,7 +80,7 @@ pub(crate) fn repeat_tracks(db: &Connection, timestamp: i64) -> Result<Vec<Strin
     // Count one vote per day. Intent is only credited to a qualifying session
     // when a correlated playback_start still exists in raw history.
     let mut query = db
-        .prepare(
+        .prepare(&format!(
             "WITH repeated AS (
             SELECT d.youtube_id,count(*) days,max(d.last_played_at) latest
             FROM home_events.track_stats_daily d JOIN tracks t USING(youtube_id)
@@ -84,26 +88,76 @@ pub(crate) fn repeat_tracks(db: &Connection, timestamp: i64) -> Result<Vec<Strin
             GROUP BY d.youtube_id HAVING count(*)>=2
         )
         SELECT r.youtube_id FROM repeated r
-        ORDER BY r.days DESC, EXISTS(
-            SELECT 1 FROM home_events.playback_session_state s
-            JOIN home_events.events e ON e.sequence=s.start_seq
-            WHERE s.youtube_id=r.youtube_id AND s.report_day BETWEEN ?1 AND ?2
-            AND s.start_at IS NOT NULL AND s.ended IS NOT NULL AND s.ended!='error'
-            AND s.estimated=0 AND s.played_ms>=min(30000,coalesce((s.duration_ms*40+99)/100,30000))
-            AND (json_extract(e.payload,'$.trigger')='direct_play' OR EXISTS(
-                SELECT 1 FROM home_events.events q WHERE q.youtube_id=s.youtube_id
-                AND q.occurred_at BETWEEN s.start_at-?3 AND s.start_at AND q.event_type='queue_add'
-                AND json_extract(q.payload,'$.queueId')=s.queue_id
-                AND json_extract(q.payload,'$.queueEntryId')=s.entry_id
-                AND json_extract(q.payload,'$.intent')='single'
-                AND json_extract(q.payload,'$.source')!='up_next'))
-        ) DESC,r.latest DESC,r.youtube_id LIMIT 12",
-        )
+        ORDER BY r.days DESC,{EXPLICIT_SESSION} DESC,r.latest DESC,r.youtube_id LIMIT 12",
+        ))
         .map_err(err)?;
     query
+        .query_map(params![first.to_string(), today.to_string()], |r| r.get(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)
+}
+
+const EXPLICIT_SESSION: &str = "EXISTS(
+  SELECT 1 FROM home_events.playback_session_state s
+  JOIN home_events.events e ON e.sequence=s.start_seq
+  JOIN home_events.actions a ON a.action_id=e.action_id
+  WHERE s.youtube_id=r.youtube_id AND s.report_day BETWEEN ?1 AND ?2
+  AND s.start_at IS NOT NULL AND s.ended IS NOT NULL AND s.ended!='error'
+  AND s.estimated=0 AND s.played_ms>=min(30000,coalesce((s.duration_ms*40+99)/100,30000))
+  AND ((a.origin='user' AND a.label IN ('Play track','Replace queue')
+    AND json_extract(e.payload,'$.trigger')='direct_play') OR EXISTS(
+      SELECT 1 FROM home_events.events q WHERE q.youtube_id=s.youtube_id
+      AND q.occurred_at<=s.start_at AND q.event_type='queue_add' AND q.origin='user'
+      AND json_extract(q.payload,'$.queueId')=s.queue_id
+      AND json_extract(q.payload,'$.queueEntryId')=s.entry_id
+      AND json_extract(q.payload,'$.intent')='single'
+      AND json_extract(q.payload,'$.source')!='up_next'))
+)";
+
+pub(crate) struct AnchorHistory {
+    pub id: String,
+    pub days: i64,
+    pub weight: f64,
+    pub explicit: bool,
+}
+
+pub(crate) fn anchors(
+    db: &Connection,
+    timestamp: i64,
+    days: u64,
+    profile: &str,
+) -> Result<Vec<AnchorHistory>> {
+    let today = report_day(timestamp);
+    let first = today - Days::new(days - 1);
+    let mut statement = db
+        .prepare(&format!(
+            "WITH seeds AS (SELECT d.youtube_id,count(*) AS days, max(d.last_played_at) AS latest,
+           sum(1.0/(1.0+(julianday(?2)-julianday(d.report_day))/7.0)) AS weight
+         FROM home_events.track_stats_daily d
+         JOIN feature_links l USING(youtube_id) JOIN tracks t USING(youtube_id)
+         LEFT JOIN assets a USING(youtube_id)
+         LEFT JOIN recommendation_exclusions x USING(youtube_id)
+         WHERE d.report_day BETWEEN ?1 AND ?2 AND d.qualified_plays>0 AND l.profile=?3
+         AND t.removed=0 AND (l.expires IS NULL OR l.expires>?4)
+         AND (x.youtube_id IS NULL OR t.in_library=1)
+         AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=l.audio_sha)
+         GROUP BY d.youtube_id ORDER BY weight DESC,latest DESC,d.youtube_id LIMIT 24)
+         SELECT r.youtube_id,r.days,r.weight,{EXPLICIT_SESSION} AS explicit FROM seeds r
+         ORDER BY r.weight+explicit*0.25 DESC,r.latest DESC,r.youtube_id"
+        ))
+        .map_err(err)?;
+    statement
         .query_map(
-            params![first.to_string(), today.to_string(), DAY_MS * 90],
-            |r| r.get(0),
+            params![first.to_string(), today.to_string(), profile, timestamp],
+            |r| {
+                Ok(AnchorHistory {
+                    id: r.get(0)?,
+                    days: r.get(1)?,
+                    weight: r.get(2)?,
+                    explicit: r.get(3)?,
+                })
+            },
         )
         .map_err(err)?
         .collect::<rusqlite::Result<_>>()

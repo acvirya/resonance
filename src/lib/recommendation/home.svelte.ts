@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
+import { connectivity } from '$lib/stores/connectivity.svelte';
+import { recommendationPreferences } from './settings.svelte';
 
 interface HomeCatalogue {
   recent: Track[];
@@ -25,6 +27,19 @@ interface HomeListening {
 export interface HomeTrack {
   track: Track;
   reason?: string;
+}
+
+export interface HomeMix {
+  id: string;
+  theme: string | null;
+  anchors: Track[];
+  tracks: Track[];
+}
+
+export function homeMixKey(day: string): string | null {
+  const config = recommendationPreferences.value;
+  return config?.offlineEnabled
+    ? `${day}:${config.arousalBelow}:${config.arousalAbove}:${connectivity.online}` : null;
 }
 
 export function pickHomeTracks(items: HomeTrack[], seen: Set<string>): HomeTrack[] {
@@ -74,3 +89,52 @@ class HomeData {
 }
 
 export const home = new HomeData();
+
+class HomeMixes {
+  result = $state.raw<{ key: string; mixes: HomeMix[]; checkedAt: number }>();
+  private request: { key: string; token: symbol } | undefined;
+  private hidden = new Set<string>();
+
+  load(key: string, online: boolean, seen: Set<string>, timestamp: number): void {
+    if (this.request?.key === key || (this.result?.key === key &&
+      (this.result.mixes.length || timestamp - this.result.checkedAt < 60_000))) return;
+    const token = Symbol();
+    this.hidden.clear();
+    this.request = { key, token };
+    void invoke<HomeMix[]>('home_mixes', { online }).then((mixes) => {
+      if (this.request?.token !== token) return;
+      this.result = { key, checkedAt: Date.now(), mixes: mixes.flatMap((mix) => {
+        const tracks = mix.tracks.filter((track) => {
+          const id = track.youtubeId ?? track.id;
+          return !seen.has(id) && !this.hidden.has(id);
+        });
+        return tracks.length ? [{ ...mix, tracks }] : [];
+      }) };
+    }).catch(() => {}).finally(() => {
+      if (this.request?.token === token) this.request = undefined;
+    });
+  }
+
+  cancel(): void {
+    this.request = undefined;
+    this.result = undefined;
+  }
+
+  removeTracks(ids: string[]): void {
+    if (!ids.length) return;
+    if (this.request) for (const id of ids) this.hidden.add(id);
+    if (!this.result) return;
+    const removed = new Set(ids);
+    this.result = { ...this.result, mixes: this.result.mixes.map((mix) => ({
+      ...mix, tracks: mix.tracks.filter((track) => !track.youtubeId || !removed.has(track.youtubeId)),
+    })).filter((mix) => mix.tracks.length) };
+  }
+
+  validate(mix: HomeMix, online: boolean): Promise<Track[]> {
+    return invoke('home_mix_tracks', {
+      ids: mix.tracks.flatMap((track) => track.youtubeId ? [track.youtubeId] : []), online,
+    });
+  }
+}
+
+export const homeMixes = new HomeMixes();

@@ -1,6 +1,7 @@
 //! Candidate eligibility and ranking for on-device Up Next batches.
-mod personalization;
 pub(crate) mod home;
+pub(crate) mod mixes;
+mod personalization;
 
 use crate::{
     audio_features::{PROFILE, Section, Settings, decode_sections},
@@ -100,6 +101,114 @@ fn rank(cat: &Catalogue, seed: &str, excluded: Vec<String>, online: bool) -> Res
     rank_batch(cat, seed, excluded, online, seed)
 }
 
+struct AudioProfile {
+    id: String,
+    sha: String,
+    arousal: f64,
+    class: u8,
+    sections: Vec<Section>,
+}
+
+fn load_anchor(db: &Connection, seed: &str, timestamp: i64) -> Result<Option<AudioProfile>> {
+    let row = db
+        .prepare_cached(
+            "SELECT p.audio_sha,p.arousal,p.vocal_class,p.sections
+        FROM feature_links l JOIN feature_payloads p USING (audio_sha,profile)
+        JOIN tracks t ON t.youtube_id=l.youtube_id AND t.removed=0
+        LEFT JOIN assets a ON a.youtube_id=l.youtube_id
+        WHERE l.youtube_id=?1 AND l.profile=?2 AND (l.expires IS NULL OR l.expires>?3)
+        AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=l.audio_sha)",
+        )
+        .map_err(err)?
+        .query_row(params![seed, PROFILE, timestamp], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Vec<u8>>(3)?))
+        })
+        .optional()
+        .map_err(err)?;
+    Ok(row.and_then(|(sha, arousal, class, blob)| {
+        decode_sections(&blob).ok().map(|sections| AudioProfile {
+            id: seed.to_owned(),
+            sha,
+            arousal,
+            class,
+            sections,
+        })
+    }))
+}
+
+struct CandidatePool<'a> {
+    cat: &'a Catalogue,
+    db: &'a Connection,
+    config: &'a Settings,
+    timestamp: i64,
+    online: bool,
+}
+
+impl CandidatePool<'_> {
+    fn nearby(
+        &self,
+        seed: &AudioProfile,
+        exclusion: &HashSet<String>,
+        limit: usize,
+        mut visit: impl FnMut(AudioProfile) -> bool,
+    ) -> Result<()> {
+        let low = (seed.arousal - self.config.arousal_below).max(1.0);
+        let high = (seed.arousal + self.config.arousal_above).min(9.0);
+        let mut query = self.db.prepare(&format!(
+            "SELECT l.youtube_id,p.audio_sha,p.arousal,p.vocal_class,abs(p.arousal-:arousal) distance
+            FROM feature_payloads p INDEXED BY feature_candidate_range JOIN feature_links l USING(profile,audio_sha)
+            {ELIGIBLE_LINKS} AND p.profile=:profile
+            AND p.arousal BETWEEN :low AND :high AND (:class=0 OR p.vocal_class=:class)
+            AND (:online OR a.youtube_id IS NOT NULL)
+            ORDER BY distance,l.youtube_id"
+        )).map_err(err)?;
+        let mut vectors = self
+            .db
+            .prepare_cached(
+                "SELECT sections FROM feature_payloads WHERE profile=?1 AND audio_sha=?2",
+            )
+            .map_err(err)?;
+        let mut rows = query
+            .query(named_params! {
+                ":arousal": seed.arousal, ":profile": PROFILE, ":low": low, ":high": high,
+                ":class": seed.class, ":timestamp": self.timestamp, ":online": self.online,
+            })
+            .map_err(err)?;
+        let mut accepted = 0;
+        while let Some(row) = rows.next().map_err(err)? {
+            let id: String = row.get(0).map_err(err)?;
+            if exclusion.contains(&id)
+                || (!self.online && self.cat.storage().available_on(self.db, &id)?.is_none())
+            {
+                continue;
+            }
+            let sha: String = row.get(1).map_err(err)?;
+            let blob = vectors
+                .query_row(params![PROFILE, sha], |r| r.get::<_, Vec<u8>>(0))
+                .map_err(err)?;
+            if let Ok(sections) = decode_sections(&blob) {
+                if visit(AudioProfile {
+                    id,
+                    sha,
+                    arousal: row.get(2).map_err(err)?,
+                    class: row.get(3).map_err(err)?,
+                    sections,
+                }) {
+                    accepted += 1;
+                    if accepted == limit {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn similarity(left: &AudioProfile, right: &AudioProfile) -> f64 {
+    (f64::from(score(&left.sections, &right.sections)).clamp(-1.0, 1.0) + 1.0) / 2.0
+}
+
 struct Candidate {
     id: String,
     similarity: f64,
@@ -135,69 +244,30 @@ fn rank_snapshot(
         return Ok(LocalResponse::empty("disabled"));
     }
     let timestamp = now();
-    let seed_data=db.query_row("SELECT p.arousal,p.vocal_class,p.sections FROM feature_links l JOIN feature_payloads p USING (audio_sha,profile)
-      JOIN tracks t ON t.youtube_id=l.youtube_id AND t.removed=0
-      LEFT JOIN assets a ON a.youtube_id=l.youtube_id
-      WHERE l.youtube_id=?1 AND l.profile=?2 AND (l.expires IS NULL OR l.expires>?3)
-      AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=l.audio_sha)",
-      params![seed,PROFILE,timestamp],|r|Ok((r.get::<_,f64>(0)?,r.get::<_,u8>(1)?,r.get::<_,Vec<u8>>(2)?)))
-      .optional().map_err(err)?;
-    let Some((arousal, class, seed_blob)) = seed_data else {
+    let Some(seed) = load_anchor(db, seed, timestamp)? else {
         return Ok(LocalResponse::empty("seedUnavailable"));
     };
-    let Ok(seed_vectors) = decode_sections(&seed_blob) else {
-        return Ok(LocalResponse::empty("seedUnavailable"));
+    excluded.push(seed.id.clone());
+    let exclusion = excluded.into_iter().collect();
+    let pool = CandidatePool {
+        cat,
+        db,
+        config: &config,
+        timestamp,
+        online,
     };
-    excluded.push(seed.into());
-    let exclusion: HashSet<_> = excluded.into_iter().collect();
-    let low = (arousal - config.arousal_below).max(1.0);
-    let high = (arousal + config.arousal_above).min(9.0);
-    // Read only identifiers and scalar features during the range scan. The audio check
-    // filters stale assets before they can displace one of the 500 eligible candidates.
-    let mut query = db.prepare(&format!(
-        "SELECT l.youtube_id,p.audio_sha,abs(p.arousal-:arousal) distance
-         FROM feature_payloads p INDEXED BY feature_candidate_range JOIN feature_links l USING(profile,audio_sha)
-         {ELIGIBLE_LINKS} AND p.profile=:profile
-         AND p.arousal BETWEEN :low AND :high AND (:class=0 OR p.vocal_class=:class)
-         AND (:online OR a.youtube_id IS NOT NULL)
-         ORDER BY distance,l.youtube_id"
-    )).map_err(err)?;
-    let mut vectors = db
-        .prepare_cached("SELECT sections FROM feature_payloads WHERE profile=?1 AND audio_sha=?2")
-        .map_err(err)?;
-    let mut rows = query
-        .query(named_params! {
-            ":arousal": arousal, ":profile": PROFILE, ":low": low, ":high": high,
-            ":class": class, ":timestamp": timestamp, ":online": online,
-        })
-        .map_err(err)?;
     let mut ranked = Vec::new();
-    while let Some(row) = rows.next().map_err(err)? {
-        let id: String = row.get(0).map_err(err)?;
-        if exclusion.contains(&id) || (!online && cat.storage().available_on(db, &id)?.is_none()) {
-            continue;
-        }
-        let sha: String = row.get(1).map_err(err)?;
-        let distance: f64 = row.get(2).map_err(err)?;
-        let blob = vectors
-            .query_row(params![PROFILE, sha], |r| r.get::<_, Vec<u8>>(0))
-            .map_err(err)?;
-        if let Ok(sections) = decode_sections(&blob) {
-            let raw_similarity = f64::from(score(&seed_vectors, &sections));
-            let similarity = (raw_similarity.clamp(-1.0, 1.0) + 1.0) / 2.0;
-            ranked.push(Candidate {
-                id,
-                similarity,
-                distance,
-                multiplied: similarity,
-                score: similarity,
-            });
-            if ranked.len() == CANDIDATE_LIMIT {
-                break;
-            }
-        }
-    }
-    drop(rows);
+    pool.nearby(&seed, &exclusion, CANDIDATE_LIMIT, |candidate| {
+        let similarity = similarity(&seed, &candidate);
+        ranked.push(Candidate {
+            id: candidate.id,
+            similarity,
+            distance: (seed.arousal - candidate.arousal).abs(),
+            multiplied: similarity,
+            score: similarity,
+        });
+        true
+    })?;
     if !ranked.is_empty() {
         let ids: Vec<&str> = ranked.iter().map(|entry| entry.id.as_str()).collect();
         // Playback can continue using audio similarity while the event database is being prepared.
@@ -391,7 +461,7 @@ mod tests {
         assert!((score(&a, &b) - 0.8).abs() < 1e-6);
         assert_eq!(score(&a, &b), score(&b, &a));
     }
-    fn materialize(
+    pub(super) fn materialize(
         db: &rusqlite::Connection,
         id: &str,
         arousal: f64,

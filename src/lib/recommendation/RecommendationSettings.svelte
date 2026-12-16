@@ -146,7 +146,7 @@
 {#if current}
   <SettingsSection title="Offline recommendations">
     <SettingBoolean kind="switch" label="Enable Offline Recommendations"
-      description="Use saved audio characteristics to build Up Next locally. Recommended tracks can stream when connected."
+      description="Use saved audio characteristics for Home mixes and the Offline mode in Up Next. Recommended tracks can stream when connected."
       checked={current.offlineEnabled} disabled={saving}
       onchange={(event) => {
         const enabled = event.currentTarget.checked;

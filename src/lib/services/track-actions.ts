@@ -16,6 +16,7 @@ import { toasts } from '$lib/stores/toasts.svelte';
 import { downloads } from '$lib/downloads/downloads.svelte';
 import { listeningStats } from '$lib/events/listening-stats.svelte';
 import { trackDetails } from '$lib/recommendation/track-details.svelte';
+import { homeMixes } from '$lib/recommendation/home.svelte';
 import { editor } from '$lib/stores/editor.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { queue } from '$lib/playback/queue.svelte';
@@ -137,7 +138,10 @@ export function trackMenu(
       icon: Ban,
       action: () => void invoke('recommendation_set_excluded', { youtubeId, excluded: !excluded })
         .then(() => {
-          if (!excluded) queue.radio.hideLocalSuggestion(youtubeId);
+          if (!excluded) {
+            queue.radio.hideLocalSuggestion(youtubeId);
+            homeMixes.removeTracks([youtubeId]);
+          }
         }).catch((error) => toasts.show(error)),
     }, ...youtube];
   });

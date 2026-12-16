@@ -411,12 +411,12 @@ export class QueueStore {
     return this.loadingEntry ?? this.currentTrack ?? (this.isNavigating ? this.queue[0] : null);
   }
 
-  queueMany(tracks: Track[], position: 'next' | 'last'): void {
+  queueMany(tracks: Track[], position: 'next' | 'last', kind: 'playlist' | 'mix' = 'playlist'): void {
     const playable = tracks.filter(isPlayable).map(newEntry);
     if (!playable.length) return;
     rememberAnalysisInteraction(playable.map((track) => track.youtubeId));
-    this.rememberChange('Add playlist to queue');
-    const action = this.events.history.action(position === 'next' ? 'Queue playlist next' : 'Queue playlist last');
+    this.rememberChange(`Add ${kind} to queue`);
+    const action = this.events.history.action(`Queue ${kind} ${position}`);
     const source = position === 'next' ? 'queue_next' : 'queue_last';
     const anchor = this.insertionAnchor();
     if (!this.queue.length || !anchor) {

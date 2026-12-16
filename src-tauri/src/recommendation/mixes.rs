@@ -1,0 +1,606 @@
+//! Home mixes use the same candidate eligibility and section distance as Up Next.
+use super::{
+    AudioProfile, CANDIDATE_LIMIT, CandidatePool, Catalogue, PROFILE, RESULTS_LIMIT, Result,
+    Settings, Track, err, filter_candidates, load_anchor, now, personalization, ranking_history,
+    read_memberships, similarity,
+};
+use crate::{
+    audio_features::{TAG_VERSION, Tag, Tier, TrackTags},
+    event_log::home as history,
+};
+use rusqlite::{Connection, params};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+
+// Pilot values. All similarity thresholds use the normalized [0, 1] scale.
+const MIN_SIMILARITY: f64 = 0.80;
+const GROUP_SIMILARITY: f64 = 0.90;
+const REDUNDANT_GROUP: f64 = 0.94;
+const DISCOVERY_BAND: f64 = 0.015;
+const REDISCOVER_MS: i64 = 30 * 86_400_000;
+const MAX_ANCHORS: usize = 24;
+const MAX_MIXES: usize = 3;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Mix {
+    id: String,
+    theme: Option<String>,
+    anchors: Vec<Track>,
+    tracks: Vec<Track>,
+}
+
+#[tauri::command]
+pub(crate) async fn home_mixes(
+    catalogue: tauri::State<'_, Catalogue>,
+    online: bool,
+) -> Result<Vec<Mix>> {
+    catalogue.run(move |cat| mixes(&cat, online, now())).await
+}
+
+#[tauri::command]
+pub(crate) async fn home_mix_tracks(
+    catalogue: tauri::State<'_, Catalogue>,
+    ids: Vec<String>,
+    online: bool,
+) -> Result<Vec<Track>> {
+    if ids.len() > RESULTS_LIMIT {
+        return Err("Too many tracks for a Home mix".into());
+    }
+    for id in &ids {
+        crate::models::validate_youtube_id(id)?;
+    }
+    catalogue
+        .run(move |cat| playable_mix_tracks(&cat, &ids, online, now()))
+        .await
+}
+
+fn playable_mix_tracks(
+    cat: &Catalogue,
+    ids: &[String],
+    online: bool,
+    timestamp: i64,
+) -> Result<Vec<Track>> {
+    let mut db = cat.connect()?;
+    let snapshot = db.transaction().map_err(err)?;
+    if !Settings::read(&snapshot)?.offline_enabled {
+        return Ok(Vec::new());
+    }
+    let eligible = filter_candidates(&snapshot, ids, timestamp)?;
+    let mut tracks = Vec::new();
+    for id in eligible {
+        if let Some(track) = cat.get_on(&snapshot, &id)? {
+            if online || track.file_path.is_some() {
+                tracks.push(track);
+            }
+        }
+    }
+    Ok(tracks)
+}
+
+struct Anchor {
+    audio: AudioProfile,
+    weight: f64,
+    days: i64,
+}
+
+fn fits(seed: &AudioProfile, candidate: &AudioProfile, config: &Settings) -> bool {
+    let delta = candidate.arousal - seed.arousal;
+    (-config.arousal_below..=config.arousal_above).contains(&delta)
+        && (seed.class == 0 || seed.class == candidate.class)
+}
+
+fn groups<'a>(anchors: &'a [Anchor], config: &Settings) -> Vec<Vec<&'a Anchor>> {
+    let mut groups: Vec<Vec<&Anchor>> = Vec::new();
+    for anchor in anchors {
+        let mut best = None;
+        let mut redundant = false;
+        for (index, group) in groups.iter().enumerate() {
+            let mut compatible = group.len() < MAX_MIXES;
+            let mut sum = 0.0;
+            for member in group {
+                let score = similarity(&anchor.audio, &member.audio);
+                redundant |= score >= REDUNDANT_GROUP;
+                compatible &= score >= GROUP_SIMILARITY
+                    && fits(&anchor.audio, &member.audio, config)
+                    && fits(&member.audio, &anchor.audio, config);
+                sum += score;
+            }
+            let average = sum / group.len() as f64;
+            if compatible && best.is_none_or(|(_, previous)| average > previous) {
+                best = Some((index, average));
+            }
+        }
+        if let Some((index, _)) = best {
+            groups[index].push(anchor);
+        } else if !redundant {
+            groups.push(vec![anchor]);
+        }
+    }
+    groups.retain(|group| group.len() > 1 || group[0].days >= 2);
+    let weight = |group: &[&Anchor]| group.iter().map(|anchor| anchor.weight).sum::<f64>();
+    groups.sort_by(|a, b| weight(b).total_cmp(&weight(a)));
+    groups.truncate(MAX_MIXES);
+    groups
+}
+
+fn load_tags(
+    db: &Connection,
+    shas: impl Iterator<Item = String>,
+) -> Result<HashMap<String, TrackTags>> {
+    let ids = serde_json::to_string(&shas.collect::<Vec<_>>()).map_err(err)?;
+    let mut statement = db
+        .prepare_cached(
+            "SELECT f.audio_sha,f.tags FROM json_each(?1) i
+        JOIN feature_tags f ON f.audio_sha=i.value AND f.profile=?2 AND f.version=?3",
+        )
+        .map_err(err)?;
+    let rows = statement
+        .query_map(params![ids, PROFILE, TAG_VERSION], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(err)?;
+    let mut tags = HashMap::new();
+    for row in rows {
+        let (sha, json) = row.map_err(err)?;
+        if let Ok(parsed) = serde_json::from_str(&json) {
+            tags.insert(sha, parsed);
+        }
+    }
+    Ok(tags)
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct ThemeLabel {
+    name: String,
+    mood: bool,
+}
+
+fn tier_weight(tag: &Tag) -> f64 {
+    match tag.tier {
+        Tier::Primary => 1.0,
+        Tier::Secondary => 0.5,
+    }
+}
+
+fn theme(group: &[&Anchor], tags: &HashMap<String, TrackTags>) -> Vec<(ThemeLabel, f64)> {
+    let mut votes = HashMap::<ThemeLabel, (f64, bool)>::new();
+    for anchor in group {
+        if let Some(tags) = tags.get(&anchor.audio.sha) {
+            for (mood, tags) in [(true, &tags.moods), (false, &tags.genres)] {
+                for tag in tags {
+                    let vote = votes
+                        .entry(ThemeLabel {
+                            name: tag.label.clone(),
+                            mood,
+                        })
+                        .or_default();
+                    vote.0 += tier_weight(tag) * anchor.weight;
+                    vote.1 |= tag.tier == Tier::Primary;
+                }
+            }
+        }
+    }
+    let mut labels = votes
+        .into_iter()
+        .filter(|(_, (_, primary))| *primary)
+        .map(|(label, (weight, _))| (label, weight))
+        .collect::<Vec<_>>();
+    labels.sort_by(|(a, aw), (b, bw)| {
+        a.mood
+            .cmp(&b.mood)
+            .reverse()
+            .then(bw.total_cmp(aw))
+            .then(a.name.cmp(&b.name))
+    });
+    if labels
+        .get(1)
+        .is_some_and(|(label, weight)| label.mood && labels[0].1 == *weight)
+    {
+        labels.retain(|(label, _)| !label.mood);
+    }
+    let mut counts = [0; 2];
+    labels.retain(|(label, _)| {
+        let count = &mut counts[usize::from(label.mood)];
+        *count += 1;
+        *count <= if label.mood { 1 } else { 2 }
+    });
+    labels
+}
+
+fn support(label: &ThemeLabel, tags: Option<&TrackTags>) -> f64 {
+    tags.and_then(|tags| {
+        let tags = if label.mood {
+            &tags.moods
+        } else {
+            &tags.genres
+        };
+        tags.iter().find(|tag| tag.label == label.name)
+    })
+    .map_or(0.0, tier_weight)
+}
+
+struct MixCandidate {
+    id: String,
+    sha: String,
+    embedding: f64,
+    base: f64,
+    score: f64,
+    rediscovery: bool,
+}
+
+fn mix_embedding(group: &[&Anchor], candidate: &AudioProfile, config: &Settings) -> Option<f64> {
+    let mut strongest: f64 = 0.0;
+    let mut sum = 0.0;
+    let mut total = 0.0;
+    for anchor in group {
+        let score = similarity(&anchor.audio, candidate);
+        if fits(&anchor.audio, candidate, config) {
+            strongest = strongest.max(score);
+        }
+        sum += score * anchor.weight;
+        total += anchor.weight;
+    }
+    (strongest >= MIN_SIMILARITY).then(|| 0.65 * strongest + 0.35 * sum / total)
+}
+
+fn ranked_group(
+    pool: &CandidatePool<'_>,
+    group: &[&Anchor],
+    labels: &[(ThemeLabel, f64)],
+    batch: &str,
+) -> Result<Vec<MixCandidate>> {
+    let exclude = group.iter().map(|anchor| anchor.audio.id.clone()).collect();
+    let anchor_audio: HashSet<_> = group
+        .iter()
+        .map(|anchor| anchor.audio.sha.as_str())
+        .collect();
+    let mut seen = HashSet::new();
+    let mut ranked = Vec::new();
+    let quota = CANDIDATE_LIMIT / group.len();
+    for (index, anchor) in group.iter().enumerate() {
+        let limit = quota + usize::from(index < CANDIDATE_LIMIT % group.len());
+        pool.nearby(&anchor.audio, &exclude, limit, |candidate| {
+            if anchor_audio.contains(candidate.sha.as_str()) || !seen.insert(candidate.sha.clone())
+            {
+                return false;
+            }
+            if let Some(embedding) = mix_embedding(group, &candidate, pool.config) {
+                ranked.push(MixCandidate {
+                    id: candidate.id,
+                    sha: candidate.sha,
+                    embedding,
+                    base: embedding,
+                    score: embedding,
+                    rediscovery: false,
+                });
+            }
+            true
+        })?;
+    }
+    if ranked.is_empty() {
+        return Ok(ranked);
+    }
+    let ids = ranked
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect::<Vec<_>>();
+    let history = ranking_history(
+        pool.cat.root(),
+        &ids,
+        pool.timestamp,
+        personalization::PLAY_DAYS,
+        pool.timestamp
+            .saturating_sub(personalization::TRANSITION_RETENTION_MS),
+    )
+    .ok()
+    .flatten();
+    let mut signals = (history.is_some())
+        .then(|| read_memberships(pool.db, &ids))
+        .transpose()?
+        .unwrap_or_default();
+    let tags = if labels.is_empty() {
+        HashMap::new()
+    } else {
+        load_tags(pool.db, ranked.iter().map(|item| item.sha.clone()))?
+    };
+    let label_weight = labels.iter().map(|(_, weight)| weight).sum::<f64>();
+    let best = ranked.iter().map(|item| item.embedding).fold(0.0, f64::max);
+    for item in &mut ranked {
+        let mut adjustment = 0.0;
+        let mut variation = 0.0;
+        if let Some(played) = history.as_ref().and_then(|history| history.get(&item.id)) {
+            let mut signal = signals.remove(&item.id).unwrap_or_default();
+            signal.apply_history(played, pool.timestamp);
+            adjustment = signal.adjustment(pool.timestamp, item.embedding, best);
+            variation = personalization::jitter(batch, &item.id);
+            item.rediscovery = played.play_starts == 0
+                || (played.last_played > 0
+                    && pool.timestamp.saturating_sub(played.last_played) >= REDISCOVER_MS);
+        }
+        let tag_bonus = if label_weight == 0.0 {
+            0.0
+        } else {
+            let fit = labels
+                .iter()
+                .map(|(label, weight)| weight * support(label, tags.get(&item.sha)))
+                .sum::<f64>();
+            0.04 * fit / label_weight
+        };
+        item.base *= 1.0 + adjustment + tag_bonus;
+        item.score = item.base + variation;
+    }
+    ranked.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(b.base.total_cmp(&a.base))
+            .then(a.id.cmp(&b.id))
+    });
+    Ok(ranked)
+}
+
+fn choose(mut ranked: Vec<MixCandidate>) -> Vec<MixCandidate> {
+    let mut selected = Vec::new();
+    while !ranked.is_empty() && selected.len() < RESULTS_LIMIT {
+        let leader = &ranked[0];
+        let index = ranked
+            .iter()
+            .position(|item| {
+                item.rediscovery
+                    && (leader.embedding - item.embedding).abs() <= DISCOVERY_BAND
+                    && (leader.base - item.base).abs() <= DISCOVERY_BAND
+            })
+            .unwrap_or(0);
+        selected.push(ranked.remove(index));
+    }
+    selected
+}
+
+fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
+    let mut db = cat.connect()?;
+    if !history::attach(&db, cat.root())? {
+        return Ok(Vec::new());
+    }
+    let snapshot = db.transaction().map_err(err)?;
+    let config = Settings::read(&snapshot)?;
+    if !config.offline_enabled || !history::verified(&snapshot)? {
+        return Ok(Vec::new());
+    }
+    let mut anchors = Vec::new();
+    let mut known = HashSet::new();
+    let mut known_audio = HashSet::new();
+    for days in [7, 30] {
+        for listened in history::anchors(&snapshot, timestamp, days, PROFILE)? {
+            if known.insert(listened.id.clone()) && anchors.len() < MAX_ANCHORS {
+                if let Some(audio) = load_anchor(&snapshot, &listened.id, timestamp)? {
+                    if known_audio.insert(audio.sha.clone()) {
+                        anchors.push(Anchor {
+                            audio,
+                            weight: listened.weight + if listened.explicit { 0.25 } else { 0.0 },
+                            days: listened.days,
+                        });
+                    }
+                }
+            } else if let Some(anchor) = anchors
+                .iter_mut()
+                .find(|anchor| anchor.audio.id == listened.id)
+            {
+                anchor.days = anchor.days.max(listened.days);
+            }
+        }
+        if groups(&anchors, &config).len() >= 2 {
+            break;
+        }
+    }
+    let groups = groups(&anchors, &config);
+    let anchor_tags = load_tags(
+        &snapshot,
+        anchors.iter().map(|anchor| anchor.audio.sha.clone()),
+    )?;
+    let pool = CandidatePool {
+        cat,
+        db: &snapshot,
+        config: &config,
+        timestamp,
+        online,
+    };
+    let today = crate::event_log::home::day_key(timestamp);
+    let mut results = Vec::new();
+    let mut best_group = HashMap::<String, (usize, f64)>::new();
+    for (index, group) in groups.iter().enumerate() {
+        let mut ids = group
+            .iter()
+            .map(|anchor| anchor.audio.id.as_str())
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        let id = ids.join(",");
+        let labels = theme(group, &anchor_tags);
+        let ranked = ranked_group(&pool, group, &labels, &format!("{today}:{id}"))?;
+        for candidate in &ranked {
+            let best = best_group
+                .entry(candidate.sha.clone())
+                .or_insert((index, candidate.embedding));
+            if candidate.embedding > best.1 {
+                *best = (index, candidate.embedding);
+            }
+        }
+        results.push((id, labels, ranked));
+    }
+    let mut output = Vec::new();
+    let mut unthemed = 0;
+    for (index, (id, labels, mut ranked)) in results.into_iter().enumerate() {
+        ranked.retain(|candidate| best_group[&candidate.sha].0 == index);
+        let chosen = choose(ranked);
+        if chosen.is_empty() {
+            continue;
+        }
+        let tags = if labels.is_empty() {
+            HashMap::new()
+        } else {
+            load_tags(&snapshot, chosen.iter().map(|item| item.sha.clone()))?
+        };
+        let supported = labels
+            .into_iter()
+            .filter_map(|(label, _)| {
+                let sum = chosen
+                    .iter()
+                    .map(|item| support(&label, tags.get(&item.sha)))
+                    .sum::<f64>();
+                (sum / chosen.len() as f64 >= 2.0 / 3.0).then_some(label.name)
+            })
+            .collect::<Vec<_>>();
+        let theme = if supported.is_empty() {
+            unthemed += 1;
+            if unthemed > 2 {
+                continue;
+            }
+            None
+        } else {
+            Some(format!("{} Mix", supported.join(" ")))
+        };
+        let mut tracks = Vec::new();
+        for candidate in chosen {
+            if let Some(track) = cat.get_on(&snapshot, &candidate.id)? {
+                tracks.push(track);
+            }
+        }
+        let anchors = groups[index]
+            .iter()
+            .map(|anchor| cat.get_on(&snapshot, &anchor.audio.id))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        output.push(Mix {
+            id,
+            theme,
+            anchors,
+            tracks,
+        });
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{event_log::EventLog, recommendation::tests::materialize};
+
+    #[test]
+    fn makes_distinct_mixes_and_revalidates_their_tracks_against_live_storage() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        EventLog::new(root.path()).unwrap();
+        let db = cat.connect().unwrap();
+        let events = Connection::open(root.path().join("data/events.db")).unwrap();
+        let timestamp = now();
+        let seed = "seed0000000";
+        let other = "seed0000001";
+        let candidate = "song0000000";
+        let distant = "song0000001";
+        let duplicate = "song0000002";
+        for (id, arousal, class, vector) in [
+            (seed, 5., 2, 1.),
+            (other, 5., 2, -1.),
+            (candidate, 5., 2, 0.99),
+            (distant, 5., 2, -0.99),
+            (duplicate, 5., 2, 1.),
+            ("song0000003", 8., 2, 1.),
+            ("song0000004", 5., 1, 1.),
+        ] {
+            materialize(&db, id, arousal, class, vector, PROFILE, None);
+        }
+        db.execute(
+            "UPDATE feature_links SET audio_sha=?1 WHERE youtube_id=?2",
+            params![candidate, duplicate],
+        )
+        .unwrap();
+        for id in [seed, candidate, distant] {
+            db.execute(
+                "INSERT INTO feature_tags VALUES(?1,?2,?3,?4)",
+                params![
+                    id,
+                    PROFILE,
+                    TAG_VERSION,
+                    r#"{"genres":[{"label":"Pop Rock","tier":"primary"}],"moods":[]}"#,
+                ],
+            )
+            .unwrap();
+        }
+        for id in [seed, other] {
+            for age in [0, 1] {
+                let day = history::day_key(timestamp) - chrono::Days::new(age);
+                events
+                    .execute(
+                        "INSERT INTO track_stats_daily VALUES (?1,?2,1,180000,0,0,0,0,1,?3)",
+                        params![day.to_string(), id, timestamp - age as i64 * 86_400_000],
+                    )
+                    .unwrap();
+            }
+        }
+        assert!(mixes(&cat, true, timestamp).unwrap().is_empty());
+        Settings {
+            offline_enabled: true,
+            ..Settings::default()
+        }
+        .write(&db)
+        .unwrap();
+        assert!(mixes(&cat, true, timestamp).unwrap().is_empty());
+        events
+            .execute("UPDATE aggregation_state SET verified_at=?1", [timestamp])
+            .unwrap();
+        let mixes_online = mixes(&cat, true, timestamp).unwrap();
+        assert_eq!(mixes_online.len(), 2);
+        assert_eq!(mixes_online[0].theme.as_deref(), Some("Pop Rock Mix"));
+        assert_eq!(mixes_online[0].tracks.len(), 1);
+        assert_eq!(mixes_online[0].tracks[0].id, candidate);
+        assert_eq!(mixes_online[1].tracks[0].id, distant);
+        assert_eq!(mixes_online[1].theme, None);
+        assert!(mixes(&cat, false, timestamp).unwrap().is_empty());
+        let ids = vec![distant.to_string(), candidate.to_string()];
+        assert_eq!(
+            playable_mix_tracks(&cat, &ids, true, timestamp)
+                .unwrap()
+                .iter()
+                .map(|track| track.id.as_str())
+                .collect::<Vec<_>>(),
+            [distant, candidate]
+        );
+        assert!(
+            playable_mix_tracks(&cat, &ids, false, timestamp)
+                .unwrap()
+                .is_empty()
+        );
+        cat.track_batch(vec![cat.get(distant).unwrap().unwrap()], "remove", None)
+            .unwrap();
+        assert_eq!(
+            playable_mix_tracks(&cat, &ids, true, timestamp)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn discovery_requires_both_close_embedding_and_close_unjittered_score() {
+        let make = |id: &str, embedding, base, rediscovery| MixCandidate {
+            id: id.into(),
+            sha: id.into(),
+            embedding,
+            base,
+            score: base,
+            rediscovery,
+        };
+        let ranked = vec![
+            make("best", 0.97, 0.98, false),
+            make("far audio", 0.93, 0.979, true),
+            make("near", 0.96, 0.975, true),
+            make("far score", 0.97, 0.95, true),
+        ];
+        let ids = choose(ranked)
+            .into_iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["near", "best", "far audio", "far score"]);
+    }
+}

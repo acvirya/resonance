@@ -28,6 +28,7 @@ pub(crate) struct DailyPlays {
 #[derive(Default)]
 pub(crate) struct RankingHistory {
     pub last_played: i64,
+    pub play_starts: i64,
     pub latest_evaluable: i64,
     pub recent_outcomes: i64,
     pub queue_weight: i64,
@@ -63,7 +64,8 @@ pub(crate) fn ranking_history(
         coalesce((SELECT outcome FROM playback_session_state s WHERE s.youtube_id=i.value AND s.start_at IS NOT NULL
           AND s.ended IS NOT NULL AND s.estimated=0 AND (s.ended='completed' OR (s.ended='skipped' AND s.manual_skip=1))
           ORDER BY s.start_at DESC,s.start_seq DESC LIMIT 1),0),
-        coalesce((SELECT sum(weight) FROM track_queue_summary WHERE youtube_id=i.value),0)
+        coalesce((SELECT sum(weight) FROM track_queue_summary WHERE youtube_id=i.value),0),
+        coalesce(l.play_starts,0)
         FROM json_each(?1) i LEFT JOIN track_stats_lifetime l ON l.youtube_id=i.value").map_err(err)?;
     let mut history = query
         .query_map([&ids], |row| {
@@ -74,6 +76,7 @@ pub(crate) fn ranking_history(
                     recent_outcomes: row.get(2)?,
                     latest_evaluable: row.get(3)?,
                     queue_weight: row.get(4)?,
+                    play_starts: row.get(5)?,
                     ..RankingHistory::default()
                 },
             ))

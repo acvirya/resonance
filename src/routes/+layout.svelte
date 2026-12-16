@@ -18,6 +18,8 @@
   import { listeningStats } from '$lib/events/listening-stats.svelte';
   import TrackDetails from '$lib/recommendation/TrackDetails.svelte';
   import { trackDetails } from '$lib/recommendation/track-details.svelte';
+  import { homeMixes } from '$lib/recommendation/home.svelte';
+  import { recommendationPreferences } from '$lib/recommendation/settings.svelte';
   import RemoveFromLibrary from '$lib/components/RemoveFromLibrary.svelte';
   import Toasts from '$lib/components/Toasts.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -114,6 +116,10 @@
     const releaseMembership = library.subscribeMembership((tracks) => {
       void downloads.updateAutomaticMembership(tracks).catch((error) => toasts.show(error));
       queue.radio.removeLocalCandidates(tracks);
+      homeMixes.removeTracks(tracks.filter((track) => !track.inLibrary).flatMap((track) => track.youtubeId ?? []));
+    });
+    const releaseHome = recommendationPreferences.connect((settings) => {
+      if (!settings.offlineEnabled) homeMixes.cancel();
     });
     const releasePlayback = connectPlaybackSession();
     const releaseRadio = queue.radio.connect();
@@ -141,6 +147,7 @@
       releaseConnectivity();
       releaseDownloadsConnectivity();
       releaseMembership();
+      releaseHome();
       disposed = true;
       release();
     };

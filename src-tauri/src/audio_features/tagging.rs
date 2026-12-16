@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub(super) const VERSION: &str = "mert95m-chunk-coverage-v1";
+pub(crate) const VERSION: &str = "mert95m-chunk-coverage-v1";
 
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(crate) struct TrackTags {

@@ -39,6 +39,7 @@ export async function installTauriFixture(
     updateInstallFailure?: boolean;
     radioPages?: string[][];
     localRecommendations?: boolean;
+    homeMixDelay?: number;
     extractionGpu?: { device: string; packageAvailable: boolean };
   } = {},
 ) {
@@ -111,6 +112,7 @@ export async function installTauriFixture(
       updateInstallFailure,
       radioPages,
       localRecommendations,
+      homeMixDelay,
       extractionGpu,
     }) => {
       let cancelAudit: (() => void) | undefined;
@@ -685,6 +687,17 @@ export async function installTauriFixture(
                   recentlyAdded: all().filter((track) => track.inLibrary).slice(0, 12) };
               case 'home_listening':
                 return null;
+              case 'home_mixes': {
+                if (homeMixDelay) await new Promise((resolve) => setTimeout(resolve, homeMixDelay));
+                if (!homeMixDelay) return [];
+                const [anchor, ...tracks] = all().slice(0, 4);
+                return [{ id: anchor.id, theme: 'Pop Rock Mix', anchors: [anchor], tracks }];
+              }
+              case 'home_mix_tracks': {
+                if (!recommendationSettings.offlineEnabled) return [];
+                const byId = new Map(all().filter((track) => args.online || track.downloaded).map((track) => [track.youtubeId, track]));
+                return (args.ids as string[]).flatMap((id) => byId.get(id) ?? []);
+              }
               case 'recommendation_track_tags': {
                 const tags = JSON.parse(sessionStorage.getItem('fixture-track-tags') ?? '{}');
                 return tags[String(args.youtubeId)] ?? null;
@@ -1300,6 +1313,7 @@ export async function installTauriFixture(
       updateInstallFailure: options.updateInstallFailure ?? false,
       radioPages: options.radioPages ?? [],
       localRecommendations: options.localRecommendations ?? false,
+      homeMixDelay: options.homeMixDelay ?? 0,
       extractionGpu: options.extractionGpu ?? null,
       platform: options.platform,
       trackCount: options.trackCount ?? 1,
