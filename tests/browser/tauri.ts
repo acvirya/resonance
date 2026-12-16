@@ -686,7 +686,9 @@ export async function installTauriFixture(
                 return { recent: all().filter((track) => track.recent).slice(0, 12),
                   recentlyAdded: all().filter((track) => track.inLibrary).slice(0, 12) };
               case 'home_listening':
-                return null;
+                return JSON.parse(sessionStorage.getItem('fixture-home-listening') ?? 'null');
+              case 'home_taste':
+                return JSON.parse(sessionStorage.getItem('fixture-home-taste') ?? 'null');
               case 'home_mixes': {
                 if (homeMixDelay) await new Promise((resolve) => setTimeout(resolve, homeMixDelay));
                 if (!homeMixDelay) return [];

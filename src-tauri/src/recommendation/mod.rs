@@ -2,6 +2,7 @@
 pub(crate) mod home;
 pub(crate) mod mixes;
 mod personalization;
+pub(crate) mod taste;
 
 use crate::{
     audio_features::{PROFILE, Section, Settings, decode_sections},

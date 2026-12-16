@@ -48,7 +48,9 @@
       return;
     }
     void home.refreshCatalogue().finally(() => { loaded = true; });
-    void home.refreshListening();
+    void home.refreshListening().then(() => {
+      if (home.listening?.week.current.listenedMs) void home.refreshTaste();
+    });
   }
 
   onMount(() => {
@@ -124,6 +126,22 @@
         {#if week.completedDays && week.previous && week.previous.listenedMs > 0}
           <p class="text-xs text-zinc-400">{listeningTime(week.completedDays.listenedMs)} this week vs
             {listeningTime(week.previous.listenedMs)} on the same days last week. Today is excluded from this comparison.</p>
+        {/if}
+        {#if home.taste?.genre || home.taste?.mood}
+          <dl class="grid gap-3 border-t border-zinc-800 pt-3 sm:grid-cols-2" aria-label="Weekly audio trends">
+            {#each [
+              { label: 'Top genre', category: 'genre', trend: home.taste.genre },
+              { label: 'Top audio mood', category: 'mood', trend: home.taste.mood },
+            ] as { label, category, trend } (category)}
+              {#if trend}
+                <div class="min-w-0">
+                  <dt class="text-xs text-zinc-400">{label}</dt>
+                  <dd class="break-words font-medium">{trend.label}</dd>
+                  <dd class="text-xs text-zinc-400">{trend.coveragePercent}% of listening had a primary {category} tag</dd>
+                </div>
+              {/if}
+            {/each}
+          </dl>
         {/if}
       </section>
     {/if}

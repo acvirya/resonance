@@ -12,6 +12,14 @@ pub(crate) fn day_key(timestamp: i64) -> NaiveDate {
     report_day(timestamp)
 }
 
+pub(crate) fn week_bounds(timestamp: i64) -> (NaiveDate, NaiveDate) {
+    let today = report_day(timestamp);
+    (
+        today - Days::new(u64::from(today.weekday().num_days_from_monday())),
+        today,
+    )
+}
+
 /// A read-only attachment lets bounded Home queries join the two owned stores.
 pub(crate) fn attach(db: &Connection, root: &Path) -> Result<bool> {
     let file = root.join("data/events.db");
@@ -51,9 +59,8 @@ pub(crate) struct Week {
 }
 
 pub(crate) fn week(db: &Connection, timestamp: i64) -> Result<Week> {
-    let today = report_day(timestamp);
+    let (start, today) = week_bounds(timestamp);
     let elapsed = u64::from(today.weekday().num_days_from_monday());
-    let start = today - Days::new(elapsed);
     let period = |from: NaiveDate, through: NaiveDate| {
         db.query_row(
             "SELECT coalesce(sum(listened_ms),0),count(DISTINCT youtube_id),count(DISTINCT report_day)

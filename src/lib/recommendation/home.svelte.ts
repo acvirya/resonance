@@ -24,6 +24,16 @@ interface HomeListening {
   };
 }
 
+interface HomeTrend {
+  label: string;
+  coveragePercent: number;
+}
+
+interface HomeTaste {
+  genre: HomeTrend | null;
+  mood: HomeTrend | null;
+}
+
 export interface HomeTrack {
   track: Track;
   reason?: string;
@@ -70,8 +80,11 @@ export function rediscoverReason(lastPlayedAt: number | null, timestamp: number)
 class HomeData {
   catalogue = $state.raw<HomeCatalogue>();
   listening = $state.raw<HomeListening | null>();
+  taste = $state.raw<HomeTaste | null>();
   private cataloguePending: Promise<void> | undefined;
   private listeningPending: Promise<void> | undefined;
+  private tastePending: Promise<void> | undefined;
+  private tasteCheckedAt = 0;
 
   refreshCatalogue(): Promise<void> {
     return this.cataloguePending ??= invoke<HomeCatalogue>('home_catalogue')
@@ -85,6 +98,17 @@ class HomeData {
       .then((data) => { this.listening = data; })
       .catch(() => { this.listening = null; })
       .finally(() => { this.listeningPending = undefined; });
+  }
+
+  refreshTaste(): Promise<void> | undefined {
+    if (Date.now() - this.tasteCheckedAt < 60_000) return;
+    return this.tastePending ??= invoke<HomeTaste | null>('home_taste')
+      .then((data) => { this.taste = data; })
+      .catch(() => { this.taste = null; })
+      .finally(() => {
+        this.tasteCheckedAt = Date.now();
+        this.tastePending = undefined;
+      });
   }
 }
 

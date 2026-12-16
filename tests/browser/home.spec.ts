@@ -19,6 +19,31 @@ test('Home suggests saved tracks without changing playback until a track is chos
   await expect(saved.getByRole('button', { name: 'Play Song 00000' })).toHaveCount(0);
 });
 
+test('weekly listening totals remain visible when only genre has enough primary coverage', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 0 });
+  await page.addInitScript(() => {
+    sessionStorage.setItem('fixture-home-listening', JSON.stringify({
+      onRepeat: [],
+      rediscover: [],
+      week: {
+        current: { listenedMs: 540_000, uniqueTracks: 8, activeDays: 2 },
+        completedDays: { listenedMs: 360_000, uniqueTracks: 5, activeDays: 1 },
+        previous: { listenedMs: 420_000, uniqueTracks: 6, activeDays: 1 },
+      },
+    }));
+    sessionStorage.setItem('fixture-home-taste', JSON.stringify({
+      genre: { label: 'Pop Rock', coveragePercent: 63 }, mood: null,
+    }));
+  });
+  await page.goto('/');
+  const weekly = page.getByRole('region', { name: 'Your Listening This Week' });
+  await expect(weekly.getByText('9m', { exact: true })).toBeVisible();
+  await expect(weekly.getByText(/6m this week vs\s*7m/)).toBeVisible();
+  await expect(weekly.getByText('Pop Rock')).toBeVisible();
+  await expect(weekly.getByText('63% of listening had a primary genre tag')).toBeVisible();
+  await expect(weekly.getByText('Top audio mood')).toHaveCount(0);
+});
+
 test('opening a mix preserves playback and the three actions use the normal queue order', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 850 });
   await installTauriFixture(page, { platform: 'windows', trackCount: 6, localRecommendations: true, homeMixDelay: 25 });

@@ -147,6 +147,7 @@ pub fn run() {
             recommendation::home::home_listening,
             recommendation::mixes::home_mixes,
             recommendation::mixes::home_mix_tracks,
+            recommendation::taste::home_taste,
             recommendation::recommendation_filter_candidates,
             recommendation::recommendation_excluded,
             recommendation::recommendation_set_excluded,
