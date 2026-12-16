@@ -115,31 +115,35 @@ class HomeData {
 export const home = new HomeData();
 
 class HomeMixes {
-  result = $state.raw<{ key: string; mixes: HomeMix[]; checkedAt: number }>();
+  result = $state.raw<{ key: string; mixes: HomeMix[]; checkedAt: number; retryEmpty: boolean }>();
   private request: { key: string; token: symbol } | undefined;
+  private generation = Symbol();
   private hidden = new Set<string>();
 
   load(key: string, online: boolean, seen: Set<string>, timestamp: number): void {
     if (this.request?.key === key || (this.result?.key === key &&
-      (this.result.mixes.length || timestamp - this.result.checkedAt < 60_000))) return;
+      (!this.result.retryEmpty || timestamp - this.result.checkedAt < 60_000))) return;
     const token = Symbol();
+    this.generation = token;
     this.hidden.clear();
     this.request = { key, token };
     void invoke<HomeMix[]>('home_mixes', { online }).then((mixes) => {
       if (this.request?.token !== token) return;
-      this.result = { key, checkedAt: Date.now(), mixes: mixes.flatMap((mix) => {
+      const visible = mixes.flatMap((mix) => {
         const tracks = mix.tracks.filter((track) => {
           const id = track.youtubeId ?? track.id;
           return !seen.has(id) && !this.hidden.has(id);
         });
         return tracks.length ? [{ ...mix, tracks }] : [];
-      }) };
+      });
+      this.result = { key, checkedAt: Date.now(), mixes: visible, retryEmpty: !visible.length };
     }).catch(() => {}).finally(() => {
       if (this.request?.token === token) this.request = undefined;
     });
   }
 
   cancel(): void {
+    this.generation = Symbol();
     this.request = undefined;
     this.result = undefined;
   }
@@ -154,10 +158,25 @@ class HomeMixes {
     })).filter((mix) => mix.tracks.length) };
   }
 
-  validate(mix: HomeMix, online: boolean): Promise<Track[]> {
-    return invoke('home_mix_tracks', {
-      ids: mix.tracks.flatMap((track) => track.youtubeId ? [track.youtubeId] : []), online,
+  async validate(mix: HomeMix, online: boolean): Promise<Track[] | undefined> {
+    const generation = this.generation;
+    const ids = new Set(mix.tracks.flatMap((track) => track.youtubeId ? [track.youtubeId] : []));
+    const fresh = await invoke<Track[]>('home_mix_tracks', { ids: [...ids], online });
+    const snapshot = this.result;
+    if (!snapshot || generation !== this.generation) return;
+    const current = snapshot.mixes.find(({ id }) => id === mix.id);
+    if (!current) return [];
+
+    const eligible = new Map(fresh.map((track) => [track.youtubeId, track]));
+    const retained = current.tracks.flatMap((track) => {
+      if (!track.youtubeId || !ids.has(track.youtubeId)) return [track];
+      return eligible.get(track.youtubeId) ?? [];
     });
+    if (retained.length !== current.tracks.length) {
+      this.result = { ...snapshot, mixes: snapshot.mixes.flatMap((item) =>
+        item === current ? (retained.length ? [{ ...item, tracks: retained }] : []) : [item]) };
+    }
+    return retained;
   }
 }
 

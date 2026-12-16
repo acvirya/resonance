@@ -697,7 +697,9 @@ export async function installTauriFixture(
               }
               case 'home_mix_tracks': {
                 if (!recommendationSettings.offlineEnabled) return [];
-                const byId = new Map(all().filter((track) => args.online || track.downloaded).map((track) => [track.youtubeId, track]));
+                const unavailable = new Set<string>(JSON.parse(sessionStorage.getItem('fixture-home-unavailable') ?? '[]'));
+                const byId = new Map(all().filter((track) => !unavailable.has(track.youtubeId) &&
+                  (args.online || track.downloaded)).map((track) => [track.youtubeId, track]));
                 return (args.ids as string[]).flatMap((id) => byId.get(id) ?? []);
               }
               case 'recommendation_track_tags': {

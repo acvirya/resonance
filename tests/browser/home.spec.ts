@@ -73,6 +73,22 @@ test('opening a mix preserves playback and the three actions use the normal queu
   await expect(queue.getByRole('listitem')).toHaveCount(9);
 });
 
+test('reopening a saved mix drops tracks that are no longer eligible in place', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 6, localRecommendations: true, homeMixDelay: 25 });
+  await page.goto('/');
+  const mix = page.getByRole('button', { name: /Pop Rock Mix/ });
+  await expect(mix).toContainText('3 tracks');
+  await page.evaluate(() => sessionStorage.setItem('fixture-home-unavailable', JSON.stringify(['00000000002'])));
+  await mix.click();
+  const dialog = page.getByRole('dialog', { name: 'Pop Rock Mix' });
+  const list = dialog.getByRole('listitem');
+  await expect(list).toHaveCount(2);
+  await expect(list.nth(0)).toContainText('Song 00001');
+  await expect(list.nth(1)).toContainText('Song 00003');
+  await page.keyboard.press('Escape');
+  await expect(mix).toContainText('2 tracks');
+});
+
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`Home mix is keyboard-accessible and fits at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 640 });

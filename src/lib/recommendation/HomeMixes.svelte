@@ -13,21 +13,36 @@
 
   let { day, seen, timestamp }: { day: string; seen: Set<string>; timestamp: number } = $props();
   const heading = $props.id();
-  let chosenId = $state<string>();
+  let chosen = $state.raw<{ id: string; key: string }>();
   let busy = $state(false);
   const key = $derived(homeMixKey(day));
   const mixes = $derived(key && homeMixes.result?.key === key ? homeMixes.result.mixes : []);
-  const current = $derived(mixes.find(({ id }) => id === chosenId));
+  const current = $derived(chosen?.key === key ? mixes.find(({ id }) => id === chosen?.id) : undefined);
 
   $effect(() => {
     if (!isTauri()) return;
     if (key) homeMixes.load(key, connectivity.online, seen, timestamp);
-    else chosenId = undefined;
+    if (chosen && chosen.key !== key) chosen = undefined;
   });
 
   function reason(mix: HomeMix): string {
     const anchors = mix.anchors.map((track) => preferences.displayTitle(library.snapshot(track)));
     return `Because you played ${anchors.join(' · ')}`;
+  }
+
+  async function openMix(mix: HomeMix) {
+    if (!key) return;
+    const request = { id: mix.id, key };
+    chosen = request;
+    try {
+      const tracks = await homeMixes.validate(mix, connectivity.online);
+      if (tracks?.length === 0 && key === request.key && chosen === request) {
+        chosen = undefined;
+        toasts.show('No tracks from this mix are currently available.', 'info');
+      }
+    } catch {
+      // Keep the saved list open. The playback actions can try validation again.
+    }
   }
 
   async function act(mix: HomeMix, position?: 'next' | 'last') {
@@ -36,14 +51,14 @@
     busy = true;
     try {
       const tracks = await homeMixes.validate(mix, connectivity.online);
-      if (requestKey !== key) return;
+      if (!tracks || requestKey !== key) return;
       if (!tracks.length) {
         toasts.show('No tracks from this mix are currently available.', 'info');
         return;
       }
       if (position) queue.queueMany(tracks, position, 'mix');
       else queue.playAll(tracks, eventHistory.action('Play mix'));
-      chosenId = undefined;
+      chosen = undefined;
     } catch (error) {
       toasts.show(error);
     } finally {
@@ -59,7 +74,7 @@
       {#each mixes as mix (mix.id)}
         {@const title = mix.theme ?? reason(mix)}
         <li class="min-w-0">
-          <button type="button" onclick={() => { chosenId = mix.id; }}
+          <button type="button" onclick={() => openMix(mix)}
             class="flex w-full min-w-0 items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/55 p-3 text-left hover:bg-zinc-800/70">
             <TrackCover track={mix.anchors[0] ?? mix.tracks[0]} thumbnailWithoutSource />
             <span class="min-w-0 flex-1">
@@ -76,7 +91,7 @@
 {/if}
 
 {#if current}
-  <Modal title={current.theme ?? reason(current)} width="2xl" {busy} onclose={() => { chosenId = undefined; }}>
+  <Modal title={current.theme ?? reason(current)} width="2xl" {busy} onclose={() => { chosen = undefined; }}>
     {#if current.theme}<p class="pb-3 text-sm text-zinc-400">{reason(current)}</p>{/if}
     <div class="flex flex-wrap gap-2 pb-3">
       <button type="button" class="button-primary" data-initial-focus disabled={busy} onclick={() => act(current!)}>
