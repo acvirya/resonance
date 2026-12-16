@@ -6,6 +6,7 @@ use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
 mod aggregation;
+pub(crate) mod home;
 mod payload;
 mod ranking_signals;
 mod retention;

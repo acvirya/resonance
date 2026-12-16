@@ -143,6 +143,8 @@ pub fn run() {
             audio_features::recommendation_settings,
             audio_features::recommendation_set_settings,
             recommendation::recommendation_local,
+            recommendation::home::home_catalogue,
+            recommendation::home::home_listening,
             recommendation::recommendation_filter_candidates,
             recommendation::recommendation_excluded,
             recommendation::recommendation_set_excluded,

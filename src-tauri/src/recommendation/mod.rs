@@ -1,5 +1,6 @@
 //! Candidate eligibility and ranking for on-device Up Next batches.
 mod personalization;
+pub(crate) mod home;
 
 use crate::{
     audio_features::{PROFILE, Section, Settings, decode_sections},

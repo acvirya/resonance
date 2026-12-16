@@ -141,6 +141,7 @@ impl Catalogue {
           CREATE INDEX IF NOT EXISTS library_duration ON tracks(in_library,duration,youtube_id);
           CREATE INDEX IF NOT EXISTS favorites_title ON tracks(favorite,title COLLATE NOCASE,youtube_id);
           CREATE INDEX IF NOT EXISTS collection_sources ON tracks(youtube_id) WHERE in_library=1;
+          CREATE INDEX IF NOT EXISTS collection_latest ON tracks(added DESC,youtube_id) WHERE in_library=1 AND removed=0;
           CREATE INDEX IF NOT EXISTS favorite_sources ON tracks(youtube_id) WHERE in_library=1 AND favorite=1;
           CREATE INDEX IF NOT EXISTS recent_tracks ON tracks(recent DESC);
           CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(youtube_id UNINDEXED,title,artist,album,tokenize='unicode61 remove_diacritics 2');

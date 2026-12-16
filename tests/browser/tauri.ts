@@ -680,6 +680,11 @@ export async function installTauriFixture(
                 return platform;
               case 'recommendation_settings':
                 return recommendationSettings;
+              case 'home_catalogue':
+                return { recent: all().filter((track) => track.recent).slice(0, 12),
+                  recentlyAdded: all().filter((track) => track.inLibrary).slice(0, 12) };
+              case 'home_listening':
+                return null;
               case 'recommendation_track_tags': {
                 const tags = JSON.parse(sessionStorage.getItem('fixture-track-tags') ?? '{}');
                 return tags[String(args.youtubeId)] ?? null;
