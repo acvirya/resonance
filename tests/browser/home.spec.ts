@@ -24,8 +24,9 @@ test('Home suggests saved tracks without changing playback until a track is chos
   await expect(page.getByRole('button', { name: /Resume playback/ })).toHaveCount(0);
 });
 
-test('weekly listening totals remain visible when only genre has enough primary coverage', async ({ page }) => {
-  await installTauriFixture(page, { trackCount: 0 });
+test('weekly listening shows multiple ranked genre tags and their coverage on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await installTauriFixture(page, { platform: 'android', trackCount: 0 });
   await page.addInitScript(() => {
     sessionStorage.setItem('fixture-home-listening', JSON.stringify({
       onRepeat: [],
@@ -37,16 +38,19 @@ test('weekly listening totals remain visible when only genre has enough primary 
       },
     }));
     sessionStorage.setItem('fixture-home-taste', JSON.stringify({
-      genre: { label: 'Pop Rock', coveragePercent: 63 }, mood: null,
+      genre: { labels: ['Pop Rock', 'Dark Folk', 'Melancholic Pop Folk'], coveragePercent: 63 }, mood: null,
     }));
   });
   await page.goto('/');
   const weekly = page.getByRole('region', { name: 'Your Listening This Week' });
   await expect(weekly.getByText('9m', { exact: true })).toBeVisible();
   await expect(weekly.getByText(/6m this week vs\s*7m/)).toBeVisible();
-  await expect(weekly.getByText('Pop Rock')).toBeVisible();
-  await expect(weekly.getByText('63% of listening had a primary genre tag')).toBeVisible();
-  await expect(weekly.getByText('Top audio mood')).toHaveCount(0);
+  const genres = weekly.getByRole('list', { name: 'Top genres' });
+  await expect(genres.getByRole('listitem')).toHaveText(['Pop Rock', 'Dark Folk', 'Melancholic Pop Folk']);
+  await expect(weekly.getByText('63% of listening had genre tags')).toBeVisible();
+  await expect(weekly.getByRole('list', { name: 'Top audio moods' })).toHaveCount(0);
+  const bounds = (await genres.boundingBox())!;
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
 });
 
 test('opening a mix preserves playback and the three actions use the normal queue order', async ({ page }) => {

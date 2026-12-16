@@ -1,17 +1,19 @@
 //! Weekly genre and mood summaries from verified listening and current tags.
-use super::{Catalogue, PROFILE, Result, err, now};
+use super::{Catalogue, PROFILE, Result, err, now, tag_weight_tenths};
 use crate::{
-    audio_features::{TAG_VERSION, Tag, Tier, TrackTags},
+    audio_features::{TAG_VERSION, Tag, TrackTags},
     event_log::home as history,
 };
 use rusqlite::params;
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+const MAX_LABELS: usize = 3;
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Trend {
-    label: String,
+    labels: Vec<String>,
     coverage_percent: u8,
 }
 
@@ -23,47 +25,44 @@ pub(crate) struct HomeTaste {
 
 #[derive(Default)]
 struct Category {
-    tracks: usize,
     classified_ms: i64,
-    labels: HashMap<String, f64>,
+    labels: HashMap<String, i128>,
 }
 
 impl Category {
     fn record(&mut self, tags: Vec<Tag>, listened_ms: i64) {
-        let names: HashSet<_> = tags
-            .into_iter()
-            .filter(|tag| tag.tier == Tier::Primary)
-            .map(|tag| tag.label)
-            .collect();
-        if names.is_empty() {
+        if tags.is_empty() {
             return;
         }
-        let share = listened_ms as f64 / names.len() as f64;
-        self.tracks += 1;
+        let mut weights = HashMap::<String, u8>::new();
+        for tag in tags {
+            let weight = tag_weight_tenths(&tag.tier);
+            let best = weights.entry(tag.label).or_default();
+            *best = (*best).max(weight);
+        }
         self.classified_ms += listened_ms;
-        for name in names {
-            *self.labels.entry(name).or_default() += share;
+        for (name, weight) in weights {
+            *self.labels.entry(name).or_default() += i128::from(listened_ms) * i128::from(weight);
         }
     }
 
-    fn dominant(self, total_ms: i64) -> Option<Trend> {
-        if total_ms == 0
-            || self.tracks < 5
-            || i128::from(self.classified_ms) * 5 < i128::from(total_ms) * 3
-        {
+    fn summarize(self, total_ms: i64) -> Option<Trend> {
+        if self.classified_ms == 0 {
             return None;
         }
         let mut ranks = self.labels.into_iter().collect::<Vec<_>>();
-        ranks.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let (label, strongest) = ranks.first()?;
-        if ranks
-            .get(1)
-            .is_some_and(|(_, second)| (strongest - second).abs() <= total_ms as f64 * 1e-10)
-        {
-            return None;
-        }
+        ranks.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        // Labels can coexist, so each has its own weighted share of tagged listening.
+        let half_tagged_time = i128::from(self.classified_ms) * 5;
+        let labels = ranks
+            .into_iter()
+            .enumerate()
+            .take_while(|(index, (_, weight))| *index == 0 || *weight > half_tagged_time)
+            .take(MAX_LABELS)
+            .map(|(_, (label, _))| label)
+            .collect();
         Some(Trend {
-            label: label.clone(),
+            labels,
             coverage_percent: (100.0 * self.classified_ms as f64 / total_ms as f64).round() as u8,
         })
     }
@@ -122,20 +121,20 @@ fn taste_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeTaste>> 
         }
     }
     Ok(Some(HomeTaste {
-        genre: genres.dominant(total),
-        mood: moods.dominant(total),
+        genre: genres.summarize(total),
+        mood: moods.summarize(total),
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{event_log::EventLog, recommendation::tests::materialize};
+    use crate::{audio_features::Tier, event_log::EventLog, recommendation::tests::materialize};
     use chrono::{Local, TimeZone};
     use rusqlite::Connection;
 
     #[test]
-    fn uses_separate_primary_coverage_with_missing_secondary_and_stale_tags() {
+    fn uses_separate_coverage_and_only_counts_current_tags() {
         let root = tempfile::tempdir().unwrap();
         let cat = Catalogue::new(root.path()).unwrap();
         EventLog::new(root.path()).unwrap();
@@ -161,8 +160,22 @@ mod tests {
                 };
                 let mood_tier = if n < 4 { "primary" } else { "secondary" };
                 let version = if n == 6 { "old" } else { TAG_VERSION };
-                db.execute("INSERT INTO feature_tags VALUES(?1,?2,?3,?4)", params![id, PROFILE, version,
-                    serde_json::json!({"genres":[{"label":"Rock","tier":tier}],"moods":[{"label":"Calm","tier":mood_tier}]}).to_string()]).unwrap();
+                let moods = if n == 5 {
+                    serde_json::json!([])
+                } else {
+                    serde_json::json!([{"label":"Calm","tier":mood_tier}])
+                };
+                db.execute(
+                    "INSERT INTO feature_tags VALUES(?1,?2,?3,?4)",
+                    params![
+                        id,
+                        PROFILE,
+                        version,
+                        serde_json::json!({"genres":[{"label":"Rock","tier":tier}],"moods":moods})
+                            .to_string()
+                    ],
+                )
+                .unwrap();
             }
             events
                 .execute(
@@ -175,42 +188,65 @@ mod tests {
         assert_eq!(
             taste.genre,
             Some(Trend {
-                label: "Rock".into(),
+                labels: vec!["Rock".into()],
+                coverage_percent: 75
+            })
+        );
+        assert_eq!(
+            taste.mood,
+            Some(Trend {
+                labels: vec!["Calm".into()],
                 coverage_percent: 63
             })
         );
-        assert_eq!(taste.mood, None);
-        events
-            .execute(
-                "UPDATE track_stats_daily SET listened_ms=1500 WHERE youtube_id='00000000007'",
-                [],
-            )
-            .unwrap();
-        assert!(
-            taste_snapshot(&cat, timestamp)
-                .unwrap()
-                .unwrap()
-                .genre
-                .is_none()
+    }
+
+    fn tag(label: &str, tier: Tier) -> Tag {
+        Tag {
+            label: label.into(),
+            tier,
+        }
+    }
+
+    #[test]
+    fn overlapping_labels_get_independent_weights_and_are_capped_at_three() {
+        let mut category = Category::default();
+        category.record(
+            vec![
+                tag("Pop", Tier::Primary),
+                tag("Calm", Tier::Secondary),
+                tag("Dark", Tier::Secondary),
+                tag("Folk", Tier::Secondary),
+                tag("Pop", Tier::Secondary),
+            ],
+            100,
+        );
+        assert_eq!(
+            category.summarize(250),
+            Some(Trend {
+                labels: vec!["Pop".into(), "Calm".into(), "Dark".into()],
+                coverage_percent: 40
+            })
         );
     }
 
     #[test]
-    fn splits_time_between_primary_labels_and_suppresses_ties() {
+    fn exact_half_only_qualifies_for_the_first_label() {
         let mut category = Category::default();
-        for _ in 0..5 {
-            category.record(
-                ["Pop", "Rock"]
-                    .map(|name| Tag {
-                        label: name.into(),
-                        tier: Tier::Primary,
-                    })
-                    .into(),
-                120,
-            );
-        }
-        assert_eq!(category.labels["Pop"], 300.0);
-        assert_eq!(category.labels["Rock"], 300.0);
-        assert_eq!(category.dominant(600), None);
+        category.record(
+            vec![tag("Pop", Tier::Primary), tag("Calm", Tier::Secondary)],
+            50,
+        );
+        category.record(
+            vec![tag("Folk", Tier::Primary), tag("Calm", Tier::Secondary)],
+            50,
+        );
+        assert_eq!(category.summarize(100).unwrap().labels, ["Calm"]);
+
+        let mut category = Category::default();
+        category.record(vec![tag("Folk", Tier::Primary)], 50);
+        category.record(vec![tag("Pop", Tier::Primary)], 50);
+        assert_eq!(category.summarize(100).unwrap().labels, ["Folk"]);
+        assert!(Category::default().summarize(100).is_none());
     }
 }

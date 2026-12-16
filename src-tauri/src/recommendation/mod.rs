@@ -5,7 +5,7 @@ mod personalization;
 pub(crate) mod taste;
 
 use crate::{
-    audio_features::{PROFILE, Section, Settings, decode_sections},
+    audio_features::{PROFILE, Section, Settings, Tier, decode_sections},
     catalogue::Catalogue,
     event_log::ranking_history,
     models::Track,
@@ -19,6 +19,14 @@ use std::collections::{HashMap, HashSet};
 type Result<T> = std::result::Result<T, String>;
 const CANDIDATE_LIMIT: usize = 500;
 const RESULTS_LIMIT: usize = 25;
+
+fn tag_weight_tenths(tier: &Tier) -> u8 {
+    match tier {
+        Tier::Primary => 10,
+        Tier::Secondary => 8,
+    }
+}
+
 const ELIGIBLE_LINKS: &str = "
     JOIN tracks t ON t.youtube_id=l.youtube_id
     LEFT JOIN assets a ON a.youtube_id=l.youtube_id

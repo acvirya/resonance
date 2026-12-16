@@ -110,14 +110,20 @@
         {#if home.taste?.genre || home.taste?.mood}
           <dl class="grid gap-3 border-t border-zinc-800 pt-3 sm:grid-cols-2" aria-label="Weekly audio trends">
             {#each [
-              { label: 'Top genre', category: 'genre', trend: home.taste.genre },
-              { label: 'Top audio mood', category: 'mood', trend: home.taste.mood },
+              { label: 'Top genres', category: 'genre', trend: home.taste.genre },
+              { label: 'Top audio moods', category: 'mood', trend: home.taste.mood },
             ] as { label, category, trend } (category)}
               {#if trend}
                 <div class="min-w-0">
                   <dt class="text-xs text-zinc-400">{label}</dt>
-                  <dd class="break-words font-medium">{trend.label}</dd>
-                  <dd class="text-xs text-zinc-400">{trend.coveragePercent}% of listening had a primary {category} tag</dd>
+                  <dd>
+                    <ul class="flex flex-wrap gap-1.5" aria-label={label}>
+                      {#each trend.labels as tag (tag)}
+                        <li class="max-w-full break-words rounded-full border border-zinc-800 px-2.5 py-1 text-xs font-medium">{tag}</li>
+                      {/each}
+                    </ul>
+                  </dd>
+                  <dd class="text-xs text-zinc-400">{trend.coveragePercent}% of listening had {category} tags</dd>
                 </div>
               {/if}
             {/each}

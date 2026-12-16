@@ -25,7 +25,7 @@ interface HomeListening {
 }
 
 interface HomeTrend {
-  label: string;
+  labels: string[];
   coveragePercent: number;
 }
 
