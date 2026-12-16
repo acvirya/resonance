@@ -2,7 +2,7 @@
 mod personalization;
 
 use crate::{
-    audio_features::{PROFILE, RankingVersion, Section, Settings, decode_sections},
+    audio_features::{PROFILE, Section, Settings, decode_sections},
     catalogue::Catalogue,
     event_log::ranking_history,
     models::Track,
@@ -188,8 +188,8 @@ fn rank_snapshot(
                 id,
                 similarity,
                 distance,
-                multiplied: raw_similarity,
-                score: raw_similarity,
+                multiplied: similarity,
+                score: similarity,
             });
             if ranked.len() == CANDIDATE_LIMIT {
                 break;
@@ -197,7 +197,7 @@ fn rank_snapshot(
         }
     }
     drop(rows);
-    if config.ranking_version == RankingVersion::V2 && !ranked.is_empty() {
+    if !ranked.is_empty() {
         let ids: Vec<&str> = ranked.iter().map(|entry| entry.id.as_str()).collect();
         // Playback can continue using audio similarity while the event database is being prepared.
         if let Ok(Some(history)) = ranking_history(
@@ -497,15 +497,14 @@ mod tests {
     }
 
     #[test]
-    fn verified_history_enables_personalization_and_keeps_v1_available() {
+    fn verified_history_personalizes_new_batches() {
         let root = tempfile::tempdir().unwrap();
         let cat = Catalogue::new(root.path()).unwrap();
         let db = cat.connect().unwrap();
-        let mut settings = Settings {
+        let settings = Settings {
             offline_enabled: true,
             ..Default::default()
         };
-        assert_eq!(settings.ranking_version, RankingVersion::V2);
         settings.write(&db).unwrap();
         let seed = "seed0000000";
         let first = "aaaa0000000";
@@ -546,12 +545,6 @@ mod tests {
             ids(rank(&cat, seed, vec![favorite.into()], true).unwrap()),
             [first]
         );
-        settings.ranking_version = RankingVersion::V1;
-        settings.write(&db).unwrap();
-        assert_eq!(
-            ids(rank(&cat, seed, vec![], true).unwrap()),
-            [first, favorite]
-        );
         db.execute(
             "UPDATE tracks SET in_library=0 WHERE youtube_id=?1",
             [first],
@@ -561,8 +554,8 @@ mod tests {
         assert_eq!(ids(rank(&cat, seed, vec![], true).unwrap()), [favorite]);
         set_excluded(&cat, first, false).unwrap();
         assert_eq!(
-            ids(rank(&cat, seed, vec![], true).unwrap()),
-            [first, favorite]
+            ids(rank_batch(&cat, seed, vec![], true, "stable").unwrap()),
+            [favorite, first]
         );
     }
 

@@ -64,7 +64,6 @@ export class RadioQueue {
   private localRequest: Promise<LocalPage | null> | null = null;
   private lastActive: string | null = null;
   private range = '';
-  private rankingVersion: 'v1' | 'v2' = 'v2';
   private session: Session | null = null;
   private pending: Promise<void> | null = null;
   private backlog: Track[] = [];
@@ -148,7 +147,7 @@ export class RadioQueue {
       else if (online) this.retry();
     });
     const unsubscribePrefs = recommendationPreferences.connect((settings) => {
-      this.configureOffline(settings.offlineEnabled, settings.arousalBelow, settings.arousalAbove, settings.rankingVersion);
+      this.configureOffline(settings.offlineEnabled, settings.arousalBelow, settings.arousalAbove);
     });
     void recommendationPreferences.load().catch(() => {});
     return () => {
@@ -158,15 +157,13 @@ export class RadioQueue {
     };
   }
 
-  configureOffline(enabled: boolean, below: number, above: number, rankingVersion: 'v1' | 'v2' = 'v2'): void {
+  configureOffline(enabled: boolean, below: number, above: number): void {
     const range = `${below}:${above}`;
     const changed = this.range !== range;
-    const rankingChanged = this.rankingVersion !== rankingVersion;
     this.range = range;
-    this.rankingVersion = rankingVersion;
     this.offlineEnabled = enabled;
     if (!enabled && this.mode === 'offline') this.setMode('radio');
-    else if ((changed || rankingChanged) && this.mode === 'offline') this.updateLocalQuery();
+    else if (changed && this.mode === 'offline') this.updateLocalQuery();
   }
 
   setMode(mode: 'offline' | 'radio', active?: Track | null): void {
@@ -424,8 +421,7 @@ export class RadioQueue {
   private requestLocal(session: LocalSession, seed: string): Promise<void> {
     const online = connectivity.online;
     const range = this.range;
-    const ranking = this.rankingVersion;
-    const filtersChanged = () => online !== connectivity.online || range !== this.range || ranking !== this.rankingVersion;
+    const filtersChanged = () => online !== connectivity.online || range !== this.range;
     if (session.requestedSeed !== seed || !session.batchId) session.batchId = crypto.randomUUID();
     session.requestedSeed = seed;
     session.nextSeed = seed;

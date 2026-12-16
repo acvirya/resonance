@@ -8,7 +8,6 @@ export type ExtractionSchedule =
 
 export type RecommendationSettings = {
   offlineEnabled: boolean;
-  rankingVersion: 'v1' | 'v2';
   extractionEnabled: boolean;
   preferGpu: boolean;
   arousalBelow: number;

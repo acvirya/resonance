@@ -34,18 +34,12 @@ test('track details distinguish primary, secondary, empty and pending audio tags
   await expect(dialog.getByText('No mood met the duration threshold.')).toBeVisible();
 });
 
-test('offline ranking defaults to V2 and remembers an explicit V1 choice', async ({ page }) => {
+test('keeps the local recommendation toggle without a ranking version selector', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');
-  const settings = page.getByRole('button', { name: 'Recommendation System' });
-  await settings.click();
-  const ranking = page.getByLabel('Offline ranking', { exact: true });
-  await expect(ranking).toHaveValue('v2');
-  await ranking.selectOption('v1');
-  await expect(ranking).toBeEnabled();
-  await page.reload();
-  await settings.click();
-  await expect(ranking).toHaveValue('v1');
+  await page.getByRole('button', { name: 'Recommendation System' }).click();
+  await expect(page.getByRole('switch', { name: 'Enable Offline Recommendations' })).toBeVisible();
+  await expect(page.getByLabel('Offline ranking', { exact: true })).toHaveCount(0);
 });
 
 test('GPU extraction is preferred by default and a CPU override survives reload', async ({ page }) => {

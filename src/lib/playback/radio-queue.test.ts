@@ -118,7 +118,7 @@ it('refills exactly once from the last recommendation played and publishes at qu
   expect(fetchRadio).not.toHaveBeenCalled();
 });
 
-it('keeps the batch ID for retry and the published order across ranking changes', async () => {
+it('keeps the batch ID for retry and the published order across arousal changes', async () => {
   const fetchLocal = vi.fn()
     .mockRejectedValueOnce(new Error('temporary failure'))
     .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null })
@@ -131,7 +131,7 @@ it('keeps the batch ID for retry and the published order across ranking changes'
   radio.retry();
   await radio.waitForNext();
   expect(fetchLocal.mock.calls[1][3]).toBe(fetchLocal.mock.calls[0][3]);
-  radio.configureOffline(true, 1, 1, 'v1');
+  radio.configureOffline(true, 2, 2);
   expect(radio.suggestions).toEqual([song(1), song(2)]);
   expect(fetchLocal).toHaveBeenCalledTimes(2);
   for (const track of [song(1), song(2)]) {

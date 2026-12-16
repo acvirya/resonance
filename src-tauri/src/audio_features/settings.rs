@@ -2,14 +2,6 @@ use super::Result;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum RankingVersion {
-    V1,
-    #[default]
-    V2,
-}
-
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub(crate) enum Schedule {
@@ -31,7 +23,6 @@ pub(crate) enum Schedule {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
     pub offline_enabled: bool,
-    pub ranking_version: RankingVersion,
     pub extraction_enabled: bool,
     // The old useGpu value was saved even if the user never changed the CPU default.
     pub prefer_gpu: bool,
@@ -51,7 +42,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             offline_enabled: false,
-            ranking_version: RankingVersion::V2,
             extraction_enabled: false,
             prefer_gpu: true,
             arousal_below: 1.0,
@@ -199,6 +189,18 @@ mod tests {
         settings.prefer_gpu = false;
         settings.write(&db).unwrap();
         assert_eq!(Settings::read(&db).unwrap(), settings);
+    }
+
+    #[test]
+    fn ignores_legacy_ranking_selection_without_resetting_settings() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)", []).unwrap();
+        put(&db, KEY, r#"{"offlineEnabled":true,"rankingVersion":"v1","arousalBelow":2}"#).unwrap();
+        let settings = Settings::read(&db).unwrap();
+        assert!(settings.offline_enabled);
+        assert_eq!(settings.arousal_below, 2.);
+        settings.write(&db).unwrap();
+        assert!(!get(&db, KEY).unwrap().unwrap().contains("rankingVersion"));
     }
 
     #[test]
