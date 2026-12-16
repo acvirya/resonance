@@ -1,14 +1,14 @@
 # Rencana sistem rekomendasi Resonance
 
-**Status** · Ranking V2 tersedia. Penyederhanaan ke V2 saja dan fitur Home masih direncanakan.
+**Status** · Ranking lokal memakai V2. Home menampilkan histori dengar, mix personal, mix hibrida, serta insight mingguan genre dan mood.
 
 ## Tujuan dan ruang lingkup
 
 - **Karakteristik audio** membatasi jarak arousal dan kelas vokal untuk Up Next lokal. Kemiripan bagian dominan menjadi dasar ranking.
-- **V2** menyesuaikan kemiripan audio dengan preferensi dan statistik listening. Rencananya V2 menjadi satu-satunya ranking lokal untuk Up Next dan Home di semua profil.
+- **V2** menyesuaikan kemiripan audio dengan preferensi dan statistik listening. Semua profil memakai V2 untuk batch Up Next lokal dan mix Home.
 - **Events History** menyimpan kejadian mentah untuk debugging, recent history, pemrosesan ulang dalam jendela retensi, dan sinkronisasi jika fitur itu tersedia. Kontrak pencatatan ada di [Events History](EVENTS_HISTORY.md).
 
-Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live version, dan instrumental version dengan ID berbeda bisa memiliki karakteristik dan hasil rekomendasi berbeda. Up Next sudah memakai ranking lokal seperti dijelaskan di bawah. [Rencana Home](#home--rekomendasi-dan-insight-harian) memakai sebagian sinyal yang sama untuk membentuk pilihan lintas sesi.
+Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live version, dan instrumental version dengan ID berbeda bisa memiliki karakteristik dan hasil rekomendasi berbeda. Up Next sudah memakai ranking lokal seperti dijelaskan di bawah. [Home](#home--rekomendasi-dan-insight-harian) memakai sebagian sinyal yang sama untuk membentuk pilihan lintas sesi.
 
 ## Batas modul
 
@@ -22,7 +22,7 @@ Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live versi
 | Recommendation | Kelayakan kandidat, dua tahap ranking, serta diagnosis hasil. |
 | Playback | Seed, batch Up Next, konsumsi saran, aturan shuffle dan repeat, serta pembatalan request lama. |
 
-Recommendation membaca karakteristik, pengaturan, dan status katalog dalam satu snapshot SQLite. Events Log menyediakan snapshot terpisah dari proyeksi listening yang sudah diverifikasi. Recommendation menghitung decay dan skor dari sinyal tersebut. Rencana V2 menggunakan penyesuaian netral selama snapshot histori belum tersedia. Playback menjalankan hasil ranking melalui kontrol queue yang sudah ada. Queue Drawer menyediakan pilihan sumber **Offline** dan **Radio**. Kedua sumber menggunakan alur Up Next, deduplikasi, dan pembatalan ketika antrean diganti. [Arsitektur radio saat ini](ARCHITECTURE.md#ui-playback-dan-desktop)
+Recommendation membaca karakteristik, pengaturan, dan status katalog dalam satu snapshot SQLite. Events Log menyediakan snapshot terpisah dari proyeksi listening yang sudah diverifikasi. Recommendation menghitung decay dan skor dari sinyal tersebut. V2 menggunakan penyesuaian netral selama snapshot histori belum tersedia. Playback menjalankan hasil ranking melalui kontrol queue yang sudah ada. Queue Drawer menyediakan pilihan sumber **Offline** dan **Radio**. Kedua sumber menggunakan alur Up Next, deduplikasi, dan pembatalan ketika antrean diganti. [Arsitektur radio saat ini](ARCHITECTURE.md#ui-playback-dan-desktop)
 
 ```mermaid
 flowchart LR
@@ -314,7 +314,7 @@ Agregasi tetap berjalan di latar belakang. Ketika histori kosong, belum terverif
 
 ## Home · Rekomendasi dan insight harian
 
-**Status** · Rencana. Home membantu pengguna kembali mendengarkan, menemukan kembali isi Collections, dan memulai mix personal. Home menyusun pilihan lintas sesi, sedangkan Up Next menjaga transisi dari antrean aktif. Membuka Home tidak mengubah playback atau antrean.
+**Status** · H1–H4 terimplementasi. Home membantu pengguna kembali mendengarkan, menemukan kembali isi Collections, dan memulai mix personal. Home menyusun pilihan lintas sesi, sedangkan Up Next menjaga transisi dari antrean aktif. Membuka Home tidak mengubah playback atau antrean.
 
 ### Susunan halaman
 
@@ -394,6 +394,8 @@ skor_mix = embedding_mix × (1 + adjustment_v2 + 0.04 × tag_fit) + jitter
 
 Pakai skor kemiripan section yang dipetakan ke `[0, 1]` seperti pada V2. `kemiripan_terbaik` hanya memakai acuan yang lolos filter untuk kandidat itu. `tag_fit` menghitung fraksi bobot label tema yang didukung kandidat, dengan kredit penuh untuk Primary dan setengah untuk Secondary. Bobot `65/35`, bonus maksimum `4%`, dan syarat dua pertiga adalah nilai awal pilot. Terapkan bonus serta jitter sesudah pemeriksaan ambang audio. Urutkan dan beri variasi kecil secara stabil sepanjang hari, dengan aturan [komposisi mix](#komposisi-mix) yang sama seperti H2. Kurangi hasil berulang antarmix dengan menempatkan trek di mix yang kecocokannya paling kuat.
 
+Pilot memakai kemiripan minimum `0,80` untuk kandidat, `0,90` antaracuan dalam satu kelompok, dan `0,94` untuk menyaring kelompok baru yang tumpang tindih. Discovery hanya mendahului kandidat teratas yang tersisa bila selisih kemiripan dan selisih skor sebelum jitter masing-masing paling besar `0,015`. Kalibrasi ambang ini memakai uji dengar pada katalog nyata.
+
 | Contoh trek yang didengarkan | Contoh keluaran jika tag dan embedding mendukung |
 | --- | --- |
 | Kano – aitoai dan Haruka Shimotsuki – Melody Line | **Melancholic Pop Rock** bila kedua trek cukup dekat untuk menjadi satu kelompok dan label pada judul didukung hasil. Jika acuan berbeda secara akustik, masing-masing bisa menghasilkan mix terpisah. |
@@ -419,6 +421,19 @@ Tampilkan Recents dan pintasan Catalogue terlebih dahulu. Muat agregat dan ranki
 
 Benchmark H1 dan H2 pada aplikasi Windows dengan profil uji berisi 100.000 trek sintetis dan riwayat padat. Catat p50/p95 waktu hingga kartu pertama bisa dipakai, latensi IPC, dan aktivitas UI selama agregasi atau ekstraksi berlangsung. Bandingkan cold start dengan kunjungan ulang, dan pastikan membuka Home atau mengganti tab tidak menunggu ranking. Uji keyboard serta tampilan pada 320, 375, 768, 1024, dan 1920 px.
 
+Pada 16 Desember 2026, build Windows terpasang lewat NSIS menampilkan tiga mix dan tren genre dari profil terisolasi berisi 100.000 trek, 1.800 karakteristik audio sintetis, dan 16.800 baris agregat harian. Lima peluncuran memakai profil WebView2 yang sudah pernah dibuka. Dengan lima sampel, p95 *nearest rank* sama dengan sampel tertinggi.
+
+| Pengukuran | p50 | p95 |
+| --- | ---: | ---: |
+| Peluncuran hingga kartu trek pertama terlihat | 484 ms | 882 ms |
+| Kembali dari Explore hingga kartu Home tampil | 163 ms | 184 ms |
+| IPC `home_catalogue` | 71 ms | 76 ms |
+| IPC `home_listening` | 136 ms | 185 ms |
+| IPC `home_mixes` | 250 ms | 282 ms |
+| IPC `home_taste` | 13 ms | 18 ms |
+
+Probe WebView2 tidak mencatat *long task* selama urutan pengukuran ini. Peluncuran perdana profil WebView2 memakai executable build yang sama dan mencapai kartu pertama dalam 2,88 detik. Benchmark mengukur proyeksi yang sudah terisi. Pengukuran saat ekstraksi audio aktif dan kalibrasi hasil dengan uji dengar tetap menjadi bagian penerimaan pilot. Pengujian browser terpisah memeriksa keyboard, ketiga aksi antrean, revalidasi trek, dan lima lebar layar.
+
 ### Pengembangan berikutnya
 
 Pola per jam atau hari kerja dapat memakai proyeksi ringkas tambahan jika ada kasus penggunaan yang jelas. Agregat harian saat ini tidak menyimpan jam. Retensi raw event 90 hari, agregat harian 18 bulan, dan total seumur hidup tetap berlaku. Behavioral Track Graph dan scoring per section berdasarkan interaksi tidak diperlukan untuk tahap Home ini.
@@ -435,7 +450,7 @@ Ukuran keberhasilan saat ini mencakup pemeriksaan relevansi, waktu dengar setela
 | **M4 · Integrasi Up Next** | Terimplementasi | Mode Offline dan Radio terhubung ke queue. Pengujian mencakup hasil request yang kedaluwarsa, repeat dan shuffle, pilihan manual, filter koneksi, dan refill dari saran terakhir yang diputar. |
 | **M5 · Pilot dan penerimaan v1** | Pilot installer Windows CPU lulus | Paket model dipasang melalui NSIS, enam trek dianalisis lewat Settings, dan Up Next memutar pilihan saat offline. Uji dengar terstruktur, beban panjang, dan validasi perangkat lain masih menjadi bagian penerimaan. |
 | **V2 · Agregasi dan personalisasi** | Terimplementasi | Uji database mencakup migrasi, koreksi sesi, backup yang bisa dibuka dan dipulihkan, serta retensi otomatis. Uji Up Next mencakup stabilitas retry. Penilaian dengar dengan katalog nyata masih perlu dilakukan sebelum mengubah bobot pilot. |
-| **V2 · Penghapusan pilihan ranking lama** | Direncanakan | Selesaikan sebelum H2. Verifikasi upgrade profil, batch V2 dengan sinyal netral, pemulihan histori, dan persistensi antrean. [Transisi ke ranking V2 saja](#transisi-ke-ranking-v2-saja) |
+| **V2 · Penghapusan pilihan ranking lama** | Terimplementasi | Preferensi lama dapat dibaca saat upgrade. Ranking baru menggunakan sinyal netral sampai histori terverifikasi tersedia. Pengujian mencakup pemuatan pengaturan lama, batch V2, dan pemulihan Up Next. [Transisi ke ranking V2 saja](#transisi-ke-ranking-v2-saja) |
 
 ### Hasil M1 di Windows
 
