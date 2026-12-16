@@ -2,10 +2,10 @@
 use super::{
     AudioProfile, CANDIDATE_LIMIT, CandidatePool, Catalogue, PROFILE, RESULTS_LIMIT, Result,
     Settings, Track, err, filter_candidates, load_anchor, now, personalization, ranking_history,
-    read_memberships, similarity,
+    read_memberships, similarity, tag_weight_tenths,
 };
 use crate::{
-    audio_features::{TAG_VERSION, Tag, Tier, TrackTags},
+    audio_features::{TAG_VERSION, Tier, TrackTags},
     event_log::home as history,
 };
 use rusqlite::{Connection, params};
@@ -156,15 +156,15 @@ struct ThemeLabel {
     mood: bool,
 }
 
-fn tier_weight(tag: &Tag) -> f64 {
-    match tag.tier {
-        Tier::Primary => 1.0,
-        Tier::Secondary => 0.5,
-    }
+#[derive(Default)]
+struct ThemeVote {
+    weight: f64,
+    anchors: usize,
+    has_primary: bool,
 }
 
 fn theme(group: &[&Anchor], tags: &HashMap<String, TrackTags>) -> Vec<(ThemeLabel, f64)> {
-    let mut votes = HashMap::<ThemeLabel, (f64, bool)>::new();
+    let mut votes = HashMap::<ThemeLabel, ThemeVote>::new();
     for anchor in group {
         if let Some(tags) = tags.get(&anchor.audio.sha) {
             for (mood, tags) in [(true, &tags.moods), (false, &tags.genres)] {
@@ -175,16 +175,17 @@ fn theme(group: &[&Anchor], tags: &HashMap<String, TrackTags>) -> Vec<(ThemeLabe
                             mood,
                         })
                         .or_default();
-                    vote.0 += tier_weight(tag) * anchor.weight;
-                    vote.1 |= tag.tier == Tier::Primary;
+                    vote.weight += anchor.weight * f64::from(tag_weight_tenths(&tag.tier)) / 10.0;
+                    vote.anchors += 1;
+                    vote.has_primary |= tag.tier == Tier::Primary;
                 }
             }
         }
     }
     let mut labels = votes
         .into_iter()
-        .filter(|(_, (_, primary))| *primary)
-        .map(|(label, (weight, _))| (label, weight))
+        .filter(|(_, vote)| vote.has_primary || vote.anchors >= 2)
+        .map(|(label, vote)| (label, vote.weight))
         .collect::<Vec<_>>();
     labels.sort_by(|(a, aw), (b, bw)| {
         a.mood
@@ -208,7 +209,7 @@ fn theme(group: &[&Anchor], tags: &HashMap<String, TrackTags>) -> Vec<(ThemeLabe
     labels
 }
 
-fn support(label: &ThemeLabel, tags: Option<&TrackTags>) -> f64 {
+fn support(label: &ThemeLabel, tags: Option<&TrackTags>) -> u8 {
     tags.and_then(|tags| {
         let tags = if label.mood {
             &tags.moods
@@ -217,7 +218,7 @@ fn support(label: &ThemeLabel, tags: Option<&TrackTags>) -> f64 {
         };
         tags.iter().find(|tag| tag.label == label.name)
     })
-    .map_or(0.0, tier_weight)
+    .map_or(0, |tag| tag_weight_tenths(&tag.tier))
 }
 
 struct MixCandidate {
@@ -323,7 +324,9 @@ fn ranked_group(
         } else {
             let fit = labels
                 .iter()
-                .map(|(label, weight)| weight * support(label, tags.get(&item.sha)))
+                .map(|(label, weight)| {
+                    weight * f64::from(support(label, tags.get(&item.sha))) / 10.0
+                })
                 .sum::<f64>();
             0.04 * fit / label_weight
         };
@@ -444,9 +447,9 @@ fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
             .filter_map(|(label, _)| {
                 let sum = chosen
                     .iter()
-                    .map(|item| support(&label, tags.get(&item.sha)))
-                    .sum::<f64>();
-                (sum / chosen.len() as f64 >= 2.0 / 3.0).then_some(label.name)
+                    .map(|item| usize::from(support(&label, tags.get(&item.sha))))
+                    .sum::<usize>();
+                (sum * 3 >= chosen.len() * 20).then_some(label.name)
             })
             .collect::<Vec<_>>();
         let theme = if supported.is_empty() {
@@ -484,7 +487,49 @@ fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{event_log::EventLog, recommendation::tests::materialize};
+    use crate::{audio_features::Tag, event_log::EventLog, recommendation::tests::materialize};
+
+    #[test]
+    fn uses_secondary_theme_supported_by_two_anchors() {
+        let anchor = |id: &str| Anchor {
+            audio: AudioProfile {
+                id: id.into(),
+                sha: id.into(),
+                arousal: 5.0,
+                class: 2,
+                sections: Vec::new(),
+            },
+            weight: 2.0,
+            days: 2,
+        };
+        let secondary = |label: &str| Tag {
+            label: label.into(),
+            tier: Tier::Secondary,
+        };
+        let first = anchor("first");
+        let second = anchor("second");
+        let tags = HashMap::from([
+            (
+                first.audio.sha.clone(),
+                TrackTags {
+                    genres: vec![],
+                    moods: vec![secondary("Melancholic"), secondary("Dark")],
+                },
+            ),
+            (
+                second.audio.sha.clone(),
+                TrackTags {
+                    genres: vec![],
+                    moods: vec![secondary("Melancholic")],
+                },
+            ),
+        ]);
+        assert!(theme(&[&first], &tags).is_empty());
+        let labels = theme(&[&first, &second], &tags);
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0].0.name, "Melancholic");
+        assert_eq!(labels[0].1, 3.2);
+    }
 
     #[test]
     fn makes_distinct_mixes_and_revalidates_their_tracks_against_live_storage() {
@@ -516,13 +561,19 @@ mod tests {
         )
         .unwrap();
         for id in [seed, candidate, distant] {
+            let tier = if id == candidate {
+                "secondary"
+            } else {
+                "primary"
+            };
             db.execute(
                 "INSERT INTO feature_tags VALUES(?1,?2,?3,?4)",
                 params![
                     id,
                     PROFILE,
                     TAG_VERSION,
-                    r#"{"genres":[{"label":"Pop Rock","tier":"primary"}],"moods":[]}"#,
+                    serde_json::json!({"genres":[{"label":"Pop Rock","tier":tier}],"moods":[]})
+                        .to_string(),
                 ],
             )
             .unwrap();
