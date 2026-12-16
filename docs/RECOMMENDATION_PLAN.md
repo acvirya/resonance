@@ -153,7 +153,7 @@ Sediakan subtab **Recommendation System** dengan label UI dalam bahasa Inggris. 
 
 | Pengaturan | Perilaku |
 | --- | --- |
-| **Enable Offline Recommendations** | Default **off**. Mengaktifkan pilihan **Offline** di Queue Drawer. Ranking dapat memakai karakteristik kompatibel yang sudah tersimpan, termasuk data sinkronisasi ketika fitur itu tersedia. Ranking tidak memuat MERT. |
+| **Enable Offline Recommendations** | Default **off**. Mengaktifkan pilihan **Offline** di Queue Drawer dan mengatur ketersediaan [mix lokal di Home](#kontrol-mix-dan-antrean). Ranking dapat memakai karakteristik kompatibel yang sudah tersimpan, termasuk data sinkronisasi ketika fitur itu tersedia. Ranking tidak memuat MERT. |
 | **Enable Audio Extraction** | Default **off**. Mengaktifkan worker dan penjadwal ekstraksi secara independen. Saat dimatikan, jeda job pada batas chunk, lepaskan sesi model, dan simpan antrean serta hasil yang masih berlaku. Pengguna juga dapat mengekstraksi data sebelum mengaktifkan rekomendasi. |
 | **Arousal range** | Atur selisih bawah dan atas dari seed. Default `[-1, +1]`. Perubahan memicu ranking ulang tanpa analisis audio. |
 | **Extraction schedule** | Setelah ekstraksi diaktifkan, gunakan **interval 1 jam** secara default. Pengguna dapat mengatur interval dalam menit atau jam, memilih jadwal tetap, atau mulai segera ketika minimal N job siap. |
@@ -323,7 +323,7 @@ Agregasi tetap berjalan di latar belakang. Ketika histori kosong, belum terverif
 | **Jump back in** | Sesi Playback yang bisa dilanjutkan, lalu beberapa trek dari Recents. Kartu sesi melanjutkan antrean dan posisi yang tersimpan. Playlist yang dipin bisa menjadi pintasan saat riwayat masih sedikit. Urutan playlist yang baru diputar menunggu identitas playlist sumber yang dapat dibuktikan dari sesi. | H1 |
 | **On Repeat** | Trek dengan `qualified_plays > 0` pada setidaknya dua hari laporan dalam tujuh tanggal terakhir, termasuk hari ini. Satu hari memberi paling banyak satu suara per trek. Urutkan jumlah hari tersebut, lalu beri prioritas pada bukti pilihan disengaja yang dapat dikaitkan ke sesi memenuhi syarat. Pecahkan seri dengan pemutaran terakhir dan YouTube ID. | H1 |
 | **Rediscover Your Collection** | Favorit aktif dan trek Collections yang pernah punya sesi memenuhi syarat, dengan prioritas untuk yang sudah lama tidak didengar. Ambang awal pilot 30 hari sejak terakhir diputar. Pilihan dapat mencakup trek Collections yang belum pernah diputar dan ditambahkan lewat aksi pengguna setidaknya 14 hari lalu. Sajikan alasan singkat, misalnya *Not played in 6 weeks* atau *Saved, never played*. | H1 |
-| **Because You Played…** | Satu atau dua mix masing-masing hingga 25 trek, bersumber dari seed berbeda dengan histori dengar yang kuat. Tampilkan alasan dari seed yang benar-benar dipakai. Pemilihan kartu membuka mix. Tombol Play memakai Playback untuk memasukkan mix ke antrean dan menghormati pengaturan shuffle. | H2 |
+| **Because You Played…** | Satu atau dua mix masing-masing hingga 25 trek, bersumber dari seed berbeda dengan histori dengar yang kuat. Tampilkan alasan dari seed yang benar-benar dipakai. Pemilihan kartu membuka daftar trek dan [aksi Playback](#kontrol-mix-dan-antrean). | H2 |
 | **Mix bertema** | Hingga tiga mix dari kelompok trek acuan dengan karakter audio yang berbeda satu sama lain. Genre dan mood dari riwayat dengar memberi tema. Kedekatan section embedding dengan trek acuan menjadi syarat masuk. Gunakan ruang mix Home yang sama dengan Because You Played… untuk menghindari daftar berulang. | H4 |
 | **Your Listening This Week** | Kartu ringkas di bawah pilihan putar. Tampilkan waktu dengar, jumlah trek dengan waktu dengar tercatat, dan hari aktif. Minggu yang dipakai adalah minggu kalender lokal mulai Senin. Bandingkan hari yang sudah selesai dengan hari yang sama pada minggu sebelumnya. Hari ini bisa masuk total sementara, dengan periode pembanding yang dijelaskan di detail. Tambahkan tren genre dan mood setelah data cukup. | H1 untuk angka dasar dan H3 untuk tren |
 
@@ -354,8 +354,27 @@ Default pilot untuk menyebut satu label dominan adalah cakupan minimal 60%, mini
 
 1. Pilih seed berdasarkan sesi dengar bermakna dan pilihan disengaja yang bisa diverifikasi. Mulai dari tujuh hari terakhir dan perluas hingga 30 hari jika pilihan yang layak masih kurang. Pilih seed yang berbeda satu sama lain agar mix tidak terlalu serupa. Jika hanya satu seed cukup kuat, tampilkan satu mix.
 2. Gunakan shortlist berbatas arousal dan kelas vokal serta kemiripan section embedding. Pakai batas kandidat dan scoring V2 yang sama dengan Up Next selama pilot, dengan seed serta konteks khusus Home. H2 memakai preferensi rekomendasi lokal yang sudah ada. [Filter kandidat](#tahap-1--arousal-dan-kelas-vokal) · [Scoring V2](#scoring)
-3. Kandidat dapat berasal dari Collections atau karakteristik di luar Collections yang masih aktif dalam retensinya. Untuk bagian rekomendasi, hormati **Don’t recommend this track** dan keluarkan trek yang secara eksplisit dilepas dari Collections sampai pengguna menambahkannya kembali. Recents tetap mencerminkan riwayat. Saat perangkat offline, pilih hanya aset yang bisa dibaca dari download atau cache penuh. Saat online, hasil ranking lokal boleh diputar lewat stream. Periksa kelayakan lagi saat pengguna menekan Play.
+3. Kandidat dapat berasal dari Collections atau karakteristik di luar Collections yang masih aktif dalam retensinya. Untuk bagian rekomendasi, hormati **Don’t recommend this track** dan keluarkan trek yang secara eksplisit dilepas dari Collections sampai pengguna menambahkannya kembali. Recents tetap mencerminkan riwayat. Saat perangkat offline, pilih hanya aset yang bisa dibaca dari download atau cache penuh. Saat online, hasil ranking lokal boleh diputar lewat stream.
 4. Tetapkan urutan usulan dengan tanggal laporan dan identitas mix yang stabil, dengan variasi kecil antarhari. Hilangkan duplikasi YouTube ID antarbagian trek pada tampilan awal dengan memberi prioritas pada Resume dan pilihan untuk diputar ulang. Saat ada perubahan Catalogue, blokir rekomendasi, atau aset hilang, singkirkan pilihan yang sudah tidak layak tanpa mengacak pilihan lain. Perubahan progres playback biasa tidak memicu ranking ulang.
+
+### Kontrol mix dan antrean
+
+**Because You Played…** dan mix bertema tersedia ketika **Enable Offline Recommendations** aktif. Jika dimatikan saat ranking berlangsung, batalkan pekerjaan bila memungkinkan dan abaikan hasil yang masih tiba. Sembunyikan mix serta pertahankan antrean yang sudah dibuat. Bagian Home dari histori, Playback, dan Catalogue tetap tersedia sesuai datanya.
+
+| Aksi | Perilaku |
+| --- | --- |
+| Buka kartu mix | Tampilkan daftar trek mix. |
+| **Play Mix** | Ganti antrean dengan mix dan langsung mulai putar. Ikuti perilaku **Play Playlist**, termasuk mulai dari trek pertama saat shuffle mati dan memilih secara acak saat shuffle aktif. |
+| **Queue Next** | Sisipkan seluruh mix dalam urutan tampil tepat setelah entri aktif. |
+| **Queue Last** | Tambahkan seluruh mix dalam urutan tampil di ujung antrean. |
+
+**Queue Next** dan **Queue Last** mempertahankan trek yang sedang diputar. Jika tidak ada antrean atau entri aktif sebagai acuan, gunakan perilaku Playback yang sama dengan aksi playlist. Validasi kembali kelayakan trek pada ketiga aksi, termasuk ketersediaan audio saat perangkat offline. Jika seluruh trek menjadi tidak layak, pertahankan antrean dan tampilkan alasan singkat.
+
+### Komposisi mix
+
+- Keluarkan trek acuan dari daftar putar mix yang memakai acuan itu. Acuan tetap bisa ditampilkan sebagai alasan atau muncul di bagian Home lain. Deduplikasi berdasarkan YouTube ID dan hash audio saat tersedia.
+- Setelah filter audio dan ranking V2, beri prioritas pada trek yang belum pernah diputar atau sudah lama tidak diputar jika kemiripan embedding dan skor sebelum jitter sama-sama dekat. Untuk setiap posisi, bandingkan kandidat dengan hasil terbaik yang masih tersisa agar rentang toleransi tidak melebar lewat perbandingan berantai. Tentukan toleransi melalui uji dengar. Trek yang baru diputar tetap boleh terpilih dan mengikuti cooldown V2 yang sudah ada. Panjang mix mengikuti jumlah kandidat layak tanpa kuota discovery tetap.
+- Gunakan `play_starts = 0` dari histori kumulatif yang dapat dipercaya untuk mengidentifikasi trek yang belum pernah diputar. Gunakan `last_played_at` untuk trek yang sudah lama tidak diputar, dengan ambang awal pilot 30 hari seperti pada **Rediscover Your Collection**. Jika histori belum bisa memastikan statusnya, biarkan prioritasnya netral. Mulai memutar lagu sudah membuatnya dikenal untuk aturan ini, meskipun sesinya belum mencapai `qualified_plays`.
 
 ### Mix hibrida dari tag dan kemiripan audio
 
@@ -373,7 +392,7 @@ tag_fit = dukungan label tema pada kandidat, dinormalisasi ke [0, 1]
 skor_mix = embedding_mix × (1 + adjustment_v2 + 0.04 × tag_fit) + jitter
 ```
 
-Pakai skor kemiripan section yang dipetakan ke `[0, 1]` seperti pada V2. `kemiripan_terbaik` hanya memakai acuan yang lolos filter untuk kandidat itu. `tag_fit` menghitung fraksi bobot label tema yang didukung kandidat, dengan kredit penuh untuk Primary dan setengah untuk Secondary. Bobot `65/35`, bonus maksimum `4%`, dan syarat dua pertiga adalah nilai awal pilot. Terapkan bonus serta jitter sesudah pemeriksaan ambang audio. Urutkan dan beri variasi kecil secara stabil sepanjang hari. Keluarkan acuan dari daftar discovery dan deduplikasi YouTube ID serta hash audio yang sama saat tersedia. Kurangi hasil berulang antarmix dengan menempatkan trek di mix yang kecocokannya paling kuat.
+Pakai skor kemiripan section yang dipetakan ke `[0, 1]` seperti pada V2. `kemiripan_terbaik` hanya memakai acuan yang lolos filter untuk kandidat itu. `tag_fit` menghitung fraksi bobot label tema yang didukung kandidat, dengan kredit penuh untuk Primary dan setengah untuk Secondary. Bobot `65/35`, bonus maksimum `4%`, dan syarat dua pertiga adalah nilai awal pilot. Terapkan bonus serta jitter sesudah pemeriksaan ambang audio. Urutkan dan beri variasi kecil secara stabil sepanjang hari, dengan aturan [komposisi mix](#komposisi-mix) yang sama seperti H2. Kurangi hasil berulang antarmix dengan menempatkan trek di mix yang kecocokannya paling kuat.
 
 | Contoh trek yang didengarkan | Contoh keluaran jika tag dan embedding mendukung |
 | --- | --- |
@@ -394,7 +413,7 @@ Tampilkan Recents dan pintasan Catalogue terlebih dahulu. Muat agregat dan ranki
 | Tahap | Hasil dan pemeriksaan |
 | --- | --- |
 | **H1 · Home dari histori dan Catalogue** | Jump back in, On Repeat, Rediscover, dan kartu statistik dasar. Uji unit untuk urutan deterministik, ambang hari, repeat pada satu hari, aksi massal, Undo, serta dua periode mingguan. Uji integrasi IPC dan UI untuk resume, profil baru, histori sedikit, agregat belum siap, koneksi offline, dan navigasi selama pemutaran. |
-| **H2 · Mix personal** | Because You Played… dan pemutaran mix lewat Playback. Uji V2 saat histori siap dan saat penyesuaiannya netral, seed berbeda, kandidat dengan atau tanpa embedding, aset hilang, pengecualian, dan urutan stabil. Lakukan penilaian dengar pada katalog nyata dengan membandingkan mix kemiripan audio saja dan mix dengan penyesuaian V2. Catat kelayakan transisi, relevansi alasan, serta proporsi hasil yang berulang antarmix. |
+| **H2 · Mix personal** | Because You Played… dan pemutaran mix lewat Playback. Uji toggle sebelum dan selama ranking, kestabilan bagian Home lain, buka kartu, Play Mix dengan dan tanpa shuffle, Queue Next dan Queue Last dengan antrean aktif maupun kosong, serta kandidat yang kehilangan kelayakan setelah mix tampil. Uji V2 dengan histori siap atau netral, deduplikasi, pengecualian acuan, dan prioritas trek baru atau lama tidak diputar terhadap trek dengan skor dekat maupun jauh. Bandingkan mix kemiripan audio saja dengan mix V2 lewat uji dengar. Catat kelayakan transisi, relevansi alasan, dan pengulangan hasil antarmix. |
 | **H3 · Insight genre dan mood** | Kartu tren dengan aturan cakupan. Uji trek hanya Secondary, belum ditag, selesai tanpa tag, beberapa Primary, serta seri dan batas cakupan. Pastikan total waktu dengar tetap sama dan label yang tampil punya dukungan yang cukup. |
 | **H4 · Mix hibrida** | Setelah H2, bentuk mix dari beberapa kelompok acuan dan pilih nama yang didukung tag. Uji pembatasan kemiripan sebelum bonus, tema yang tidak cukup bukti, hasil pendek, deduplikasi antarmix, dan Play saat offline. Kalibrasi skor dengan uji dengar dan ukur performa pada paling banyak tiga mix dalam satu refresh Home. |
 
