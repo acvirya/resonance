@@ -1,11 +1,11 @@
 # Rencana sistem rekomendasi Resonance
 
-**Status** · Implementasi V1 dan V2, serta rencana Home.
+**Status** · Ranking V2 tersedia. Penyederhanaan ke V2 saja dan fitur Home masih direncanakan.
 
 ## Tujuan dan ruang lingkup
 
-- **V1** memberi rekomendasi Up Next berdasarkan karakteristik audio trek. Rentang arousal dan kelas vokal menjaga kesinambungan energi dan tipe musik. Kemiripan bagian dominan menentukan urutan kandidat.
-- **V2** menyiapkan statistik listening berjenjang sebagai dasar personalisasi per trek. V1 menjadi baseline untuk menilai perubahan ranking.
+- **Karakteristik audio** membatasi jarak arousal dan kelas vokal untuk Up Next lokal. Kemiripan bagian dominan menjadi dasar ranking.
+- **V2** menyesuaikan kemiripan audio dengan preferensi dan statistik listening. Rencananya V2 menjadi satu-satunya ranking lokal untuk Up Next dan Home di semua profil.
 - **Events History** menyimpan kejadian mentah untuk debugging, recent history, pemrosesan ulang dalam jendela retensi, dan sinkronisasi jika fitur itu tersedia. Kontrak pencatatan ada di [Events History](EVENTS_HISTORY.md).
 
 Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live version, dan instrumental version dengan ID berbeda bisa memiliki karakteristik dan hasil rekomendasi berbeda. Up Next sudah memakai ranking lokal seperti dijelaskan di bawah. [Rencana Home](#home--rekomendasi-dan-insight-harian) memakai sebagian sinyal yang sama untuk membentuk pilihan lintas sesi.
@@ -22,7 +22,7 @@ Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live versi
 | Recommendation | Kelayakan kandidat, dua tahap ranking, serta diagnosis hasil. |
 | Playback | Seed, batch Up Next, konsumsi saran, aturan shuffle dan repeat, serta pembatalan request lama. |
 
-Recommendation membaca karakteristik, pengaturan, dan status katalog dalam satu snapshot SQLite. Untuk V2, Events Log menyediakan snapshot terpisah dari proyeksi listening yang sudah diverifikasi. Recommendation menghitung decay dan skor dari sinyal tersebut. V1 menangani batch ketika riwayat belum siap atau gagal dibaca. Playback menjalankan hasil ranking melalui kontrol queue yang sudah ada. Queue Drawer menyediakan pilihan sumber **Offline** dan **Radio**. Kedua sumber menggunakan alur Up Next, deduplikasi, dan pembatalan ketika antrean diganti. [Arsitektur radio saat ini](ARCHITECTURE.md#ui-playback-dan-desktop)
+Recommendation membaca karakteristik, pengaturan, dan status katalog dalam satu snapshot SQLite. Events Log menyediakan snapshot terpisah dari proyeksi listening yang sudah diverifikasi. Recommendation menghitung decay dan skor dari sinyal tersebut. Rencana V2 menggunakan penyesuaian netral selama snapshot histori belum tersedia. Playback menjalankan hasil ranking melalui kontrol queue yang sudah ada. Queue Drawer menyediakan pilihan sumber **Offline** dan **Radio**. Kedua sumber menggunakan alur Up Next, deduplikasi, dan pembatalan ketika antrean diganti. [Arsitektur radio saat ini](ARCHITECTURE.md#ui-playback-dan-desktop)
 
 ```mermaid
 flowchart LR
@@ -107,7 +107,7 @@ Build desktop Windows dan Linux menyediakan Audio Feature Extractor setelah back
 
 Saat sinkronisasi tersedia, desktop menjadi sumber hasil ekstraksi untuk mobile. Sinkronkan data karakteristik berversi, termasuk YouTube ID, fingerprint pipeline, section embeddings, skor arousal, ringkasan vokal, dan logit genre. Ranking di mobile berjalan lokal setelah data kompatibel tersedia. Tampilkan status jika seed belum memiliki data kompatibel. Sinkronisasi sendiri menjadi milestone lanjutan.
 
-## V1 · Ranking dan Up Next
+## Dasar ranking audio dan Up Next
 
 ### Tahap 1 · Arousal dan kelas vokal
 
@@ -127,13 +127,13 @@ arah(A, B) = sum(durasi(a) × max_b(dot(a, b))) / sum(durasi(a))
 skor(A, B) = (arah(A, B) + arah(B, A)) / 2
 ```
 
-Urutkan skor menurun. Jika seri, prioritaskan jarak arousal yang lebih kecil, lalu YouTube ID. Sajikan hingga **25 trek**. Hasil yang lebih pendek atau kosong tetap mengikuti rentang dan syarat kelas yang berlaku. V1 menggunakan skor section sebagai urutan utama. Genre logits disimpan sehingga pemakaian genre bisa dievaluasi tersendiri.
+Gunakan skor section sebagai dasar scoring V2. Sajikan hingga **25 trek**. Hasil yang lebih pendek atau kosong tetap mengikuti rentang dan syarat kelas yang berlaku. [Scoring V2](#scoring)
 
 ### Siklus antrean
 
 - **Batch awal.** Gunakan trek pertama yang benar-benar mulai diputar dari antrean baru sebagai seed. Publikasikan batch hanya jika masih cocok dengan generasi antrean, seed, dan pengaturan yang memintanya.
 - **Konsumsi otomatis.** Ketika Playing Tracks selesai sesuai urutan atau siklus shuffle, ambil saran pertama jika repeat mati. Pindahkan saran ke ekor Playing Tracks dengan `queueEntryId` baru. Saran yang dipilih langsung juga berpindah ke ekor dan diputar, mengikuti perilaku queue yang sudah ada.
-- **Koneksi saat transisi.** Gunakan pemeriksaan ketersediaan audio milik Playback sebelum melanjutkan queue. Saat perangkat sudah terdeteksi offline, queue saat ini memeriksa Media Storage, melewati entri tanpa audio setempat, dan bisa mengambil saran Up Next yang tersedia. V1 memakai pemeriksaan yang sama untuk hasil rekomendasi lokal. Uji juga koneksi yang putus setelah kandidat dipilih atau saat sumbernya sedang disiapkan. Dalam kasus itu, periksa ulang ketersediaan sebelum melanjutkan otomatis ke kandidat yang dapat diputar. [Pemilihan trek di Playback](../src/lib/playback/queue.svelte.ts#L578)
+- **Koneksi saat transisi.** Gunakan pemeriksaan ketersediaan audio milik Playback sebelum melanjutkan queue. Saat perangkat sudah terdeteksi offline, queue saat ini memeriksa Media Storage, melewati entri tanpa audio setempat, dan bisa mengambil saran Up Next yang tersedia. Gunakan pemeriksaan yang sama untuk hasil rekomendasi lokal. Uji juga koneksi yang putus setelah kandidat dipilih atau saat sumbernya sedang disiapkan. Dalam kasus itu, periksa ulang ketersediaan sebelum melanjutkan otomatis ke kandidat yang dapat diputar. [Pemilihan trek di Playback](../src/lib/playback/queue.svelte.ts#L578)
 - **Batch lanjutan.** Ketika semua saran batch sudah dikonsumsi atau tak lagi layak dan trek terakhir batch mendekati akhir, siapkan batch berikutnya dari trek terakhir batch yang benar-benar diputar. Jika saran terakhir gagal dimulai atau dilewati sebelum playback, gunakan trek terakhir di batch yang sempat diputar. Saran yang dipilih manual dapat dikonsumsi di luar urutan. Urutan playback aktual menentukan seed. Publikasikan batch berikutnya ketika batch lama sudah selesai diputar atau dilewati, dan periksa kembali duplikasi serta kelayakan sebelum konsumsi. Jika seluruh batch gagal diputar, akhiri siklus radio lokal.
 - **Perubahan saat menunggu.** Ganti generasi request ketika antrean, seed, atau konfigurasi rekomendasi berubah. Serialisasikan refill per sesi dan buang hasil request yang sudah usang. Kekurangan kandidat, hasil kosong, atau kegagalan playback berulang tetap memiliki akhir yang jelas. Pengecualian saran terbaru disimpan sebagai bagian dari sesi queue.
 
@@ -248,9 +248,9 @@ Uji pengisian awal, deduplikasi, skip dan akhir pada sesi yang sama, repeat, ses
 
 ### Scoring
 
-V2 mempertahankan filter arousal, kelas vokal, ketersediaan audio, dan pengecualian antrean v1. Hitung kemiripan audio untuk hingga 500 kandidat yang lolos dan terapkan personalisasi sebelum memilih 25 saran. Behavioral Track Graph dan pembelajaran preferensi dari interaksi dengan section audio keluar dari cakupan.
+V2 memakai filter arousal, kelas vokal, ketersediaan audio, dan pengecualian antrean. Hitung kemiripan audio untuk hingga 500 kandidat yang lolos dan terapkan personalisasi sebelum memilih 25 saran. Behavioral Track Graph dan pembelajaran preferensi dari interaksi dengan section audio keluar dari cakupan.
 
-Gunakan kemiripan audio sebagai dasar dan personalisasi sebagai pengali terbatas. Kemiripan section v1 berasal dari dot product vektor ternormalisasi dan dapat bernilai negatif. Petakan rentangnya secara tetap ke `[0, 1]` agar penalti selalu menurunkan skor. Pemetaan ini menjaga urutan v1 saat penyesuaian dan variasi bernilai nol.
+Gunakan kemiripan audio sebagai dasar dan personalisasi sebagai pengali terbatas. Kemiripan section berasal dari dot product vektor ternormalisasi dan dapat bernilai negatif. Petakan rentangnya secara tetap ke `[0, 1]` agar penalti selalu menurunkan skor. Urutan kemiripan audio tetap sama saat penyesuaian dan variasi bernilai nol.
 
 ```text
 embedding_similarity = (clamp(section_similarity, -1, 1) + 1) / 2
@@ -304,13 +304,13 @@ Tambahkan jitter **±0,005 poin skor** hanya saat membentuk batch. Turunkan satu
 
 #### Evaluasi default
 
-Bandingkan baseline v1, multiplier saja, dan multiplier dengan jitter dari seed dan kandidat yang sama. Catat kemiripan, kontribusi tiap sinyal dan pembatasnya, jitter, serta pergeseran ranking. Periksa hasil untuk histori kosong, satu sesi, autoplay yang belum sempat didengar, pembatalan aksi, dan batas waktu decay. Uji batas inklusif Next untuk 50%, 60 detik, dan 80%, termasuk durasi yang belum diketahui dan seek yang melompati batas posisi. Uji bahwa retry stabil dan semua filter tetap berlaku saat jitter aktif. Bobot pilot dapat disetel setelah evaluasi.
+Bandingkan kemiripan audio tanpa penyesuaian, multiplier saja, dan multiplier dengan jitter dari seed dan kandidat yang sama dalam benchmark. Catat kemiripan, kontribusi tiap sinyal dan pembatasnya, jitter, serta pergeseran ranking. Periksa hasil untuk histori kosong, satu sesi, autoplay yang belum sempat didengar, pembatalan aksi, dan batas waktu decay. Uji batas inklusif Next untuk 50%, 60 detik, dan 80%, termasuk durasi yang belum diketahui dan seek yang melompati batas posisi. Uji bahwa retry stabil dan semua filter tetap berlaku saat jitter aktif. Bobot pilot dapat disetel setelah evaluasi.
 
-### Peluncuran ranking v2
+### Transisi ke ranking V2 saja
 
-Agregasi berjalan di latar belakang dan tetap tersedia untuk statistik listening. Di **Settings → Recommendation System**, sediakan pilihan ranking **V2** dan **V1** untuk Up Next lokal dan simpan pilihan per profil. **V2** menjadi default setelah pengisian awal dan verifikasi agregat selesai. Gunakan V1 selama persiapan agregat dan hormati pilihan eksplisit pengguna pada batch berikutnya.
+Gunakan V2 sejak batch baru pertama pada profil baru maupun profil lama. Hapus pilihan **Offline ranking** beserta pengaturan `rankingVersion` dari frontend, IPC, dan jalur pengambilan keputusan backend. Terima pengaturan lama yang masih memuat `rankingVersion: "v1"` saat upgrade, lalu abaikan field itu ketika membaca konfigurasi dan hilangkan saat berikutnya konfigurasi disimpan. Pertahankan pengaturan rekomendasi lainnya, karakteristik audio, dan histori. Toggle rekomendasi lokal tetap mengatur apakah fitur dapat digunakan.
 
-Perubahan pilihan berlaku saat refill berikutnya. Batch Up Next yang sudah dipublikasikan dan Playing Tracks tetap berjalan. Pengaturan ini berlaku pada mode **Offline**. Mode **Radio** tetap mengambil rekomendasi YouTube Music. Uji default v2 setelah pengisian awal, pilihan eksplisit V1 setelah restart, dan pergantian versi saat batch lama masih tampil.
+Agregasi tetap berjalan di latar belakang. Ketika histori kosong, belum terverifikasi, atau sementara gagal dibaca, jalankan rumus V2 dengan `adjustment = 0` dan variasi netral. Ketika snapshot terverifikasi tersedia, gunakan sinyal personalisasi pada batch baru. Batch Up Next yang sudah dipublikasikan dan Playing Tracks tetap berjalan. Mode **Radio** tetap mengambil rekomendasi YouTube Music. Uji migrasi profil dengan pengaturan lama, startup tanpa histori, kegagalan baca agregat, pemulihan sinyal pada refill berikutnya, dan persistensi batch lama setelah restart.
 
 ## Home · Rekomendasi dan insight harian
 
@@ -352,7 +352,7 @@ Default pilot untuk menyebut satu label dominan adalah cakupan minimal 60%, mini
 ### Mix, stabilitas, dan akses audio
 
 1. Pilih seed berdasarkan sesi dengar bermakna dan pilihan disengaja yang bisa diverifikasi. Mulai dari tujuh hari terakhir dan perluas hingga 30 hari jika pilihan yang layak masih kurang. Pilih seed yang berbeda satu sama lain agar mix tidak terlalu serupa. Jika hanya satu seed cukup kuat, tampilkan satu mix.
-2. Gunakan shortlist berbatas arousal dan kelas vokal serta kemiripan section embedding. Gunakan ranking V2 pada agregat terverifikasi dan V1 saat sinyal tersebut belum siap atau V1 dipilih di Settings. Pakai batas kandidat dan scoring yang sama dengan Up Next selama pilot, dengan seed serta konteks khusus Home. H2 memakai preferensi rekomendasi lokal yang sudah ada. [Filter kandidat](#tahap-1--arousal-dan-kelas-vokal) · [Scoring V2](#scoring)
+2. Gunakan shortlist berbatas arousal dan kelas vokal serta kemiripan section embedding. Pakai batas kandidat dan scoring V2 yang sama dengan Up Next selama pilot, dengan seed serta konteks khusus Home. H2 memakai preferensi rekomendasi lokal yang sudah ada. [Filter kandidat](#tahap-1--arousal-dan-kelas-vokal) · [Scoring V2](#scoring)
 3. Kandidat dapat berasal dari Collections atau karakteristik di luar Collections yang masih aktif dalam retensinya. Untuk bagian rekomendasi, hormati **Don’t recommend this track** dan keluarkan trek yang secara eksplisit dilepas dari Collections sampai pengguna menambahkannya kembali. Recents tetap mencerminkan riwayat. Saat perangkat offline, pilih hanya aset yang bisa dibaca dari download atau cache penuh. Saat online, hasil ranking lokal boleh diputar lewat stream. Periksa kelayakan lagi saat pengguna menekan Play.
 4. Tetapkan urutan usulan dengan tanggal laporan dan identitas mix yang stabil, dengan variasi kecil antarhari. Hilangkan duplikasi YouTube ID antarbagian trek pada tampilan awal dengan memberi prioritas pada Resume dan pilihan untuk diputar ulang. Saat ada perubahan Catalogue, blokir rekomendasi, atau aset hilang, singkirkan pilihan yang sudah tidak layak tanpa mengacak pilihan lain. Perubahan progres playback biasa tidak memicu ranking ulang.
 
@@ -367,7 +367,7 @@ Tampilkan Recents dan pintasan Catalogue terlebih dahulu. Muat agregat dan ranki
 | Tahap | Hasil dan pemeriksaan |
 | --- | --- |
 | **H1 · Home dari histori dan Catalogue** | Jump back in, On Repeat, Rediscover, dan kartu statistik dasar. Uji unit untuk urutan deterministik, ambang hari, repeat pada satu hari, aksi massal, Undo, serta dua periode mingguan. Uji integrasi IPC dan UI untuk resume, profil baru, histori sedikit, agregat belum siap, koneksi offline, dan navigasi selama pemutaran. |
-| **H2 · Mix personal** | Because You Played… dan pemutaran mix lewat Playback. Uji hasil V1/V2, seed berbeda, kandidat dengan atau tanpa embedding, aset hilang, pengecualian, dan urutan stabil. Lakukan penilaian dengar pada katalog nyata dengan membandingkan mix kemiripan audio saja dan mix dengan penyesuaian V2. Catat kelayakan transisi, relevansi alasan, serta proporsi hasil yang berulang antarmix. |
+| **H2 · Mix personal** | Because You Played… dan pemutaran mix lewat Playback. Uji V2 saat histori siap dan saat penyesuaiannya netral, seed berbeda, kandidat dengan atau tanpa embedding, aset hilang, pengecualian, dan urutan stabil. Lakukan penilaian dengar pada katalog nyata dengan membandingkan mix kemiripan audio saja dan mix dengan penyesuaian V2. Catat kelayakan transisi, relevansi alasan, serta proporsi hasil yang berulang antarmix. |
 | **H3 · Insight genre dan mood** | Kartu tren dengan aturan cakupan. Uji trek hanya Secondary, belum ditag, selesai tanpa tag, beberapa Primary, serta seri dan batas cakupan. Pastikan total waktu dengar tetap sama dan label yang tampil punya dukungan yang cukup. |
 
 Benchmark H1 dan H2 pada aplikasi Windows dengan profil uji berisi 100.000 trek sintetis dan riwayat padat. Catat p50/p95 waktu hingga kartu pertama bisa dipakai, latensi IPC, dan aktivitas UI selama agregasi atau ekstraksi berlangsung. Bandingkan cold start dengan kunjungan ulang, dan pastikan membuka Home atau mengganti tab tidak menunggu ranking. Uji keyboard serta tampilan pada 320, 375, 768, 1024, dan 1920 px.
@@ -387,7 +387,8 @@ Ukuran keberhasilan saat ini mencakup pemeriksaan relevansi, waktu dengar setela
 | **M3 · Mesin ranking** | Terimplementasi | Pengujian mencakup batas arousal, kelas vokal termasuk ambang 60%, 25%, dan 40%, kelompok kompatibel, cap 500, top 25, pengecualian, seri, dan aset offline yang hilang. Perbandingan presisi FP16/FP32 dicatat di bawah. |
 | **M4 · Integrasi Up Next** | Terimplementasi | Mode Offline dan Radio terhubung ke queue. Pengujian mencakup hasil request yang kedaluwarsa, repeat dan shuffle, pilihan manual, filter koneksi, dan refill dari saran terakhir yang diputar. |
 | **M5 · Pilot dan penerimaan v1** | Pilot installer Windows CPU lulus | Paket model dipasang melalui NSIS, enam trek dianalisis lewat Settings, dan Up Next memutar pilihan saat offline. Uji dengar terstruktur, beban panjang, dan validasi perangkat lain masih menjadi bagian penerimaan. |
-| **V2 · Agregasi dan personalisasi** | Terimplementasi | Uji database mencakup migrasi, koreksi sesi, backup yang bisa dibuka dan dipulihkan, retensi otomatis, serta V1 sebelum pengisian dan sebagai pilihan. Uji Up Next mencakup stabilitas retry dan pergantian versi tanpa mengganti saran yang tampil. Penilaian dengar dengan katalog nyata masih perlu dilakukan sebelum mengubah bobot pilot. |
+| **V2 · Agregasi dan personalisasi** | Terimplementasi | Uji database mencakup migrasi, koreksi sesi, backup yang bisa dibuka dan dipulihkan, serta retensi otomatis. Uji Up Next mencakup stabilitas retry. Penilaian dengar dengan katalog nyata masih perlu dilakukan sebelum mengubah bobot pilot. |
+| **V2 · Penghapusan pilihan ranking lama** | Direncanakan | Selesaikan sebelum H2. Verifikasi upgrade profil, batch V2 dengan sinyal netral, pemulihan histori, dan persistensi antrean. [Transisi ke ranking V2 saja](#transisi-ke-ranking-v2-saja) |
 
 ### Hasil M1 di Windows
 
