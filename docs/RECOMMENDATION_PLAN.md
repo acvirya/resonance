@@ -1,6 +1,6 @@
 # Rencana sistem rekomendasi Resonance
 
-**Status** · Rencana dan hasil implementasi v1, serta rancangan agregasi untuk diskusi v2.
+**Status** · Implementasi V1 dan V2, serta rencana Home.
 
 ## Tujuan dan ruang lingkup
 
@@ -8,7 +8,7 @@
 - **V2** menyiapkan statistik listening berjenjang sebagai dasar personalisasi per trek. V1 menjadi baseline untuk menilai perubahan ranking.
 - **Events History** menyimpan kejadian mentah untuk debugging, recent history, pemrosesan ulang dalam jendela retensi, dan sinkronisasi jika fitur itu tersedia. Kontrak pencatatan ada di [Events History](EVENTS_HISTORY.md).
 
-Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live version, dan instrumental version dengan ID berbeda bisa memiliki karakteristik dan hasil rekomendasi berbeda. Sasaran integrasi pertama adalah Up Next. Rancangan Home dapat mengikuti setelah perilaku radio lokal teruji.
+Unit rekomendasi adalah rekaman yang diwakili oleh YouTube ID. Cover, live version, dan instrumental version dengan ID berbeda bisa memiliki karakteristik dan hasil rekomendasi berbeda. Up Next sudah memakai ranking lokal seperti dijelaskan di bawah. [Rencana Home](#home--rekomendasi-dan-insight-harian) memakai sebagian sinyal yang sama untuk membentuk pilihan lintas sesi.
 
 ## Batas modul
 
@@ -311,6 +311,72 @@ Bandingkan baseline v1, multiplier saja, dan multiplier dengan jitter dari seed 
 Agregasi berjalan di latar belakang dan tetap tersedia untuk statistik listening. Di **Settings → Recommendation System**, sediakan pilihan ranking **V2** dan **V1** untuk Up Next lokal dan simpan pilihan per profil. **V2** menjadi default setelah pengisian awal dan verifikasi agregat selesai. Gunakan V1 selama persiapan agregat dan hormati pilihan eksplisit pengguna pada batch berikutnya.
 
 Perubahan pilihan berlaku saat refill berikutnya. Batch Up Next yang sudah dipublikasikan dan Playing Tracks tetap berjalan. Pengaturan ini berlaku pada mode **Offline**. Mode **Radio** tetap mengambil rekomendasi YouTube Music. Uji default v2 setelah pengisian awal, pilihan eksplisit V1 setelah restart, dan pergantian versi saat batch lama masih tampil.
+
+## Home · Rekomendasi dan insight harian
+
+**Status** · Rencana. Home membantu pengguna kembali mendengarkan, menemukan kembali isi Collections, dan memulai mix personal. Home menyusun pilihan lintas sesi, sedangkan Up Next menjaga transisi dari antrean aktif. Membuka Home tidak mengubah playback atau antrean.
+
+### Susunan halaman
+
+| Bagian | Isi dan pemilihan | Tahap |
+| --- | --- | --- |
+| **Jump back in** | Sesi Playback yang bisa dilanjutkan, lalu beberapa trek dari Recents. Kartu sesi melanjutkan antrean dan posisi yang tersimpan. Playlist yang dipin bisa menjadi pintasan saat riwayat masih sedikit. Urutan playlist yang baru diputar menunggu identitas playlist sumber yang dapat dibuktikan dari sesi. | H1 |
+| **On Repeat** | Trek dengan `qualified_plays > 0` pada setidaknya dua hari laporan dalam tujuh tanggal terakhir, termasuk hari ini. Satu hari memberi paling banyak satu suara per trek. Urutkan jumlah hari tersebut, lalu beri prioritas pada bukti pilihan disengaja yang dapat dikaitkan ke sesi memenuhi syarat. Pecahkan seri dengan pemutaran terakhir dan YouTube ID. | H1 |
+| **Rediscover Your Collection** | Favorit aktif dan trek Collections yang pernah punya sesi memenuhi syarat, dengan prioritas untuk yang sudah lama tidak didengar. Ambang awal pilot 30 hari sejak terakhir diputar. Pilihan dapat mencakup trek Collections yang belum pernah diputar dan ditambahkan lewat aksi pengguna setidaknya 14 hari lalu. Sajikan alasan singkat, misalnya *Not played in 6 weeks* atau *Saved, never played*. | H1 |
+| **Because You Played…** | Satu atau dua mix masing-masing hingga 25 trek, bersumber dari seed berbeda dengan histori dengar yang kuat. Tampilkan alasan dari seed yang benar-benar dipakai. Pemilihan kartu membuka mix. Tombol Play memakai Playback untuk memasukkan mix ke antrean dan menghormati pengaturan shuffle. | H2 |
+| **Your Listening This Week** | Kartu ringkas di bawah pilihan putar. Tampilkan waktu dengar, jumlah trek dengan waktu dengar tercatat, dan hari aktif. Minggu yang dipakai adalah minggu kalender lokal mulai Senin. Bandingkan hari yang sudah selesai dengan hari yang sama pada minggu sebelumnya. Hari ini bisa masuk total sementara, dengan periode pembanding yang dijelaskan di detail. Tambahkan tren genre dan mood setelah data cukup. | H1 untuk angka dasar dan H3 untuk tren |
+
+Jika data masih sedikit, tampilkan **Recently Added** dan pintasan playlist yang dipin jika tersedia. Profil baru dapat langsung menuju **Explore**. Sembunyikan bagian tanpa kandidat yang layak. Muat hingga enam pilihan per bagian sederhana pada tampilan awal. Gunakan kontrol Playback, menu trek, dan daftar responsif yang sudah ada untuk aksi lanjutan. Label UI memakai bahasa Inggris.
+
+### Sumber data dan semantik
+
+- **Events Log** menyediakan aktivitas dan waktu dengar dari `track_stats_daily` serta riwayat kumulatif dari `track_stats_lifetime`. Hitung hari aktif dari hari dengan `listened_ms > 0`. Hitung trek unik dari YouTube ID dengan `listened_ms > 0` pada jendela yang sama. Tetap gunakan hari laporan dari proyeksi yang sudah ada, termasuk aturan sesi lintas tengah malam. Angka perbandingan hanya muncul jika kedua periode tersedia. Bila periode sebelumnya bernilai nol, tampilkan nilai periode kini tanpa persentase perubahan.
+- **Playback** memiliki checkpoint untuk Resume. Gunakan `playbackSessionId` untuk menghubungkan start dengan akhir sesi, dan `queueEntryId` bersama `queueId` untuk mengaitkan konteks penambahan yang relevan. `actionId` menyatukan efek satu aksi pengguna untuk audit. Saat sumber pemutaran langsung, repeat, grup, atau autoplay belum dapat dibuktikan dari data yang tersedia, hitung kontribusi sesuai agregat tanpa bonus intent. Ringkasan antrean per trek sendiri tidak membuktikan bahwa suatu entri diputar. [Kontrak Events History](EVENTS_HISTORY.md#playback-dan-antrean)
+- **Catalogue** memiliki metadata, keanggotaan aktif, favorit, playlist, dan penanda penghapusan eksplisit. `collection_add` dapat muncul akibat aksi lain. Gunakan origin dan `actionId` untuk membedakan aksi individual, perubahan kelompok, bootstrap, dan Undo. Waktu bootstrap atau restore tidak dipakai sebagai tanggal penambahan yang diketahui. Untuk **Rediscover**, status aktif Catalogue menentukan kelayakan saat ini. Gunakan tanggal penambahan hanya jika sumbernya dapat dipastikan.
+- `qualified_plays` menjawab apakah sesi mencapai durasi dengar minimum yang sudah dipakai V2. Sinyal preferensi dari **Next** tetap dihitung dengan aturan V2 terpisah. Skip akibat offline atau sumber gagal, serta akhir estimasi, tidak memberi penalti selera. Waktu dengar hasil checkpoint yang sudah masuk agregat tetap bisa berkontribusi pada angka total. [Semantik listening](#semantik-listening) · [Ambang Next](#sinyal-dari-tombol-next)
+
+### Genre dan mood
+
+Gunakan `feature_tags` berversi dari karakteristik aktif. **Primary** menandai label yang aktif selama sedikitnya 70% durasi. **Secondary** mencakup 30% hingga kurang dari 70%. Tier tetap berasal dari ekstraksi. [Aturan ekstraksi genre dan mood](../tools/recommendation/README.md)
+
+| Keadaan per kategori | Pemilihan mix | Insight listening |
+| --- | --- | --- |
+| Ada Primary | Bisa menjadi lagu utama untuk tema yang sesuai. | Ikut distribusi label Primary. |
+| Hanya ada Secondary | Bisa melengkapi mix bertema jika kemiripan audio mendukung. | Waktu dengar ikut total, dengan genre atau mood utama tidak terklasifikasi untuk kategori itu. |
+| Ekstraksi selesai tanpa tag atau tag belum tersedia | Mix berbasis kemiripan tetap bisa memakai trek jika embedding tersedia. On Repeat dan Rediscover tetap memakai histori serta Catalogue. | Waktu dengar ikut total dan perhitungan cakupan, tanpa label. Bedakan ekstraksi selesai kosong dengan ekstraksi atau versi tag yang belum tersedia. |
+
+Hitung cakupan genre dan mood secara terpisah. Cakupan adalah waktu dengar pada trek yang mempunyai minimal satu Primary pada kategori tersebut dibagi seluruh waktu dengar jendela itu. Jika trek punya beberapa Primary, bagi waktu dengarnya secara merata ke label Primary dalam kategori yang sama supaya jumlahnya tetap konsisten. Tag mencirikan seluruh trek. Agregat ini mengaitkan waktu dengar ke label trek dan tidak mengukur bagian audio mana yang sempat didengar. Mood menjelaskan audio yang diputar, dan arousal dapat dipakai terpisah untuk insight energi jika cakupan datanya memadai.
+
+Default pilot untuk menyebut satu label dominan adalah cakupan minimal 60%, minimal lima trek unik bertag Primary, dan satu label teratas tanpa seri. Saat data kurang, tampilkan angka listening tanpa kesimpulan genre atau mood. Untuk membandingkan perubahan tren, gunakan syarat yang sama di kedua periode dan definisi tag yang sama. Hitung dari karakteristik aktif saat kartu dibuat sehingga perubahan yang timbul karena pengisian tag atau retensi dapat dijelaskan lewat cakupannya.
+
+### Mix, stabilitas, dan akses audio
+
+1. Pilih seed berdasarkan sesi dengar bermakna dan pilihan disengaja yang bisa diverifikasi. Mulai dari tujuh hari terakhir dan perluas hingga 30 hari jika pilihan yang layak masih kurang. Pilih seed yang berbeda satu sama lain agar mix tidak terlalu serupa. Jika hanya satu seed cukup kuat, tampilkan satu mix.
+2. Gunakan shortlist berbatas arousal dan kelas vokal serta kemiripan section embedding. Gunakan ranking V2 pada agregat terverifikasi dan V1 saat sinyal tersebut belum siap atau V1 dipilih di Settings. Pakai batas kandidat dan scoring yang sama dengan Up Next selama pilot, dengan seed serta konteks khusus Home. H2 memakai preferensi rekomendasi lokal yang sudah ada. [Filter kandidat](#tahap-1--arousal-dan-kelas-vokal) · [Scoring V2](#scoring)
+3. Kandidat dapat berasal dari Collections atau karakteristik di luar Collections yang masih aktif dalam retensinya. Untuk bagian rekomendasi, hormati **Don’t recommend this track** dan keluarkan trek yang secara eksplisit dilepas dari Collections sampai pengguna menambahkannya kembali. Recents tetap mencerminkan riwayat. Saat perangkat offline, pilih hanya aset yang bisa dibaca dari download atau cache penuh. Saat online, hasil ranking lokal boleh diputar lewat stream. Periksa kelayakan lagi saat pengguna menekan Play.
+4. Tetapkan urutan usulan dengan tanggal laporan dan identitas mix yang stabil, dengan variasi kecil antarhari. Hilangkan duplikasi YouTube ID antarbagian trek pada tampilan awal dengan memberi prioritas pada Resume dan pilihan untuk diputar ulang. Saat ada perubahan Catalogue, blokir rekomendasi, atau aset hilang, singkirkan pilihan yang sudah tidak layak tanpa mengacak pilihan lain. Perubahan progres playback biasa tidak memicu ranking ulang.
+
+### Alur baca dan performa
+
+Home meminta hasil ringkas secara asinkron. Catalogue, Media Storage, Playback, Events Log, dan Recommendation tetap memiliki data serta aturan domain masing-masing. Kueri agregat memakai rentang tanggal terindeks dan batas hasil. Baca metadata, ketersediaan audio, dan bukti intent secara batch untuk kandidat yang sudah dipilih. Pembacaan tiap database memakai snapshotnya sendiri. Aksi Play memvalidasi kembali hasil yang mungkin berubah setelah Home dirender. Pemuatan Home memakai data lokal yang sudah ada tanpa memulai inferensi, download, atau permintaan radio YouTube.
+
+Tampilkan Recents dan pintasan Catalogue terlebih dahulu. Muat agregat dan ranking yang lebih berat secara terpisah. Simpan hasil sementara untuk navigasi kembali, batalkan atau abaikan respons kedaluwarsa, dan perbarui saat tanggal laporan atau sumber data yang relevan berubah. Ketika agregat belum siap atau pembacaannya gagal, bagian yang bergantung pada statistik menunggu sementara pilihan dari Catalogue dan Playback tetap tersedia.
+
+### Milestone Home dan penerimaan
+
+| Tahap | Hasil dan pemeriksaan |
+| --- | --- |
+| **H1 · Home dari histori dan Catalogue** | Jump back in, On Repeat, Rediscover, dan kartu statistik dasar. Uji unit untuk urutan deterministik, ambang hari, repeat pada satu hari, aksi massal, Undo, serta dua periode mingguan. Uji integrasi IPC dan UI untuk resume, profil baru, histori sedikit, agregat belum siap, koneksi offline, dan navigasi selama pemutaran. |
+| **H2 · Mix personal** | Because You Played… dan pemutaran mix lewat Playback. Uji hasil V1/V2, seed berbeda, kandidat dengan atau tanpa embedding, aset hilang, pengecualian, dan urutan stabil. Lakukan penilaian dengar pada katalog nyata dengan membandingkan mix kemiripan audio saja dan mix dengan penyesuaian V2. Catat kelayakan transisi, relevansi alasan, serta proporsi hasil yang berulang antarmix. |
+| **H3 · Insight genre dan mood** | Kartu tren dengan aturan cakupan. Uji trek hanya Secondary, belum ditag, selesai tanpa tag, beberapa Primary, serta seri dan batas cakupan. Pastikan total waktu dengar tetap sama dan label yang tampil punya dukungan yang cukup. |
+
+Benchmark H1 dan H2 pada aplikasi Windows dengan profil uji berisi 100.000 trek sintetis dan riwayat padat. Catat p50/p95 waktu hingga kartu pertama bisa dipakai, latensi IPC, dan aktivitas UI selama agregasi atau ekstraksi berlangsung. Bandingkan cold start dengan kunjungan ulang, dan pastikan membuka Home atau mengganti tab tidak menunggu ranking. Uji keyboard serta tampilan pada 320, 375, 768, 1024, dan 1920 px.
+
+### Pengembangan berikutnya
+
+Pola per jam atau hari kerja dapat memakai proyeksi ringkas tambahan jika ada kasus penggunaan yang jelas. Agregat harian saat ini tidak menyimpan jam. Retensi raw event 90 hari, agregat harian 18 bulan, dan total seumur hidup tetap berlaku. Behavioral Track Graph dan scoring per section berdasarkan interaksi tidak diperlukan untuk tahap Home ini.
+
+Ukuran keberhasilan saat ini mencakup pemeriksaan relevansi, waktu dengar setelah pilihan yang dapat dikaitkan, dan perubahan keanggotaan yang tercatat. Untuk menghitung rasio rekomendasi Home yang dipilih, tahap berikutnya perlu mencatat kartu yang benar-benar terlihat dan mengaitkan pemilihan dengan bagian, ID mix, YouTube ID, serta aksi Playback. Definisikan kontrak dan retensinya sebelum menambah event. Membuka Home, melihat kartu, atau memulai pekerjaan latar belakang tidak dihitung sebagai playback atau sinyal preferensi.
 
 ## Milestone dan kriteria selesai
 
