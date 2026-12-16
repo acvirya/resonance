@@ -15,8 +15,13 @@ test('Home suggests saved tracks without changing playback until a track is chos
   await expect(saved.getByRole('listitem')).toHaveCount(3);
   await expect(page.getByRole('button', { name: /Resume playback/ })).toHaveCount(0);
   await saved.getByRole('button', { name: 'Play Song 00000' }).click();
-  await expect(page.getByText('Now playing', { exact: true })).toBeVisible();
+  const player = page.getByRole('contentinfo', { name: 'Music player' });
+  await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await expect(page.getByText('Now playing', { exact: true })).toHaveCount(0);
   await expect(saved.getByRole('button', { name: 'Play Song 00000' })).toHaveCount(0);
+  await player.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Resume playback/ })).toHaveCount(0);
 });
 
 test('weekly listening totals remain visible when only genre has enough primary coverage', async ({ page }) => {

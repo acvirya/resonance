@@ -1,27 +1,24 @@
 <script lang="ts">
   import { isTauri } from '@tauri-apps/api/core';
-  import { Compass, Play } from 'lucide-svelte';
+  import { Compass } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
-  import TrackCover from '$lib/components/TrackCover.svelte';
-  import { player } from '$lib/playback/player.svelte';
   import { queue } from '$lib/playback/queue.svelte';
   import HomeTracks from '$lib/recommendation/HomeTracks.svelte';
   import HomeMixes from '$lib/recommendation/HomeMixes.svelte';
   import { home, homeMixKey, homeMixes, listeningTime, pickHomeTracks, rediscoverReason } from '$lib/recommendation/home.svelte';
   import { library } from '$lib/stores/library.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
-  import { preferences } from '$lib/stores/preferences.svelte';
 
   let timestamp = $state(Date.now());
   let loaded = $state(false);
   const day = $derived(new Date(timestamp).toDateString());
   const pinned = $derived(playlists.items.filter((playlist) => playlist.pinned).slice(0, 6));
-  const active = $derived(queue.currentTrack ?? queue.queue[0] ?? null);
   const shelves = $derived.by(() => {
     const seen = new Set<string>();
-    if (active) seen.add(active.youtubeId ?? active.id);
+    const current = queue.currentTrack;
+    if (current) seen.add(current.youtubeId ?? current.id);
     const recent = pickHomeTracks([...library.recentTracks.slice(0, 12), ...(home.catalogue?.recent ?? [])]
       .map((track) => ({ track })), seen);
     const onRepeat = pickHomeTracks((home.listening?.onRepeat ?? []).map((track) => ({ track })), seen);
@@ -71,41 +68,24 @@
 <div class="page-content">
   <PageHeader title="Home" />
   <div class="space-y-6 pb-4">
-    {#if active || shelves.recent.length || pinned.length}
-      {#if active || pinned.length}
-        <section aria-label="Playback and pinned playlists" class="space-y-3">
-          {#if active}
-            <button type="button" class="panel flex w-full min-w-0 items-center gap-3 text-left hover:border-emerald-800 sm:max-w-md"
-              onclick={() => { if (!player.isPlaying) void queue.togglePlay(); }} disabled={player.isPlaying}>
-              <TrackCover track={active} thumbnailWithoutSource />
-              <span class="grid min-w-0 flex-1">
-                <span class="text-xs text-zinc-400">{player.isPlaying ? 'Now playing' : 'Resume playback'}</span>
-                <span class="truncate font-medium">{preferences.displayTitle(active)}</span>
-              </span>
-              {#if !player.isPlaying}<Play class="size-4 shrink-0 text-emerald-400" />{/if}
-            </button>
-          {/if}
-          {#if pinned.length}
-            <ul aria-label="Pinned playlists" class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2">
-              {#each pinned as playlist (playlist.id)}
-                <li class="min-w-0">
-                  <a href={`/playlists/${encodeURIComponent(playlist.id)}`} class="flex items-center gap-3 rounded-lg border border-zinc-800 p-2.5 hover:bg-zinc-900">
-                    <PlaylistCover {playlist} size={40} />
-                    <span class="truncate text-sm font-medium">{playlist.name}</span>
-                  </a>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </section>
-      {/if}
-      <HomeTracks title="Jump back in" items={shelves.recent} />
+    {#if pinned.length}
+      <ul aria-label="Pinned playlists" class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2">
+        {#each pinned as playlist (playlist.id)}
+          <li class="min-w-0">
+            <a href={`/playlists/${encodeURIComponent(playlist.id)}`} class="flex items-center gap-3 rounded-lg border border-zinc-800 p-2.5 hover:bg-zinc-900">
+              <PlaylistCover {playlist} size={40} />
+              <span class="truncate text-sm font-medium">{playlist.name}</span>
+            </a>
+          </li>
+        {/each}
+      </ul>
     {/if}
+    <HomeTracks title="Jump back in" items={shelves.recent} />
     <HomeTracks title="On Repeat" items={shelves.onRepeat} />
     <HomeTracks title="Rediscover Your Collection" items={shelves.rediscover} />
     <HomeMixes {day} {timestamp} seen={shelves.mixPriority} />
     <HomeTracks title="Recently Added" items={shelves.added} />
-    {#if loaded && !active && !pinned.length && !shelves.hasMix && ![shelves.recent, shelves.onRepeat, shelves.rediscover, shelves.added].some((shelf) => shelf.length)}
+    {#if loaded && !pinned.length && !shelves.hasMix && ![shelves.recent, shelves.onRepeat, shelves.rediscover, shelves.added].some((shelf) => shelf.length)}
       <section aria-label="Find music" class="panel flex flex-col items-start gap-3">
         <p class="text-sm text-zinc-400">Find tracks and artists to start listening.</p>
         <a href="/explore" class="button-primary"><Compass class="size-4" />Explore music</a>
