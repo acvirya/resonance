@@ -1,5 +1,5 @@
 import { persistedTrack } from '$lib/services/persisted-track';
-import type { DownloadJob } from './download-job';
+import { FORBIDDEN_COOLDOWN_MS, MAX_FORBIDDEN_RETRIES, type DownloadJob } from './download-job';
 import { storageFailure } from './storage-failure';
 
 export interface DownloadRepository {
@@ -93,6 +93,8 @@ function portableJob(job: DownloadJob) {
     error: job.error,
     percent: Number.isFinite(job.percent) ? job.percent : null,
     networkRetries: job.networkRetries,
+    forbiddenRetries: job.forbiddenRetries,
+    forbiddenUntil: job.forbiddenUntil,
   };
 }
 function complete(tx: IDBTransaction): Promise<void> {
@@ -159,6 +161,14 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
         job.networkRetries! >= 0 &&
         job.networkRetries! <= 3
           ? { networkRetries: job.networkRetries }
+          : {}),
+        ...(Number.isInteger(job.forbiddenRetries) &&
+        job.forbiddenRetries! >= 0 &&
+        job.forbiddenRetries! <= MAX_FORBIDDEN_RETRIES
+          ? { forbiddenRetries: job.forbiddenRetries }
+          : {}),
+        ...(Number.isSafeInteger(job.forbiddenUntil) && job.forbiddenUntil! > Date.now()
+          ? { forbiddenUntil: Math.min(job.forbiddenUntil!, Date.now() + FORBIDDEN_COOLDOWN_MS) }
           : {}),
         ...(typeof job.error === 'string' ? { error: job.error.slice(0, 1000) } : {}),
       },

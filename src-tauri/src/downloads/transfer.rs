@@ -443,6 +443,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn forwards_forbidden_without_trying_another_range() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let requests = count.clone();
+        let (stream, server) = serve(move |_| {
+            requests.fetch_add(1, Ordering::Relaxed);
+            HttpResponse::builder()
+                .status(StatusCode::FORBIDDEN)
+                .body(Body::empty())
+                .unwrap()
+        })
+        .await;
+        let requests = AudioRequests {
+            client: &Client::new(),
+            stream: &stream,
+        };
+        let error = request_audio(&requests).await.unwrap_err();
+        assert!(error.contains("HTTP 403"));
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn incomplete_or_oversized_bodies_leave_no_staged_audio() {
         let root = tempfile::tempdir().unwrap();
         let catalogue = Catalogue::new(root.path()).unwrap();

@@ -68,6 +68,32 @@ test('transient source failures wait and recover on the same durable download jo
   );
 });
 
+test('HTTP 403 shows a cooldown and resumes the same download', async ({ page }) => {
+  await installTauriFixture(page, {
+    downloadFailures: 1,
+    downloadFailureMessage: 'The audio server returned HTTP 403 Forbidden',
+  });
+  await page.clock.install();
+  await page.goto('/collections');
+  await page.getByLabel('Actions for YouTube Fixture', { exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
+  await navigate(page, 'Downloads');
+  await page.getByRole('tab', { name: 'Download History', exact: true }).click();
+  const jobs = page.getByRole('list', { name: 'Download jobs' });
+  await expect(jobs).toContainText('HTTP 403 · Retrying after cooldown');
+  const calls = () =>
+    page.evaluate(() =>
+      (window as any).__calls.filter((call: any) => call.command === 'download_track'),
+    );
+  expect(await calls()).toHaveLength(1);
+  await page.clock.fastForward(60_000);
+  await expect(jobs).toContainText('completed');
+  const transfers = await calls();
+  expect(transfers).toHaveLength(2);
+  expect(transfers[0].args.jobId).toBe(transfers[1].args.jobId);
+  await expect(jobs.getByRole('listitem')).toHaveCount(1);
+});
+
 test('a completed download from a missing catalogue row can be retried after reload', async ({
   page,
 }) => {
@@ -182,7 +208,7 @@ test('removing one waiting track cancels its download plan without stopping othe
         () => (window as any).__calls.filter((c: any) => c.command === 'download_track').length,
       ),
     )
-    .toBe(2);
+    .toBe(1);
   await page.getByLabel('Clear track selection').click();
   await page.getByRole('button', { name: 'Actions for Song 00004', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Remove from collections', exact: true }).click();
@@ -202,7 +228,7 @@ test('removing one waiting track cancels its download plan without stopping othe
   await expect(page.getByLabel('Cancel download Song 00001')).toBeVisible();
   await expect(page.getByLabel('Retry download Song 00004')).toBeVisible();
   const calls = await page.evaluate(() => (window as any).__calls);
-  expect(calls.filter((c: any) => c.command === 'download_track')).toHaveLength(2);
+  expect(calls.filter((c: any) => c.command === 'download_track')).toHaveLength(1);
   const removal = calls.filter(
     (c: any) => c.command === 'track_batch' && c.args.action === 'remove',
   );
@@ -277,7 +303,7 @@ test('playlist downloads share a bounded queue with cancellation, retry, and off
   await expect(page.getByLabel('Delete download Song 0')).toBeEnabled({ timeout: 10000 });
   expect(
     await page.evaluate(() => (window as unknown as { __maxDownloads: number }).__maxDownloads),
-  ).toBe(2);
+  ).toBe(1);
   await page.getByLabel('Delete download Song 0').click();
   await expect(page.getByLabel('Delete download Song 0')).toBeDisabled();
   await page.goto('/collections');

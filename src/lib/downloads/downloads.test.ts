@@ -89,7 +89,7 @@ it('automatically resumes low-disk transfers with the same IDs after the disk ha
     return [];
   });
   const store = new DownloadStore();
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.useFakeTimers();
   const release = store.connectConnectivity();
   try {
     const scan = store.configureAutomatic('favorites');
@@ -103,7 +103,7 @@ it('automatically resumes low-disk transfers with the same IDs after the disk ha
     expect(invoke).toHaveBeenCalledWith('storage_can_resume', { requiredBytes: 300000000 });
     expect(transfer).toHaveBeenCalledTimes(1);
     diskReady = true;
-    await vi.advanceTimersByTimeAsync(10_100);
+    await vi.advanceTimersByTimeAsync(15_100);
     expect(store.jobs.map((job) => job.stage)).toEqual(['completed', 'completed']);
     expect(store.jobIds).toEqual(ids);
     expect(store.storagePaused).toBe(false);
@@ -283,6 +283,116 @@ it('waits without spending retries while offline and cancels pending recovery', 
   } finally {
     connectivity.online = true;
     release();
+    vi.useRealTimers();
+  }
+});
+it('pauses the queue on HTTP 403, retries the same job three times, then advances', async () => {
+  vi.useFakeTimers();
+  try {
+    const next = { ...track, id: 'youtube:12345678901', youtubeId: '12345678901' };
+    library.remember({ ...next, downloaded: false });
+    connectivity.source = 'reachable';
+    vi.mocked(listen).mockResolvedValue(vi.fn());
+    const attempts: { youtubeId: string; jobId: string }[] = [];
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command !== 'download_track') return [];
+      const attempt = args as (typeof attempts)[number];
+      attempts.push(attempt);
+      if (attempt.youtubeId === track.youtubeId) throw 'HTTP Error 403: Forbidden';
+      return { ...next, downloaded: true };
+    });
+    const store = new DownloadStore();
+    const first = store.start(track, false);
+    const second = store.start(next, false);
+    await vi.advanceTimersByTimeAsync(0);
+    const [firstId, secondId] = store.jobIds;
+    for (let retries = 1; retries <= 3; retries++) {
+      expect(store.getJob(firstId)).toMatchObject({ stage: 'cooldown', forbiddenRetries: retries });
+      expect(store.getJob(secondId).stage).toBe('queued');
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(attempts).toHaveLength(retries);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(attempts.at(-1)?.jobId).toBe(firstId);
+    }
+    await first;
+    expect(store.getJob(firstId)).toMatchObject({ stage: 'failed', forbiddenRetries: 3 });
+    expect(connectivity.source).toBe('reachable');
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(attempts).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
+    expect(attempts.map(({ jobId }) => jobId)).toEqual([
+      firstId,
+      firstId,
+      firstId,
+      firstId,
+      secondId,
+    ]);
+    expect(store.getJob(secondId).stage).toBe('completed');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('cancels a forbidden job without lifting the source cooldown', async () => {
+  vi.useFakeTimers();
+  try {
+    const next = { ...track, id: 'youtube:12345678902', youtubeId: '12345678902' };
+    library.remember({ ...next, downloaded: false });
+    vi.mocked(listen).mockResolvedValue(vi.fn());
+    vi.mocked(invoke)
+      .mockRejectedValueOnce('The audio server returned HTTP 403 Forbidden')
+      .mockResolvedValue({ ...next, downloaded: true });
+    const store = new DownloadStore();
+    const done = store.start(track, false);
+    await vi.advanceTimersByTimeAsync(0);
+    const [id] = store.jobIds;
+    expect(store.getJob(id).stage).toBe('cooldown');
+    await store.cancel(id, false);
+    await done;
+    const following = store.start(next, false);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(store.getJob(id).stage).toBe('cancelled');
+    expect(invoke).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await following;
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith(
+      'download_track',
+      expect.objectContaining({ youtubeId: next.youtubeId }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('respects the stored HTTP 403 deadline and attempt count when resuming', async () => {
+  vi.useFakeTimers();
+  try {
+    const store = new DownloadStore({
+      read: async () =>
+        recoverJobs([
+          {
+            jobId: 'persisted',
+            track,
+            stage: 'cooldown',
+            forbiddenRetries: 3,
+            forbiddenUntil: Date.now() + 15_000,
+          },
+        ]),
+      apply: async () => {},
+    });
+    vi.mocked(listen).mockResolvedValue(vi.fn());
+    vi.mocked(invoke).mockRejectedValue('The audio server returned HTTP 403 Forbidden');
+    const resume = store.resumeInterrupted();
+    await vi.advanceTimersByTimeAsync(14_999);
+    await resume;
+    expect(invoke).not.toHaveBeenCalled();
+    expect(store.getJob('persisted').stage).toBe('queued');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(store.getJob('persisted')).toMatchObject({ stage: 'failed', forbiddenRetries: 3 });
+  } finally {
     vi.useRealTimers();
   }
 });
@@ -641,16 +751,29 @@ it('bounds transfers, deduplicates sources, and cancels queued jobs without nati
     id: `youtube:abcdefghij${n}`,
     youtubeId: `abcdefghij${n}`,
   }));
-  await store.startMany([...songs, songs[0]]);
-  expect(pending.size).toBe(2);
-  expect(store.jobs).toHaveLength(4);
-  await store.cancel(store.jobs[2].jobId);
-  pending.get(songs[0].youtubeId)!({ ...songs[0], downloaded: true });
-  await vi.waitFor(() => expect(pending.size).toBe(3));
-  expect(pending.has(songs[2].youtubeId)).toBe(false);
-  pending.get(songs[1].youtubeId)!({ ...songs[1], downloaded: true });
-  pending.get(songs[3].youtubeId)!({ ...songs[3], downloaded: true });
-  await vi.waitFor(() => expect(store.activeCount).toBe(0));
+  for (const song of songs) library.remember({ ...song, downloaded: false });
+  vi.useFakeTimers();
+  try {
+    const batch = store.startMany([...songs, songs[0]]);
+    await vi.advanceTimersByTimeAsync(1);
+    await batch;
+    expect([...pending.keys()]).toEqual([songs[0].youtubeId]);
+    expect(store.jobs).toHaveLength(4);
+    await store.cancel(store.jobs[2].jobId);
+    pending.get(songs[0].youtubeId)!({ ...songs[0], downloaded: true });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(pending.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([...pending.keys()]).toEqual(songs.slice(0, 2).map((song) => song.youtubeId));
+    pending.get(songs[1].youtubeId)!({ ...songs[1], downloaded: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(pending.has(songs[2].youtubeId)).toBe(false);
+    pending.get(songs[3].youtubeId)!({ ...songs[3], downloaded: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.activeCount).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('retries failed transfers and clears history without removing active jobs', async () => {
@@ -862,8 +985,15 @@ it('starts a selection under one durable Undo group and removes its completed ro
   const store = new DownloadStore();
   const other = { ...track, id: 'youtube:abcdefghij0', youtubeId: 'abcdefghij0' };
   library.remember({ ...other, downloaded: false });
-  await store.startSelection([track, other]);
-  await vi.waitFor(() => expect(store.activeCount).toBe(0));
+  vi.useFakeTimers();
+  try {
+    const selection = store.startSelection([track, other]);
+    await vi.advanceTimersByTimeAsync(5001);
+    await selection;
+    expect(store.activeCount).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
   expect(store.jobs).toHaveLength(2);
   expect(vi.mocked(invoke).mock.calls.filter(([c]) => c === 'track_batch')).toHaveLength(1);
   const transfers = vi.mocked(invoke).mock.calls.filter(([c]) => c === 'download_track');

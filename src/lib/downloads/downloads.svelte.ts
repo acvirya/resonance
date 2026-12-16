@@ -1,4 +1,9 @@
-import type { DownloadJob, DownloadProgress } from './download-job';
+import {
+  FORBIDDEN_COOLDOWN_MS,
+  MAX_FORBIDDEN_RETRIES,
+  type DownloadJob,
+  type DownloadProgress,
+} from './download-job';
 import { toasts } from '$lib/stores/toasts.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -15,6 +20,12 @@ import {
   type AutomaticDownloadMode,
   type AutomaticDownloadScope,
 } from './automatic-download';
+
+const TRANSFER_GAP_MS = 5_000;
+
+function isForbiddenResponse(message: string): boolean {
+  return /\b(?:HTTP(?:\s+error)?|status(?:\s+code)?)[\s:]+403\b|\b403\s+Forbidden\b/i.test(message);
+}
 
 export class DownloadStore {
   private order = $state.raw<string[]>([]);
@@ -35,6 +46,9 @@ export class DownloadStore {
   private automaticRescan = false;
   private connectionWaiting = new Set<string>();
   private wakeTimer?: ReturnType<typeof setTimeout>;
+  private transferTimer?: ReturnType<typeof setTimeout>;
+  private nextTransferAt = 0;
+  private forbiddenJobId?: string;
   connectConnectivity(): () => void {
     this.storageWatch = true;
     const release = connectivity.subscribe(() => {
@@ -43,6 +57,7 @@ export class DownloadStore {
     });
     this.scheduleWake();
     this.scheduleStorageProbe();
+    this.pump();
     return () => {
       release();
       this.storageWatch = false;
@@ -50,6 +65,8 @@ export class DownloadStore {
       this.storageTimer = undefined;
       clearTimeout(this.wakeTimer);
       this.wakeTimer = undefined;
+      clearTimeout(this.transferTimer);
+      this.transferTimer = undefined;
     };
   }
   private scheduleWake(): void {
@@ -143,6 +160,8 @@ export class DownloadStore {
       this.connectionWaiting.add(job.jobId);
       this.scheduleWake();
     } else this.connectionWaiting.delete(job.jobId);
+    if (job.stage === 'cooldown') this.forbiddenJobId = job.jobId;
+    else if (this.forbiddenJobId === job.jobId) this.forbiddenJobId = undefined;
     if (job.stage === 'interrupted' && job.storageBlocked) this.storageWaiting.add(job.jobId);
     else this.storageWaiting.delete(job.jobId);
     if (this.terminal(job) && job.stage !== 'interrupted' && !job.cancelledByChange)
@@ -170,6 +189,7 @@ export class DownloadStore {
     this.waiting.delete(id);
     this.automaticWaiting.delete(id);
     this.connectionWaiting.delete(id);
+    if (this.forbiddenJobId === id) this.forbiddenJobId = undefined;
     this.storageWaiting.delete(id);
     this.history.delete(id);
     this.dirty.delete(id);
@@ -208,7 +228,6 @@ export class DownloadStore {
     );
     this.cancellationRetention.set(change.id, { ids, timer });
   }
-  readonly concurrency = 2;
   private running = new Set<string>();
   private started = new Set<string>();
   private cancelled = new Set<string>();
@@ -247,6 +266,9 @@ export class DownloadStore {
       if (!this.repository) return;
       if (!this.restored) {
         const saved = await this.repository.read();
+        for (const job of saved) {
+          this.nextTransferAt = Math.max(this.nextTransferAt, job.forbiddenUntil ?? 0);
+        }
         // Local edits and unsaved jobs take precedence over the durable snapshot.
         const merged = new Map(
           saved.filter((job) => !this.removed.has(job.jobId)).map((job) => [job.jobId, job]),
@@ -766,6 +788,7 @@ export class DownloadStore {
       undoGroupId: preserveGroup ? job.undoGroupId : undefined,
       cancelledByChange: undefined,
       networkRetries: 0,
+      forbiddenRetries: job.stage === 'interrupted' ? job.forbiddenRetries : undefined,
       retryAt: undefined,
     });
     return promise;
@@ -784,18 +807,38 @@ export class DownloadStore {
     void this.persist().catch((error) => toasts.show(error));
   }
   private pump(): void {
-    if (this.suspended || this.storagePaused) return;
+    if (this.suspended || this.storagePaused || this.running.size) return;
+    const delay = this.nextTransferAt - Date.now();
+    if (delay > 0) {
+      if (
+        !this.transferTimer &&
+        (this.waiting.size || this.automaticWaiting.size || this.forbiddenJobId)
+      ) {
+        this.transferTimer = setTimeout(() => {
+          this.transferTimer = undefined;
+          this.pump();
+        }, delay);
+      }
+      return;
+    }
+    if (this.forbiddenJobId && connectivity.online) {
+      const job = this.index.get(this.forbiddenJobId)!;
+      const scope =
+        job.automatic && this.automaticScope !== 'off' ? this.automaticScope : undefined;
+      if ((!job.automatic || scope) && !this.blockedSources.has(job.track.youtubeId!)) {
+        this.beginTransfer(job, scope);
+        return;
+      }
+    }
     this.pumpWaiting(this.waiting);
     if (this.automaticScope && this.automaticScope !== 'off')
       this.pumpWaiting(this.automaticWaiting, this.automaticScope);
   }
   private pumpWaiting(waiting: Set<string>, scope?: AutomaticDownloadScope): void {
-    if (scope && [...this.running].some((id) => this.index.get(id)?.automatic)) return;
+    if (this.running.size) return;
     let moved = 0;
     for (const id of waiting) {
       const job = this.index.get(id)!;
-      if (this.running.size >= this.concurrency) break;
-      if (job.stage !== 'queued' || this.running.has(id)) continue;
       // Any scheduler can wake this queue while its admission write is in flight.
       if (this.repository && this.dirty.has(id)) continue;
       if (this.blockedSources.has(job.track.youtubeId!)) continue;
@@ -807,11 +850,17 @@ export class DownloadStore {
         }
         continue;
       }
-      this.running.add(job.jobId);
-      this.update(job.jobId, { stage: 'preparing' });
-      void this.transfer(job, scope);
-      if (scope) break;
+      this.beginTransfer(job, scope);
+      break;
     }
+  }
+  private beginTransfer(job: DownloadJob, scope?: AutomaticDownloadScope): void {
+    this.running.add(job.jobId);
+    this.update(job.jobId, {
+      stage: 'preparing',
+      error: job.stage === 'cooldown' ? undefined : job.error,
+    });
+    void this.transfer(job, scope);
   }
   private async transfer(job: DownloadJob, automaticScope?: AutomaticDownloadScope): Promise<void> {
     const { jobId, track } = job;
@@ -844,6 +893,7 @@ export class DownloadStore {
         undoGroupId: job.undoGroupId,
         automaticScope,
       });
+      this.nextTransferAt = Date.now() + TRANSFER_GAP_MS;
       library.applyTrack(downloaded);
       this.storageDelay = 5000;
       this.update(jobId, {
@@ -861,8 +911,13 @@ export class DownloadStore {
         automaticScope &&
         matchesDownloadScope(library.snapshot(track), this.automaticScope ?? 'off');
       const storage = storageFailure(e);
-      if (!cancelled && !storage) connectivity.failed(e);
-      const retries = this.index.get(jobId)?.networkRetries ?? 0;
+      const failure = sourceFailure(e);
+      const forbidden = !cancelled && !storage && isForbiddenResponse(message);
+      if (!cancelled && !storage && !forbidden) connectivity.failed(e);
+      const current = this.index.get(jobId);
+      const retries = current?.networkRetries ?? 0;
+      const forbiddenRetries = current?.forbiddenRetries ?? 0;
+      if (forbidden) this.nextTransferAt = Date.now() + FORBIDDEN_COOLDOWN_MS;
       if (!cancelled && storage && (!automaticScope || continueAutomatic)) {
         this.update(jobId, {
           stage: 'interrupted',
@@ -873,24 +928,43 @@ export class DownloadStore {
         });
         this.pauseForStorage();
       } else if (
+        forbidden &&
+        forbiddenRetries < MAX_FORBIDDEN_RETRIES &&
+        (!automaticScope || continueAutomatic)
+      ) {
+        this.update(jobId, {
+          stage: 'cooldown',
+          percent: null,
+          storageBlocked: undefined,
+          error: 'The audio source returned HTTP 403. Retrying after a 60-second cooldown.',
+          forbiddenRetries: forbiddenRetries + 1,
+          forbiddenUntil: this.nextTransferAt,
+        });
+      } else if (
         !cancelled &&
-        sourceFailure(e).retryable &&
+        !forbidden &&
+        failure.retryable &&
         retries < 3 &&
         (!automaticScope || continueAutomatic)
       ) {
         this.update(jobId, {
           stage: 'waiting',
           storageBlocked: undefined,
-          error: sourceFailure(e).message,
+          error: failure.message,
           networkRetries: retries + 1,
           retryAt: Date.now() + [2000, 8000, 30_000][retries],
         });
       } else {
-        if (!cancelled) toasts.show(sourceFailure(e).message);
+        const error =
+          forbidden && forbiddenRetries >= MAX_FORBIDDEN_RETRIES
+            ? 'The audio source still returns HTTP 403 after three retries. You can retry this download manually.'
+            : failure.message;
+        if (!cancelled) toasts.show(error);
         this.update(jobId, {
           stage: cancelled ? 'cancelled' : 'failed',
           storageBlocked: undefined,
-          error: sourceFailure(e).message,
+          error,
+          forbiddenUntil: forbidden ? this.nextTransferAt : undefined,
           retryAt: undefined,
         });
       }
@@ -900,7 +974,8 @@ export class DownloadStore {
       this.started.delete(jobId);
       this.cancelled.delete(jobId);
       this.running.delete(jobId);
-      if (this.index.get(jobId)?.stage !== 'waiting') this.releaseJob(job);
+      if (!['waiting', 'cooldown'].includes(this.index.get(jobId)?.stage ?? ''))
+        this.releaseJob(job);
       // Retention is indexed too: no queue-wide scan after every completed transfer.
       const dropped = new Set<string>();
       while (this.history.size > 200 || (dropped.size > 0 && this.history.size > 100)) {

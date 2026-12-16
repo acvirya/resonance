@@ -1,5 +1,8 @@
 import type { Track } from '$lib/types/music';
 
+export const FORBIDDEN_COOLDOWN_MS = 60_000;
+export const MAX_FORBIDDEN_RETRIES = 3;
+
 export interface DownloadProgress {
   jobId: string;
   percent: number | null;
@@ -16,4 +19,6 @@ export interface DownloadJob extends DownloadProgress {
   filePath?: string;
   networkRetries?: number;
   retryAt?: number;
+  forbiddenRetries?: number;
+  forbiddenUntil?: number;
 }

@@ -91,7 +91,7 @@ impl Downloads {
             catalogue,
             jobs: ActiveTransfers::default(),
             sources: AsyncMutex::default(),
-            slots: Semaphore::new(2),
+            slots: Semaphore::new(1),
         }
     }
 

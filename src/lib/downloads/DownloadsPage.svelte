@@ -128,7 +128,9 @@
                     ? 'Waiting for disk space'
                     : job.stage === 'waiting'
                       ? 'Waiting for connection'
-                      : job.stage}{job.percent === null
+                      : job.stage === 'cooldown'
+                        ? 'HTTP 403 · Retrying after cooldown'
+                        : job.stage}{job.percent === null
                     ? ''
                     : ` · ${job.percent.toFixed(0)}%`}{job.stage === 'failed' && error
                     ? ` · ${error}`

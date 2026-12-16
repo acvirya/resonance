@@ -26,7 +26,10 @@ it('recovers active jobs without signed URLs, paths, stale percentages or duplic
 it('keeps both cancellation history and a resumable job for the same source in either order', () => {
   const cancelled = { jobId: 'old', track, stage: 'cancelling' };
   const retry = { jobId: 'retry', track, stage: 'queued' };
-  for (const entries of [[cancelled, retry], [retry, cancelled]]) {
+  for (const entries of [
+    [cancelled, retry],
+    [retry, cancelled],
+  ]) {
     expect(Object.fromEntries(recoverJobs(entries).map((job) => [job.jobId, job.stage]))).toEqual({
       old: 'cancelled',
       retry: 'interrupted',
@@ -51,7 +54,12 @@ it('retains recent grouped cancellation for Undo but discards expired or malform
 });
 it('preserves automatic job identity and membership when recovering interrupted transfers', () => {
   const [job] = recoverJobs([
-    { jobId: 'auto', track: { ...track, inLibrary: true, isFavorite: true }, automatic: true, stage: 'queued' },
+    {
+      jobId: 'auto',
+      track: { ...track, inLibrary: true, isFavorite: true },
+      automatic: true,
+      stage: 'queued',
+    },
   ]);
   expect(job).toMatchObject({
     jobId: 'auto',
@@ -60,4 +68,12 @@ it('preserves automatic job identity and membership when recovering interrupted 
     track: { inLibrary: true, isFavorite: true },
   });
   expect(job.track.filePath).toBeUndefined();
+});
+
+it('preserves the remaining HTTP 403 cooldown and retry budget on recovery', () => {
+  const forbiddenUntil = Date.now() + 30_000;
+  const [job] = recoverJobs([
+    { jobId: 'retry', track, stage: 'cooldown', forbiddenRetries: 2, forbiddenUntil },
+  ]);
+  expect(job).toMatchObject({ stage: 'interrupted', forbiddenRetries: 2, forbiddenUntil });
 });
