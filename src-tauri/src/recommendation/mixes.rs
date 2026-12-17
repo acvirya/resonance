@@ -8,7 +8,7 @@ use crate::{
     audio_features::{TAG_VERSION, Tier, TrackTags},
     event_log::home as history,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -247,6 +247,7 @@ fn mix_embedding(group: &[&Anchor], candidate: &AudioProfile, config: &Settings)
 
 fn ranked_group(
     pool: &CandidatePool<'_>,
+    snapshot: &Transaction<'_>,
     group: &[&Anchor],
     labels: &[(ThemeLabel, f64)],
     batch: &str,
@@ -287,7 +288,7 @@ fn ranked_group(
         .map(|item| item.id.as_str())
         .collect::<Vec<_>>();
     let history = ranking_history(
-        pool.cat.root(),
+        snapshot,
         &ids,
         pool.timestamp,
         personalization::PLAY_DAYS,
@@ -361,12 +362,12 @@ fn choose(mut ranked: Vec<MixCandidate>) -> Vec<MixCandidate> {
 
 fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
     let mut db = cat.connect()?;
-    if !history::attach(&db, cat.root())? {
+    if !crate::event_log::attach_projection(&db, cat.root())? {
         return Ok(Vec::new());
     }
     let snapshot = db.transaction().map_err(err)?;
     let config = Settings::read(&snapshot)?;
-    if !config.offline_enabled || !history::verified(&snapshot)? {
+    if !config.offline_enabled || !crate::event_log::projection_verified(&snapshot)? {
         return Ok(Vec::new());
     }
     let mut anchors = Vec::new();
@@ -418,7 +419,7 @@ fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
         ids.sort_unstable();
         let id = ids.join(",");
         let labels = theme(group, &anchor_tags);
-        let ranked = ranked_group(&pool, group, &labels, &format!("{today}:{id}"))?;
+        let ranked = ranked_group(&pool, &snapshot, group, &labels, &format!("{today}:{id}"))?;
         for candidate in &ranked {
             let best = best_group
                 .entry(candidate.sha.clone())

@@ -67,11 +67,11 @@ pub(crate) async fn home_listening(
 
 fn listening_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeListening>> {
     let mut db = cat.connect()?;
-    if !history::attach(&db, cat.root())? {
+    if !crate::event_log::attach_projection(&db, cat.root())? {
         return Ok(None);
     }
     let snapshot = db.transaction().map_err(err)?;
-    if !history::verified(&snapshot)? {
+    if !crate::event_log::projection_verified(&snapshot)? {
         return Ok(None);
     }
     let on_repeat = load_tracks(

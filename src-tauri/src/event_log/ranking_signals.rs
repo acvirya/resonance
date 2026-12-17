@@ -1,12 +1,12 @@
 use super::{
     Result,
     aggregation::{recent_days, report_day},
-    open_aggregates,
+    projection_verified,
 };
 use crate::persistence::err;
 use chrono::NaiveDate;
 use rusqlite::params;
-use std::{collections::HashMap, path::Path};
+use std::collections::HashMap;
 
 pub(crate) enum MembershipScope {
     Collection,
@@ -36,37 +36,28 @@ pub(crate) struct RankingHistory {
     pub transitions: Vec<MembershipTransition>,
 }
 
-/// Read the projected listening signals for one batch from a single WAL snapshot.
+/// Read projected listening signals from the caller's attached read snapshot.
 pub(crate) fn ranking_history(
-    root: &Path,
+    db: &rusqlite::Transaction<'_>,
     ids: &[&str],
     timestamp: i64,
     play_days: u64,
     transition_cutoff: i64,
 ) -> Result<Option<HashMap<String, RankingHistory>>> {
-    let mut db = open_aggregates(root)?;
-    let tx = db.transaction().map_err(err)?;
-    let ready: bool = tx
-        .query_row(
-            "SELECT verified_at IS NOT NULL FROM aggregation_state",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if !ready {
+    if !projection_verified(db)? {
         return Ok(None);
     }
     let ids = serde_json::to_string(ids).map_err(err)?;
-    let mut query = tx.prepare("SELECT i.value,coalesce(l.last_played_at,0),
-        coalesce((SELECT sum(outcome) FROM (SELECT outcome FROM playback_session_state s
+    let mut query = db.prepare("SELECT i.value,coalesce(l.last_played_at,0),
+        coalesce((SELECT sum(outcome) FROM (SELECT outcome FROM events_db.playback_session_state s
           WHERE s.youtube_id=i.value AND s.start_at IS NOT NULL AND s.ended IS NOT NULL
           ORDER BY s.start_at DESC,s.start_seq DESC LIMIT 3)),0),
-        coalesce((SELECT outcome FROM playback_session_state s WHERE s.youtube_id=i.value AND s.start_at IS NOT NULL
+        coalesce((SELECT outcome FROM events_db.playback_session_state s WHERE s.youtube_id=i.value AND s.start_at IS NOT NULL
           AND s.ended IS NOT NULL AND s.estimated=0 AND (s.ended='completed' OR (s.ended='skipped' AND s.manual_skip=1))
           ORDER BY s.start_at DESC,s.start_seq DESC LIMIT 1),0),
-        coalesce((SELECT sum(weight) FROM track_queue_summary WHERE youtube_id=i.value),0),
+        coalesce((SELECT sum(weight) FROM events_db.track_queue_summary WHERE youtube_id=i.value),0),
         coalesce(l.play_starts,0)
-        FROM json_each(?1) i LEFT JOIN track_stats_lifetime l ON l.youtube_id=i.value").map_err(err)?;
+        FROM json_each(?1) i LEFT JOIN events_db.track_stats_lifetime l ON l.youtube_id=i.value").map_err(err)?;
     let mut history = query
         .query_map([&ids], |row| {
             Ok((
@@ -85,8 +76,14 @@ pub(crate) fn ranking_history(
         .collect::<rusqlite::Result<HashMap<String, RankingHistory>>>()
         .map_err(err)?;
     let today = report_day(timestamp);
-    let mut query = tx.prepare("SELECT d.youtube_id,d.report_day,d.qualified_plays FROM json_each(?1) ids
-        JOIN track_stats_daily d ON d.youtube_id=ids.value WHERE d.report_day BETWEEN ?2 AND ?3 AND d.qualified_plays>0").map_err(err)?;
+    let mut query = db
+        .prepare(
+            "SELECT d.youtube_id,d.report_day,d.qualified_plays FROM json_each(?1) ids
+        JOIN events_db.track_stats_daily d ON d.youtube_id=ids.value
+        WHERE d.report_day BETWEEN ?2 AND ?3 AND d.qualified_plays>0
+        ORDER BY d.youtube_id,d.report_day",
+        )
+        .map_err(err)?;
     let mut rows = query
         .query(params![
             ids,
@@ -107,11 +104,11 @@ pub(crate) fn ranking_history(
             });
         }
     }
-    let mut query = tx.prepare("SELECT youtube_id,scope,occurred_at,direction FROM (
-        SELECT youtube_id,scope,occurred_at,direction,row_number() OVER (
+    let mut query = db.prepare("SELECT youtube_id,scope,occurred_at,direction FROM (
+        SELECT youtube_id,scope,reference,occurred_at,direction,row_number() OVER (
           PARTITION BY youtube_id,scope,reference ORDER BY occurred_at DESC,sequence DESC) AS position
-        FROM json_each(?1) ids JOIN track_transitions ON youtube_id=ids.value WHERE occurred_at>?2
-        ) WHERE position=1").map_err(err)?;
+        FROM json_each(?1) ids JOIN events_db.track_transitions ON youtube_id=ids.value WHERE occurred_at>?2
+        ) WHERE position=1 ORDER BY youtube_id,scope,reference").map_err(err)?;
     let mut rows = query.query(params![ids, transition_cutoff]).map_err(err)?;
     while let Some(row) = rows.next().map_err(err)? {
         let id: String = row.get(0).map_err(err)?;
@@ -135,18 +132,25 @@ pub(crate) fn ranking_history(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{catalogue::Catalogue, event_log::EventLog};
+    use crate::{
+        catalogue::Catalogue,
+        event_log::{EventLog, attach_projection},
+    };
 
     #[test]
     fn reads_only_verified_history_with_the_requested_windows() {
         let root = tempfile::tempdir().unwrap();
-        Catalogue::new(root.path()).unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
         let log = EventLog::new(root.path()).unwrap();
         let db = log.connect().unwrap();
         let timestamp = 1_800_000_000_000_i64;
         let day = 86_400_000_i64;
         let ids = ["track", "no-history"];
-        let read = || ranking_history(root.path(), &ids, timestamp, 3, timestamp - 10 * day);
+        let mut reader = cat.connect().unwrap();
+        assert!(attach_projection(&reader, root.path()).unwrap());
+        let read = |snapshot: &rusqlite::Transaction<'_>| {
+            ranking_history(snapshot, &ids, timestamp, 3, timestamp - 10 * day)
+        };
 
         db.execute_batch(
             "INSERT INTO playback_session_state
@@ -179,11 +183,15 @@ mod tests {
             params![timestamp - 10 * day, timestamp - day],
         )
         .unwrap();
-        assert!(read().unwrap().is_none());
+        let snapshot = reader.transaction().unwrap();
+        assert!(read(&snapshot).unwrap().is_none());
 
         db.execute("UPDATE aggregation_state SET verified_at=?1", [timestamp])
             .unwrap();
-        let history = read().unwrap().unwrap();
+        assert!(read(&snapshot).unwrap().is_none());
+        drop(snapshot);
+        let snapshot = reader.transaction().unwrap();
+        let history = read(&snapshot).unwrap().unwrap();
         let track = &history["track"];
         assert_eq!(track.last_played, timestamp - day);
         assert_eq!(track.recent_outcomes, 0);
@@ -204,5 +212,20 @@ mod tests {
             matches!(transition.scope, MembershipScope::Playlist) && transition.direction == 1
         }));
         assert_eq!(history["no-history"].last_played, 0);
+
+        db.execute(
+            "UPDATE track_stats_lifetime SET last_played_at=?1",
+            [timestamp],
+        )
+        .unwrap();
+        assert_eq!(
+            read(&snapshot).unwrap().unwrap()["track"].last_played,
+            timestamp - day
+        );
+        drop(snapshot);
+        assert_eq!(
+            read(&reader.transaction().unwrap()).unwrap().unwrap()["track"].last_played,
+            timestamp
+        );
     }
 }

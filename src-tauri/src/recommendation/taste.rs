@@ -77,17 +77,17 @@ pub(crate) async fn home_taste(
 
 fn taste_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeTaste>> {
     let mut db = cat.connect()?;
-    if !history::attach(&db, cat.root())? {
+    if !crate::event_log::attach_projection(&db, cat.root())? {
         return Ok(None);
     }
     let snapshot = db.transaction().map_err(err)?;
-    if !history::verified(&snapshot)? {
+    if !crate::event_log::projection_verified(&snapshot)? {
         return Ok(None);
     }
     let (monday, today) = history::week_bounds(timestamp);
     let mut statement = snapshot.prepare(
         "WITH listening AS (
-           SELECT youtube_id,sum(listened_ms) AS listened_ms FROM home_events.track_stats_daily
+           SELECT youtube_id,sum(listened_ms) AS listened_ms FROM events_db.track_stats_daily
            WHERE report_day BETWEEN ?1 AND ?2 AND listened_ms>0 GROUP BY youtube_id
          ) SELECT d.listened_ms,f.tags FROM listening d
          LEFT JOIN tracks t ON t.youtube_id=d.youtube_id AND t.removed=0

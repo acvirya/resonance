@@ -7,12 +7,12 @@ pub(crate) mod taste;
 use crate::{
     audio_features::{PROFILE, Section, Settings, Tier, decode_sections},
     catalogue::Catalogue,
-    event_log::ranking_history,
+    event_log::{attach_projection, ranking_history},
     models::Track,
     persistence::{err, now},
 };
 use personalization::Signals;
-use rusqlite::{Connection, OptionalExtension, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, named_params, params};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -234,6 +234,8 @@ fn rank_batch(
     batch: &str,
 ) -> Result<LocalResponse> {
     let mut db = cat.connect()?;
+    // History is optional for Up Next. If attachment fails, scoring falls back to audio.
+    let _ = attach_projection(&db, cat.root());
     // Extraction and catalogue edits can commit while we score. Use one WAL
     // read snapshot for settings, feature links, exclusions and track metadata.
     let snapshot = db.transaction().map_err(err)?;
@@ -242,7 +244,7 @@ fn rank_batch(
 
 fn rank_snapshot(
     cat: &Catalogue,
-    db: &Connection,
+    db: &Transaction<'_>,
     seed: &str,
     mut excluded: Vec<String>,
     online: bool,
@@ -281,7 +283,7 @@ fn rank_snapshot(
         let ids: Vec<&str> = ranked.iter().map(|entry| entry.id.as_str()).collect();
         // Playback can continue using audio similarity while the event database is being prepared.
         if let Ok(Some(history)) = ranking_history(
-            cat.root(),
+            db,
             &ids,
             timestamp,
             personalization::PLAY_DAYS,

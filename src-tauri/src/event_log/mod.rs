@@ -459,14 +459,26 @@ impl EventLog {
     }
 }
 
-fn open_aggregates(root: &Path) -> Result<Connection> {
-    let db = Connection::open_with_flags(
-        root.join("data/events.db"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+/// Attach the Events Log read-only so a caller can reuse one listening snapshot.
+pub(crate) fn attach_projection(db: &Connection, root: &Path) -> Result<bool> {
+    let file = root.join("data/events.db");
+    if !file.is_file() {
+        return Ok(false);
+    }
+    let mut uri = tauri::Url::from_file_path(file).map_err(|_| "Invalid history database path")?;
+    uri.set_query(Some("mode=ro"));
+    db.execute("ATTACH DATABASE ?1 AS events_db", [uri.as_str()])
+        .map_err(err)?;
+    Ok(true)
+}
+
+pub(crate) fn projection_verified(db: &Connection) -> Result<bool> {
+    db.query_row(
+        "SELECT verified_at IS NOT NULL FROM events_db.aggregation_state",
+        [],
+        |r| r.get(0),
     )
-    .map_err(err)?;
-    db.busy_timeout(Duration::from_secs(1)).map_err(err)?;
-    Ok(db)
+    .map_err(err)
 }
 
 pub(crate) fn start_publisher(app: tauri::AppHandle) {
