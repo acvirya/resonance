@@ -121,6 +121,8 @@ mod tests {
             let db = EventLog::new(root.path()).unwrap().connect().unwrap();
             db.execute_batch(
                 "ALTER TABLE aggregation_state DROP COLUMN maintenance_error;
+                 ALTER TABLE aggregation_state DROP COLUMN history_id;
+                 ALTER TABLE aggregation_state DROP COLUMN daily_pruned_before;
                  DROP INDEX queued_autoplay_expiry;
                  PRAGMA user_version=2;",
             )

@@ -6,7 +6,8 @@ CREATE TABLE aggregation_state (
     next_maintenance INTEGER NOT NULL DEFAULT 0,
     maintenance_error TEXT,
     raw_pruned_before INTEGER NOT NULL DEFAULT 0,
-    history_id TEXT NOT NULL DEFAULT ''
+    history_id TEXT NOT NULL DEFAULT '',
+    daily_pruned_before TEXT NOT NULL DEFAULT ''
 );
 INSERT INTO aggregation_state(singleton,metrics_version) VALUES (1,1);
 

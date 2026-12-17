@@ -1,5 +1,5 @@
 use super::{Event, EventLog, Result, read_event};
-use crate::persistence::{err, now};
+use crate::persistence::err;
 use chrono::{DateTime, Days, Local, Months, NaiveDate};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -287,11 +287,11 @@ fn apply(db: &Connection, event: &Event, daily: &str) -> Result<()> {
 impl EventLog {
     pub(super) fn aggregate(&self) -> Result<bool> {
         let mut db = self.connect()?;
-        aggregate_batch(&mut db, now())
+        aggregate_batch(&mut db)
     }
 }
 
-pub(super) fn aggregate_batch(db: &mut Connection, timestamp: i64) -> Result<bool> {
+pub(super) fn aggregate_batch(db: &mut Connection) -> Result<bool> {
     let pending: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE sequence>(SELECT cursor FROM aggregation_state))",
         [], |row| row.get(0)).map_err(err)?;
     if !pending {
@@ -300,8 +300,12 @@ pub(super) fn aggregate_batch(db: &mut Connection, timestamp: i64) -> Result<boo
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let cursor: i64 = tx
-        .query_row("SELECT cursor FROM aggregation_state", [], |r| r.get(0))
+    let (cursor, daily): (i64, String) = tx
+        .query_row(
+            "SELECT cursor,daily_pruned_before FROM aggregation_state",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .map_err(err)?;
     let rows = tx.prepare("SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
         FROM events WHERE sequence>?1 ORDER BY sequence LIMIT ?2").map_err(err)?
@@ -311,7 +315,6 @@ pub(super) fn aggregate_batch(db: &mut Connection, timestamp: i64) -> Result<boo
             Ok((row.get::<_,i64>(0)?, None))
         }).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     if let Some((last, _)) = rows.last() {
-        let daily = daily_cutoff(timestamp).to_string();
         for (_, event) in &rows {
             if let Some(event) = event {
                 apply(&tx, event, &daily)?;

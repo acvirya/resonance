@@ -1,4 +1,6 @@
-WITH facts AS (
+WITH daily_boundary AS (
+    SELECT max(daily_pruned_before,?1) AS day FROM source.aggregation_state
+), facts AS (
     SELECT youtube_id,report_day,start_at,
         coalesce(played_ms,0) AS listened_ms,
         (coalesce(ended,'')='completed' AND NOT estimated) AS completed,
@@ -12,7 +14,7 @@ WITH facts AS (
     FROM facts GROUP BY youtube_id
 ), daily AS (
     SELECT report_day,youtube_id,count(*),sum(listened_ms),sum(completed),sum(skipped),sum(failed),sum(completed+skipped),sum(qualified),max(start_at)
-    FROM facts WHERE report_day>=?1 GROUP BY report_day,youtube_id
+    FROM facts WHERE report_day>=(SELECT day FROM daily_boundary) GROUP BY report_day,youtube_id
 ), raw_starts AS (
     SELECT DISTINCT json_extract(payload,'$.playbackSessionId'),youtube_id
     FROM source.events WHERE event_type='playback_start' AND youtube_id IS NOT NULL
@@ -41,5 +43,5 @@ SELECT NOT EXISTS(SELECT * FROM raw_starts EXCEPT SELECT * FROM recorded)
         EXCEPT SELECT session_id,occurred_at,reason,played_ms,estimated FROM raw_ends WHERE position=1)
    AND NOT EXISTS(SELECT * FROM lifetime EXCEPT SELECT * FROM source.track_stats_lifetime)
    AND NOT EXISTS(SELECT * FROM source.track_stats_lifetime EXCEPT SELECT * FROM lifetime)
-   AND NOT EXISTS(SELECT * FROM daily EXCEPT SELECT * FROM source.track_stats_daily WHERE report_day>=?1)
-   AND NOT EXISTS(SELECT * FROM source.track_stats_daily WHERE report_day>=?1 EXCEPT SELECT * FROM daily);
+   AND NOT EXISTS(SELECT * FROM daily EXCEPT SELECT * FROM source.track_stats_daily WHERE report_day>=(SELECT day FROM daily_boundary))
+   AND NOT EXISTS(SELECT * FROM source.track_stats_daily WHERE report_day>=(SELECT day FROM daily_boundary) EXCEPT SELECT * FROM daily);

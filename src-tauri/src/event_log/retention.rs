@@ -6,10 +6,10 @@ use crate::persistence::{err, now};
 use rusqlite::{Connection, TransactionBehavior, params};
 use std::{collections::HashSet, path::Path};
 
-const RAW_AGE: i64 = 90 * DAY_MS;
+pub(super) const RAW_AGE: i64 = 90 * DAY_MS;
 const BATCH: i64 = 256;
 const BACKUP_ID: i32 = 0x5241_4747;
-const BACKUP_VERSION: i32 = 2;
+const BACKUP_VERSION: i32 = 3;
 const PROJECTIONS: &[&str] = &[
     "track_stats_daily",
     "track_stats_lifetime",
@@ -19,7 +19,7 @@ const PROJECTIONS: &[&str] = &[
     "track_transitions",
     "aggregation_state",
 ];
-const STATE_COLUMNS: &str = "singleton,metrics_version,cursor,verified_at,next_maintenance,maintenance_error,raw_pruned_before,history_id";
+const STATE_COLUMNS: &str = "singleton,metrics_version,cursor,verified_at,next_maintenance,maintenance_error,raw_pruned_before,history_id,daily_pruned_before";
 const PREFERENCES: &str = "CREATE TABLE recommendation_exclusions(youtube_id TEXT PRIMARY KEY, changed_at INTEGER NOT NULL) WITHOUT ROWID";
 
 pub(super) fn raw_cutoff(db: &Connection) -> Result<i64> {
@@ -157,7 +157,7 @@ fn check_existing_backup(
         .map_err(err)?;
     let identity = match version {
         1 => "NULL",
-        BACKUP_VERSION => "history_id",
+        2 | BACKUP_VERSION => "history_id",
         _ => {
             return Err(format!(
                 "Unsupported listening statistics backup version {version}"
@@ -292,11 +292,14 @@ pub(super) fn prune_batch(
         // will take a fresh snapshot before removing any of those contributions.
         return Ok(false);
     }
-    tx.execute(
-        "UPDATE aggregation_state SET raw_pruned_before=max(raw_pruned_before,?1)",
-        [raw],
-    )
-    .map_err(err)?;
+    let daily: String = tx
+        .query_row(
+            "UPDATE aggregation_state SET raw_pruned_before=max(raw_pruned_before,?1),
+         daily_pruned_before=max(daily_pruned_before,?2) RETURNING daily_pruned_before",
+            params![raw, daily],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
     let actions = tx.prepare("DELETE FROM events WHERE sequence IN (
         SELECT sequence FROM events WHERE occurred_at<?1 AND sequence<=?2 ORDER BY occurred_at,sequence LIMIT ?3
         ) RETURNING action_id").map_err(err)?.query_map(params![raw,backed_up_through,BATCH], |r| r.get::<_,String>(0))

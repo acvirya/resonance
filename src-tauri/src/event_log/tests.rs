@@ -195,8 +195,8 @@ fn aggregates_session_deltas_and_prunes_only_after_restorable_backup() {
         [start_at],
     )
     .unwrap();
-    aggregation::aggregate_batch(&mut db, timestamp).unwrap();
-    aggregation::aggregate_batch(&mut db, timestamp).unwrap();
+    aggregation::aggregate_batch(&mut db).unwrap();
+    aggregation::aggregate_batch(&mut db).unwrap();
     let stats = |db: &Connection| {
         db.query_row(
             "SELECT play_starts,listened_ms,manual_skips,evaluable_sessions,qualified_plays
@@ -286,11 +286,11 @@ fn retention_rebacks_up_if_the_projection_advanced_or_maintenance_was_interrupte
         .unwrap();
     };
     insert(&db, "covered");
-    aggregation::aggregate_batch(&mut db, timestamp).unwrap();
+    aggregation::aggregate_batch(&mut db).unwrap();
     retention::maintain(&mut db, &path, timestamp).unwrap();
 
     insert(&db, "newer-than-backup");
-    aggregation::aggregate_batch(&mut db, timestamp).unwrap();
+    aggregation::aggregate_batch(&mut db).unwrap();
 
     let timestamp = timestamp + 2 * aggregation::DAY_MS;
     assert!(!retention::prune_batch(&mut db, 1, timestamp).unwrap());
@@ -319,6 +319,56 @@ fn retention_rebacks_up_if_the_projection_advanced_or_maintenance_was_interrupte
         db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
             .unwrap(),
         0
+    );
+}
+
+#[test]
+fn late_session_end_updates_lifetime_without_recreating_pruned_daily_totals() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let mut db = log.connect().unwrap();
+    let path = root.path().join("data/test-backup.db");
+    let start = start_event();
+    let mut end = start.payload.clone();
+    end["reason"] = json!("completed");
+    end["playedMs"] = json!(30000);
+    let timestamp = start.occurred_at;
+    log.append(vec![start]).unwrap();
+    log.publish().unwrap();
+    aggregation::aggregate_batch(&mut db).unwrap();
+    let daily_count = |db: &Connection| {
+        db.query_row("SELECT count(*) FROM track_stats_daily", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(daily_count(&db), 1);
+
+    let in_the_future = timestamp + 600 * aggregation::DAY_MS;
+    retention::maintain(&mut db, &path, in_the_future).unwrap();
+    assert_eq!(daily_count(&db), 0);
+
+    db.execute(
+        "INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
+         VALUES('late','late','playback_end','automatic',?1,?2)",
+        params![in_the_future, end.to_string()],
+    )
+    .unwrap();
+    aggregation::aggregate_batch(&mut db).unwrap();
+    assert_eq!(daily_count(&db), 0);
+    assert_eq!(
+        db.query_row(
+            "SELECT play_starts,listened_ms,natural_completions FROM track_stats_lifetime",
+            [],
+            |row| Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?
+            )),
+        )
+        .unwrap(),
+        (1, 30000, 1)
     );
 }
 
@@ -382,7 +432,9 @@ fn upgrades_v3_history_and_its_verified_v1_backup_without_resetting_totals() {
     let mut db = log.connect().unwrap();
     retention::maintain(&mut db, &path, timestamp).unwrap();
     db.execute_batch(
-        "ALTER TABLE aggregation_state DROP COLUMN history_id; PRAGMA user_version=3;",
+        "ALTER TABLE aggregation_state DROP COLUMN history_id;
+         ALTER TABLE aggregation_state DROP COLUMN daily_pruned_before;
+         PRAGMA user_version=3;",
     )
     .unwrap();
     Connection::open(&path)

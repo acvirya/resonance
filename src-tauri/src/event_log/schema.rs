@@ -1,8 +1,8 @@
 use super::Result;
-use crate::persistence::err;
+use crate::persistence::{err, now};
 use rusqlite::{Connection, TransactionBehavior};
 
-pub(super) const VERSION: i64 = 4;
+pub(super) const VERSION: i64 = 5;
 
 pub(super) fn migrate(db: &mut Connection) -> Result<()> {
     let pages: i64 = db
@@ -21,7 +21,7 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
         .map_err(err)?;
     match version {
         VERSION => return tx.commit().map_err(err),
-        3 => (),
+        3 | 4 => (),
         2 => upgrade_aggregation_state(&tx)?,
         0 | 1 => {
             if version == 0 {
@@ -45,6 +45,21 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
         [uuid::Uuid::new_v4().to_string()],
     )
     .map_err(err)?;
+    if !has_state_column(&tx, "daily_pruned_before")? {
+        tx.execute_batch(
+            "ALTER TABLE aggregation_state ADD COLUMN daily_pruned_before TEXT NOT NULL DEFAULT ''",
+        )
+        .map_err(err)?;
+        let raw_cutoff = super::retention::raw_cutoff(&tx)?;
+        // Older projections omitted already-expired days during backfill.
+        // Keep that lower bound when replaying late events after migration.
+        let timestamp = now().max(raw_cutoff.saturating_add(super::retention::RAW_AGE));
+        tx.execute(
+            "UPDATE aggregation_state SET daily_pruned_before=?1",
+            [super::aggregation::daily_cutoff(timestamp).to_string()],
+        )
+        .map_err(err)?;
+    }
     tx.pragma_update(None, "user_version", VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)
@@ -96,6 +111,8 @@ mod tests {
              ALTER TABLE aggregation_state DROP COLUMN next_maintenance;
              ALTER TABLE aggregation_state DROP COLUMN raw_pruned_before;
              ALTER TABLE aggregation_state DROP COLUMN maintenance_error;
+             ALTER TABLE aggregation_state DROP COLUMN history_id;
+             ALTER TABLE aggregation_state DROP COLUMN daily_pruned_before;
              UPDATE aggregation_state SET cursor=42;
              PRAGMA user_version=2;",
         )
