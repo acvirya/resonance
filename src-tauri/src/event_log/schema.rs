@@ -2,7 +2,7 @@ use super::Result;
 use crate::persistence::err;
 use rusqlite::{Connection, TransactionBehavior};
 
-pub(super) const VERSION: i64 = 3;
+pub(super) const VERSION: i64 = 4;
 
 pub(super) fn migrate(db: &mut Connection) -> Result<()> {
     let pages: i64 = db
@@ -21,6 +21,7 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
         .map_err(err)?;
     match version {
         VERSION => return tx.commit().map_err(err),
+        3 => (),
         2 => upgrade_aggregation_state(&tx)?,
         0 | 1 => {
             if version == 0 {
@@ -33,9 +34,29 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
         }
         _ => return Err(format!("Unsupported Events Log database version {version}")),
     }
+    if !has_state_column(&tx, "history_id")? {
+        tx.execute_batch(
+            "ALTER TABLE aggregation_state ADD COLUMN history_id TEXT NOT NULL DEFAULT ''",
+        )
+        .map_err(err)?;
+    }
+    tx.execute(
+        "UPDATE aggregation_state SET history_id=?1 WHERE history_id=''",
+        [uuid::Uuid::new_v4().to_string()],
+    )
+    .map_err(err)?;
     tx.pragma_update(None, "user_version", VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)
+}
+
+fn has_state_column(db: &Connection, name: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('aggregation_state') WHERE name=?1)",
+        [name],
+        |row| row.get(0),
+    )
+    .map_err(err)
 }
 
 fn upgrade_aggregation_state(db: &Connection) -> Result<()> {
@@ -46,14 +67,7 @@ fn upgrade_aggregation_state(db: &Connection) -> Result<()> {
         ("maintenance_error", "TEXT"),
         ("raw_pruned_before", "INTEGER NOT NULL DEFAULT 0"),
     ] {
-        let exists: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('aggregation_state') WHERE name=?1)",
-                [column],
-                |row| row.get(0),
-            )
-            .map_err(err)?;
-        if !exists {
+        if !has_state_column(db, column)? {
             db.execute(
                 &format!("ALTER TABLE aggregation_state ADD COLUMN {column} {declaration}"),
                 [],

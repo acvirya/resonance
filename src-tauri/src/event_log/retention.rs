@@ -9,6 +9,7 @@ use std::{collections::HashSet, path::Path};
 const RAW_AGE: i64 = 90 * DAY_MS;
 const BATCH: i64 = 256;
 const BACKUP_ID: i32 = 0x5241_4747;
+const BACKUP_VERSION: i32 = 2;
 const PROJECTIONS: &[&str] = &[
     "track_stats_daily",
     "track_stats_lifetime",
@@ -18,7 +19,7 @@ const PROJECTIONS: &[&str] = &[
     "track_transitions",
     "aggregation_state",
 ];
-const STATE_COLUMNS: &str = "singleton,metrics_version,cursor,verified_at,next_maintenance,maintenance_error,raw_pruned_before";
+const STATE_COLUMNS: &str = "singleton,metrics_version,cursor,verified_at,next_maintenance,maintenance_error,raw_pruned_before,history_id";
 const PREFERENCES: &str = "CREATE TABLE recommendation_exclusions(youtube_id TEXT PRIMARY KEY, changed_at INTEGER NOT NULL) WITHOUT ROWID";
 
 pub(super) fn raw_cutoff(db: &Connection) -> Result<i64> {
@@ -103,7 +104,7 @@ fn restored_copy(path: &Path) -> Result<()> {
         })
         .map_err(err)?,
     );
-    if version != (BACKUP_ID, 1, "ok".into()) {
+    if version != (BACKUP_ID, BACKUP_VERSION, "ok".into()) {
         return Err("Listening statistics backup failed its integrity check".into());
     }
     copy_projections(&tx, "backup")?;
@@ -126,25 +127,70 @@ fn copy_preferences(db: &Connection, source: &str) -> Result<()> {
     Ok(())
 }
 
-fn backup_cursor(path: &Path) -> Result<i64> {
+fn matching_backup_cursor(
+    path: &Path,
+    history_id: &str,
+    cursor: i64,
+    verified: Option<i64>,
+) -> Result<Option<i64>> {
+    if !path.try_exists().map_err(err)? {
+        return Ok(None);
+    }
     let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(err)?;
-    let (application, version, cursor) = db
+    let application = db.pragma_query_value(None, "application_id", |row| row.get::<_, i32>(0));
+    match application {
+        Ok(BACKUP_ID) => (),
+        Ok(_) => return Ok(None),
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if matches!(
+                error.code,
+                rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(err(error)),
+    }
+    let version = db
+        .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
+        .map_err(err)?;
+    let identity = match version {
+        1 => "NULL",
+        BACKUP_VERSION => "history_id",
+        _ => {
+            return Err(format!(
+                "Unsupported listening statistics backup version {version}"
+            ));
+        }
+    };
+    let (saved_cursor, saved_verified, saved_id): (i64, Option<i64>, Option<String>) = db
         .query_row(
-            "SELECT (SELECT application_id FROM pragma_application_id),
-                (SELECT user_version FROM pragma_user_version),cursor
-         FROM aggregation_state WHERE singleton=1",
+            &format!(
+                "SELECT cursor,verified_at,{identity} FROM aggregation_state WHERE singleton=1"
+            ),
             [],
-            |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?, r.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(err)?;
-    if (application, version) != (BACKUP_ID, 1) {
-        return Err("Unrecognized listening statistics backup".into());
+    if saved_cursor > cursor {
+        return Err(
+            "The listening history backup contains newer events than the current database.".into(),
+        );
     }
-    Ok(cursor)
+    // Legacy backups share the timestamp of the live history's first verification.
+    let same_history = saved_id.as_deref().map_or_else(
+        || verified.is_some() && saved_verified == verified,
+        |id| id == history_id,
+    );
+    if !same_history {
+        return Err("The listening history backup belongs to a different history database.".into());
+    }
+    // An old backup can be upgraded, but must not authorize resumed pruning.
+    Ok((version == BACKUP_VERSION).then_some(saved_cursor))
 }
 
-fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result<i64> {
+fn backup(source: &Path, path: &Path, timestamp: i64) -> Result<i64> {
     let temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing database folder")?)
         .map_err(err)?;
     let mut db = Connection::open(temp.path()).map_err(err)?;
@@ -158,17 +204,15 @@ fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result
     )
     .map_err(err)?;
     let tx = db.transaction().map_err(err)?;
-    let cursor: i64 = tx
-        .query_row("SELECT cursor FROM source.aggregation_state", [], |row| {
-            row.get(0)
-        })
+    let (cursor, verified, history_id): (i64, Option<i64>, String) = tx
+        .query_row(
+            "SELECT cursor,verified_at,history_id FROM source.aggregation_state",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
         .map_err(err)?;
-    if backup_cursor(path).is_ok_and(|saved| saved > cursor) {
-        return Err(
-            "The listening history backup contains newer events than the current database.".into(),
-        );
-    }
-    if first_run {
+    matching_backup_cursor(path, &history_id, cursor, verified)?;
+    if verified.is_none() {
         let verified: bool = tx
             .query_row(
                 include_str!("verify_aggregation.sql"),
@@ -184,7 +228,8 @@ fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result
     }
     tx.pragma_update(None, "application_id", BACKUP_ID)
         .map_err(err)?;
-    tx.pragma_update(None, "user_version", 1).map_err(err)?;
+    tx.pragma_update(None, "user_version", BACKUP_VERSION)
+        .map_err(err)?;
     copy_projections(&tx, "source")?;
     copy_preferences(&tx, "catalogue")?;
     tx.execute(
@@ -201,20 +246,20 @@ fn backup(source: &Path, path: &Path, first_run: bool, timestamp: i64) -> Result
 }
 
 pub(super) fn maintain(db: &mut Connection, path: &Path, timestamp: i64) -> Result<bool> {
-    let (cursor, verified, next): (i64, Option<i64>, i64) = db
+    let (cursor, verified, next, history_id): (i64, Option<i64>, i64, String) = db
         .query_row(
-            "SELECT cursor,verified_at,next_maintenance FROM aggregation_state",
+            "SELECT cursor,verified_at,next_maintenance,history_id FROM aggregation_state",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .map_err(err)?;
     if next > timestamp {
         return Ok(false);
     }
     let resumed_cursor = if next == -1 && verified.is_some() {
-        backup_cursor(path)
+        matching_backup_cursor(path, &history_id, cursor, verified)
             .ok()
-            .filter(|saved| (0..=cursor).contains(saved))
+            .flatten()
     } else {
         None
     };
@@ -222,7 +267,7 @@ pub(super) fn maintain(db: &mut Connection, path: &Path, timestamp: i64) -> Resu
         saved
     } else {
         let source = Path::new(db.path().ok_or("Missing events database path")?);
-        let saved = match backup(source, path, verified.is_none(), timestamp) {
+        let saved = match backup(source, path, timestamp) {
             Ok(saved) => saved,
             Err(error) => {
                 db.execute(

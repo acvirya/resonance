@@ -359,6 +359,59 @@ fn preserves_the_verified_backup_when_the_live_history_is_recreated() {
         )
         .unwrap();
     assert_eq!(state, (None, 0, error));
+
+    // Sequence numbers are local to one database. Catching up to the old
+    // cursor still cannot authorize replacing the only copy of its totals.
+    catalogue.remember(track(1), "favorite").unwrap();
+    log.publish().unwrap();
+    log.aggregate().unwrap();
+    let error =
+        retention::maintain(&mut db, &backup, timestamp + 2 * aggregation::DAY_MS).unwrap_err();
+    assert!(error.contains("different history database"));
+    assert_eq!(std::fs::read(&backup).unwrap(), saved);
+}
+
+#[test]
+fn upgrades_v3_history_and_its_verified_v1_backup_without_resetting_totals() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let path = root.path().join("data/test-backup.db");
+    let timestamp = now();
+    let log = EventLog::new(root.path()).unwrap();
+    log.append(vec![start_event()]).unwrap();
+    log.publish().unwrap();
+    log.aggregate().unwrap();
+    let mut db = log.connect().unwrap();
+    retention::maintain(&mut db, &path, timestamp).unwrap();
+    db.execute_batch(
+        "ALTER TABLE aggregation_state DROP COLUMN history_id; PRAGMA user_version=3;",
+    )
+    .unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE aggregation_state DROP COLUMN history_id; PRAGMA user_version=1;",
+        )
+        .unwrap();
+    drop(db);
+
+    let log = EventLog::new(root.path()).unwrap();
+    let mut db = log.connect().unwrap();
+    let read_state = |db: &Connection| {
+        db.query_row(
+        "SELECT history_id,cursor,verified_at,play_starts FROM aggregation_state,track_stats_lifetime",
+        [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?)),
+    ).unwrap()
+    };
+    let state = read_state(&db);
+    assert!(Uuid::parse_str(&state.0).is_ok());
+    assert_eq!((state.1, state.2, state.3), (1, timestamp, 1));
+    retention::maintain(&mut db, &path, timestamp + 2 * aggregation::DAY_MS).unwrap();
+    assert_eq!(read_state(&Connection::open(&path).unwrap()), state);
+    assert_eq!(
+        read_state(&EventLog::new(root.path()).unwrap().connect().unwrap()),
+        state
+    );
 }
 
 #[test]

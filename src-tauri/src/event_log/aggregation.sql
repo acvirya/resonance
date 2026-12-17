@@ -5,7 +5,8 @@ CREATE TABLE aggregation_state (
     verified_at INTEGER,
     next_maintenance INTEGER NOT NULL DEFAULT 0,
     maintenance_error TEXT,
-    raw_pruned_before INTEGER NOT NULL DEFAULT 0
+    raw_pruned_before INTEGER NOT NULL DEFAULT 0,
+    history_id TEXT NOT NULL DEFAULT ''
 );
 INSERT INTO aggregation_state(singleton,metrics_version) VALUES (1,1);
 
