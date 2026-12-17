@@ -389,9 +389,12 @@ fn aggregate_batch_through(db: &mut Connection, watermark: i64) -> Result<bool> 
     let rows = tx.prepare("SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
         FROM events WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3").map_err(err)?
         .query_map(params![cursor,watermark,BATCH as i64], |row| {
-            if let Ok(event) = read_event(row) { return Ok((event.sequence, Some(event))); }
-            // Pre-versioned logs may contain an invalid payload. Advance past those rows.
-            Ok((row.get::<_,i64>(0)?, None))
+            match read_event(row) {
+                Ok(event) => Ok((event.sequence, Some(event))),
+                // Pre-versioned logs may contain invalid JSON text.
+                Err(rusqlite::Error::FromSqlConversionFailure(6, _, _)) => Ok((row.get(0)?, None)),
+                Err(error) => Err(error),
+            }
         }).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     if let Some((last, _)) = rows.last() {
         for (_, event) in &rows {

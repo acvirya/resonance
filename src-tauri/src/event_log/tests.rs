@@ -323,6 +323,67 @@ fn retention_rebacks_up_if_the_projection_advanced_or_maintenance_was_interrupte
 }
 
 #[test]
+fn backfill_verification_detects_a_manual_skip_missing_from_all_projections() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let mut db = log.connect().unwrap();
+    let path = root.path().join("data/test-backup.db");
+    let timestamp = now();
+    let old = timestamp - 100 * aggregation::DAY_MS;
+    let start = start_event();
+    let mut skip = start.payload.clone();
+    skip["reason"] = json!("manual_next");
+    let mut end = start.payload.clone();
+    end["reason"] = json!("skipped");
+    end["playedMs"] = json!(3_000);
+    for (id, kind, payload) in [
+        (
+            "legacy",
+            "playback_start",
+            "malformed legacy data".to_owned(),
+        ),
+        ("start", "playback_start", start.payload.to_string()),
+        ("skip", "playback_skip", skip.to_string()),
+        ("end", "playback_end", end.to_string()),
+    ] {
+        db.execute(
+            "INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
+             VALUES(?1,'test',?2,'user',?3,?4)",
+            params![id, kind, old, payload],
+        )
+        .unwrap();
+    }
+    aggregation::aggregate_batch(&mut db).unwrap();
+    db.execute_batch(
+        "UPDATE playback_session_state SET manual_skip=0,outcome=0;
+        UPDATE track_stats_daily SET manual_skips=0,evaluable_sessions=0;
+        UPDATE track_stats_lifetime SET manual_skips=0,evaluable_sessions=0;",
+    )
+    .unwrap();
+
+    let error = retention::maintain(&mut db, &path, timestamp).unwrap_err();
+    assert!(error.contains("did not reconcile"));
+    assert_eq!(retention::raw_cutoff(&db).unwrap(), 0);
+    assert!(!path.exists());
+
+    db.execute_batch(
+        "UPDATE playback_session_state SET manual_skip=1,outcome=-1;
+        UPDATE track_stats_daily SET manual_skips=1,evaluable_sessions=1;
+        UPDATE track_stats_lifetime SET manual_skips=1,evaluable_sessions=1;",
+    )
+    .unwrap();
+    retention::maintain(&mut db, &path, timestamp + 2 * 3_600_000).unwrap();
+    assert!(path.is_file());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM events", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
 fn late_session_end_updates_lifetime_without_recreating_pruned_daily_totals() {
     let root = tempfile::tempdir().unwrap();
     Catalogue::new(root.path()).unwrap();
