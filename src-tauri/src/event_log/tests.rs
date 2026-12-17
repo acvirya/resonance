@@ -622,3 +622,42 @@ fn pending_events_retry_and_recover_open_session_exactly_once() {
     assert_eq!(recovered[0].payload["endPositionMs"], 6789);
     assert_eq!(recovered[0].payload["playedMs"], 5789);
 }
+
+#[test]
+fn checkpoint_reaches_playback_start_behind_a_full_publication_batch() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let source = log.catalogue.connect().unwrap();
+    source
+        .execute(
+            "WITH RECURSIVE batch(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM batch WHERE n<?1)
+         INSERT INTO event_outbox(event_id,action_id,label,origin,event_type,occurred_at,payload)
+         SELECT 'queue-'||n,'queue-action','Reset queue','user','queue_reset',?2,'{}' FROM batch",
+            params![TRANSFER_LIMIT, now()],
+        )
+        .unwrap();
+    let start = start_event();
+    let start_action = start.action_id.clone();
+    let mut trailing = start_event();
+    trailing.event_type = "queue_reset".into();
+    trailing.payload = json!({"queueId":"another-queue","reason":"cleared"});
+    let trailing_action = trailing.action_id.clone();
+    assert!(log.append(vec![start, trailing]).unwrap().is_empty());
+
+    log.checkpoint("session", 9000, 8000).unwrap();
+    assert_eq!(
+        source
+            .query_row("SELECT action_id FROM event_outbox", [], |row| row
+                .get::<_, String>(0))
+            .unwrap(),
+        trailing_action
+    );
+    log.close_sessions("interrupted").unwrap();
+    let actions = log.actions(None).unwrap();
+    assert_eq!(actions[1].action_id, trailing_action);
+    assert_eq!(actions[2].action_id, start_action);
+    let recovered = log.detail(&actions[0].action_id, None).unwrap();
+    assert_eq!(recovered[0].payload["endPositionMs"], 9000);
+    assert_eq!(recovered[0].payload["playedMs"], 8000);
+}

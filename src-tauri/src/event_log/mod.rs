@@ -170,22 +170,7 @@ impl EventLog {
     }
 
     fn export(&self, path: &Path) -> Result<()> {
-        let source = self.catalogue.connect()?;
-        let watermark: i64 = source
-            .query_row("SELECT COALESCE(MAX(id),0) FROM event_outbox", [], |row| {
-                row.get(0)
-            })
-            .map_err(err)?;
-        while source
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM event_outbox WHERE id<=?1)",
-                [watermark],
-                |row| row.get(0),
-            )
-            .map_err(err)?
-        {
-            self.publish()?;
-        }
+        self.publish_pending()?;
         let root = self.catalogue.root();
         crate::persistence::snapshot::export(
             root,
@@ -256,15 +241,37 @@ impl EventLog {
     }
 
     pub(crate) fn publish(&self) -> Result<usize> {
+        self.publish_batch(i64::MAX)
+    }
+
+    fn publish_pending(&self) -> Result<()> {
+        let watermark = self
+            .catalogue
+            .connect()?
+            .query_row("SELECT coalesce(max(id),0) FROM event_outbox", [], |row| {
+                row.get(0)
+            })
+            .map_err(err)?;
+        self.publish_through(watermark)
+    }
+
+    fn publish_through(&self, watermark: i64) -> Result<()> {
+        if watermark > 0 {
+            while self.publish_batch(watermark)? == TRANSFER_LIMIT as usize {}
+        }
+        Ok(())
+    }
+
+    fn publish_batch(&self, watermark: i64) -> Result<usize> {
         let _guard = self.publisher.lock().map_err(err)?;
         let source = self.catalogue.connect()?;
         let rows = source
             .prepare(
                 "SELECT id,event_id,action_id,label,origin,event_type,occurred_at,payload,COALESCE(action_origin,origin)
-             FROM event_outbox ORDER BY id LIMIT ?1",
+             FROM event_outbox WHERE id<=?1 ORDER BY id LIMIT ?2",
             )
             .map_err(err)?
-            .query_map([TRANSFER_LIMIT], |row| {
+            .query_map([watermark, TRANSFER_LIMIT], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
@@ -353,7 +360,7 @@ impl EventLog {
     }
 
     fn actions(&self, before: Option<i64>) -> Result<Vec<EventAction>> {
-        self.publish()?;
+        self.publish_pending()?;
         let db = self.connect()?;
         let mut sql = db
             .prepare(
@@ -377,7 +384,7 @@ impl EventLog {
     }
 
     fn detail(&self, action_id: &str, after: Option<i64>) -> Result<Vec<Event>> {
-        self.publish()?;
+        self.publish_pending()?;
         let db = self.connect()?;
         let mut sql = db.prepare(
             "SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
@@ -390,7 +397,7 @@ impl EventLog {
     }
 
     fn checkpoint(&self, session: &str, position: i64, played: i64) -> Result<()> {
-        self.publish()?;
+        self.publish_playback_pending()?;
         self.connect()?.execute(
             "UPDATE active_playback SET position_ms=?2,played_ms=?3 WHERE session_id=?1 AND played_ms<=?3",
             params![session,position.max(0),played.max(0)],
@@ -399,18 +406,7 @@ impl EventLog {
     }
 
     pub(crate) fn close_sessions(&self, reason: &str) -> Result<()> {
-        let source = self.catalogue.connect()?;
-        while source
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM event_outbox
-            WHERE event_type IN ('playback_start','playback_end'))",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(err)?
-        {
-            self.publish()?;
-        }
+        self.publish_playback_pending()?;
         let db = self.connect()?;
         let mut query = db.prepare("SELECT session_id,identities,position_ms,played_ms FROM active_playback ORDER BY session_id").map_err(err)?;
         let action_id = Uuid::new_v4().to_string();
@@ -454,8 +450,21 @@ impl EventLog {
             return Ok(());
         }
         self.stage(events)?;
-        while self.publish()? == TRANSFER_LIMIT as usize {}
-        Ok(())
+        self.publish_playback_pending()
+    }
+
+    fn publish_playback_pending(&self) -> Result<()> {
+        let watermark = self
+            .catalogue
+            .connect()?
+            .query_row(
+                "SELECT coalesce(max(id),0) FROM event_outbox
+             WHERE event_type IN ('playback_start','playback_end')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(err)?;
+        self.publish_through(watermark)
     }
 }
 
