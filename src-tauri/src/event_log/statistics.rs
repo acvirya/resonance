@@ -169,7 +169,7 @@ mod tests {
         }
 
         let log = EventLog::new(root.path()).unwrap();
-        assert!(!log.maintain_aggregates().unwrap());
+        log.maintain_aggregates().unwrap();
         let db = log.connect().unwrap();
         assert_eq!(
             db.query_row(

@@ -269,7 +269,7 @@ fn aggregates_session_deltas_and_prunes_only_after_restorable_backup() {
 }
 
 #[test]
-fn resumed_retention_only_prunes_events_covered_by_its_backup() {
+fn retention_rebacks_up_if_the_projection_advanced_or_maintenance_was_interrupted() {
     let root = tempfile::tempdir().unwrap();
     Catalogue::new(root.path()).unwrap();
     let log = EventLog::new(root.path()).unwrap();
@@ -291,23 +291,21 @@ fn resumed_retention_only_prunes_events_covered_by_its_backup() {
 
     insert(&db, "newer-than-backup");
     aggregation::aggregate_batch(&mut db, timestamp).unwrap();
-    db.execute("UPDATE aggregation_state SET next_maintenance=-1", [])
-        .unwrap();
-    drop(db);
 
     let timestamp = timestamp + 2 * aggregation::DAY_MS;
-    let mut db = log.connect().unwrap();
-    retention::maintain(&mut db, &path, timestamp).unwrap();
+    assert!(!retention::prune_batch(&mut db, 1, timestamp).unwrap());
     assert_eq!(
-        db.query_row("SELECT event_id FROM events", [], |r| r.get::<_, String>(0))
+        db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        "newer-than-backup"
+        2
     );
 
-    // An unreadable file in the backup slot must be replaced before pruning resumes.
+    // An interrupted legacy maintenance pass must create and verify a fresh backup.
     std::fs::write(&path, b"invalid backup").unwrap();
     db.execute("UPDATE aggregation_state SET next_maintenance=-1", [])
         .unwrap();
+    drop(db);
+    let mut db = log.connect().unwrap();
     retention::maintain(&mut db, &path, timestamp).unwrap();
     assert_eq!(
         Connection::open(&path)

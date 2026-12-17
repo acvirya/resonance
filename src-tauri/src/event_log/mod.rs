@@ -500,12 +500,10 @@ pub(crate) fn start_publisher(app: tauri::AppHandle) {
                     let log = handle.state::<EventLog>();
                     let publishing = log.publish()? == TRANSFER_LIMIT as usize;
                     let aggregating = log.aggregate()?;
-                    let maintaining = if !publishing && !aggregating {
-                        log.maintain_aggregates()?
-                    } else {
-                        false
-                    };
-                    Ok::<_, String>(publishing || aggregating || maintaining)
+                    if !publishing && !aggregating {
+                        log.maintain_aggregates()?;
+                    }
+                    Ok::<_, String>(publishing || aggregating)
                 })
                 .await,
                 Ok(Ok(true))

@@ -30,7 +30,7 @@ pub(super) fn raw_cutoff(db: &Connection) -> Result<i64> {
 }
 
 impl EventLog {
-    pub(super) fn maintain_aggregates(&self) -> Result<bool> {
+    pub(super) fn maintain_aggregates(&self) -> Result<()> {
         let mut db = self.connect()?;
         let backup = self
             .catalogue
@@ -127,28 +127,28 @@ fn copy_preferences(db: &Connection, source: &str) -> Result<()> {
     Ok(())
 }
 
-fn matching_backup_cursor(
+fn check_existing_backup(
     path: &Path,
     history_id: &str,
     cursor: i64,
     verified: Option<i64>,
-) -> Result<Option<i64>> {
+) -> Result<()> {
     if !path.try_exists().map_err(err)? {
-        return Ok(None);
+        return Ok(());
     }
     let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(err)?;
     let application = db.pragma_query_value(None, "application_id", |row| row.get::<_, i32>(0));
     match application {
         Ok(BACKUP_ID) => (),
-        Ok(_) => return Ok(None),
+        Ok(_) => return Ok(()),
         Err(rusqlite::Error::SqliteFailure(error, _))
             if matches!(
                 error.code,
                 rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt
             ) =>
         {
-            return Ok(None);
+            return Ok(());
         }
         Err(error) => return Err(err(error)),
     }
@@ -186,8 +186,7 @@ fn matching_backup_cursor(
     if !same_history {
         return Err("The listening history backup belongs to a different history database.".into());
     }
-    // An old backup can be upgraded, but must not authorize resumed pruning.
-    Ok((version == BACKUP_VERSION).then_some(saved_cursor))
+    Ok(())
 }
 
 fn backup(source: &Path, path: &Path, timestamp: i64) -> Result<i64> {
@@ -211,7 +210,7 @@ fn backup(source: &Path, path: &Path, timestamp: i64) -> Result<i64> {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(err)?;
-    matching_backup_cursor(path, &history_id, cursor, verified)?;
+    check_existing_backup(path, &history_id, cursor, verified)?;
     if verified.is_none() {
         let verified: bool = tx
             .query_row(
@@ -245,47 +244,54 @@ fn backup(source: &Path, path: &Path, timestamp: i64) -> Result<i64> {
     Ok(cursor)
 }
 
-pub(super) fn maintain(db: &mut Connection, path: &Path, timestamp: i64) -> Result<bool> {
-    let (cursor, verified, next, history_id): (i64, Option<i64>, i64, String) = db
-        .query_row(
-            "SELECT cursor,verified_at,next_maintenance,history_id FROM aggregation_state",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
+pub(super) fn maintain(db: &mut Connection, path: &Path, timestamp: i64) -> Result<()> {
+    let next: i64 = db
+        .query_row("SELECT next_maintenance FROM aggregation_state", [], |r| {
+            r.get(0)
+        })
         .map_err(err)?;
     if next > timestamp {
-        return Ok(false);
+        return Ok(());
     }
-    let resumed_cursor = if next == -1 && verified.is_some() {
-        matching_backup_cursor(path, &history_id, cursor, verified)
-            .ok()
-            .flatten()
-    } else {
-        None
+    let source = Path::new(db.path().ok_or("Missing events database path")?);
+    let backed_up_through = match backup(source, path, timestamp) {
+        Ok(saved) => saved,
+        Err(error) => {
+            db.execute(
+                "UPDATE aggregation_state SET next_maintenance=?1,maintenance_error=?2",
+                params![timestamp + 3_600_000, error],
+            )
+            .map_err(err)?;
+            return Err(error);
+        }
     };
-    let backed_up_through = if let Some(saved) = resumed_cursor {
-        saved
-    } else {
-        let source = Path::new(db.path().ok_or("Missing events database path")?);
-        let saved = match backup(source, path, timestamp) {
-            Ok(saved) => saved,
-            Err(error) => {
-                db.execute(
-                    "UPDATE aggregation_state SET next_maintenance=?1,maintenance_error=?2",
-                    params![timestamp + 3_600_000, error],
-                )
-                .map_err(err)?;
-                return Err(error);
-            }
-        };
-        db.execute("UPDATE aggregation_state SET verified_at=coalesce(verified_at,?1),next_maintenance=-1,maintenance_error=NULL", [timestamp]).map_err(err)?;
-        saved
-    };
+    db.execute(
+        "UPDATE aggregation_state SET verified_at=coalesce(verified_at,?1),maintenance_error=NULL",
+        [timestamp],
+    )
+    .map_err(err)?;
+    while prune_batch(db, backed_up_through, timestamp)? {}
+    Ok(())
+}
+
+pub(super) fn prune_batch(
+    db: &mut Connection,
+    backed_up_through: i64,
+    timestamp: i64,
+) -> Result<bool> {
     let raw = timestamp.saturating_sub(RAW_AGE);
     let daily = daily_cutoff(timestamp).to_string();
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
+    let cursor: i64 = tx
+        .query_row("SELECT cursor FROM aggregation_state", [], |row| row.get(0))
+        .map_err(err)?;
+    if cursor != backed_up_through {
+        // A projection committed after the backup. The next maintenance pass
+        // will take a fresh snapshot before removing any of those contributions.
+        return Ok(false);
+    }
     tx.execute(
         "UPDATE aggregation_state SET raw_pruned_before=max(raw_pruned_before,?1)",
         [raw],
