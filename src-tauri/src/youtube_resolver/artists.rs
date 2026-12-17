@@ -218,6 +218,9 @@ impl YoutubeResolver {
         };
         let mut errors = Vec::new();
         for mode in [ArtistSearchMode::Youtube, backups[0], backups[1]] {
+            if cfg!(target_os = "android") && mode == ArtistSearchMode::Youtube {
+                continue;
+            }
             match self.artist_search_page(id, query, offset, mode).await {
                 Ok(page) => return Ok(page),
                 Err(error) => errors.push(error),

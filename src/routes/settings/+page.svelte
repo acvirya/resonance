@@ -194,7 +194,7 @@
     }
   }
   type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
-  let tools = $state<{ ytDlp: Version; ffmpeg: Version; newpipe: Version } | null>(null);
+  let tools = $state<{ ytDlp?: Version; ffmpeg?: Version; newpipe: Version } | null>(null);
   let checking = $state(false);
   let exportingDiagnostics = $state(false);
   async function exportDiagnostics() {
@@ -575,12 +575,14 @@
     </p>
     {#if tools}
       {#each [['yt-dlp', tools.ytDlp], ['NewPipe', tools.newpipe], ['FFmpeg', tools.ffmpeg]] as [name, status]}
-        <p
-          class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 text-xs leading-relaxed break-words"
-          class:text-rose-400={typeof status !== 'string' && !!status.Err}
-        >
-          <strong>{name}</strong>: {typeof status === 'string' ? status : (status.Ok ?? status.Err)}
-        </p>
+        {#if status}
+          <p
+            class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 text-xs leading-relaxed break-words"
+            class:text-rose-400={typeof status !== 'string' && !!status.Err}
+          >
+            <strong>{name}</strong>: {typeof status === 'string' ? status : (status.Ok ?? status.Err)}
+          </p>
+        {/if}
       {/each}
     {/if}
   </SettingsSection>

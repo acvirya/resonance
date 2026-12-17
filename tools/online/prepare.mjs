@@ -55,7 +55,7 @@ export async function prepare() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const lockBytes = await readFile(join(root, 'tools/online/artifacts.lock.json'));
   const source = join(root, 'tools/newpipe/ResonanceBridge.java');
-  const extractor = join(root, 'tools/newpipe/ResonanceExtractor.java');
+  const extractor = join(root, 'tools/newpipe/shared/ResonanceExtractor.java');
   const fingerprint = digest(
     Buffer.concat([
       lockBytes,

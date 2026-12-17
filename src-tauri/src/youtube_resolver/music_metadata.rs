@@ -48,16 +48,27 @@ impl MusicMetadata {
         let result = self.fetch_music(id).await;
         let track = match result {
             Ok(track) => track,
-            Err(first) => match resolver.music_details(id).await {
-                Ok(track) => track,
-                Err(second) => parse_music_next(
-                    &resolver.bridge("metadata", &[id]).await.map_err(|third| {
-                        format!("Metadata YouTube Music: {first}; {second}; {third}")
-                    })?,
-                    id,
-                )?,
-            },
+            Err(first) => {
+                let mut failures = vec![first];
+                #[cfg(not(target_os = "android"))]
+                match resolver.music_details(id).await {
+                    Ok(track) => return self.remember(id, track),
+                    Err(error) => failures.push(error),
+                }
+                resolver
+                    .bridge("metadata", &[id])
+                    .await
+                    .and_then(|response| parse_music_next(&response, id))
+                    .map_err(|error| {
+                        failures.push(error);
+                        format!("Metadata YouTube Music: {}", failures.join("; "))
+                    })?
+            }
         };
+        self.remember(id, track)
+    }
+
+    fn remember(&self, id: &str, track: Track) -> Result<Track, String> {
         let mut cache = self.cache.lock().map_err(|e| e.to_string())?;
         cache.retain(|_, (time, _)| time.elapsed() < Duration::from_secs(900));
         if cache.len() >= 128

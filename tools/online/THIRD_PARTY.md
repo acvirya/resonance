@@ -2,6 +2,9 @@
 
 The Windows application includes standalone yt-dlp (including its EJS scripts), Deno, FFmpeg/ffprobe,
 Eclipse Temurin Java, and an independent NewPipeExtractor Java bridge. Users do not install these tools.
+The Android application builds the same NewPipeExtractor operations into its APK and runs them on
+the Android runtime. Android uses Rhino directly and includes the NewPipe license and these notices
+in the APK's `assets/newpipe` directory.
 Exact download URLs and SHA-256 hashes are recorded in `artifacts.lock.json` beside this file.
 
 - yt-dlp: https://github.com/yt-dlp/yt-dlp (Unlicense; executable dependencies retain their licenses).
@@ -9,7 +12,10 @@ Exact download URLs and SHA-256 hashes are recorded in `artifacts.lock.json` bes
 - FFmpeg Gyan essentials: https://github.com/GyanD/codexffmpeg (GPL build; distribution licenses included).
 - Eclipse Temurin: https://adoptium.net/ (GPLv2 with Classpath Exception; runtime legal notices included).
 - NewPipeExtractor: https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1 (GPLv3 or later).
-- Bridge: GPLv3 or later; complete `ResonanceBridge.java` source is shipped next to its classes.
+- Bridge: GPLv3 or later. The repository contains the shared `tools/newpipe/shared/ResonanceExtractor.java`,
+  Windows `tools/newpipe/ResonanceBridge.java`, and Android `AndroidYoutubeExtractor.java` under
+  `src-tauri/gen/android/app/src/main/java/com/virya/tauri_app`. The Windows bundle includes both of
+  its Java source files next to their classes.
 - nanojson: https://github.com/TeamNewPipe/nanojson (MIT).
 - jsoup: https://jsoup.org/ (MIT).
 - protobuf-javalite: https://github.com/protocolbuffers/protobuf (BSD-3-Clause).

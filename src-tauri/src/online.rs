@@ -135,16 +135,24 @@ pub async fn diagnostics_export(
     path: String,
 ) -> Result<(), String> {
     let tools = serde_json::to_value(resolver.diagnostics().await).map_err(|e| e.to_string())?;
-    let versions = ["ytDlp", "newpipe", "ffmpeg"].map(|name| {
-        let status = &tools[name];
-        (name.to_owned(), match status["Ok"].as_str() {
+    let versions = ["ytDlp", "newpipe", "ffmpeg"].into_iter().filter_map(|name| {
+        let status = tools.get(name)?;
+        Some((name.to_owned(), match status["Ok"].as_str() {
             Some(version) => serde_json::json!({"version":version.chars().take(256).collect::<String>()}),
             None => serde_json::json!({"error":crate::diagnostics::category(status["Err"].as_str().unwrap_or("unknown"))}),
-        })
-    }).into_iter().collect::<serde_json::Map<String, serde_json::Value>>();
+        }))
+    }).collect::<serde_json::Map<String, serde_json::Value>>();
+    let mut bundled = serde_json::from_str::<serde_json::Value>(include_str!(
+        "../../tools/online/artifacts.lock.json"
+    ))
+    .map_err(|e| e.to_string())?["versions"]
+        .take();
+    if cfg!(target_os = "android") {
+        bundled = serde_json::json!({"newpipe":bundled["newpipe"]});
+    }
     let report = serde_json::json!({"format":"resonance-diagnostics","version":1,"appVersion":app.package_info().version.to_string(),
         "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"created":crate::persistence::now(),
-        "tools":versions,"bundledTools":serde_json::from_str::<serde_json::Value>(include_str!("../../tools/online/artifacts.lock.json")).map_err(|e|e.to_string())?["versions"],
+        "tools":versions,"bundledTools":bundled,
         "operations":crate::diagnostics::events(),"limit":256});
     library
         .run(move |library| {

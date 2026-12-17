@@ -22,3 +22,11 @@
 
 # Loaded by the Rust TLS verifier through JNI.
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+
+-keep class com.virya.tauri_app.AndroidYoutubeExtractor {
+    public static java.lang.String run(java.lang.String, java.lang.String);
+}
+# Required by NewPipeExtractor for its JavaScript interpreter.
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.javascript.tools.**

@@ -1,4 +1,6 @@
 //! YouTube and YouTube Music discovery, metadata, and stream resolution.
+#[cfg(target_os = "android")]
+pub(crate) mod android;
 pub mod artists;
 mod music_metadata;
 pub mod radio;
@@ -7,6 +9,7 @@ mod search;
 pub use search::TrackSearchPage;
 
 use crate::models::{AudioSource, Track};
+#[cfg(not(target_os = "android"))]
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -44,6 +47,7 @@ fn command(program: &Path) -> Command {
 
 // Java also derives java.dll's location from its executable path. Keep Windows
 // extended-length syntax out of both the launcher path and its classpath.
+#[cfg(not(target_os = "android"))]
 fn java_root(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
@@ -128,6 +132,9 @@ impl YoutubeResolver {
         args: &[String],
         directory: Option<&Path>,
     ) -> Result<String, String> {
+        if cfg!(target_os = "android") {
+            return Err("This desktop tool is not bundled on Android".into());
+        }
         let runtime = if program == self.tools.yt_dlp {
             self.runtime_args()
         } else {
@@ -186,6 +193,12 @@ impl YoutubeResolver {
         })
         .await
     }
+    #[cfg(target_os = "android")]
+    async fn bridge(&self, operation: &str, arguments: &[&str]) -> Result<String, String> {
+        android::run(operation, arguments).await
+    }
+
+    #[cfg(not(target_os = "android"))]
     async fn bridge(&self, operation: &str, arguments: &[&str]) -> Result<String, String> {
         let root = java_root(
             self.tools
@@ -235,6 +248,9 @@ impl YoutubeResolver {
 
     pub(crate) async fn video_text(&self, id: &str) -> Result<VideoText, String> {
         let url = video_url(id)?;
+        if cfg!(target_os = "android") {
+            return parse_video_text(&self.bridge("video-text", &[id]).await?, id);
+        }
         let mut args = base_args();
         args.extend(self.runtime_args());
         args.extend(strings(&[
@@ -288,6 +304,13 @@ impl YoutubeResolver {
     }
 
     pub async fn diagnostics(&self) -> ToolStatus {
+        if cfg!(target_os = "android") {
+            return ToolStatus {
+                yt_dlp: None,
+                ffmpeg: None,
+                newpipe: self.bridge("version", &[]).await,
+            };
+        }
         let version = strings(&["--version"]);
         let ffmpeg_version = strings(&["-version"]);
         let (yt_dlp, ffmpeg, newpipe) = tokio::join!(
@@ -296,8 +319,8 @@ impl YoutubeResolver {
             self.bridge("version", &[]),
         );
         ToolStatus {
-            yt_dlp: yt_dlp.map(|s| s.lines().next().unwrap_or("").to_owned()),
-            ffmpeg: ffmpeg.map(|s| s.lines().next().unwrap_or("").to_owned()),
+            yt_dlp: Some(yt_dlp.map(|s| s.lines().next().unwrap_or("").to_owned())),
+            ffmpeg: Some(ffmpeg.map(|s| s.lines().next().unwrap_or("").to_owned())),
             newpipe: newpipe.map(|s| s.trim().into()),
         }
     }
@@ -364,6 +387,11 @@ where
     F: FnMut(Provider) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    if cfg!(target_os = "android") {
+        return operation(Provider::Newpipe)
+            .await
+            .map(|value| (Provider::Newpipe, value));
+    }
     let mut errors = Vec::new();
     for provider in [Provider::YtDlp, Provider::Newpipe] {
         if excluded == Some(provider) {
@@ -393,6 +421,12 @@ where
     F: FnMut(Provider) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    // On Android a retry refreshes the signed URL from the same extractor.
+    if cfg!(target_os = "android") {
+        return operation(Provider::Newpipe)
+            .await
+            .map(|value| (Provider::Newpipe, value));
+    }
     if let Some(excluded) = excluded {
         let provider = if excluded == Provider::YtDlp {
             Provider::Newpipe
@@ -665,7 +699,9 @@ pub struct StreamInfo {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolStatus {
-    yt_dlp: Result<String, String>,
-    ffmpeg: Result<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    yt_dlp: Option<Result<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ffmpeg: Option<Result<String, String>>,
     newpipe: Result<String, String>,
 }

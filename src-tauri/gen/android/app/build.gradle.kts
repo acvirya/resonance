@@ -20,6 +20,16 @@ val rustlsAndroidVersion = providers.fileContents(layout.projectDirectory.file("
         .find(lockfile)?.groupValues?.get(1) ?: error("Missing rustls-platform-verifier-android in Cargo.lock")
 }
 
+val newPipeBuild = layout.buildDirectory.dir("generated/newpipe")
+val onlineTools = rootProject.file("../../../tools/online")
+val prepareNewPipe = tasks.register<Exec>("prepareNewPipe") {
+    inputs.files(fileTree(onlineTools) {
+        include("prepare-android.mjs", "prepare.mjs", "artifacts.lock.json", "THIRD_PARTY.md")
+    })
+    outputs.dir(newPipeBuild)
+    commandLine("node", onlineTools.resolve("prepare-android.mjs"), newPipeBuild.get().asFile)
+}
+
 repositories {
     maven {
         url = uri("https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/")
@@ -63,9 +73,16 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        isCoreLibraryDesugaringEnabled = true
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
+    sourceSets.named("main") {
+        // Share the extractor operations with the Windows subprocess. Each has its own HTTP transport.
+        java.srcDir(rootProject.file("../../../tools/newpipe/shared"))
+        assets.srcDir(newPipeBuild.get().dir("assets").asFile)
+    }
+    packaging.resources.excludes.addAll(setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*"))
     buildFeatures {
         buildConfig = true
     }
@@ -73,7 +90,7 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget = JvmTarget.JVM_1_8
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 
@@ -82,6 +99,8 @@ rust {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+    implementation(fileTree(newPipeBuild.map { it.dir("libs") }) { include("*.jar") }.builtBy(prepareNewPipe))
     implementation(rustlsAndroidVersion.map { "org.rustls:rustls-platform-verifier:$it" })
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
@@ -92,5 +111,7 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
+
+tasks.named("preBuild") { dependsOn(prepareNewPipe) }
 
 apply(from = file("tauri.build.gradle.kts"))
