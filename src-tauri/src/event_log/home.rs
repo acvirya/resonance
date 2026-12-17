@@ -103,7 +103,6 @@ pub(crate) struct AnchorHistory {
     pub id: String,
     pub days: i64,
     pub weight: f64,
-    pub explicit: bool,
 }
 
 pub(crate) fn anchors(
@@ -111,12 +110,13 @@ pub(crate) fn anchors(
     timestamp: i64,
     days: u64,
     profile: &str,
+    limit: i64,
 ) -> Result<Vec<AnchorHistory>> {
     let today = report_day(timestamp);
     let first = today - Days::new(days - 1);
     let mut statement = db
         .prepare(&format!(
-            "WITH seeds AS (SELECT d.youtube_id,count(*) AS days, max(d.last_played_at) AS latest,
+            "WITH seeds AS (SELECT d.youtube_id,l.audio_sha,count(*) AS days, max(d.last_played_at) AS latest,
            sum(1.0/(1.0+(julianday(?2)-julianday(d.report_day))/7.0)) AS weight
          FROM events_db.track_stats_daily d
          JOIN feature_links l USING(youtube_id) JOIN tracks t USING(youtube_id)
@@ -126,20 +126,34 @@ pub(crate) fn anchors(
          AND t.removed=0 AND (l.expires IS NULL OR l.expires>?4)
          AND (x.youtube_id IS NULL OR t.in_library=1)
          AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=l.audio_sha)
-         GROUP BY d.youtube_id ORDER BY weight DESC,latest DESC,d.youtube_id LIMIT 24)
-         SELECT r.youtube_id,r.days,r.weight,{EXPLICIT_SESSION} AS explicit FROM seeds r
-         ORDER BY r.weight+explicit*0.25 DESC,r.latest DESC,r.youtube_id"
+         GROUP BY d.youtube_id,l.audio_sha),
+         scored AS (
+           SELECT r.youtube_id,r.audio_sha,r.days,r.latest,r.weight+0.25*{EXPLICIT_SESSION} AS weight
+           FROM seeds r
+         ),
+         distinct_audio AS (
+           SELECT *,row_number() OVER (
+             PARTITION BY audio_sha ORDER BY weight DESC,latest DESC,youtube_id
+           ) AS position FROM scored
+         )
+         SELECT youtube_id,days,weight FROM distinct_audio WHERE position=1
+         ORDER BY weight DESC,latest DESC,youtube_id LIMIT ?5"
         ))
         .map_err(err)?;
     statement
         .query_map(
-            params![first.to_string(), today.to_string(), profile, timestamp],
+            params![
+                first.to_string(),
+                today.to_string(),
+                profile,
+                timestamp,
+                limit
+            ],
             |r| {
                 Ok(AnchorHistory {
                     id: r.get(0)?,
                     days: r.get(1)?,
                     weight: r.get(2)?,
-                    explicit: r.get(3)?,
                 })
             },
         )
