@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { eventHistory } from './history';
 
   type Totals = {
     playStarts: number;
@@ -32,6 +33,7 @@
     loading = true;
     error = '';
     try {
+      await eventHistory.flush();
       stats = await invoke<Statistics>('listening_statistics', { youtubeId });
     } catch (failure) {
       error = String(failure);

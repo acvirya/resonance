@@ -1,4 +1,7 @@
-use super::{EventLog, Result, aggregation::recent_days};
+use super::{
+    EventLog, Result,
+    aggregation::{aggregate_pending, recent_days},
+};
 use crate::persistence::{err, now};
 use rusqlite::{Connection, named_params};
 use serde::Serialize;
@@ -88,6 +91,13 @@ fn statistics(
     })
 }
 
+fn refresh(log: &EventLog, id: Option<&str>) -> Result<ListeningStatistics> {
+    log.publish_pending()?;
+    let mut db = log.connect()?;
+    aggregate_pending(&mut db)?;
+    statistics(&mut db, id, now())
+}
+
 #[tauri::command]
 pub(crate) async fn listening_statistics(
     app: tauri::AppHandle,
@@ -99,7 +109,7 @@ pub(crate) async fn listening_statistics(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let log = app.state::<EventLog>();
-        statistics(&mut log.connect()?, youtube_id.as_deref(), now())
+        refresh(&log, youtube_id.as_deref())
     })
     .await
     .map_err(err)?
@@ -232,5 +242,42 @@ mod tests {
         assert_eq!(per_track.last_seven_days.play_starts, 1);
         assert_eq!(per_track.last_thirty_days.listened_ms, 90000);
         assert_eq!(per_track.lifetime.manual_skips, 1);
+    }
+
+    #[test]
+    fn refresh_includes_committed_outbox_events_across_projection_batches() {
+        let root = tempfile::tempdir().unwrap();
+        Catalogue::new(root.path()).unwrap();
+        let log = EventLog::new(root.path()).unwrap();
+        let source = log.catalogue.connect().unwrap();
+        let timestamp = now();
+        source.execute(
+            "WITH RECURSIVE batch(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM batch WHERE n<512)
+             INSERT INTO event_outbox(event_id,action_id,label,origin,event_type,occurred_at,payload)
+             SELECT 'queue-'||n,'queue','Reset queue','user','queue_reset',?1,'{}' FROM batch",
+            [timestamp],
+        ).unwrap();
+        source.execute(
+            "INSERT INTO event_outbox(event_id,action_id,label,origin,event_type,occurred_at,payload)
+             VALUES('start','play','Play track','user','playback_start',?1,?2),
+                   ('end','play','Play track','automatic','playback_end',?1,?3)",
+            params![timestamp,
+                r#"{"youtubeId":"abcdefghij0","queueId":"q","queueEntryId":"e","playbackSessionId":"s","durationMs":30000}"#,
+                r#"{"youtubeId":"abcdefghij0","queueId":"q","queueEntryId":"e","playbackSessionId":"s","playedMs":30000,"reason":"completed"}"#,
+            ],
+        ).unwrap();
+        let mut db = log.connect().unwrap();
+        assert_eq!(
+            statistics(&mut db, None, timestamp)
+                .unwrap()
+                .lifetime
+                .play_starts,
+            0
+        );
+        for id in [Some("abcdefghij0"), None] {
+            let result = refresh(&log, id).unwrap();
+            assert_eq!(result.last_seven_days.natural_completions, 1);
+            assert_eq!(result.lifetime.listened_ms, 30_000);
+        }
     }
 }

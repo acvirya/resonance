@@ -292,8 +292,28 @@ impl EventLog {
 }
 
 pub(super) fn aggregate_batch(db: &mut Connection) -> Result<bool> {
-    let pending: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE sequence>(SELECT cursor FROM aggregation_state))",
-        [], |row| row.get(0)).map_err(err)?;
+    aggregate_batch_through(db, i64::MAX)
+}
+
+pub(super) fn aggregate_pending(db: &mut Connection) -> Result<()> {
+    let watermark = db
+        .query_row("SELECT coalesce(max(sequence),0) FROM events", [], |row| {
+            row.get(0)
+        })
+        .map_err(err)?;
+    while aggregate_batch_through(db, watermark)? {}
+    Ok(())
+}
+
+fn aggregate_batch_through(db: &mut Connection, watermark: i64) -> Result<bool> {
+    let pending: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM events
+        WHERE sequence>(SELECT cursor FROM aggregation_state) AND sequence<=?1)",
+            [watermark],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
     if !pending {
         return Ok(false);
     }
@@ -308,8 +328,8 @@ pub(super) fn aggregate_batch(db: &mut Connection) -> Result<bool> {
         )
         .map_err(err)?;
     let rows = tx.prepare("SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
-        FROM events WHERE sequence>?1 ORDER BY sequence LIMIT ?2").map_err(err)?
-        .query_map(params![cursor,BATCH as i64], |row| {
+        FROM events WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3").map_err(err)?
+        .query_map(params![cursor,watermark,BATCH as i64], |row| {
             if let Ok(event) = read_event(row) { return Ok((event.sequence, Some(event))); }
             // Pre-versioned logs may contain an invalid payload. Advance past those rows.
             Ok((row.get::<_,i64>(0)?, None))
