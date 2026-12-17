@@ -3,7 +3,7 @@ import { installTauriFixture } from './tauri';
 
 const device = 'NVIDIA GeForce RTX 4050 Laptop GPU';
 
-test('track details distinguish primary, secondary, empty and pending audio tags', async ({ page }) => {
+test('track details show vocal presence, arousal and the current audio tags', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', trackCount: 3 });
   await page.goto('/collections');
   const dialog = page.getByRole('dialog', { name: 'Track details' });
@@ -12,26 +12,41 @@ test('track details distinguish primary, secondary, empty and pending audio tags
     await page.getByText('Track details', { exact: true }).click();
   };
   await openDetails();
-  await expect(dialog.getByText('Audio tags are not available for this track yet.')).toBeVisible();
+  await expect(dialog.getByText('Audio analysis is not available for this track yet.')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await page.evaluate(() => sessionStorage.setItem('fixture-track-tags', JSON.stringify({
+  await page.evaluate(() => sessionStorage.setItem('fixture-track-details', JSON.stringify({
     '00000000000': {
-      genres: [{ label: 'Rock', tier: 'primary' }, { label: 'Pop', tier: 'secondary' }],
-      moods: [{ label: 'Energetic', tier: 'primary' }],
+      arousal: 6.25,
+      vocalPresence: 'present',
+      tags: {
+        genres: [{ label: 'Rock', tier: 'primary' }, { label: 'Pop', tier: 'secondary' }],
+        moods: [{ label: 'Energetic', tier: 'primary' }],
+      },
     },
   })));
   await openDetails();
   await expect(dialog.getByRole('list', { name: 'Primary genre' })).toHaveText('Rock');
   await expect(dialog.getByRole('list', { name: 'Secondary genre' })).toHaveText('Pop');
+  const characteristics = dialog.locator('dl[aria-label="Audio characteristics"]');
+  await expect(characteristics.getByRole('term')).toHaveText(['Vocal Presence', 'Arousal Level']);
+  await expect(characteristics.locator('dd')).toHaveText(['Present', '6.3 / 9']);
   await expect(dialog.getByRole('list', { name: 'Primary mood' })).toHaveText('Energetic');
   await page.keyboard.press('Escape');
-  await page.evaluate(() => sessionStorage.setItem('fixture-track-tags', JSON.stringify({
-    '00000000000': { genres: [], moods: [] },
+  await page.evaluate(() => sessionStorage.setItem('fixture-track-details', JSON.stringify({
+    '00000000000': { arousal: 2, vocalPresence: 'instrumental', tags: { genres: [], moods: [] } },
   })));
   await openDetails();
   await expect(dialog.getByText('No genre met the duration threshold.')).toBeVisible();
   await expect(dialog.getByText('No mood met the duration threshold.')).toBeVisible();
+  await expect(characteristics.locator('dd')).toHaveText(['Instrumental', '2.0 / 9']);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => sessionStorage.setItem('fixture-track-details', JSON.stringify({
+    '00000000000': { arousal: 9, vocalPresence: 'unknown', tags: null },
+  })));
+  await openDetails();
+  await expect(dialog.getByText('Genre and mood tags are not available yet.')).toBeVisible();
+  await expect(characteristics.locator('dd')).toHaveText(['Unknown', '9.0 / 9']);
 });
 
 test('keeps the local recommendation toggle without a ranking version selector', async ({ page }) => {

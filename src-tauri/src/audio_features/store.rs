@@ -501,18 +501,60 @@ fn membership(db: &Connection, id: &str) -> Result<Option<(bool, bool)>> {
     .map_err(err)
 }
 
-pub(super) fn tags(db: &Connection, id: &str, time: i64) -> Result<Option<TrackTags>> {
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum VocalPresence {
+    Unknown,
+    Instrumental,
+    Present,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TrackDetails {
+    arousal: f64,
+    vocal_presence: VocalPresence,
+    tags: Option<TrackTags>,
+}
+
+pub(super) fn track_details(db: &Connection, id: &str, time: i64) -> Result<Option<TrackDetails>> {
     db.query_row(
-        "SELECT tags FROM feature_links JOIN feature_tags USING(audio_sha,profile)
-         JOIN tracks USING(youtube_id)
-         WHERE youtube_id=?1 AND profile=?2 AND version=?3 AND tracks.removed=0
-           AND (expires IS NULL OR expires>?4)",
+        "SELECT p.arousal,p.vocal_class,tags.tags
+         FROM feature_links l JOIN feature_payloads p USING(audio_sha,profile)
+         JOIN tracks t ON t.youtube_id=l.youtube_id AND t.removed=0
+         LEFT JOIN feature_tags tags ON tags.audio_sha=l.audio_sha AND tags.profile=l.profile
+           AND tags.version=?3
+         LEFT JOIN assets a ON a.youtube_id=l.youtube_id
+         WHERE l.youtube_id=?1 AND l.profile=?2 AND (l.expires IS NULL OR l.expires>?4)
+           AND (a.youtube_id IS NULL OR json_extract(a.json,'$.sha256')=l.audio_sha)",
         params![id, PROFILE, TAG_VERSION, time],
-        |r| r.get::<_, String>(0),
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, u8>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        },
     )
     .optional()
     .map_err(err)?
-    .map(|value| serde_json::from_str(&value).map_err(err))
+    .map(|(arousal, class, tags)| {
+        let vocal_presence = match class {
+            1 => VocalPresence::Instrumental,
+            2 => VocalPresence::Present,
+            _ => VocalPresence::Unknown,
+        };
+        let tags = tags
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(err)?;
+        Ok(TrackDetails {
+            arousal,
+            vocal_presence,
+            tags,
+        })
+    })
     .transpose()
 }
 
@@ -808,6 +850,58 @@ mod tests {
     }
 
     #[test]
+    fn track_details_use_current_analysis_even_without_current_tags() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let db = cat.connect().unwrap();
+        let time = now();
+        track(&db, A, false);
+        assert_eq!(track_details(&db, A, time).unwrap(), None);
+
+        db.execute(
+            "INSERT INTO feature_payloads VALUES('sha',?1,6.25,2,'{}',X'00',X'00')",
+            [PROFILE],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO feature_links VALUES(?1,?2,'sha',?3)",
+            params![A, PROFILE, time + 1],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO feature_tags VALUES('sha',?1,'old','{\"genres\":[],\"moods\":[]}')",
+            [PROFILE],
+        )
+        .unwrap();
+        let saved = track_details(&db, A, time).unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(saved).unwrap(),
+            serde_json::json!({"arousal":6.25,"vocalPresence":"present","tags":null})
+        );
+        db.execute("UPDATE feature_tags SET version=?1", [TAG_VERSION])
+            .unwrap();
+        db.execute("UPDATE feature_payloads SET vocal_class=1", [])
+            .unwrap();
+        assert_eq!(
+            track_details(&db, A, time).unwrap(),
+            Some(TrackDetails {
+                arousal: 6.25,
+                vocal_presence: VocalPresence::Instrumental,
+                tags: Some(TrackTags::default()),
+            })
+        );
+        db.execute("UPDATE feature_payloads SET vocal_class=0", [])
+            .unwrap();
+        assert_eq!(
+            track_details(&db, A, time).unwrap().unwrap().vocal_presence,
+            VocalPresence::Unknown
+        );
+        assert_eq!(track_details(&db, A, time + 1).unwrap(), None);
+        asset(&cat, &db, A, &"b".repeat(64));
+        assert_eq!(track_details(&db, A, time).unwrap(), None);
+    }
+
+    #[test]
     fn upgrades_and_backfills_once_without_removing_saved_features() {
         let root = tempfile::tempdir().unwrap();
         let mut cat = Catalogue::new(root.path()).unwrap();
@@ -848,15 +942,16 @@ mod tests {
         assert_eq!(ready(&db, time, true).unwrap(), 2);
         assert_eq!(ready(&db, time, false).unwrap(), 0);
         assert_eq!(counts(&db, time, true).unwrap().waiting, 1);
-        assert!(tags(&db, A, time).unwrap().is_none());
+        let read_tags = |id| track_details(&db, id, time).unwrap().unwrap().tags;
+        assert_eq!(read_tags(A), None);
         let job = claim(&db, time, true).unwrap().unwrap();
         assert!(job.tag_only);
         assert!(!job.temporary);
         publish(&cat, &job, &sha, None, Some(TrackTags::default())).unwrap();
         assert_eq!(ready(&db, time, true).unwrap(), 0);
-        assert_eq!(tags(&db, A, time).unwrap(), Some(TrackTags::default()));
-        assert_eq!(tags(&db, B, time).unwrap(), Some(TrackTags::default()));
-        assert_eq!(tags(&db, without_local_audio, time).unwrap(), None);
+        assert_eq!(read_tags(A), Some(TrackTags::default()));
+        assert_eq!(read_tags(B), Some(TrackTags::default()));
+        assert_eq!(read_tags(without_local_audio), None);
         assert_eq!(counts(&db, time, true).unwrap().extracted, 3);
 
         request_scan(&db).unwrap();

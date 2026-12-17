@@ -6,13 +6,15 @@
 
   type Tag = { label: string; tier: 'primary' | 'secondary' };
   type Tags = { genres: Tag[]; moods: Tag[] };
+  const vocalLabels = { present: 'Present', instrumental: 'Instrumental', unknown: 'Unknown' };
+  type Details = { arousal: number; vocalPresence: keyof typeof vocalLabels; tags: Tags | null };
   let { track, onclose }: { track: Track; onclose: () => void } = $props();
-  let tags = $state<Tags | null>();
+  let details = $state<Details | null>();
   let error = $state('');
 
   onMount(() => {
-    void invoke<Tags | null>('recommendation_track_tags', { youtubeId: track.youtubeId })
-      .then((saved) => { tags = saved; })
+    void invoke<Details | null>('recommendation_track_details', { youtubeId: track.youtubeId })
+      .then((saved) => { details = saved; })
       .catch((failure) => { error = String(failure); });
   });
 </script>
@@ -51,14 +53,30 @@
       <p class="break-words text-sm text-zinc-400">{track.artist || 'Unknown Artist'}</p>
     </div>
     {#if error}
-      <p class="break-words text-sm text-red-400" role="status">Could not load audio tags. {error}</p>
-    {:else if tags === undefined}
-      <p class="text-sm text-zinc-400" role="status">Loading audio tags…</p>
-    {:else if tags === null}
-      <p class="text-sm text-zinc-400" role="status">Audio tags are not available for this track yet.</p>
+      <p class="break-words text-sm text-red-400" role="status">Could not load audio analysis. {error}</p>
+    {:else if details === undefined}
+      <p class="text-sm text-zinc-400" role="status">Loading audio analysis…</p>
+    {:else if details === null}
+      <p class="text-sm text-zinc-400" role="status">Audio analysis is not available for this track yet.</p>
     {:else}
-      {@render tagsByTier('Genre', tags.genres)}
-      {@render tagsByTier('Mood', tags.moods)}
+      {#if details.tags}
+        {@render tagsByTier('Genre', details.tags.genres)}
+      {:else}
+        <p class="text-sm text-zinc-400">Genre and mood tags are not available yet.</p>
+      {/if}
+      <dl class="flex flex-wrap gap-x-8 gap-y-3 text-sm" aria-label="Audio characteristics">
+        <div>
+          <dt class="text-zinc-400">Vocal Presence</dt>
+          <dd class="text-zinc-100">{vocalLabels[details.vocalPresence]}</dd>
+        </div>
+        <div>
+          <dt class="text-zinc-400">Arousal Level</dt>
+          <dd class="text-zinc-100">{details.arousal.toFixed(1)} / 9</dd>
+        </div>
+      </dl>
+      {#if details.tags}
+        {@render tagsByTier('Mood', details.tags.moods)}
+      {/if}
     {/if}
   </div>
 </Modal>

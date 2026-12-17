@@ -48,13 +48,13 @@ pub(crate) async fn recommendation_export(
 }
 
 #[tauri::command]
-pub(crate) async fn recommendation_track_tags(
+pub(crate) async fn recommendation_track_details(
     catalogue: State<'_, Catalogue>,
     youtube_id: String,
-) -> Result<Option<tagging::TrackTags>> {
+) -> Result<Option<store::TrackDetails>> {
     crate::models::validate_youtube_id(&youtube_id)?;
     catalogue
-        .run(move |cat| store::tags(&cat.connect()?, &youtube_id, now()))
+        .run(move |cat| store::track_details(&cat.connect()?, &youtube_id, now()))
         .await
 }
 

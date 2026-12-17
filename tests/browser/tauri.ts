@@ -702,9 +702,9 @@ export async function installTauriFixture(
                   (args.online || track.downloaded)).map((track) => [track.youtubeId, track]));
                 return (args.ids as string[]).flatMap((id) => byId.get(id) ?? []);
               }
-              case 'recommendation_track_tags': {
-                const tags = JSON.parse(sessionStorage.getItem('fixture-track-tags') ?? '{}');
-                return tags[String(args.youtubeId)] ?? null;
+              case 'recommendation_track_details': {
+                const details = JSON.parse(sessionStorage.getItem('fixture-track-details') ?? '{}');
+                return details[String(args.youtubeId)] ?? null;
               }
               case 'recommendation_excluded':
                 return recommendationExclusions.has(String(args.youtubeId));
