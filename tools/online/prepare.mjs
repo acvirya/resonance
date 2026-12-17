@@ -31,16 +31,36 @@ export async function run(program, args) {
   });
 }
 
+export async function fetchVerifiedAsset(cache, asset) {
+  if (!/^[\w.-]+$/.test(asset.name)) throw new Error('Invalid artifact name');
+  const archive = join(cache, asset.name);
+  try {
+    const bytes = await readFile(archive);
+    verify(bytes, asset.sha256);
+    return bytes;
+  } catch {
+    console.log(`Fetching ${asset.name}...`);
+    const response = await fetch(asset.url, { signal: AbortSignal.timeout(180_000) });
+    if (!response.ok) throw new Error(`${asset.url}: HTTP ${response.status}`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    verify(bytes, asset.sha256);
+    await writeFile(archive, bytes);
+    return bytes;
+  }
+}
+
 export async function prepare() {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw new Error('Bundled online tools currently target Windows x64.');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const lockBytes = await readFile(join(root, 'tools/online/artifacts.lock.json'));
   const source = join(root, 'tools/newpipe/ResonanceBridge.java');
+  const extractor = join(root, 'tools/newpipe/ResonanceExtractor.java');
   const fingerprint = digest(
     Buffer.concat([
       lockBytes,
       await readFile(source),
+      await readFile(extractor),
       await readFile(fileURLToPath(import.meta.url)),
       await readFile(join(root, 'tools/online/THIRD_PARTY.md')),
     ]),
@@ -55,6 +75,7 @@ export async function prepare() {
         'ffprobe.exe',
         'jre/bin/java.exe',
         'newpipe/ResonanceBridge.class',
+        'newpipe/resonance/youtube/ResonanceExtractor.class',
       ])
         await access(join(output, path));
       console.log('Bundled online tools ready.');
@@ -68,20 +89,7 @@ export async function prepare() {
   await mkdir(join(cache, 'downloads'), { recursive: true });
   await mkdir(join(output, 'newpipe/lib'), { recursive: true });
   for (const asset of lock.assets) {
-    if (!/^[\w.-]+$/.test(asset.name)) throw new Error('Invalid artifact name');
-    const archive = join(cache, 'downloads', asset.name);
-    let bytes;
-    try {
-      bytes = await readFile(archive);
-      verify(bytes, asset.sha256);
-    } catch {
-      console.log(`Fetching ${asset.name}...`);
-      const response = await fetch(asset.url, { signal: AbortSignal.timeout(180_000) });
-      if (!response.ok) throw new Error(`${asset.url}: HTTP ${response.status}`);
-      bytes = Buffer.from(await response.arrayBuffer());
-      verify(bytes, asset.sha256);
-      await writeFile(archive, bytes);
-    }
+    const bytes = await fetchVerifiedAsset(join(cache, 'downloads'), asset);
     if (asset.name.endsWith('.jar')) {
       await writeFile(join(output, 'newpipe/lib', asset.name), bytes);
     } else if (asset.name.endsWith('.exe')) {
@@ -91,6 +99,7 @@ export async function prepare() {
     } else {
       const extracted = join(cache, asset.sha256);
       await mkdir(extracted, { recursive: true });
+      const archive = join(cache, 'downloads', asset.name);
       validateEntries(await run('tar', ['-tf', archive]));
       await run('tar', ['-xf', archive, '-C', extracted]);
       const entries = await readdir(extracted);
@@ -130,8 +139,10 @@ export async function prepare() {
     '-d',
     join(output, 'newpipe'),
     source,
+    extractor,
   ]);
   await cp(source, join(output, 'newpipe/ResonanceBridge.java'));
+  await cp(extractor, join(output, 'newpipe/ResonanceExtractor.java'));
   await cp(join(root, 'tools/online/THIRD_PARTY.md'), join(output, 'THIRD_PARTY.md'));
   await writeFile(join(output, 'artifacts.lock.json'), lockBytes);
   await run(join(output, 'jre/bin/java.exe'), [
