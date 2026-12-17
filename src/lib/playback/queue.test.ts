@@ -141,6 +141,26 @@ it('drops ineligible local suggestions before either manual selection or autopla
   expect(radio.reason).toBe('noCandidates');
 });
 
+it('keeps a manually selected suggestion out of Playing Tracks when its audio is unavailable offline', async () => {
+  const [seed, suggestion] = tracks;
+  const radio = new RadioQueue(vi.fn(), vi.fn().mockResolvedValue({ tracks: [suggestion], reason: null }));
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline');
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(seed);
+  await radio.waitForNext();
+  connectivity.online = false;
+  mockRecommendationAvailability([seed.youtubeId]);
+
+  expect(await queue.playRadioTrack(suggestion)).toBe(false);
+  expect(queue.queue.map((track) => track.id)).toEqual([seed.id]);
+  expect(radio.suggestions).toEqual([suggestion]);
+
+  mockRecommendationAvailability([seed.youtubeId, suggestion.youtubeId]);
+  expect(await queue.playRadioTrack(suggestion)).toBe(true);
+  expect(queue.currentTrack?.id).toBe(suggestion.id);
+});
+
 it('seeds local suggestions and records listening only when a paused load starts playing', async () => {
   const fetchLocal = vi.fn().mockResolvedValue({ tracks: [tracks[2]], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);

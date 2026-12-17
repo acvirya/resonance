@@ -850,6 +850,11 @@ export class QueueStore {
     const action = this.events.history.action('Play from Up Next');
     return this.serialize(async () => {
       if (!(await this.revalidateSuggestions())) return false;
+      if (!(await this.refreshOffline([track]))) return false;
+      if (!this.available(track)) {
+        toasts.show('This recommendation is unavailable offline.', 'info');
+        return false;
+      }
       if (this.isShuffled && !this.shuffleCycleStarted && this.currentTrack)
         this.chooseNext(this.currentTrack, true, false);
       return this.promoteRadioTrack(track, action, 'suggestion', 'direct_play');
