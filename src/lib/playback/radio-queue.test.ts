@@ -75,10 +75,12 @@ it('restores local recommendations and refills them using the last played sugges
   original.recordPlayed(song(1));
 
   const fetchLocal = vi.fn().mockResolvedValue({ tracks: [song(3)], reason: null });
+  const saved = sanitizeRadioSnapshot(original.snapshot())!;
+  expect(saved).toMatchObject({ mode: 'offline', batchOnline: true });
   const restored = new RadioQueue(vi.fn(), fetchLocal);
   restored.configureOffline(true, 1, 1);
   restored.updateQueue([seed, song(1)]);
-  restored.restore(sanitizeRadioSnapshot(original.snapshot())!, song(1));
+  restored.restore(saved, song(1));
   expect(restored.mode).toBe('offline');
   expect(restored.suggestions.map((track) => track.title)).toEqual(['Song 2']);
   expect(fetchLocal).not.toHaveBeenCalled();

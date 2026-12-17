@@ -13,6 +13,7 @@ type RadioPage = { tracks: Track[]; continuation: string | null };
 type FetchPage = (youtubeId: string, continuation: string | null) => Promise<RadioPage>;
 type Phase = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 type LocalPage = { tracks: Track[]; reason: string | null };
+type LocalBatch = LocalPage & { online: boolean };
 type FetchLocal = (seed: string, excluded: string[], online: boolean, batchId: string) => Promise<LocalPage>;
 type LocalSession = {
   seed: string;
@@ -22,7 +23,8 @@ type LocalSession = {
   nextSeed: string | null;
   requestedSeed: string | null;
   batchId?: string;
-  buffer: LocalPage | null;
+  batchOnline?: boolean;
+  buffer: LocalBatch | null;
   pending: Promise<void> | null;
   removedDuringRequest: Set<string>;
   excludedDuringRequest?: Set<string>;
@@ -90,7 +92,7 @@ export class RadioQueue {
       seed, suggestions: this.suggestions, recent: [...state.recent],
       promoted: [...state.promoted], lastPlayed: state.lastPlayed,
     };
-    if (this.mode === 'offline') return { ...common, mode: 'offline' };
+    if (this.mode === 'offline') return { ...common, mode: 'offline', batchOnline: local?.batchOnline };
     if (session) return {
       ...common, mode: 'radio', youtubeId: session.youtubeId, backlog: [...this.backlog],
       continuation: session.continuation, cursors: [...session.cursors],
@@ -129,6 +131,7 @@ export class RadioQueue {
       const shouldFetch = !this.suggestions.length && !saved.lastPlayed && !promoted.size;
       this.local = {
         seed: saved.seed, recent, promoted, lastPlayed: saved.lastPlayed, nextSeed: null,
+        batchOnline: saved.batchOnline,
         requestedSeed: null, buffer: null, pending: null, removedDuringRequest: new Set(), publish: shouldFetch,
         abort: new AbortController(),
       };
@@ -320,11 +323,21 @@ export class RadioQueue {
 
   /** Release the next local batch after Playback exhausts the playable suggestions. */
   finishLocalBatch(track: Track): void {
-    if (this.mode !== 'offline' || !this.local) return;
+    const local = this.local;
+    if (this.mode !== 'offline' || !local) return;
+    const batchHadTracks = this.suggestions.length > 0 || local.promoted.size > 0;
     if (this.suggestions.length) {
       this.suggestions = [];
       this.reason = connectivity.online ? 'noCandidates' : 'noOfflineAudio';
       this.phase = 'empty';
+    }
+    // A batch ranked online may have crowded cached tracks out of the results.
+    // Try once with the offline availability filter if no suggestion became a seed.
+    if (batchHadTracks && !local.lastPlayed && !local.pending &&
+        !connectivity.online && local.batchOnline !== false) {
+      local.publish = true;
+      void this.requestLocal(local, local.seed);
+      return;
     }
     this.prepareLocal(track, true);
   }
@@ -359,7 +372,7 @@ export class RadioQueue {
     const keep = (track: Track) => !removed.has(track.youtubeId!);
     if (local.buffer) {
       local.buffer = local.nextSeed && removed.has(local.nextSeed)
-        ? { tracks: [], reason: 'seedUnavailable' }
+        ? { ...local.buffer, tracks: [], reason: 'seedUnavailable' }
         : { ...local.buffer, tracks: local.buffer.tracks.filter(keep) };
     }
     const remaining = this.suggestions.filter(keep);
@@ -451,9 +464,9 @@ export class RadioQueue {
       const seedRemoved = removed.has(seed);
       if (!seedRemoved && filtersChanged()) return;
       const page = seedRemoved
-        ? { tracks: [], reason: 'seedUnavailable' }
+        ? { tracks: [], reason: 'seedUnavailable', online }
         : response && {
-            ...response, tracks: response.tracks.filter((track) =>
+            ...response, online, tracks: response.tracks.filter((track) =>
               !removed.has(track.youtubeId!) && !session.excludedDuringRequest?.has(track.youtubeId!)),
           };
       if (!page) {
@@ -477,7 +490,7 @@ export class RadioQueue {
     return session.pending;
   }
 
-  private applyLocal(session: LocalSession, response: LocalPage, seed: string): void {
+  private applyLocal(session: LocalSession, response: LocalBatch, seed: string): void {
     const accepted: Track[] = [];
     for (const track of response.tracks) {
       if (!isPlayable(track) || this.queued.has(track.youtubeId!) || session.recent.has(track.youtubeId!)) continue;
@@ -485,6 +498,7 @@ export class RadioQueue {
       accepted.push(track);
     }
     session.seed = seed;
+    session.batchOnline = response.online;
     session.publish = false;
     session.buffer = null;
     session.batchId = undefined;

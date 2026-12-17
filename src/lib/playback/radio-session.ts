@@ -17,7 +17,7 @@ interface RecommendationState {
 
 export type RadioSnapshot = RecommendationState &
   (
-    | { mode: 'offline' }
+    | { mode: 'offline'; batchOnline?: boolean }
     | {
         mode: 'radio';
         youtubeId: string;
@@ -66,7 +66,11 @@ export function sanitizeRadioSnapshot(input: unknown): RadioSnapshot | undefined
     promoted: strings(value.promoted, RADIO_PROMOTED_LIMIT, videoId),
     lastPlayed: videoId(value.lastPlayed),
   };
-  if (value.mode === 'offline') return { ...state, mode: 'offline' };
+  if (value.mode === 'offline') return {
+    ...state,
+    mode: 'offline',
+    batchOnline: typeof value.batchOnline === 'boolean' ? value.batchOnline : undefined,
+  };
   return {
     ...state,
     mode: 'radio',

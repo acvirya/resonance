@@ -704,8 +704,31 @@ it.each([
   ]);
 });
 
-it('ends local autoplay when none of the batch was played', async () => {
-  const fetchLocal = vi.fn().mockResolvedValue({ tracks: tracks.slice(1), reason: null });
+it('refills an online-ranked batch with cached candidates after disconnection', async () => {
+  const cached = { ...tracks[2], id: 'd', youtubeId: 'ddddddddddd' };
+  const fetchLocal = vi.fn()
+    .mockResolvedValueOnce({ tracks: tracks.slice(1), reason: null })
+    .mockResolvedValueOnce({ tracks: [cached], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1);
+  radio.setMode('offline');
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(tracks[0]);
+  await radio.waitForNext();
+  connectivity.online = false;
+  mockRecommendationAvailability([tracks[0].youtubeId, cached.youtubeId]);
+
+  expect(await queue.playNext()).toBe(true);
+  expect(queue.currentTrack?.youtubeId).toBe(cached.youtubeId);
+  expect(fetchLocal.mock.calls.map(([seed, , online]) => [seed, online])).toEqual([
+    [tracks[0].youtubeId, true], [tracks[0].youtubeId, false],
+  ]);
+});
+
+it('ends local autoplay when the offline refill finds no audio', async () => {
+  const fetchLocal = vi.fn()
+    .mockResolvedValueOnce({ tracks: tracks.slice(1), reason: null })
+    .mockResolvedValueOnce({ tracks: [], reason: 'noOfflineAudio' });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
   radio.configureOffline(true, 1, 1);
   radio.setMode('offline');
@@ -719,7 +742,8 @@ it('ends local autoplay when none of the batch was played', async () => {
   expect(queue.currentTrack?.id).toBe('a');
   expect(radio.suggestions).toEqual([]);
   expect(radio.reason).toBe('noOfflineAudio');
-  expect(fetchLocal).toHaveBeenCalledTimes(1);
+  expect(await queue.playNext()).toBe(false);
+  expect(fetchLocal).toHaveBeenCalledTimes(2);
 });
 
 it('stops automatic navigation at the end and honors repeat one', async () => {
