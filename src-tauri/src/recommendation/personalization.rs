@@ -13,6 +13,7 @@ pub(super) struct Signals {
     pub playlists: i64,
     pub added: i64,
     last_played: i64,
+    play_starts: i64,
     latest_evaluable: i64,
     recent_outcomes: i64,
     queue_weight: i64,
@@ -28,6 +29,7 @@ fn decay(days: f64, half_life: f64) -> f64 {
 impl Signals {
     pub(super) fn apply_history(&mut self, history: &RankingHistory, timestamp: i64) {
         self.last_played = history.last_played;
+        self.play_starts = history.play_starts;
         self.latest_evaluable = history.latest_evaluable;
         self.recent_outcomes = history.recent_outcomes;
         self.queue_weight = history.queue_weight;
@@ -52,6 +54,11 @@ impl Signals {
                 }
             }
         }
+    }
+
+    pub(super) fn is_rediscovery(&self, timestamp: i64, after: i64) -> bool {
+        self.play_starts == 0
+            || (self.last_played > 0 && timestamp.saturating_sub(self.last_played) >= after)
     }
 
     pub(super) fn adjustment(&self, timestamp: i64, similarity: f64, best: f64) -> f64 {

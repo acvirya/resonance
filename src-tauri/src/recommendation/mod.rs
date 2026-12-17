@@ -281,24 +281,13 @@ fn rank_snapshot(
     })?;
     if !ranked.is_empty() {
         let ids: Vec<&str> = ranked.iter().map(|entry| entry.id.as_str()).collect();
-        // Playback can continue using audio similarity while the event database is being prepared.
-        if let Ok(Some(history)) = ranking_history(
-            db,
-            &ids,
-            timestamp,
-            personalization::PLAY_DAYS,
-            timestamp.saturating_sub(personalization::TRANSITION_RETENTION_MS),
-        ) {
-            let mut signals = read_memberships(db, &ids)?;
-            let best = ranked
-                .iter()
-                .map(|entry| entry.similarity)
-                .fold(0.0, f64::max);
-            for entry in &mut ranked {
-                let mut signal = signals.remove(&entry.id).unwrap_or_default();
-                if let Some(history) = history.get(&entry.id) {
-                    signal.apply_history(history, timestamp);
-                }
+        let signals = read_signals(db, &ids, timestamp)?;
+        let best = ranked
+            .iter()
+            .map(|entry| entry.similarity)
+            .fold(0.0, f64::max);
+        for entry in &mut ranked {
+            if let Some(signal) = signals.get(&entry.id) {
                 entry.multiplied =
                     entry.similarity * (1.0 + signal.adjustment(timestamp, entry.similarity, best));
                 entry.score = entry.multiplied + personalization::jitter(batch, &entry.id);
@@ -330,6 +319,34 @@ fn rank_snapshot(
         tracks,
         reason: None,
     })
+}
+
+fn read_signals(
+    db: &Transaction<'_>,
+    ids: &[&str],
+    timestamp: i64,
+) -> Result<HashMap<String, Signals>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    // Audio scoring stays available while the event projection is unverified or unreadable.
+    let Ok(Some(history)) = ranking_history(
+        db,
+        ids,
+        timestamp,
+        personalization::PLAY_DAYS,
+        timestamp.saturating_sub(personalization::TRANSITION_RETENTION_MS),
+    ) else {
+        return Ok(HashMap::new());
+    };
+    let mut signals = read_memberships(db, ids)?;
+    for (id, played) in history {
+        signals
+            .entry(id)
+            .or_default()
+            .apply_history(&played, timestamp);
+    }
+    Ok(signals)
 }
 
 fn read_memberships(db: &Connection, ids: &[&str]) -> Result<HashMap<String, Signals>> {

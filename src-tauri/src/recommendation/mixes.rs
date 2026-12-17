@@ -1,14 +1,14 @@
 //! Home mixes use the same candidate eligibility and section distance as Up Next.
 use super::{
     AudioProfile, CANDIDATE_LIMIT, CandidatePool, Catalogue, PROFILE, RESULTS_LIMIT, Result,
-    Settings, Track, err, filter_candidates, load_anchor, now, personalization, ranking_history,
-    read_memberships, similarity, tag_weight_tenths,
+    Settings, Track, err, filter_candidates, load_anchor, now, personalization, read_signals,
+    similarity, tag_weight_tenths,
 };
 use crate::{
     audio_features::{TAG_VERSION, Tier, TrackTags},
     event_log::home as history,
 };
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -124,9 +124,9 @@ fn groups<'a>(anchors: &'a [Anchor], config: &Settings) -> Vec<Vec<&'a Anchor>> 
     groups
 }
 
-fn load_tags(
+fn load_tags<'a>(
     db: &Connection,
-    shas: impl Iterator<Item = String>,
+    shas: impl Iterator<Item = &'a str>,
 ) -> Result<HashMap<String, TrackTags>> {
     let ids = serde_json::to_string(&shas.collect::<Vec<_>>()).map_err(err)?;
     let mut statement = db
@@ -245,13 +245,7 @@ fn mix_embedding(group: &[&Anchor], candidate: &AudioProfile, config: &Settings)
     (strongest >= MIN_SIMILARITY).then(|| 0.65 * strongest + 0.35 * sum / total)
 }
 
-fn ranked_group(
-    pool: &CandidatePool<'_>,
-    snapshot: &Transaction<'_>,
-    group: &[&Anchor],
-    labels: &[(ThemeLabel, f64)],
-    batch: &str,
-) -> Result<Vec<MixCandidate>> {
+fn shortlist(pool: &CandidatePool<'_>, group: &[&Anchor]) -> Result<Vec<MixCandidate>> {
     let exclude = group.iter().map(|anchor| anchor.audio.id.clone()).collect();
     let anchor_audio: HashSet<_> = group
         .iter()
@@ -280,45 +274,26 @@ fn ranked_group(
             true
         })?;
     }
-    if ranked.is_empty() {
-        return Ok(ranked);
-    }
-    let ids = ranked
-        .iter()
-        .map(|item| item.id.as_str())
-        .collect::<Vec<_>>();
-    let history = ranking_history(
-        snapshot,
-        &ids,
-        pool.timestamp,
-        personalization::PLAY_DAYS,
-        pool.timestamp
-            .saturating_sub(personalization::TRANSITION_RETENTION_MS),
-    )
-    .ok()
-    .flatten();
-    let mut signals = (history.is_some())
-        .then(|| read_memberships(pool.db, &ids))
-        .transpose()?
-        .unwrap_or_default();
-    let tags = if labels.is_empty() {
-        HashMap::new()
-    } else {
-        load_tags(pool.db, ranked.iter().map(|item| item.sha.clone()))?
-    };
+    Ok(ranked)
+}
+
+fn rank_group(
+    ranked: &mut [MixCandidate],
+    labels: &[(ThemeLabel, f64)],
+    tags: &HashMap<String, TrackTags>,
+    signals: &HashMap<String, personalization::Signals>,
+    timestamp: i64,
+    batch: &str,
+) {
     let label_weight = labels.iter().map(|(_, weight)| weight).sum::<f64>();
     let best = ranked.iter().map(|item| item.embedding).fold(0.0, f64::max);
-    for item in &mut ranked {
+    for item in ranked.iter_mut() {
         let mut adjustment = 0.0;
         let mut variation = 0.0;
-        if let Some(played) = history.as_ref().and_then(|history| history.get(&item.id)) {
-            let mut signal = signals.remove(&item.id).unwrap_or_default();
-            signal.apply_history(played, pool.timestamp);
-            adjustment = signal.adjustment(pool.timestamp, item.embedding, best);
+        if let Some(signal) = signals.get(&item.id) {
+            adjustment = signal.adjustment(timestamp, item.embedding, best);
             variation = personalization::jitter(batch, &item.id);
-            item.rediscovery = played.play_starts == 0
-                || (played.last_played > 0
-                    && pool.timestamp.saturating_sub(played.last_played) >= REDISCOVER_MS);
+            item.rediscovery = signal.is_rediscovery(timestamp, REDISCOVER_MS);
         }
         let tag_bonus = if label_weight == 0.0 {
             0.0
@@ -340,7 +315,6 @@ fn ranked_group(
             .then(b.base.total_cmp(&a.base))
             .then(a.id.cmp(&b.id))
     });
-    Ok(ranked)
 }
 
 fn choose(mut ranked: Vec<MixCandidate>) -> Vec<MixCandidate> {
@@ -399,7 +373,7 @@ fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
     let groups = groups(&anchors, &config);
     let anchor_tags = load_tags(
         &snapshot,
-        anchors.iter().map(|anchor| anchor.audio.sha.clone()),
+        anchors.iter().map(|anchor| anchor.audio.sha.as_str()),
     )?;
     let pool = CandidatePool {
         cat,
@@ -419,7 +393,7 @@ fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
         ids.sort_unstable();
         let id = ids.join(",");
         let labels = theme(group, &anchor_tags);
-        let ranked = ranked_group(&pool, &snapshot, group, &labels, &format!("{today}:{id}"))?;
+        let ranked = shortlist(&pool, group)?;
         for candidate in &ranked {
             let best = best_group
                 .entry(candidate.sha.clone())
@@ -430,19 +404,33 @@ fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
         }
         results.push((id, labels, ranked));
     }
+    let ids = results
+        .iter()
+        .flat_map(|(_, _, candidates)| candidates.iter().map(|candidate| candidate.id.as_str()))
+        .collect::<HashSet<_>>();
+    let signals = read_signals(&snapshot, &ids.into_iter().collect::<Vec<_>>(), timestamp)?;
+    let shas = results
+        .iter()
+        .filter(|(_, labels, _)| !labels.is_empty())
+        .flat_map(|(_, _, candidates)| candidates.iter().map(|candidate| candidate.sha.as_str()))
+        .collect::<HashSet<_>>();
+    let tags = load_tags(&snapshot, shas.into_iter())?;
     let mut output = Vec::new();
     let mut unthemed = 0;
     for (index, (id, labels, mut ranked)) in results.into_iter().enumerate() {
+        rank_group(
+            &mut ranked,
+            &labels,
+            &tags,
+            &signals,
+            timestamp,
+            &format!("{today}:{id}"),
+        );
         ranked.retain(|candidate| best_group[&candidate.sha].0 == index);
         let chosen = choose(ranked);
         if chosen.is_empty() {
             continue;
         }
-        let tags = if labels.is_empty() {
-            HashMap::new()
-        } else {
-            load_tags(&snapshot, chosen.iter().map(|item| item.sha.clone()))?
-        };
         let supported = labels
             .into_iter()
             .filter_map(|(label, _)| {
