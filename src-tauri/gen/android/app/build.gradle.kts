@@ -14,11 +14,23 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The Kotlin verifier must match the native crate selected by Cargo.
+val rustlsAndroidVersion = providers.fileContents(layout.projectDirectory.file("../../../Cargo.lock")).asText.map { lockfile ->
+    Regex("""(?m)^name = "rustls-platform-verifier-android"\r?\nversion = "([^"]+)"""")
+        .find(lockfile)?.groupValues?.get(1) ?: error("Missing rustls-platform-verifier-android in Cargo.lock")
+}
+
+repositories {
+    maven {
+        url = uri("https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/")
+        content { includeModule("org.rustls", "rustls-platform-verifier") }
+    }
+}
+
 android {
     compileSdk = 36
     namespace = "com.virya.tauri_app"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.virya.tauri_app"
         minSdk = 24
         targetSdk = 36
@@ -28,7 +40,6 @@ android {
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".debug"
-            manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
@@ -71,6 +82,7 @@ rust {
 }
 
 dependencies {
+    implementation(rustlsAndroidVersion.map { "org.rustls:rustls-platform-verifier:$it" })
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

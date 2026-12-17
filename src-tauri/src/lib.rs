@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android;
 mod audio_features;
 pub mod catalogue;
 pub mod catalogue_actions;
