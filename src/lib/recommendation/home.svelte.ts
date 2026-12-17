@@ -122,7 +122,7 @@ class HomeData {
 export const home = new HomeData();
 
 class HomeMixes {
-  result = $state.raw<{ key: string; mixes: HomeMix[]; checkedAt: number; retryEmpty: boolean }>();
+  result = $state.raw<{ key: string; mixes: HomeMix[]; checkedAt: number }>();
   private request: { key: string; token: symbol } | undefined;
   private generation = Symbol();
   private hidden = new Set<string>();
@@ -130,7 +130,7 @@ class HomeMixes {
   load(key: string, online: boolean, timestamp: number): void {
     if (this.request?.key === key) return;
     if (this.result?.key === key &&
-        (!this.result.retryEmpty || timestamp - this.result.checkedAt < 60_000)) {
+        (this.result.mixes.length || timestamp - this.result.checkedAt < 60_000)) {
       if (this.request) {
         this.request = undefined;
         this.generation = Symbol();
@@ -144,7 +144,7 @@ class HomeMixes {
     void invoke<HomeMix[]>('home_mixes', { online }).then((mixes) => {
       if (this.request?.token !== token) return;
       const remaining = visibleHomeMixes(mixes, this.hidden);
-      this.result = { key, checkedAt: Date.now(), mixes: remaining, retryEmpty: !remaining.length };
+      this.result = { key, checkedAt: Date.now(), mixes: remaining };
     }).catch(() => {}).finally(() => {
       if (this.request?.token === token) this.request = undefined;
     });

@@ -57,3 +57,28 @@ it('keeps the cached mix if settings return to its key during a pending refresh'
   expect(homeMixes.result?.mixes).toEqual(ranked);
   homeMixes.cancel();
 });
+
+it.each(['catalogue removal', 'playback validation'])('retries an empty mix cache after %s', async (source) => {
+  const original = { id: 'mix', theme: null, anchors: [], tracks: [{ id: 'a', youtubeId: 'a' } as Track] };
+  const replacement = { ...original, tracks: [{ id: 'b', youtubeId: 'b' } as Track] };
+  vi.mocked(invoke).mockResolvedValueOnce([original]);
+  homeMixes.load('daily', true, Date.now());
+  await vi.waitFor(() => expect(homeMixes.result?.mixes).toEqual([original]));
+  const retryAt = homeMixes.result!.checkedAt + 60_000;
+
+  if (source === 'catalogue removal') {
+    homeMixes.removeTracks(['a']);
+  } else {
+    vi.mocked(invoke).mockResolvedValueOnce([]);
+    await homeMixes.validate(original, true);
+  }
+  expect(homeMixes.result?.mixes).toEqual([]);
+
+  const calls = vi.mocked(invoke).mock.calls.length;
+  vi.mocked(invoke).mockResolvedValueOnce([replacement]);
+  homeMixes.load('daily', true, retryAt - 1);
+  expect(invoke).toHaveBeenCalledTimes(calls);
+  homeMixes.load('daily', true, retryAt);
+  await vi.waitFor(() => expect(homeMixes.result?.mixes).toEqual([replacement]));
+  homeMixes.cancel();
+});
