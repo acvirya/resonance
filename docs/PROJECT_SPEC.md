@@ -61,10 +61,12 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 - [x] Ekspor/impor JSON katalog tanpa audio: Collections/favorit/metadata/playlist, validasi penuh sebelum transaksi merge, mempertahankan download lokal dan satu Undo untuk impor.
 - [x] Check/Repair storage mencocokkan database, manifest dan file dengan SHA-256; pemulihan manifest/orphan valid dan pencabutan availability file hilang/rusak tanpa menghapus koleksi. Transfer parsial dilaporkan, dilanjutkan melalui antrean download dari awal. Audit memakai batch 32 aset, hashing tanpa mutex aset/transaksi, progress dan Cancel. Repair memvalidasi ulang generasi/JSON/stat file, melewati aset berubah atau writer sibuk, dan menyediakan Undo per batch yang sudah commit.
 
-### Phase 4: Belum diimplementasikan
+### Phase 4: Pilot Android
 
 - [ ] Sinkronisasi katalog dan aset antarperangkat.
-- [ ] Build Android.
+- [x] APK debug Android ARM64 dapat dibangun dan dipasang di perangkat fisik.
+- [ ] Resolver Android untuk Explore, streaming, dan unduhan YouTube.
+- [ ] Playback latar belakang dan kontrol media Android serta validasi APK rilis.
 - [ ] Packaging Linux.
 
 ## 3. Persyaratan nonfungsional
@@ -103,7 +105,7 @@ Paket terbaru: `src-tauri/target/installer/x86_64-pc-windows-msvc/release/bundle
 
 Tes native memakai target eksplisit `x86_64-pc-windows-msvc` agar tidak menimpa executable dev pengguna. Frontend pengujian diisolasi dari workspace dev. Prebundle adapter Tauri dan ikon mencegah reload optimizer saat route pertama dibuka.
 
-Benchmark aplikasi terpasang dijalankan melalui native IPC nyata. Pengujian playback dua jam selesai tanpa error. Installer produksi berhasil dipasang pada akun biasa di Windows bersih; cakupan dan batas pengujian VM dijelaskan di bawah. Build Android/Linux dan eksekusi CI remote belum divalidasi.
+Benchmark aplikasi terpasang dijalankan melalui native IPC nyata. Pengujian playback dua jam selesai tanpa error. Installer produksi berhasil dipasang pada akun biasa di Windows bersih; cakupan dan batas pengujian VM dijelaskan di bawah. Build Linux dan eksekusi CI remote belum divalidasi. Lihat [verifikasi pilot Android](ANDROID_PILOT.md) untuk pengujian perangkat fisik.
 
 ## 5. Benchmark dan pengujian ketahanan
 
