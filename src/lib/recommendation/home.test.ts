@@ -42,3 +42,18 @@ it('keeps ranked tracks when shelf priority changes and validates only the visib
   expect(visibleHomeMixes(homeMixes.result!.mixes, new Set(['c']))[0].tracks).toEqual([tracks[0]]);
   homeMixes.cancel();
 });
+
+it('keeps the cached mix if settings return to its key during a pending refresh', async () => {
+  const ranked = [{ id: 'mix', theme: null, anchors: [], tracks: [{ id: 'a' } as Track] }];
+  const timestamp = Date.now();
+  const pending = Promise.withResolvers<HomeMix[]>();
+  vi.mocked(invoke).mockResolvedValueOnce(ranked).mockReturnValueOnce(pending.promise);
+  homeMixes.load('online', true, timestamp);
+  await vi.waitFor(() => expect(homeMixes.result?.key).toBe('online'));
+  homeMixes.load('offline', false, timestamp);
+  homeMixes.load('online', true, timestamp);
+  pending.resolve([]);
+  await pending.promise;
+  expect(homeMixes.result?.mixes).toEqual(ranked);
+  homeMixes.cancel();
+});

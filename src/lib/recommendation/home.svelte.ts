@@ -128,8 +128,15 @@ class HomeMixes {
   private hidden = new Set<string>();
 
   load(key: string, online: boolean, timestamp: number): void {
-    if (this.request?.key === key || (this.result?.key === key &&
-      (!this.result.retryEmpty || timestamp - this.result.checkedAt < 60_000))) return;
+    if (this.request?.key === key) return;
+    if (this.result?.key === key &&
+        (!this.result.retryEmpty || timestamp - this.result.checkedAt < 60_000)) {
+      if (this.request) {
+        this.request = undefined;
+        this.generation = Symbol();
+      }
+      return;
+    }
     const token = Symbol();
     this.generation = token;
     this.hidden.clear();
@@ -158,11 +165,13 @@ class HomeMixes {
   }
 
   async validate(mix: HomeMix, online: boolean): Promise<Track[] | undefined> {
+    const key = this.result?.key;
+    if (!key || (this.request && this.request.key !== key)) return;
     const generation = this.generation;
     const ids = new Set(mix.tracks.flatMap((track) => track.youtubeId ? [track.youtubeId] : []));
     const fresh = await invoke<Track[]>('home_mix_tracks', { ids: [...ids], online });
     const snapshot = this.result;
-    if (!snapshot || generation !== this.generation) return;
+    if (snapshot?.key !== key || generation !== this.generation) return;
     const current = snapshot.mixes.find(({ id }) => id === mix.id);
     if (!current) return [];
 
