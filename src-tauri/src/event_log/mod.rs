@@ -313,38 +313,17 @@ impl EventLog {
                     .map_err(err)?
                     == 1
                 {
+                    let sequence = tx.last_insert_rowid();
                     action
-                        .execute(params![
-                            action_id,
-                            label,
-                            action_origin,
-                            at,
-                            tx.last_insert_rowid()
-                        ])
+                        .execute(params![action_id, label, action_origin, at, sequence])
                         .map_err(err)?;
                     if matches!(kind.as_str(), "playback_start" | "playback_end") {
-                        let data: Value = serde_json::from_str(payload).map_err(err)?;
-                        if let Some(session) = data["playbackSessionId"].as_str() {
-                            if kind == "playback_start" {
-                                let ids = json!({"youtubeId":data["youtubeId"],"queueId":data["queueId"],
-                                    "queueEntryId":data["queueEntryId"],"playbackSessionId":session});
-                                tx.execute(
-                                    "INSERT OR IGNORE INTO active_playback VALUES(?1,?2,?3,0)",
-                                    params![
-                                        session,
-                                        ids.to_string(),
-                                        data["startPositionMs"].as_i64().unwrap_or(0)
-                                    ],
-                                )
-                                .map_err(err)?;
-                            } else {
-                                tx.execute(
-                                    "DELETE FROM active_playback WHERE session_id=?1",
-                                    [session],
-                                )
-                                .map_err(err)?;
-                            }
-                        }
+                        update_active_playback(
+                            &tx,
+                            kind,
+                            sequence,
+                            &serde_json::from_str(payload).map_err(err)?,
+                        )?;
                     }
                 }
             }
@@ -466,6 +445,37 @@ impl EventLog {
             .map_err(err)?;
         self.publish_through(watermark)
     }
+}
+
+fn update_active_playback(db: &Connection, kind: &str, sequence: i64, data: &Value) -> Result<()> {
+    let (Some(session), Some(track), Some(queue), Some(entry)) = (
+        data["playbackSessionId"].as_str(),
+        data["youtubeId"].as_str(),
+        data["queueId"].as_str(),
+        data["queueEntryId"].as_str(),
+    ) else {
+        return Ok(());
+    };
+    if kind == "playback_start" {
+        let ids = json!({"youtubeId":track,"queueId":queue,"queueEntryId":entry,"playbackSessionId":session});
+        db.prepare_cached("INSERT OR IGNORE INTO active_playback
+            SELECT ?1,?2,?3,0 WHERE NOT EXISTS(
+                SELECT 1 FROM events WHERE playback_session_id=?1 AND sequence<?4 AND (
+                    (event_type='playback_start' AND youtube_id IS NOT NULL
+                     AND json_type(payload,'$.queueId')='text' AND json_type(payload,'$.queueEntryId')='text')
+                    OR (event_type='playback_end' AND youtube_id=?5
+                        AND json_extract(payload,'$.queueId')=?6 AND json_extract(payload,'$.queueEntryId')=?7
+                        AND json_type(payload,'$.reason')='text')
+                )
+            ) AND NOT EXISTS(SELECT 1 FROM playback_session_state WHERE session_id=?1 AND start_at IS NOT NULL)")
+            .map_err(err)?.execute(params![session,ids.to_string(),data["startPositionMs"].as_i64().unwrap_or(0),
+                sequence,track,queue,entry]).map_err(err)?;
+    } else if data["reason"].is_string() {
+        db.prepare_cached("DELETE FROM active_playback WHERE session_id=?1 AND json_extract(identities,'$.youtubeId')=?2
+            AND json_extract(identities,'$.queueId')=?3 AND json_extract(identities,'$.queueEntryId')=?4")
+            .map_err(err)?.execute(params![session,track,queue,entry]).map_err(err)?;
+    }
+    Ok(())
 }
 
 /// Attach the Events Log read-only so a caller can reuse one listening snapshot.

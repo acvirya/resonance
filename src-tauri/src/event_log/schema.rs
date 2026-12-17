@@ -2,7 +2,7 @@ use super::Result;
 use crate::persistence::{err, now};
 use rusqlite::{Connection, TransactionBehavior};
 
-pub(super) const VERSION: i64 = 5;
+pub(super) const VERSION: i64 = 6;
 
 pub(super) fn migrate(db: &mut Connection) -> Result<()> {
     let pages: i64 = db
@@ -21,7 +21,7 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
         .map_err(err)?;
     match version {
         VERSION => return tx.commit().map_err(err),
-        3 | 4 => (),
+        3..=5 => (),
         2 => upgrade_aggregation_state(&tx)?,
         0 | 1 => {
             if version == 0 {
@@ -60,6 +60,30 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
         )
         .map_err(err)?;
     }
+    let has_session_id: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo('events') WHERE name='playback_session_id')",
+        [], |row| row.get(0),
+    ).map_err(err)?;
+    if !has_session_id {
+        tx.execute_batch("ALTER TABLE events ADD COLUMN playback_session_id TEXT GENERATED ALWAYS AS (
+            CASE WHEN event_type IN ('playback_start','playback_end','playback_skip') AND json_valid(payload) THEN
+              CASE WHEN json_type(payload,'$.playbackSessionId')='text' THEN json_extract(payload,'$.playbackSessionId') END
+            END
+        ) VIRTUAL").map_err(err)?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS events_playback_session ON events(playback_session_id,sequence)
+        WHERE playback_session_id IS NOT NULL",
+    )
+    .map_err(err)?;
+    super::aggregation::repair_legacy_sessions(&tx)?;
+    tx.execute_batch("DELETE FROM active_playback AS active WHERE json_valid(active.identities) AND EXISTS(
+        SELECT 1 FROM events WHERE playback_session_id=active.session_id AND event_type='playback_end'
+        AND youtube_id=json_extract(active.identities,'$.youtubeId')
+        AND json_extract(payload,'$.queueId')=json_extract(active.identities,'$.queueId')
+        AND json_extract(payload,'$.queueEntryId')=json_extract(active.identities,'$.queueEntryId')
+        AND json_type(payload,'$.reason')='text'
+    )").map_err(err)?;
     tx.pragma_update(None, "user_version", VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)

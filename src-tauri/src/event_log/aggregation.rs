@@ -19,8 +19,10 @@ pub(super) fn daily_cutoff(timestamp: i64) -> NaiveDate {
 #[derive(Default)]
 struct Session {
     start: Option<i64>,
+    start_seq: Option<i64>,
     day: Option<String>,
     duration: Option<i64>,
+    end: Option<i64>,
     ended: Option<String>,
     played: Option<i64>,
     estimated: bool,
@@ -28,6 +30,31 @@ struct Session {
 }
 
 impl Session {
+    fn apply_terminal_event(&mut self, event: &Event) -> bool {
+        let data = &event.payload;
+        match event.event_type.as_str() {
+            "playback_end" => {
+                let Some(reason) = data["reason"].as_str() else {
+                    return false;
+                };
+                let estimated = data["positionEstimated"].as_bool() == Some(true);
+                if self.ended.is_some() && (!self.estimated || estimated) {
+                    return false;
+                }
+                self.end = Some(event.occurred_at);
+                self.ended = Some(reason.to_owned());
+                self.played = data["playedMs"].as_i64().filter(|ms| *ms >= 0);
+                self.estimated = estimated;
+                true
+            }
+            "playback_skip" if !self.manual && data["reason"].as_str() == Some("manual_next") => {
+                self.manual = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn qualified(&self) -> bool {
         let threshold = self
             .duration
@@ -125,57 +152,64 @@ fn apply_session(db: &Connection, event: &Event, id: &str, daily_cutoff: &str) -
     if event.event_type == "playback_skip" && data["reason"].as_str() != Some("manual_next") {
         return Ok(());
     }
-    db.execute(
-        "INSERT OR IGNORE INTO playback_session_state(session_id,youtube_id,queue_id,entry_id)
-                VALUES(?1,?2,?3,?4)",
-        params![session_id, id, queue, entry],
-    )
-    .map_err(err)?;
-    let Some(mut session) = db.prepare_cached("SELECT start_at,report_day,duration_ms,ended,played_ms,estimated,manual_skip
-              FROM playback_session_state WHERE session_id=?1 AND youtube_id=?2 AND queue_id=?3 AND entry_id=?4")
-        .map_err(err)?.query_row(params![session_id,id,queue,entry], |r| Ok(Session {
-            start:r.get(0)?,day:r.get(1)?,duration:r.get(2)?,ended:r.get(3)?,played:r.get(4)?,estimated:r.get(5)?,manual:r.get(6)?,
-        })).optional().map_err(err)? else { return Ok(()); };
-    let before = session.metrics();
-    match event.event_type.as_str() {
-        "playback_start" if session.start.is_none() => {
-            session.start = Some(event.occurred_at);
-            session.day = Some(report_day(event.occurred_at).to_string());
-            session.duration = data["durationMs"]
-                .as_i64()
-                .filter(|ms| (1..=9_007_199_254_740_991).contains(ms));
-            db.execute("UPDATE playback_session_state SET start_at=?2,start_seq=?3,report_day=?4,duration_ms=?5 WHERE session_id=?1",
-                       params![session_id,session.start,event.sequence,session.day,session.duration]).map_err(err)?;
-        }
-        "playback_end"
-            if session.ended.is_none()
-                || (session.estimated && data["positionEstimated"].as_bool() != Some(true)) =>
+    let existing = db.prepare_cached("SELECT youtube_id,queue_id,entry_id,start_at,start_seq,report_day,duration_ms,
+        end_at,ended,played_ms,estimated,manual_skip FROM playback_session_state WHERE session_id=?1 AND start_at IS NOT NULL")
+        .map_err(err)?.query_row([session_id], |r| Ok((
+            r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, Session {
+                start:r.get(3)?,start_seq:r.get(4)?,day:r.get(5)?,duration:r.get(6)?,
+                end:r.get(7)?,ended:r.get(8)?,played:r.get(9)?,estimated:r.get(10)?,manual:r.get(11)?,
+            },
+        ))).optional().map_err(err)?;
+    let (before, session) = match existing {
+        Some((track, saved_queue, saved_entry, mut session))
+            if (track.as_str(), saved_queue.as_str(), saved_entry.as_str())
+                == (id, queue, entry) =>
         {
-            session.ended = data["reason"].as_str().map(str::to_owned);
-            session.played = data["playedMs"].as_i64().filter(|ms| *ms >= 0);
-            session.estimated = data["positionEstimated"].as_bool() == Some(true);
-            db.execute("UPDATE playback_session_state SET end_at=?2,ended=?3,played_ms=?4,estimated=?5 WHERE session_id=?1",
-                       params![session_id,event.occurred_at,session.ended,session.played,session.estimated]).map_err(err)?;
+            let before = session.metrics();
+            if !session.apply_terminal_event(event) {
+                return Ok(());
+            }
+            (before, session)
         }
-        "playback_skip" if !session.manual => {
-            session.manual = true;
-            db.execute(
-                "UPDATE playback_session_state SET manual_skip=1 WHERE session_id=?1",
-                [session_id],
-            )
-            .map_err(err)?;
+        None if event.event_type == "playback_start" => {
+            let mut session = Session {
+                start: Some(event.occurred_at),
+                start_seq: Some(event.sequence),
+                day: Some(report_day(event.occurred_at).to_string()),
+                duration: data["durationMs"]
+                    .as_i64()
+                    .filter(|ms| (1..=9_007_199_254_740_991).contains(ms)),
+                ..Default::default()
+            };
+            // An end or skip can be published ahead of its start. Only the
+            // start defines the tuple that owns those events.
+            let mut query = db.prepare_cached("SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
+                FROM events WHERE playback_session_id=?1 AND sequence<?2 AND youtube_id=?3 ORDER BY sequence").map_err(err)?;
+            let mut rows = query
+                .query(params![session_id, event.sequence, id])
+                .map_err(err)?;
+            while let Some(row) = rows.next().map_err(err)? {
+                let pending = read_event(row).map_err(err)?;
+                if pending.payload["queueId"].as_str() == Some(queue)
+                    && pending.payload["queueEntryId"].as_str() == Some(entry)
+                {
+                    session.apply_terminal_event(&pending);
+                }
+            }
+            ([0; 7], session)
         }
         _ => return Ok(()),
-    }
-    let outcome = session.outcome();
-    db.execute(
-        "UPDATE playback_session_state SET outcome=?2 WHERE session_id=?1",
-        params![session_id, outcome],
-    )
-    .map_err(err)?;
-    let Some(start) = session.start else {
-        return Ok(());
     };
+    db.prepare_cached("INSERT INTO playback_session_state(session_id,youtube_id,queue_id,entry_id,start_at,start_seq,
+        report_day,duration_ms,end_at,ended,played_ms,estimated,manual_skip,outcome)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+        ON CONFLICT(session_id) DO UPDATE SET youtube_id=excluded.youtube_id,queue_id=excluded.queue_id,
+        entry_id=excluded.entry_id,start_at=excluded.start_at,start_seq=excluded.start_seq,report_day=excluded.report_day,
+        duration_ms=excluded.duration_ms,end_at=excluded.end_at,ended=excluded.ended,played_ms=excluded.played_ms,
+        estimated=excluded.estimated,manual_skip=excluded.manual_skip,outcome=excluded.outcome")
+        .map_err(err)?.execute(params![session_id,id,queue,entry,session.start,session.start_seq,session.day,
+            session.duration,session.end,session.ended,session.played,session.estimated,session.manual,session.outcome()]).map_err(err)?;
+    let start = session.start.expect("only started sessions are projected");
     let after = session.metrics();
     let delta: [i64; 7] = std::array::from_fn(|i| after[i] - before[i]);
     if delta.iter().any(|&value| value != 0) {
@@ -289,6 +323,31 @@ impl EventLog {
         let mut db = self.connect()?;
         aggregate_batch(&mut db)
     }
+}
+
+pub(super) fn repair_legacy_sessions(db: &Connection) -> Result<()> {
+    let (cursor, raw_cutoff, daily): (i64, i64, String) = db
+        .query_row(
+            "SELECT cursor,raw_pruned_before,daily_pruned_before FROM aggregation_state",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(err)?;
+    let sessions = db.prepare("SELECT s.session_id FROM playback_session_state s WHERE s.start_at IS NULL AND EXISTS (
+        SELECT 1 FROM events WHERE playback_session_id=s.session_id AND event_type='playback_start'
+        AND sequence<=?1 AND occurred_at>=?2 AND youtube_id IS NOT NULL
+        AND json_type(payload,'$.queueId')='text' AND json_type(payload,'$.queueEntryId')='text'
+    )").map_err(err)?.query_map(params![cursor,raw_cutoff], |row| row.get::<_, String>(0)).map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    let mut timeline = db.prepare("SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
+        FROM events WHERE playback_session_id=?1 AND sequence<=?2 ORDER BY sequence").map_err(err)?;
+    for session in sessions {
+        let mut rows = timeline.query(params![session, cursor]).map_err(err)?;
+        while let Some(row) = rows.next().map_err(err)? {
+            apply(db, &read_event(row).map_err(err)?, &daily)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn aggregate_batch(db: &mut Connection) -> Result<bool> {

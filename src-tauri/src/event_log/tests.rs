@@ -434,6 +434,8 @@ fn upgrades_v3_history_and_its_verified_v1_backup_without_resetting_totals() {
     db.execute_batch(
         "ALTER TABLE aggregation_state DROP COLUMN history_id;
          ALTER TABLE aggregation_state DROP COLUMN daily_pruned_before;
+         DROP INDEX events_playback_session;
+         ALTER TABLE events DROP COLUMN playback_session_id;
          PRAGMA user_version=3;",
     )
     .unwrap();
@@ -763,4 +765,118 @@ fn checkpoint_reaches_playback_start_behind_a_full_publication_batch() {
     let recovered = log.detail(&actions[0].action_id, None).unwrap();
     assert_eq!(recovered[0].payload["endPositionMs"], 9000);
     assert_eq!(recovered[0].payload["playedMs"], 8000);
+}
+
+#[test]
+fn out_of_order_events_use_the_start_identity_and_do_not_reopen_ended_sessions() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let end = |entry| {
+        let mut event = start_event();
+        event.event_type = "playback_end".into();
+        event.payload = json!({"youtubeId":"abcdefghij0","queueId":"queue","queueEntryId":entry,
+            "playbackSessionId":"session","endPositionMs":30000,"playedMs":27000,"reason":"completed"});
+        event
+    };
+    let matching = end("entry");
+    log.append(vec![end("wrong-entry")]).unwrap();
+    log.publish().unwrap();
+    log.aggregate().unwrap();
+    // A conflicting end must not occupy the session before its start arrives.
+    log.append(vec![matching, start_event()]).unwrap();
+    log.publish().unwrap();
+    log.aggregate().unwrap();
+    log.append(vec![start_event()]).unwrap();
+    log.publish().unwrap();
+    log.aggregate().unwrap();
+    log.close_sessions("interrupted").unwrap();
+
+    let db = log.connect().unwrap();
+    assert_eq!(
+        db.query_row("SELECT entry_id FROM playback_session_state", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "entry"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT play_starts,listened_ms,natural_completions FROM track_stats_lifetime",
+            [],
+            |row| Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?
+            )),
+        )
+        .unwrap(),
+        (1, 27000, 1)
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM events", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        4
+    );
+
+    let mut next = start_event();
+    next.payload["playbackSessionId"] = json!("next-session");
+    let mut conflicting = end("wrong-entry");
+    conflicting.payload["playbackSessionId"] = json!("next-session");
+    log.append(vec![next, conflicting]).unwrap();
+    log.publish().unwrap();
+    log.checkpoint("next-session", 12000, 11000).unwrap();
+    log.close_sessions("interrupted").unwrap();
+    let recovery = log
+        .detail(&log.actions(None).unwrap()[0].action_id, None)
+        .unwrap();
+    assert_eq!(recovery[0].payload["playedMs"], 11000);
+    assert_eq!(recovery[0].payload["queueEntryId"], "entry");
+}
+
+#[test]
+fn migration_repairs_retained_starts_blocked_by_a_legacy_orphan() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    assert!(log.append(vec![start_event()]).unwrap().is_empty());
+    log.publish().unwrap();
+    let db = log.connect().unwrap();
+    db.execute_batch(
+        "DROP INDEX events_playback_session;
+         ALTER TABLE events DROP COLUMN playback_session_id;
+         INSERT INTO playback_session_state(session_id,youtube_id,queue_id,entry_id,ended,played_ms)
+         VALUES('session','abcdefghij0','queue','wrong-entry','skipped',2500);
+         UPDATE aggregation_state SET cursor=1;
+         PRAGMA user_version=5;",
+    )
+    .unwrap();
+    drop(db);
+
+    for _ in 0..2 {
+        let log = EventLog::new(root.path()).unwrap();
+        let db = log.connect().unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT entry_id,ended FROM playback_session_state",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .unwrap(),
+            ("entry".into(), None)
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT cursor,play_starts,listened_ms FROM aggregation_state,track_stats_lifetime",
+                [],
+                |row| Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?
+                )),
+            )
+            .unwrap(),
+            (1, 1, 0)
+        );
+    }
 }
