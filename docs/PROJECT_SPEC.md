@@ -65,7 +65,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 - [ ] Sinkronisasi katalog dan aset antarperangkat.
 - [x] APK debug Android ARM64 dapat dibangun dan dipasang di perangkat fisik.
-- [ ] Resolver Android untuk Explore, streaming, dan unduhan YouTube.
+- [x] Resolver NewPipe bawaan APK untuk Explore, streaming, dan unduhan YouTube. Teruji pada Galaxy A35 ARM64 dengan Android 16.
 - [ ] Playback latar belakang dan kontrol media Android serta validasi APK rilis.
 - [ ] Packaging Linux.
 
