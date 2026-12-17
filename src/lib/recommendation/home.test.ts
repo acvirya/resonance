@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { expect, it, vi } from 'vitest';
 import type { Track } from '$lib/types/music';
-import { homeMixes, listeningTime, pickHomeTracks, type HomeMix } from './home.svelte';
+import { homeMixes, listeningTime, pickHomeTracks, visibleHomeMixes, type HomeMix } from './home.svelte';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
@@ -20,11 +20,25 @@ it('deduplicates mix requests and discards late results after switching recommen
   const response = Promise.withResolvers<HomeMix[]>();
   vi.mocked(invoke).mockReturnValueOnce(response.promise);
   const timestamp = Date.now();
-  homeMixes.load('enabled', true, new Set(), timestamp);
-  homeMixes.load('enabled', true, new Set(), timestamp);
+  homeMixes.load('enabled', true, timestamp);
+  homeMixes.load('enabled', true, timestamp);
   expect(invoke).toHaveBeenCalledTimes(1);
   homeMixes.cancel();
   response.resolve([{ id: 'one', theme: null, anchors: [], tracks: [{ id: 'one' } as Track] }]);
   await response.promise;
   expect(homeMixes.result).toBeUndefined();
+});
+
+it('keeps ranked tracks when shelf priority changes and validates only the visible subset', async () => {
+  const tracks = ['a', 'b', 'c'].map((id) => ({ id, youtubeId: id }) as Track);
+  const ranked = [{ id: 'mix', theme: null, anchors: [], tracks }];
+  vi.mocked(invoke).mockResolvedValueOnce(ranked);
+  homeMixes.load('daily', true, Date.now());
+  await vi.waitFor(() => expect(homeMixes.result?.mixes).toEqual(ranked));
+  const [visible] = visibleHomeMixes(homeMixes.result!.mixes, new Set(['a']));
+  vi.mocked(invoke).mockResolvedValueOnce([tracks[2]]);
+  await expect(homeMixes.validate(visible, true)).resolves.toEqual([tracks[2]]);
+  expect(invoke).toHaveBeenLastCalledWith('home_mix_tracks', { ids: ['b', 'c'], online: true });
+  expect(visibleHomeMixes(homeMixes.result!.mixes, new Set(['c']))[0].tracks).toEqual([tracks[0]]);
+  homeMixes.cancel();
 });

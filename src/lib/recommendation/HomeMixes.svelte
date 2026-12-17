@@ -9,19 +9,17 @@
   import { library } from '$lib/stores/library.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
-  import { homeMixKey, homeMixes, type HomeMix } from './home.svelte';
+  import { homeMixes, type HomeMix } from './home.svelte';
 
-  let { day, seen, timestamp }: { day: string; seen: Set<string>; timestamp: number } = $props();
+  let { key, mixes, timestamp }: { key: string | null; mixes: HomeMix[]; timestamp: number } = $props();
   const heading = $props.id();
   let chosen = $state.raw<{ id: string; key: string }>();
   let busy = $state(false);
-  const key = $derived(homeMixKey(day));
-  const mixes = $derived(key && homeMixes.result?.key === key ? homeMixes.result.mixes : []);
   const current = $derived(chosen?.key === key ? mixes.find(({ id }) => id === chosen?.id) : undefined);
 
   $effect(() => {
     if (!isTauri()) return;
-    if (key) homeMixes.load(key, connectivity.online, seen, timestamp);
+    if (key) homeMixes.load(key, connectivity.online, timestamp);
     if (chosen && chosen.key !== key) chosen = undefined;
   });
 
@@ -50,8 +48,10 @@
     const requestKey = key;
     busy = true;
     try {
-      const tracks = await homeMixes.validate(mix, connectivity.online);
-      if (!tracks || requestKey !== key) return;
+      const validated = await homeMixes.validate(mix, connectivity.online);
+      if (!validated || requestKey !== key) return;
+      const visible = new Set(current?.tracks.map((track) => track.youtubeId));
+      const tracks = validated.filter((track) => visible.has(track.youtubeId));
       if (!tracks.length) {
         toasts.show('No tracks from this mix are currently available.', 'info');
         return;

@@ -67,19 +67,20 @@ test('opening a mix preserves playback and the three actions use the normal queu
   await expect(queue.getByRole('listitem')).toHaveCount(3);
   await expect(queue.getByRole('button', { name: 'Play Song 00001' })).toHaveAttribute('data-current', 'true');
   const order = () => queue.getByRole('button', { name: /^Play Song/ }).evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label')));
+  await expect(mix).toContainText('2 tracks');
   await mix.click();
   await dialog.getByRole('button', { name: 'Queue Next', exact: true }).click();
-  await expect.poll(order).toEqual(['Play Song 00001', 'Play Song 00001', 'Play Song 00002', 'Play Song 00003', 'Play Song 00002', 'Play Song 00003']);
+  await expect.poll(order).toEqual(['Play Song 00001', 'Play Song 00002', 'Play Song 00003', 'Play Song 00002', 'Play Song 00003']);
   await mix.click();
   await dialog.getByRole('button', { name: 'Queue Last', exact: true }).click();
-  await expect.poll(order).toEqual(['Play Song 00001', 'Play Song 00001', 'Play Song 00002', 'Play Song 00003', 'Play Song 00002', 'Play Song 00003', 'Play Song 00001', 'Play Song 00002', 'Play Song 00003']);
+  await expect.poll(order).toEqual(['Play Song 00001', 'Play Song 00002', 'Play Song 00003', 'Play Song 00002', 'Play Song 00003', 'Play Song 00002', 'Play Song 00003']);
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Recommendation System' }).click();
   await page.getByRole('switch', { name: 'Enable Offline Recommendations' }).click();
   await expect(page.getByRole('switch', { name: 'Enable Offline Recommendations' })).not.toBeChecked();
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await expect(mix).toHaveCount(0);
-  await expect(queue.getByRole('listitem')).toHaveCount(9);
+  await expect(queue.getByRole('listitem')).toHaveCount(7);
 });
 
 test('reopening a saved mix drops tracks that are no longer eligible in place', async ({ page }) => {

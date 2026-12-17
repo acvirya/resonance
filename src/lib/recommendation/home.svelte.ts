@@ -64,6 +64,13 @@ export function pickHomeTracks(items: HomeTrack[], seen: Set<string>): HomeTrack
   return result;
 }
 
+export function visibleHomeMixes(mixes: HomeMix[], seen: Set<string>): HomeMix[] {
+  return mixes.flatMap((mix) => {
+    const tracks = mix.tracks.filter((track) => !seen.has(track.youtubeId ?? track.id));
+    return tracks.length ? [{ ...mix, tracks }] : [];
+  });
+}
+
 export function listeningTime(ms: number): string {
   const seconds = Math.floor(ms / 1000);
   const minutes = Math.floor(seconds / 60);
@@ -120,7 +127,7 @@ class HomeMixes {
   private generation = Symbol();
   private hidden = new Set<string>();
 
-  load(key: string, online: boolean, seen: Set<string>, timestamp: number): void {
+  load(key: string, online: boolean, timestamp: number): void {
     if (this.request?.key === key || (this.result?.key === key &&
       (!this.result.retryEmpty || timestamp - this.result.checkedAt < 60_000))) return;
     const token = Symbol();
@@ -129,14 +136,8 @@ class HomeMixes {
     this.request = { key, token };
     void invoke<HomeMix[]>('home_mixes', { online }).then((mixes) => {
       if (this.request?.token !== token) return;
-      const visible = mixes.flatMap((mix) => {
-        const tracks = mix.tracks.filter((track) => {
-          const id = track.youtubeId ?? track.id;
-          return !seen.has(id) && !this.hidden.has(id);
-        });
-        return tracks.length ? [{ ...mix, tracks }] : [];
-      });
-      this.result = { key, checkedAt: Date.now(), mixes: visible, retryEmpty: !visible.length };
+      const remaining = visibleHomeMixes(mixes, this.hidden);
+      this.result = { key, checkedAt: Date.now(), mixes: remaining, retryEmpty: !remaining.length };
     }).catch(() => {}).finally(() => {
       if (this.request?.token === token) this.request = undefined;
     });
@@ -153,9 +154,7 @@ class HomeMixes {
     if (this.request) for (const id of ids) this.hidden.add(id);
     if (!this.result) return;
     const removed = new Set(ids);
-    this.result = { ...this.result, mixes: this.result.mixes.map((mix) => ({
-      ...mix, tracks: mix.tracks.filter((track) => !track.youtubeId || !removed.has(track.youtubeId)),
-    })).filter((mix) => mix.tracks.length) };
+    this.result = { ...this.result, mixes: visibleHomeMixes(this.result.mixes, removed) };
   }
 
   async validate(mix: HomeMix, online: boolean): Promise<Track[] | undefined> {
@@ -176,7 +175,7 @@ class HomeMixes {
       this.result = { ...snapshot, mixes: snapshot.mixes.flatMap((item) =>
         item === current ? (retained.length ? [{ ...item, tracks: retained }] : []) : [item]) };
     }
-    return retained;
+    return retained.filter((track) => track.youtubeId && ids.has(track.youtubeId));
   }
 }
 
