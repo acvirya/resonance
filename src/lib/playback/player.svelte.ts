@@ -96,6 +96,29 @@ export class PlayerStore {
     return item;
   }
 
+  private async takePreparedSource(item: Preparation): Promise<ResolvedStream | null> {
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const resolved = await Promise.race([
+        item.result,
+        new Promise<null>((resolve) => {
+          deadline = setTimeout(() => resolve(null), 2000);
+        }),
+      ]);
+      if (!resolved) {
+        void this.releasePreparation(item.id);
+        return null;
+      }
+      await invoke('consume_prepared_stream', { preparationId: item.id });
+      return resolved;
+    } catch {
+      void this.releasePreparation(item.id);
+      return null;
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+
   dispose(): void {
     this.cancelPreparation();
     if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
@@ -178,13 +201,11 @@ export class PlayerStore {
     this.isLoading = true;
     return this.enqueue(async () => {
       try {
-        const resolved = prepared ? await prepared.result : null;
+        const resolved = prepared ? await this.takePreparedSource(prepared) : null;
         if (request !== this.loadRevision) {
           if (prepared) void this.releasePreparation(prepared.id);
           return false;
         }
-        if (prepared)
-          void invoke('consume_prepared_stream', { preparationId: prepared.id }).catch(() => {});
         return await this.loadOnline(
           track,
           request,
@@ -249,9 +270,11 @@ export class PlayerStore {
     let provider!: Provider | null;
     // Prepare playback before stopping the previous engine, preserving it on errors.
     let excluded = excludedProvider;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // A speculative URL can expire or be released. Re-resolve with local audio
+    // still eligible before falling back to another provider or bypassing cache.
+    for (let attempt = prepared ? -1 : 0; attempt < 2; attempt++) {
       const resolved =
-        attempt === 0 && prepared
+        attempt === -1 && prepared
           ? prepared
           : await this.resolveStream(
               {
@@ -285,9 +308,10 @@ export class PlayerStore {
         next.removeAttribute('src');
         next.load();
         if (request !== this.loadRevision) return false;
+        if (attempt === -1) continue;
         if (attempt > 0 || excludedProvider) throw error;
         excluded = provider ?? undefined;
-        if (!provider) bypassCache = true;
+        if (!provider && connectivity.online) bypassCache = true;
       } finally {
         clearTimeout(deadline);
       }
@@ -345,7 +369,7 @@ export class PlayerStore {
         lastProgress = Date.now();
       }
     };
-    next.onended = () => {
+    const end = () => {
       if (this.onlineAudio !== next || this.ended) return;
       this.pauseSampling();
       this.ended = true;
@@ -360,6 +384,7 @@ export class PlayerStore {
         });
       }
     };
+    next.onended = end;
     const recover = () => {
       if (this.onlineAudio !== next || recovering || request !== this.loadRevision) return;
       this.failureTrackIdentity = trackIdentity(track);
@@ -423,6 +448,10 @@ export class PlayerStore {
     next.onwaiting = waiting;
     next.onstalled = waiting;
     this.watchdog = setInterval(() => {
+      if (next.ended) {
+        end();
+        return;
+      }
       if (this.onlineAudio !== next || this.ended || !this.wantsPlayback) {
         lastProgress = Date.now();
         return;

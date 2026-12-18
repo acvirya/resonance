@@ -777,6 +777,17 @@ it('stops automatic navigation at the end and honors repeat one', async () => {
   expect(queue.currentTrack?.id).toBe('c');
   expect(await queue.playNext(true, '/old')).toBe(false);
 });
+
+it.each(['off', 'one', 'queue'] as const)('advances past a failed automatic source with repeat %s', async (repeat) => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(queue.queue[0]);
+  queue.repeatMode = repeat;
+  Reflect.set(player, 'isFinished', true);
+  vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
+  expect(await queue.playNext(true, 'youtube:aaaaaaaaaaa')).toBe(true);
+  expect(queue.currentTrack?.id).toBe(repeat === 'one' ? 'b' : 'c');
+});
 it('does not replay tracks after a complete shuffle cycle', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);

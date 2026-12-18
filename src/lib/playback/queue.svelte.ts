@@ -795,8 +795,7 @@ export class QueueStore {
     const skipReason = automatic ? undefined : 'manual_next';
     if (next) {
       const loaded = await this.loadAndCommit(next, action, repeated ? 'repeat' : 'next', !repeated, 0, skipReason);
-      if (loaded || !automatic || initialGeneration !== this.generation ||
-        (connectivity.online && this.radio.mode !== 'offline')) return loaded;
+      if (loaded || !automatic || initialGeneration !== this.generation || this.pendingActions > 1) return loaded;
       if (!(await this.refreshOffline([next, ...this.radio.suggestions]))) return false;
       this.events.skip(action, this.queueId, next, this.available(next) ? 'playback_error' : 'offline_unavailable');
       this.failedEntries.add(next.queueEntryId!);
