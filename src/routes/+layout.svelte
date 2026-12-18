@@ -34,6 +34,7 @@
   import { clearTrackSelectionOutside } from '$lib/stores/track-selection.svelte';
   import { connectPlaybackSession } from '$lib/playback/playback-lifecycle.svelte';
   import { connectPlaybackPreparation } from '$lib/playback/playback-preparation.svelte';
+  import { connectAndroidMedia } from '$lib/playback/android-media.svelte';
   import { trackIdentity } from '$lib/services/tracks';
   import { downloads } from '$lib/downloads/downloads.svelte';
   import { setUiPlatform } from '$lib/platform';
@@ -126,6 +127,7 @@
     const releasePlayback = connectPlaybackSession();
     const releaseRadio = queue.radio.connect();
     const releasePreparation = connectPlaybackPreparation();
+    const releaseAndroidMedia = connectAndroidMedia();
     preferences.restore();
     preferencesReady = true;
     void restoreApplicationData();
@@ -147,6 +149,7 @@
       releasePlayback();
       releaseRadio();
       releasePreparation();
+      releaseAndroidMedia();
       releaseConnectivity();
       releaseDownloadsConnectivity();
       releaseMembership();

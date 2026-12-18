@@ -1,0 +1,76 @@
+import { untrack } from 'svelte';
+import { preferences } from '$lib/stores/preferences.svelte';
+import { toasts } from '$lib/stores/toasts.svelte';
+import { player } from './player.svelte';
+import { queue } from './queue.svelte';
+
+type MediaControl = { action?: string; position?: number };
+
+export function connectAndroidMedia(): () => void {
+  const bridge = (window as Window & { resonanceMedia?: { postMessage(message: string): void } })
+    .resonanceMedia;
+  if (!bridge) return () => {};
+
+  let published = false;
+  const release = $effect.root(() => {
+    const timeBucket = $derived(Math.floor(player.currentTime / 5));
+    $effect(() => {
+      timeBucket;
+      const track = queue.currentTrack;
+      const title = track && preferences.displayTitle(track);
+      const state = player.isLoading || player.isBuffering ||
+        (queue.isNavigating && player.isFinished && !player.error)
+        ? 'buffering'
+        : player.isPlaying ? 'playing' : 'paused';
+      if (!title) {
+        if (published) bridge.postMessage('{}');
+        published = false;
+        return;
+      }
+      if (state === 'paused' && !published) return;
+      published = true;
+      const sample = untrack(() => player.playbackSample());
+      bridge.postMessage(JSON.stringify({
+        title,
+        artist: track.artist?.trim() || 'Unknown Artist',
+        duration: Math.round((sample.duration || track.duration) * 1000),
+        position: Math.round(sample.position * 1000),
+        state,
+      }));
+    });
+  });
+
+  function control(event: Event) {
+    const { action, position } = (event as CustomEvent<MediaControl>).detail ?? {};
+    let operation: Promise<boolean> | undefined;
+    switch (action) {
+      case 'play':
+        if (!player.isPlaying && !player.isLoading && !player.isBuffering) operation = queue.togglePlay();
+        break;
+      case 'pause':
+        if (player.isPlaying || player.isLoading || player.isBuffering) operation = player.pause();
+        break;
+      case 'previous':
+        operation = queue.playPrevious();
+        break;
+      case 'next':
+        operation = queue.playNext();
+        break;
+      case 'seek':
+        if (typeof position === 'number') operation = queue.seek(position / 1000);
+        break;
+    }
+    void operation?.catch((cause) => toasts.show(cause));
+  }
+  function error(event: Event) {
+    toasts.show((event as CustomEvent<{ message: string }>).detail.message);
+  }
+  window.addEventListener('resonance:media-control', control);
+  window.addEventListener('resonance:media-error', error);
+  return () => {
+    release();
+    if (published) bridge.postMessage('{}');
+    window.removeEventListener('resonance:media-control', control);
+    window.removeEventListener('resonance:media-error', error);
+  };
+}

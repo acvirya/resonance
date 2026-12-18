@@ -12,6 +12,7 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    AndroidPlaybackControls.attach(webView)
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       private var awaitingWebView = false
 
@@ -33,6 +34,11 @@ class MainActivity : TauriActivity() {
         }
       }
     })
+  }
+
+  override fun onDestroy() {
+    AndroidPlaybackControls.detach(this)
+    super.onDestroy()
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

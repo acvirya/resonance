@@ -1,0 +1,28 @@
+import { expect, test } from '@playwright/test';
+import { installTauriFixture } from './tauri';
+
+test('Android controls publish queue state and use the existing playback commands', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'android', trackCount: 3 });
+  await page.addInitScript(() => {
+    const target = window as Window & { mediaState?: object; resonanceMedia?: object };
+    target.resonanceMedia = { postMessage: (json: string) => { target.mediaState = JSON.parse(json); } };
+  });
+  await page.goto('/collections');
+  const row = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+  await row.click();
+  const mediaState = () => page.evaluate(() => (window as Window & { mediaState?: object }).mediaState);
+  const control = (action: string) => page.evaluate((action) => {
+    window.dispatchEvent(new CustomEvent('resonance:media-control', { detail: { action } }));
+  }, action);
+  await expect.poll(mediaState).toMatchObject({ title: 'Song 00000', state: 'playing' });
+  await control('pause');
+  await expect.poll(mediaState).toMatchObject({ title: 'Song 00000', state: 'paused' });
+  await control('play');
+  await expect.poll(mediaState).toMatchObject({ title: 'Song 00000', state: 'playing' });
+  await page.getByRole('button', { name: 'Actions for Song 00001' }).click();
+  await page.getByRole('menuitem', { name: 'Queue Last' }).click();
+  await control('next');
+  await expect.poll(mediaState).toMatchObject({ title: 'Song 00001', state: 'playing' });
+  await control('previous');
+  await expect.poll(mediaState).toMatchObject({ title: 'Song 00000', state: 'playing' });
+});
