@@ -19,8 +19,13 @@ The pilot ran on a Samsung Galaxy A35 with Android 16 (API 36).
 | Explore | Live track search returned additional unique results on the next page. Japanese characters survived the artist search and the selected artist returned a catalogue. Exact-video metadata included the artist. |
 | Online playback | NewPipe resolved a fresh stream and the selected Explore result played in the Android WebView through the loopback proxy. |
 | New download | An uncached 16-second track was downloaded and published to managed storage. It appeared in Downloaded and played when the WebView reported an offline connection. The test simulated the WebView's offline signal while leaving the device network available. |
+| Android Back | With the queue open over the full player, the first Back closed the drawer, the second closed the full player, and the third returned to Library. |
+| Screen-off playback | When the first downloaded track ended, the second downloaded track started and advanced with the device screen off. Repeat One restarted the sample with the screen off. |
+| Background media controls | Android registered the media session and posted a foreground media notification. Android media commands paused, resumed, and moved backward and forward while the screen was off. |
 
-The release manifest was checked for loopback audio access. A signed release, playback with the screen locked, background media controls, and sync still need device testing.
+The release manifest was checked for loopback audio access. A signed release and sync still need device testing.
+
+Settings → Error Log lists application errors from the last 30 days, including runtime, playback, downloads, and background extraction errors reported by the app. The log is stored on the device and scrubs credentials and stream access tokens from recorded messages.
 
 ## Repeat the smoke test
 
@@ -43,4 +48,10 @@ adb shell am force-stop --user 0 com.virya.tauri_app.debug
 adb shell am start -W --user 0 -n com.virya.tauri_app.debug/com.virya.tauri_app.MainActivity
 node tools/android/device-smoke.mjs --count 4740 --sample SAMPLE_VIDEO_ID --resume
 node tools/android/device-smoke.mjs --count 4740 --online --download SHORT_COLLECTIONS_VIDEO_ID
+```
+
+With the debug app running in the foreground on an unlocked device, pass the YouTube IDs of two downloaded tracks. Use a short first track so the playback test can wait for its natural end. The test replaces the debug playback queue and turns the screen off. Wake the device afterward and unlock it if prompted. Add `--back-only` to test navigation without turning the screen off.
+
+```powershell
+node tools/android/playback-smoke.mjs SHORT_DOWNLOADED_VIDEO_ID NEXT_DOWNLOADED_VIDEO_ID
 ```
