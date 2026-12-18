@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
+import { recordError } from '$lib/services/error-log';
 import { player } from './player.svelte';
 import { queue } from './queue.svelte';
 
@@ -60,10 +61,15 @@ export function connectAndroidMedia(): () => void {
         if (typeof position === 'number') operation = queue.seek(position / 1000);
         break;
     }
-    void operation?.catch((cause) => toasts.show(cause));
+    void operation?.catch((cause) => {
+      recordError('Android media controls', cause, action);
+      toasts.show(cause, 'error', undefined, false);
+    });
   }
   function error(event: Event) {
-    toasts.show((event as CustomEvent<{ message: string }>).detail.message);
+    const { message } = (event as CustomEvent<{ message: string }>).detail;
+    recordError('Android media controls', message);
+    toasts.show(message, 'error', undefined, false);
   }
   window.addEventListener('resonance:media-control', control);
   window.addEventListener('resonance:media-error', error);

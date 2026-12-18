@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { recordError } from '$lib/services/error-log';
 export interface Toast {
   id: number;
   message: string;
@@ -9,10 +10,11 @@ export class ToastStore {
   items = $state.raw<Toast[]>([]);
   private nextId = 0;
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
-  show(message: unknown, kind: Toast['kind'] = 'error', actions?: Toast['actions']): void {
+  show(message: unknown, kind: Toast['kind'] = 'error', actions?: Toast['actions'], log = true): void {
     untrack(() => {
       const text = message instanceof Error ? message.message : String(message ?? '');
       if (!text.trim() || this.items.some((item) => item.message === text)) return;
+      if (kind === 'error' && log) recordError('Application', message, globalThis.location?.pathname);
       const id = ++this.nextId;
       if (this.items.length === 4) this.dismiss(this.items[0].id);
       this.items = [...this.items, { id, message: text, kind, actions }];

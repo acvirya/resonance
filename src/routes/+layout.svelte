@@ -39,6 +39,7 @@
   import { downloads } from '$lib/downloads/downloads.svelte';
   import { setUiPlatform } from '$lib/platform';
   import { handleOverlayBack } from '$lib/services/overlay-back';
+  import { connectErrorLog } from '$lib/services/error-log';
 
   import { connectNavigationMemory } from '$lib/services/navigation-memory';
   connectNavigationMemory();
@@ -114,6 +115,7 @@
   });
   onMount(() => {
     window.addEventListener('resonance:back', handleOverlayBack);
+    const releaseErrors = connectErrorLog();
     const releaseConnectivity = connectivity.connect();
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releaseMembership = library.subscribeMembership((tracks) => {
@@ -146,6 +148,7 @@
     }
     return () => {
       window.removeEventListener('resonance:back', handleOverlayBack);
+      releaseErrors();
       releasePlayback();
       releaseRadio();
       releasePreparation();

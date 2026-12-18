@@ -951,6 +951,9 @@ impl Worker {
             })
             .await;
         if !matches!(result, Ok(true)) {
+            if let Err(error) = &result {
+                crate::diagnostics::report(app, "Audio feature extraction", error, Some(job.id.as_str()));
+            }
             self.settle_job(catalogue, job, result.as_ref().err().map(String::as_str))
                 .await;
         }

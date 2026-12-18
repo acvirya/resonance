@@ -252,7 +252,7 @@ export class QueueStore {
             return this.advance(track, true, action);
           }),
       },
-    ]);
+    ], false);
   }
   private async refreshOffline(extra: (Track | null)[] = []): Promise<boolean> {
     if (connectivity.online) return true;

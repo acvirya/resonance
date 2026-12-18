@@ -1,10 +1,11 @@
-//! Bounded operational evidence. Never retain URLs, search terms, song names or raw stderr.
+//! Bounded provider diagnostics and delivery of actionable background errors.
 use serde::Serialize;
 use std::{
     collections::VecDeque,
     sync::{Mutex, OnceLock},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+use tauri::{AppHandle, Emitter, Runtime};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,6 +148,23 @@ pub async fn measured<T>(
 }
 pub fn events() -> Vec<Event> {
     journal().lock().map(|j| j.snapshot()).unwrap_or_default()
+}
+
+pub fn report<R: Runtime>(app: &AppHandle<R>, area: &str, message: &str, context: Option<&str>) {
+    #[derive(Clone, Serialize)]
+    struct Error<'a> {
+        area: &'a str,
+        message: &'a str,
+        context: Option<&'a str>,
+    }
+    let _ = app.emit(
+        "diagnostic-error",
+        Error {
+            area,
+            message,
+            context,
+        },
+    );
 }
 
 #[cfg(test)]

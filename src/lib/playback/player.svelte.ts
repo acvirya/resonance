@@ -3,6 +3,7 @@ import type { Track } from '$lib/types/music';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sourceFailure, type SourceFailure } from '$lib/services/source-failure';
+import { recordError } from '$lib/services/error-log';
 import type { PlaybackSample } from './playback-events';
 
 type Provider = 'yt-dlp' | 'newpipe';
@@ -168,9 +169,10 @@ export class PlayerStore {
     return isPlayable(track) && this.loadedPath === trackIdentity(track);
   }
 
-  private reportError(context: string, error: unknown): void {
+  private reportError(context: string, error: unknown, detail = error): void {
     this.failure = sourceFailure(error);
     this.error = `${context}: ${this.failure.message}`;
+    recordError('Playback', detail, [context, this.failureTrackIdentity, this.failure.code].filter(Boolean).join(' · '));
     console.error(this.error);
   }
 
@@ -385,7 +387,7 @@ export class PlayerStore {
       }
     };
     next.onended = end;
-    const recover = () => {
+    const recover = (reason: unknown) => {
       if (this.onlineAudio !== next || recovering || request !== this.loadRevision) return;
       this.failureTrackIdentity = trackIdentity(track);
       recovering = true;
@@ -401,6 +403,7 @@ export class PlayerStore {
         this.reportError(
           'Both audio sources failed',
           'The audio connection was interrupted. Retry or skip the track.',
+          reason,
         );
         this.ended = true;
         this.onTrackFailure?.(trackIdentity(track));
@@ -436,7 +439,7 @@ export class PlayerStore {
         }
       });
     };
-    next.onerror = recover;
+    next.onerror = () => recover(next.error?.message || `Media error ${next.error?.code ?? 'unknown'}`);
     const waiting = () => {
       if (this.onlineAudio === next && this.wantsPlayback && !this.ended) {
         this.pauseSampling();
@@ -458,7 +461,7 @@ export class PlayerStore {
       }
       progress();
       if (Date.now() - lastProgress >= 4_000) waiting();
-      if (Date.now() - lastProgress >= 15_000) recover();
+      if (Date.now() - lastProgress >= 15_000) recover('The audio connection did not advance for 15 seconds.');
     }, 1000);
     return true;
   }

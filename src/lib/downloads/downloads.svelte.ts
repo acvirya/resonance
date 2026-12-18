@@ -14,6 +14,7 @@ import { undo } from '$lib/stores/undo.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sourceFailure } from '$lib/services/source-failure';
+import { recordError } from '$lib/services/error-log';
 import { storageFailure } from './storage-failure';
 import {
   matchesDownloadScope,
@@ -907,6 +908,7 @@ export class DownloadStore {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const cancelled = this.cancelled.has(jobId) || message.startsWith('Download cancelled');
+      if (!cancelled) recordError('Downloads', e, track.youtubeId ?? jobId);
       const continueAutomatic =
         automaticScope &&
         matchesDownloadScope(library.snapshot(track), this.automaticScope ?? 'off');
@@ -959,7 +961,7 @@ export class DownloadStore {
           forbidden && forbiddenRetries >= MAX_FORBIDDEN_RETRIES
             ? 'The audio source still returns HTTP 403 after three retries. You can retry this download manually.'
             : failure.message;
-        if (!cancelled) toasts.show(error);
+        if (!cancelled) toasts.show(error, 'error', undefined, false);
         this.update(jobId, {
           stage: cancelled ? 'cancelled' : 'failed',
           storageBlocked: undefined,

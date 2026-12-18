@@ -193,6 +193,14 @@ impl MetadataExtractor {
             .as_ref()
             .map_or_else(|| active.clone(), |batch| batch.configuration.clone());
         let step = self.run_step(store, &work, &config, key).await;
+        if let Some(failure) = step.failure() {
+            crate::diagnostics::report(
+                app,
+                "Metadata extraction",
+                &failure.message,
+                work.track.youtube_id.as_deref(),
+            );
+        }
         if let (Some(failure), Ok(mut pause)) = (step.failure(), self.pause.lock())
             && failure.pause
             && active.same_route(&config)
