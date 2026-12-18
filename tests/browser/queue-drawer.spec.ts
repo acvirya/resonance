@@ -4,6 +4,46 @@ import { swipe } from './swipe';
 
 test.use({ hasTouch: true, reducedMotion: 'reduce' });
 
+test('Android Back dismisses the queue before the full player or the underlying route', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 800 });
+  await installTauriFixture(page, { platform: 'android', trackCount: 3 });
+  await page.addInitScript(() => {
+    const app = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (command: string, args: Record<string, unknown>) => Promise<unknown> };
+      resonanceMedia: { postMessage: (message: string) => void };
+      hardwareBack?: () => void;
+    };
+    app.resonanceMedia = { postMessage() {} };
+    const invoke = app.__TAURI_INTERNALS__.invoke;
+    app.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === 'plugin:app|register_listener') {
+        const handler = args.handler as { onmessage: (data: { canGoBack: boolean }) => void };
+        app.hardwareBack = () => handler.onmessage({ canGoBack: true });
+        return;
+      }
+      return invoke(command, args);
+    };
+  });
+  await page.goto('/library');
+  await page.getByRole('link', { name: 'Collections' }).click();
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
+  await page.getByRole('button', { name: 'Open full player' }).click();
+  await page.getByRole('button', { name: 'Toggle Queue' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Playing tracks' });
+  const expanded = page.getByRole('dialog', { name: 'Now playing' });
+  const back = () => page.evaluate(() => (window as unknown as { hardwareBack: () => void }).hardwareBack());
+  await expect(drawer).toBeFocused();
+  await back();
+  await expect(drawer).toBeHidden();
+  await expect(expanded).toBeVisible();
+  await expect(page).toHaveURL(/\/collections$/);
+  await back();
+  await expect(expanded).toBeHidden();
+  await expect(page).toHaveURL(/\/collections$/);
+  await back();
+  await expect(page).toHaveURL(/\/library$/);
+});
+
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`queue uses a dismissible ${width < 768 ? 'bottom sheet' : 'side drawer'} below the title bar at ${width}px`, async ({
     page,

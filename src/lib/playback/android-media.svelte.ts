@@ -7,9 +7,13 @@ import { queue } from './queue.svelte';
 
 type MediaControl = { action?: string; position?: number };
 
-export function connectAndroidMedia(): () => void {
-  const bridge = (window as Window & { resonanceMedia?: { postMessage(message: string): void } })
+export function getAndroidMediaBridge() {
+  return (window as Window & { resonanceMedia?: { postMessage(message: string): void } })
     .resonanceMedia;
+}
+
+export function connectAndroidMedia(): () => void {
+  const bridge = getAndroidMediaBridge();
   if (!bridge) return () => {};
 
   let published = false;

@@ -27,6 +27,7 @@
   import { editor } from '$lib/stores/editor.svelte';
   import { desktop } from '$lib/stores/desktop.svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { onBackButtonPress } from '@tauri-apps/api/app';
   import { player } from '$lib/playback/player.svelte';
   import { queue } from '$lib/playback/queue.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
@@ -34,12 +35,12 @@
   import { clearTrackSelectionOutside } from '$lib/stores/track-selection.svelte';
   import { connectPlaybackSession } from '$lib/playback/playback-lifecycle.svelte';
   import { connectPlaybackPreparation } from '$lib/playback/playback-preparation.svelte';
-  import { connectAndroidMedia } from '$lib/playback/android-media.svelte';
+  import { connectAndroidMedia, getAndroidMediaBridge } from '$lib/playback/android-media.svelte';
   import { trackIdentity } from '$lib/services/tracks';
   import { downloads } from '$lib/downloads/downloads.svelte';
   import { setUiPlatform } from '$lib/platform';
-  import { handleOverlayBack } from '$lib/services/overlay-back';
-  import { connectErrorLog } from '$lib/services/error-log';
+  import { dismissTopOverlay } from '$lib/services/overlay-back';
+  import { connectErrorLog, recordError } from '$lib/services/error-log';
 
   import { connectNavigationMemory } from '$lib/services/navigation-memory';
   connectNavigationMemory();
@@ -114,7 +115,13 @@
     if (online.error) toasts.show(online.error);
   });
   onMount(() => {
-    window.addEventListener('resonance:back', handleOverlayBack);
+    const androidBridge = getAndroidMediaBridge();
+    const androidBack = androidBridge && onBackButtonPress(({ canGoBack }) => {
+      if (dismissTopOverlay()) return;
+      if (canGoBack) history.back();
+      else androidBridge.postMessage('background');
+    });
+    void androidBack?.catch((error) => recordError('Android navigation', error));
     const releaseErrors = connectErrorLog();
     const releaseConnectivity = connectivity.connect();
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
@@ -147,7 +154,8 @@
         });
     }
     return () => {
-      window.removeEventListener('resonance:back', handleOverlayBack);
+      void androidBack?.then((listener) => listener.unregister(), () => {}).catch((error) =>
+        recordError('Android navigation', error));
       releaseErrors();
       releasePlayback();
       releaseRadio();

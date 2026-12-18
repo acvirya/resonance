@@ -32,7 +32,10 @@
     const releaseBack = registerOverlayBack(dismiss);
     const previous = document.activeElement;
     const preferred = surface.querySelector<HTMLElement>('[data-drawer-focus]');
-    (preferred?.getClientRects().length ? preferred : (focusableControls()[0] ?? surface)).focus({
+    const initialFocus = platform === 'mobile'
+      ? surface
+      : preferred?.getClientRects().length ? preferred : (focusableControls()[0] ?? surface);
+    initialFocus.focus({
       preventScroll: true,
     });
     return () => {
@@ -74,7 +77,7 @@
     const controls = focusableControls();
     const first = controls[0],
       last = controls.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === surface)) {
       event.preventDefault();
       last?.focus();
     } else if (!event.shiftKey && document.activeElement === last) {

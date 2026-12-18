@@ -14,7 +14,7 @@ internal object AndroidPlaybackControls {
     private const val BRIDGE = "resonanceMedia"
     private var view = WeakReference<WebView>(null)
 
-    fun attach(webView: WebView) {
+    fun attach(webView: WebView, background: () -> Unit) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         view = WeakReference(webView)
         WebViewCompat.addWebMessageListener(
@@ -22,6 +22,10 @@ internal object AndroidPlaybackControls {
         ) { source, message, _, mainFrame, _ ->
             if (!mainFrame || view.get() !== source) return@addWebMessageListener
             val snapshot = message.data ?: return@addWebMessageListener
+            if (snapshot == "background") {
+                background()
+                return@addWebMessageListener
+            }
             if (snapshot.length > 16_384) return@addWebMessageListener
             val context = source.context.applicationContext
             try {

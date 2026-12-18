@@ -8,10 +8,9 @@ export function registerOverlayBack(dismiss: () => void): () => void {
   };
 }
 
-/** Android dispatches this before it falls back to WebView history. */
-export function handleOverlayBack(event: Event): void {
+export function dismissTopOverlay(): boolean {
   const dismiss = overlays.at(-1);
-  if (!dismiss) return;
-  event.preventDefault();
+  if (!dismiss) return false;
   dismiss();
+  return true;
 }
