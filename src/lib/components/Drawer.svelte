@@ -6,6 +6,7 @@
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
   import { browser } from '$app/environment';
   import { getUiPlatform } from '$lib/platform';
+  import { registerOverlayBack } from '$lib/services/overlay-back';
 
   let {
     label,
@@ -28,12 +29,14 @@
   const platform = getUiPlatform();
   const sheet = $derived(platform === 'mobile' || width < 768);
   onMount(() => {
+    const releaseBack = registerOverlayBack(dismiss);
     const previous = document.activeElement;
     const preferred = surface.querySelector<HTMLElement>('[data-drawer-focus]');
     (preferred?.getClientRects().length ? preferred : (focusableControls()[0] ?? surface)).focus({
       preventScroll: true,
     });
     return () => {
+      releaseBack();
       contextMenu.closeWithin(surface);
       void tick().then(() => {
         if (

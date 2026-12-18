@@ -37,6 +37,7 @@
   import { trackIdentity } from '$lib/services/tracks';
   import { downloads } from '$lib/downloads/downloads.svelte';
   import { setUiPlatform } from '$lib/platform';
+  import { handleOverlayBack } from '$lib/services/overlay-back';
 
   import { connectNavigationMemory } from '$lib/services/navigation-memory';
   connectNavigationMemory();
@@ -111,6 +112,7 @@
     if (online.error) toasts.show(online.error);
   });
   onMount(() => {
+    window.addEventListener('resonance:back', handleOverlayBack);
     const releaseConnectivity = connectivity.connect();
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releaseMembership = library.subscribeMembership((tracks) => {
@@ -141,6 +143,7 @@
         });
     }
     return () => {
+      window.removeEventListener('resonance:back', handleOverlayBack);
       releasePlayback();
       releaseRadio();
       releasePreparation();

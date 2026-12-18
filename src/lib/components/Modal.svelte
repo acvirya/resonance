@@ -1,6 +1,7 @@
 <script lang="ts">
   import { X } from 'lucide-svelte';
   import { onMount, type Snippet } from 'svelte';
+  import { registerOverlayBack } from '$lib/services/overlay-back';
 
   let {
     title,
@@ -21,9 +22,11 @@
   let dialog: HTMLDivElement;
 
   onMount(() => {
+    const releaseBack = registerOverlayBack(dismiss);
     const previous = document.activeElement;
     (dialog.querySelector<HTMLElement>('[data-initial-focus]') ?? dialog).focus();
     return () => {
+      releaseBack();
       if (previous instanceof HTMLElement && previous.isConnected)
         previous.focus({ preventScroll: true });
     };
