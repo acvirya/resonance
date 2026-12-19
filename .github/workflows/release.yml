@@ -124,6 +124,8 @@ jobs:
     if: github.ref_type == 'tag' && inputs.android_version_code != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: 28.2.13676358
     environment: ${{ contains(github.ref_name, '-') && 'release-staging-signing' || 'release-signing' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -142,13 +144,13 @@ jobs:
           node tools/releases/channel.mjs check-tag "$GITHUB_REF_NAME"
           npm ci
           rustup target add aarch64-linux-android
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' "ndk;$ANDROID_NDK_VERSION"
       - name: Build Android APK
         env:
           ANDROID_VERSION_CODE: ${{ inputs.android_version_code }}
         shell: bash
         run: |
-          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export NDK_HOME="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
           version="${GITHUB_REF_NAME#v}"
           node tools/releases/channel.mjs android-config "$version" "$ANDROID_VERSION_CODE" "$RUNNER_TEMP/android-release.json"
           npm run tauri -- android build --apk --target aarch64 --ci --config "$RUNNER_TEMP/android-release.json"
@@ -179,6 +181,12 @@ jobs:
             --out "$output" "${packages[0]}"
           "$apksigner" verify --print-certs "$output"
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$output"
+          elf_dir="$RUNNER_TEMP/resonance-android-native"
+          mkdir -p "$elf_dir"
+          unzip -q "$output" 'lib/*/*.so' -d "$elf_dir"
+          mapfile -d '' -t native_libraries < <(find "$elf_dir/lib" -type f -name '*.so' -print0)
+          readelf="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          node tools/releases/android-elf.mjs "$readelf" "${native_libraries[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-arm64

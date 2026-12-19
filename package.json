@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "tools:prepare": "node tools/online/prepare.mjs",
-    "test:tools": "node --test tools/online/prepare.test.mjs tools/frontend.test.mjs tools/tauri.test.mjs tools/windows/native-profile.test.mjs tools/windows/audio-probe.test.mjs tools/windows/detached-soak.test.mjs tools/releases/channel.test.mjs tools/metadata-benchmark.test.mjs",
+    "test:tools": "node --test tools/online/prepare.test.mjs tools/frontend.test.mjs tools/tauri.test.mjs tools/windows/native-profile.test.mjs tools/windows/audio-probe.test.mjs tools/windows/detached-soak.test.mjs tools/releases/channel.test.mjs tools/releases/android-elf.test.mjs tools/metadata-benchmark.test.mjs",
     "benchmark:metadata": "node tools/metadata-benchmark.mjs",
     "benchmark:metadata:live": "node tools/run-metadata-benchmark.mjs",
     "test:integration": "playwright test",
