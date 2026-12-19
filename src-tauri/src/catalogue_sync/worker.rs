@@ -540,6 +540,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_playlist_and_favorite_changes_merge_through_catalogue_operations() {
+        let drive = TestDrive::default();
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        let track = |id: &str| {
+            serde_json::from_value::<crate::models::Track>(serde_json::json!({
+                "id": format!("youtube:{id}"), "youtubeId": id, "source": "youtube",
+                "title": format!("Track {id}"), "duration": 42,
+            }))
+            .unwrap()
+        };
+        let songs = vec![track("abcdefghij2"), track("abcdefghij1")];
+        let playlist = "shared-playlist";
+        let ids = |catalogue: &Catalogue| {
+            catalogue
+                .query(crate::catalogue::Query {
+                    playlist_id: Some(playlist.into()),
+                    ..Default::default()
+                })
+                .unwrap()
+                .tracks
+                .into_iter()
+                .map(|track| track.youtube_id.unwrap())
+                .collect::<Vec<_>>()
+        };
+        for device in [&a, &b] {
+            store::enroll(device, "same-account").unwrap();
+        }
+        a.playlist_mutate(playlist, "create", Some("Original name".into()), None)
+            .unwrap();
+        a.track_batch(songs.clone(), "playlist-add", Some(playlist))
+            .unwrap();
+        exchange(&a, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        exchange(&b, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        assert_eq!(ids(&b), ["abcdefghij2", "abcdefghij1"]);
+
+        a.playlist_mutate(playlist, "rename", Some("New name".into()), None)
+            .unwrap();
+        b.playlist_mutate(playlist, "pin", None, None).unwrap();
+        b.remember(songs[0].clone(), "favorite").unwrap();
+        for device in [&a, &b, &a] {
+            exchange(device, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+        }
+        for device in [&a, &b] {
+            let summary = serde_json::to_value(device.playlist_catalogue().unwrap()).unwrap();
+            assert_eq!(summary[0]["name"], "New name");
+            assert_eq!(summary[0]["pinned"], true);
+            assert_eq!(ids(device), ["abcdefghij2", "abcdefghij1"]);
+            assert_eq!(counts(device).unwrap().favorites, 1);
+        }
+
+        a.track_batch(vec![songs[0].clone()], "remove", None)
+            .unwrap();
+        for device in [&a, &b] {
+            exchange(device, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+            assert_eq!(ids(device), ["abcdefghij1"]);
+            assert_eq!(counts(device).unwrap().favorites, 0);
+        }
+    }
+
+    #[tokio::test]
     async fn storage_failure_during_apply_preserves_staged_work_for_next_run() {
         let drive = TestDrive::default();
         let left = tempfile::tempdir().unwrap();
