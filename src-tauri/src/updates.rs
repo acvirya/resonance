@@ -122,12 +122,32 @@ async fn check(app: &tauri::AppHandle, state: &Updates, rollback: bool) -> Resul
     } else {
         &config.endpoint
     })?;
+    #[cfg(feature = "test-tools")]
+    let test_ca = if endpoint.host_str() == Some("127.0.0.1")
+        && app
+            .config()
+            .identifier
+            .starts_with("com.virya.resonance-test-")
+    {
+        option_env!("RESONANCE_TEST_UPDATE_CA_PEM")
+            .map(|pem| reqwest::Certificate::from_pem(pem.as_bytes()))
+            .transpose()
+            .map_err(err)?
+    } else {
+        None
+    };
     let mut builder = app
         .updater_builder()
         .endpoints(vec![endpoint])
         .map_err(err)?
         .timeout(Duration::from_secs(600))
-        .configure_client(|client| {
+        .configure_client(move |client| {
+            // Keep the loopback fixture CA confined to this isolated test build.
+            #[cfg(feature = "test-tools")]
+            let client = match &test_ca {
+                Some(ca) => client.no_proxy().tls_certs_only([ca.clone()]),
+                None => client,
+            };
             client.redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() < 5 && secure_url(attempt.url().as_str()).is_ok() {
                     attempt.follow()
