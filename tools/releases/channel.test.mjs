@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   androidReleaseConfig,
   checksums,
@@ -72,5 +75,31 @@ test('release manifest rejects unsigned, relabelled and insecure artifacts', () 
     manifest('1.2.3', 'https://example.com/app.exe', signature).platforms['windows-x86_64']
       .signature,
     signature,
+  );
+});
+
+test('the manifest CLI points staged installers at the configured HTTPS feed directory', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'resonance-release-manifest-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const installer = join(root, 'Resonance RC.exe');
+  const output = join(root, 'latest.json');
+  const endpoint = 'https://downloads.example/staging/latest.json';
+  const script = fileURLToPath(new URL('./channel.mjs', import.meta.url));
+  const run = promisify(execFile);
+  await Promise.all([writeFile(installer, 'binary'), writeFile(`${installer}.sig`, signature)]);
+  const args = [script, 'manifest', '1.2.3', installer, '--staging-feed', output];
+  await assert.rejects(
+    run(process.execPath, args, {
+      env: { ...process.env, RESONANCE_UPDATE_ENDPOINT: `${endpoint}?preview=1` },
+    }),
+    /staging feed/,
+  );
+  await run(process.execPath, args, {
+    env: { ...process.env, RESONANCE_UPDATE_ENDPOINT: endpoint },
+  });
+  const published = JSON.parse(await readFile(output, 'utf8'));
+  assert.equal(
+    published.platforms['windows-x86_64'].url,
+    'https://downloads.example/staging/Resonance%20RC.exe',
   );
 });

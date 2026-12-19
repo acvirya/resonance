@@ -19,6 +19,12 @@ function https(value) {
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error('HTTPS required');
   return url.href;
 }
+function stagingFeed(endpoint) {
+  const url = new URL(https(endpoint));
+  if (!url.pathname.endsWith('/latest.json') || url.search || url.hash)
+    throw new Error('The staging feed must end with /latest.json and have no query or fragment');
+  return url;
+}
 export function releaseConfig(key, releaseVersion, endpoint) {
   const decoded = Buffer.from(key ?? '', 'base64')
     .toString('utf8')
@@ -31,12 +37,7 @@ export function releaseConfig(key, releaseVersion, endpoint) {
   )
     throw new Error('Set RESONANCE_UPDATE_PUBLIC_KEY to the Tauri public key, never a private key');
   const updater = { pubkey: key.trim(), requireSignedVersion: true };
-  if (endpoint) {
-    const url = new URL(https(endpoint));
-    if (!url.pathname.endsWith('/latest.json') || url.search || url.hash)
-      throw new Error('The staging feed must end with /latest.json and have no query or fragment');
-    updater.endpoints = [url.href];
-  }
+  if (endpoint) updater.endpoints = [stagingFeed(endpoint).href];
   return {
     version: version(releaseVersion),
     bundle: { createUpdaterArtifacts: true, targets: ['nsis'] },
@@ -110,15 +111,19 @@ async function main() {
     console.log(destination);
   } else if (action === 'manifest') {
     if (!artifact || !baseUrl || !output)
-      throw new Error('manifest VERSION ARTIFACT HTTPS_ASSET_BASE OUTPUT');
+      throw new Error('manifest VERSION ARTIFACT HTTPS_ASSET_BASE|--staging-feed OUTPUT');
     if (!artifact.endsWith('.exe')) throw new Error('Expected the signed Windows NSIS installer');
     if (!(await stat(artifact)).isFile()) throw new Error('Expected an installer file');
     const signature = await readFile(artifact + '.sig', 'utf8');
+    const assetDirectory =
+      baseUrl === '--staging-feed'
+        ? stagingFeed(process.env.RESONANCE_UPDATE_ENDPOINT)
+        : baseUrl.replace(/\/?$/, '/');
     await publishJson(
       resolve(output),
       manifest(
         releaseVersion,
-        new URL(encodeURIComponent(basename(artifact)), baseUrl.replace(/\/?$/, '/')).href,
+        new URL(encodeURIComponent(basename(artifact)), assetDirectory).href,
         signature,
         notesPath ? await readFile(notesPath, 'utf8') : '',
       ),

@@ -104,6 +104,7 @@ jobs:
             $output = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'resonance-windows')
             Copy-Item -LiteralPath $installer.FullName, "$($installer.FullName).sig" -Destination $output.FullName
             $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/"
+            if ($prerelease) { $base = '--staging-feed' }
             node tools/releases/channel.mjs manifest $version $installer.FullName $base (Join-Path $output.FullName 'latest.json')
             if ($LASTEXITCODE -ne 0) { throw 'Updater manifest generation failed' }
           } finally {
