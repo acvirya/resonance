@@ -64,8 +64,16 @@ test('reload retains the saved destination while its catalogue range is still pe
 test('restores collection query and virtual scroll after navigation and Back', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 1500 });
   await page.goto('/collections');
+  const firstTrack = page.getByRole('row', { name: 'Play Song 00000', exact: true });
+  const scroller = page.locator('main');
+  await expect(firstTrack).toBeVisible();
+  await scroller.evaluate((main) => {
+    main.scrollTop = 300;
+  });
+  await expect.poll(() => scroller.evaluate((main) => main.scrollTop)).toBe(300);
   await page.getByRole('searchbox', { name: 'Search tracks', exact: true }).fill('Song');
-  await expect(page.getByRole('row', { name: 'Play Song 00000', exact: true })).toBeVisible();
+  await expect.poll(() => scroller.evaluate((main) => main.scrollTop)).toBe(0);
+  await expect(firstTrack).toBeInViewport();
   await page.locator('main').evaluate((main) => {
     main.scrollTop = 40800;
   });

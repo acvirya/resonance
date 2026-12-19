@@ -9,7 +9,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await installTauriFixture(page);
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Recommendations' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Recently Added' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open navigation' })).toHaveCount(0);
     const nav = page.getByRole('navigation', {
       name: width < 768 ? 'Bottom navigation' : 'Main navigation',

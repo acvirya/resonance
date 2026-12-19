@@ -59,7 +59,7 @@ test('batch downloads update badges and selection actions without leaving Explor
         .filter(({ command }) => command === 'download_track')
         .map(({ args }) => args.jobId);
     });
-  await expect.poll(async () => (await activeJobs()).length).toBe(2);
+  await expect.poll(async () => (await activeJobs()).length).toBe(1);
   await expect(collected).toHaveCount(2);
   await expect(offline).toHaveCount(0);
   const [firstJob] = await activeJobs();
@@ -75,7 +75,9 @@ test('batch downloads update badges and selection actions without leaving Explor
   await expect(download).toBeEnabled();
   await expect(deleteDownloads).toBeEnabled();
 
-  await finish();
+  await expect.poll(async () => (await activeJobs()).length).toBe(2);
+  const [, secondJob] = await activeJobs();
+  await finish(secondJob);
   await expect(offline).toHaveCount(2);
   await expect(download).toBeDisabled({ timeout: 5000 });
   await deleteDownloads.click();
@@ -159,7 +161,7 @@ test('deleting a selection stops active and waiting downloads before changing Co
         () => (window as any).__calls.filter((c: any) => c.command === 'download_track').length,
       ),
     )
-    .toBe(2);
+    .toBe(1);
   await page.getByLabel('Actions for selected tracks').click();
   await page
     .getByRole('menuitem', { name: 'Remove selected from Collections', exact: true })
@@ -171,8 +173,8 @@ test('deleting a selection stops active and waiting downloads before changing Co
   await expect(page.getByRole('heading', { name: 'Your collection is empty' })).toBeVisible();
   await page.waitForTimeout(300);
   const calls = await page.evaluate(() => (window as any).__calls);
-  expect(calls.filter((c: any) => c.command === 'cancel_download')).toHaveLength(2);
-  expect(calls.filter((c: any) => c.command === 'download_track')).toHaveLength(2);
+  expect(calls.filter((c: any) => c.command === 'cancel_download')).toHaveLength(1);
+  expect(calls.filter((c: any) => c.command === 'download_track')).toHaveLength(1);
   const removal = calls.findIndex(
     (c: any) => c.command === 'track_batch' && c.args.action === 'remove',
   );
