@@ -224,7 +224,7 @@ try {
     await page
       .getByRole('row', { name: `Play Song ${String(i).padStart(5, '0')}`, exact: true })
       .click({ modifiers: ['Control'] });
-  await page.getByLabel('Actions for selected tracks').click();
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Queue selected last', exact: true }).click();
   await expect(page.getByLabel('Pause', { exact: true })).toBeVisible();
   await page.getByLabel('Repeat off', { exact: true }).click();
