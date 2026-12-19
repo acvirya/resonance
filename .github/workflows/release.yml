@@ -218,4 +218,10 @@ jobs:
             fi
           fi
           node tools/releases/channel.mjs checksums release-assets/SHA256SUMS.txt release-assets/*
-          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --draft --generate-notes "${flags[@]}"
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          if [[ -f "$notes" ]]; then
+            flags+=(--notes-file "$notes")
+          else
+            flags+=(--generate-notes)
+          fi
+          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --draft "${flags[@]}"
