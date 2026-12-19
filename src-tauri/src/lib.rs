@@ -55,6 +55,8 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         );
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(catalogue_sync::android_plugin());
     #[cfg(desktop)]
     let builder = builder
         .manage(desktop::DesktopState::default())
@@ -98,6 +100,7 @@ pub fn run() {
             );
             let resolver = youtube_resolver::YoutubeResolver::new(tools);
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
+            app.manage(catalogue_sync::Sync::new().map_err(std::io::Error::other)?);
             let events = event_log::EventLog::new(&root).map_err(std::io::Error::other)?;
             events
                 .close_sessions("interrupted")
@@ -143,6 +146,16 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_platform,
+            catalogue_sync::catalogue_sync_status,
+            catalogue_sync::catalogue_sync_preview,
+            catalogue_sync::catalogue_sync_confirm,
+            catalogue_sync::catalogue_sync_cancel_preview,
+            catalogue_sync::catalogue_sync_pause,
+            catalogue_sync::catalogue_sync_resume,
+            catalogue_sync::catalogue_sync_recheck,
+            catalogue_sync::catalogue_sync_run,
+            catalogue_sync::catalogue_sync_conflicts,
+            catalogue_sync::catalogue_sync_resolve,
             audio_features::recommendation_settings,
             audio_features::recommendation_set_settings,
             recommendation::recommendation_local,

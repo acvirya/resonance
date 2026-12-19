@@ -1,0 +1,597 @@
+use super::{
+    HISTORY_LOST, Result,
+    drive::{File, Remote},
+    err, store,
+};
+use crate::catalogue::Catalogue;
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::Serialize;
+use std::collections::HashSet;
+use tokio_util::sync::CancellationToken;
+
+const BACKUP_PATCHES: i64 = 200;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Counts {
+    pub tracks: i64,
+    pub favorites: i64,
+    pub playlists: i64,
+    pub edits: i64,
+}
+
+pub(super) fn counts(catalogue: &Catalogue) -> Result<Counts> {
+    catalogue
+        .connect()?
+        .query_row(
+            "SELECT (SELECT count(*) FROM tracks WHERE in_library=1),
+          (SELECT count(*) FROM tracks WHERE in_library=1 AND favorite=1),
+          (SELECT count(*) FROM playlists),
+          (SELECT count(*) FROM tracks WHERE in_library=1 AND edited=1)",
+            [],
+            |r| {
+                Ok(Counts {
+                    tracks: r.get(0)?,
+                    favorites: r.get(1)?,
+                    playlists: r.get(2)?,
+                    edits: r.get(3)?,
+                })
+            },
+        )
+        .map_err(err)
+}
+
+fn sync_file(name: &str) -> Result<bool> {
+    if name.starts_with(store::PREFIX) {
+        Ok(true)
+    } else if name.starts_with("resonance-catalogue-") {
+        Err("Google Drive contains a catalogue sync format that requires a newer Resonance version.".into())
+    } else {
+        Ok(false)
+    }
+}
+
+async fn stage_file(catalogue: &Catalogue, remote: &impl Remote, file: File) -> Result<()> {
+    let File { id, name, trashed } = file;
+    if trashed || !sync_file(&name)? {
+        return missing(catalogue, id).await;
+    }
+    let body = remote.read(&id).await?;
+    catalogue
+        .run(move |cat| {
+            store::stage(&mut cat.connect()?, &id, &name, &body).map_err(|e| {
+                if e.starts_with("A previously verified") || e.starts_with("A new sync file reused")
+                {
+                    HISTORY_LOST.into()
+                } else {
+                    e
+                }
+            })
+        })
+        .await
+}
+
+async fn missing(catalogue: &Catalogue, id: String) -> Result<()> {
+    catalogue
+        .run(move |cat| {
+            if store::known_file(&cat.connect()?, &id)?.is_some() {
+                return Err(HISTORY_LOST.into());
+            }
+            Ok(())
+        })
+        .await
+}
+
+async fn initial(catalogue: &Catalogue, remote: &impl Remote) -> Result<String> {
+    let start = remote.start().await?;
+    let known: HashSet<String> = catalogue
+        .run(|cat| {
+            let db = cat.connect()?;
+            let mut stmt = db.prepare("SELECT id FROM sync_files").map_err(err)?;
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .map_err(err)?
+                .collect::<rusqlite::Result<HashSet<_>>>()
+                .map_err(err)
+        })
+        .await?;
+    let mut seen = HashSet::new();
+    let mut token = None;
+    loop {
+        let page = remote.list(token.as_deref()).await?;
+        for file in page.files {
+            if !file.trashed && sync_file(&file.name)? && seen.insert(file.id.clone()) {
+                stage_file(catalogue, remote, file).await?;
+            }
+        }
+        match page.next_page_token {
+            Some(next) if token.as_ref() != Some(&next) => token = Some(next),
+            Some(_) => return Err("Google Drive repeated a listing cursor.".into()),
+            None => break,
+        }
+    }
+    if !known.is_subset(&seen) {
+        return Err(HISTORY_LOST.into());
+    }
+    Ok(start)
+}
+
+async fn pull(catalogue: &Catalogue, remote: &impl Remote, mut cursor: String) -> Result<()> {
+    loop {
+        let changes = remote.changes(&cursor).await?;
+        for change in changes.changes {
+            if change.removed || change.file.is_none() {
+                if let Some(id) = change.file_id {
+                    missing(catalogue, id).await?;
+                }
+            } else if let Some(file) = change.file {
+                stage_file(catalogue, remote, file).await?;
+            }
+        }
+        let has_next = changes.next_page_token.is_some();
+        let next = changes
+            .next_page_token
+            .or(changes.new_start_page_token)
+            .filter(|s| !s.is_empty())
+            .ok_or("Google Drive omitted the changes cursor.")?;
+        if has_next && next == cursor {
+            return Err("Google Drive repeated a changes cursor.".into());
+        }
+        cursor = next.clone();
+        catalogue
+            .run(move |cat| {
+                cat.connect()?
+                    .execute("UPDATE sync_state SET cursor=?1 WHERE row=1", [next])
+                    .map_err(err)?;
+                Ok(())
+            })
+            .await?;
+        if !has_next {
+            return Ok(());
+        }
+    }
+}
+
+pub(super) async fn preview(remote: &impl Remote) -> Result<Counts> {
+    let dir = tempfile::tempdir().map_err(err)?;
+    let root = dir.path().to_owned();
+    let catalogue = tokio::task::spawn_blocking(move || Catalogue::new(&root))
+        .await
+        .map_err(err)??;
+    let cursor = initial(&catalogue, remote).await?;
+    pull(&catalogue, remote, cursor).await?;
+    catalogue
+        .run(|cat| {
+            store::apply_ready(&cat, &CancellationToken::new(), || {})?;
+            let state = store::state_on(&cat.connect()?)?;
+            if state.waiting > 0 {
+                return Err(HISTORY_LOST.into());
+            }
+            counts(&cat)
+        })
+        .await
+}
+
+#[derive(Clone, Copy)]
+enum Upload {
+    Batch(i64),
+    Ack,
+}
+
+struct Pending {
+    upload: Upload,
+    name: String,
+    body: String,
+    id: Option<String>,
+}
+
+async fn upload(catalogue: &Catalogue, remote: &impl Remote, next: Pending) -> Result<()> {
+    let Pending {
+        upload,
+        name,
+        body,
+        id,
+    } = next;
+    let id = match id {
+        Some(id) => id,
+        None => {
+            let id = remote.reserve().await?;
+            let reserved = id.clone();
+            catalogue
+                .run(move |cat| {
+                    let db = cat.connect()?;
+                    match upload {
+                        Upload::Batch(seq) => db.execute(
+                            "UPDATE sync_outbox SET drive_id=?2 WHERE seq=?1",
+                            params![seq, reserved],
+                        ),
+                        Upload::Ack => db.execute(
+                            "UPDATE sync_ack_upload SET drive_id=?1 WHERE row=1",
+                            [reserved],
+                        ),
+                    }
+                    .map_err(err)?;
+                    Ok(())
+                })
+                .await?;
+            id
+        }
+    };
+    remote.create(&id, &name, &body).await?;
+    catalogue
+        .run(move |cat| {
+            let mut db = cat.connect()?;
+            store::stage(&mut db, &id, &name, &body)?;
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(err)?;
+            match upload {
+                Upload::Batch(seq) => tx.execute("DELETE FROM sync_outbox WHERE seq=?1", [seq]),
+                Upload::Ack => {
+                    tx.execute("UPDATE sync_state SET ack=?1 WHERE row=1", [body])
+                        .map_err(err)?;
+                    tx.execute("DELETE FROM sync_ack_upload WHERE row=1", [])
+                }
+            }
+            .map_err(err)?;
+            tx.commit().map_err(err)
+        })
+        .await
+}
+
+fn prepare_ack(catalogue: &Catalogue) -> Result<Option<Pending>> {
+    let mut db = catalogue.connect()?;
+    let existing = db
+        .query_row(
+            "SELECT body,drive_id FROM sync_ack_upload WHERE row=1",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let (body, id) = if let Some(existing) = existing {
+        existing
+    } else {
+        let tx = db.transaction().map_err(err)?;
+        let Some(ack) = store::make_ack(&tx)? else {
+            return Ok(None);
+        };
+        tx.commit().map_err(err)?;
+        let body = serde_json::to_string(&ack).map_err(err)?;
+        db.execute(
+            "INSERT INTO sync_ack_upload(row,body) VALUES(1,?1)",
+            [&body],
+        )
+        .map_err(err)?;
+        (body, None)
+    };
+    let ack: store::Ack = serde_json::from_str(&body).map_err(err)?;
+    Ok(Some(Pending {
+        upload: Upload::Ack,
+        name: store::ack_name(&ack.device, ack.revision),
+        body,
+        id,
+    }))
+}
+
+pub(super) async fn exchange(
+    catalogue: &Catalogue,
+    remote: &impl Remote,
+    cancel: CancellationToken,
+    on_changed: impl FnOnce() + Send + 'static,
+) -> Result<()> {
+    let state = catalogue
+        .run(|cat| {
+            store::capture(&cat)?;
+            store::state_on(&cat.connect()?)
+        })
+        .await?;
+    let first = state.cursor.is_none();
+    let cursor = match state.cursor {
+        Some(cursor) => cursor,
+        None => initial(catalogue, remote).await?,
+    };
+    pull(catalogue, remote, cursor).await?;
+    catalogue
+        .run(move |cat| {
+            let db = cat.connect()?;
+            let affected: i64 = db
+                .query_row(
+                    "SELECT COALESCE(sum(json_array_length(body,'$.patches')),0) FROM sync_inbox",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(err)?;
+            if affected > 0 && (first || affected >= BACKUP_PATCHES) {
+                cat.automatic_backup("before-sync", true)?;
+            }
+            store::apply_ready(&cat, &cancel, on_changed)
+        })
+        .await?;
+    push(catalogue, remote).await
+}
+
+async fn push(catalogue: &Catalogue, remote: &impl Remote) -> Result<()> {
+    loop {
+        let next = catalogue.run(|cat| {
+            let db = cat.connect()?;
+            db.query_row(
+                "SELECT o.seq,o.body,o.drive_id,s.device FROM sync_outbox o CROSS JOIN sync_state s
+                 WHERE o.uploaded=0 AND s.row=1 ORDER BY o.seq LIMIT 1", [], |r| {
+                    let seq = r.get(0)?;
+                    let device: String = r.get(3)?;
+                    Ok(Pending{upload: Upload::Batch(seq),name:store::batch_name(&device,seq),body:r.get(1)?,id:r.get(2)?})
+                },
+            ).optional().map_err(err)
+        }).await?;
+        let Some(next) = next else { break };
+        upload(catalogue, remote, next).await?;
+    }
+    if let Some(ack) = catalogue.run(|cat| prepare_ack(&cat)).await? {
+        upload(catalogue, remote, ack).await?;
+    }
+    catalogue
+        .run(|cat| {
+            let db = cat.connect()?;
+            let state = store::state_on(&db)?;
+            if state.peers.iter().any(|peer| peer.matches == Some(false)) {
+                return Err(
+                    "Catalogue checksum differs from another device at the same revision.".into(),
+                );
+            }
+            db.execute(
+                "UPDATE sync_state SET last_sync=?1 WHERE row=1",
+                [crate::persistence::now()],
+            )
+            .map_err(err)?;
+            Ok(())
+        })
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalogue_sync::drive::{Change, Changes, Files};
+    use std::{
+        collections::BTreeMap,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    #[derive(Default)]
+    struct TestDrive {
+        state: Mutex<Cloud>,
+        lose_response: AtomicBool,
+    }
+
+    #[derive(Default)]
+    struct Cloud {
+        files: BTreeMap<String, (File, String)>,
+        changes: Vec<Change>,
+        reservations: usize,
+    }
+
+    impl TestDrive {
+        fn files_named(&self, part: &str) -> Vec<String> {
+            self.state
+                .lock()
+                .unwrap()
+                .files
+                .iter()
+                .filter(|(_, (file, _))| file.name.contains(part))
+                .map(|(id, _)| id.clone())
+                .collect()
+        }
+
+        fn remove(&self, id: &str) {
+            let mut state = self.state.lock().unwrap();
+            state.files.remove(id).unwrap();
+            state.changes.push(Change {
+                file_id: Some(id.into()),
+                removed: true,
+                file: None,
+            });
+        }
+    }
+
+    impl Remote for TestDrive {
+        async fn start(&self) -> Result<String> {
+            Ok(self.state.lock().unwrap().changes.len().to_string())
+        }
+
+        async fn list(&self, next: Option<&str>) -> Result<Files> {
+            let state = self.state.lock().unwrap();
+            let offset = next
+                .map(|value| value.parse::<usize>().unwrap())
+                .unwrap_or_default();
+            let files = state
+                .files
+                .values()
+                .rev()
+                .skip(offset)
+                .take(1)
+                .map(|(file, _)| file.clone())
+                .collect::<Vec<_>>();
+            Ok(Files {
+                next_page_token: (offset + files.len() < state.files.len())
+                    .then(|| (offset + files.len()).to_string()),
+                files,
+            })
+        }
+
+        async fn changes(&self, cursor: &str) -> Result<Changes> {
+            let state = self.state.lock().unwrap();
+            let offset = cursor.parse::<usize>().unwrap();
+            let end = (offset + 1).min(state.changes.len());
+            let has_next = end < state.changes.len();
+            Ok(Changes {
+                changes: state.changes[offset..end].to_vec(),
+                next_page_token: has_next.then(|| end.to_string()),
+                new_start_page_token: (!has_next).then(|| end.to_string()),
+            })
+        }
+
+        async fn read(&self, id: &str) -> Result<String> {
+            self.state
+                .lock()
+                .unwrap()
+                .files
+                .get(id)
+                .map(|(_, body)| body.clone())
+                .ok_or_else(|| HISTORY_LOST.into())
+        }
+
+        async fn reserve(&self) -> Result<String> {
+            let mut state = self.state.lock().unwrap();
+            state.reservations += 1;
+            Ok(format!("file-{:04}", state.reservations))
+        }
+
+        async fn create(&self, id: &str, name: &str, content: &str) -> Result<()> {
+            let mut state = self.state.lock().unwrap();
+            if let Some((file, body)) = state.files.get(id) {
+                return if file.name == name && body == content {
+                    Ok(())
+                } else {
+                    Err(HISTORY_LOST.into())
+                };
+            }
+            let file = File {
+                id: id.into(),
+                name: name.into(),
+                trashed: false,
+            };
+            state
+                .files
+                .insert(id.into(), (file.clone(), content.into()));
+            state.changes.push(Change {
+                file_id: Some(id.into()),
+                removed: false,
+                file: Some(file),
+            });
+            if self.lose_response.swap(false, Ordering::SeqCst) {
+                return Err("connection lost after upload".into());
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn preview_retry_after_restart_and_verify_two_device_revisions() {
+        let drive = TestDrive::default();
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        store::tests::track(&a);
+        store::enroll(&a, "same-account").unwrap();
+        drive.lose_response.store(true, Ordering::SeqCst);
+        assert_eq!(
+            exchange(&a, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap_err(),
+            "connection lost after upload"
+        );
+        let reserved = drive.files_named("batch-");
+        assert_eq!(reserved.len(), 1);
+        assert_eq!(store::state_on(&a.connect().unwrap()).unwrap().pending, 1);
+        drop(a);
+        let a = Catalogue::new(left.path()).unwrap();
+        exchange(&a, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        assert_eq!(drive.files_named("batch-"), reserved);
+        let cloud = preview(&drive).await.unwrap();
+        assert_eq!(
+            (cloud.tracks, cloud.favorites, cloud.playlists, cloud.edits),
+            (1, 0, 0, 0)
+        );
+        assert_eq!(counts(&b).unwrap().tracks, 0);
+        store::enroll(&b, "same-account").unwrap();
+        let changed = Arc::new(AtomicBool::new(false));
+        let changed_in_worker = changed.clone();
+        exchange(&b, &drive, CancellationToken::new(), move || {
+            changed_in_worker.store(true, Ordering::SeqCst)
+        })
+        .await
+        .unwrap();
+        assert!(changed.load(Ordering::SeqCst));
+        assert_eq!(counts(&b).unwrap().tracks, 1);
+        exchange(&a, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        for device in [&a, &b] {
+            let revision = store::state_on(&device.connect().unwrap()).unwrap();
+            assert_eq!(revision.pending, 0);
+            assert_eq!(revision.peers.len(), 1);
+            assert_eq!(revision.peers[0].matches, Some(true));
+        }
+        assert_eq!(drive.files_named("batch-"), reserved);
+        drive.remove(&reserved[0]);
+        assert_eq!(
+            exchange(&a, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap_err(),
+            HISTORY_LOST
+        );
+        assert_eq!(counts(&a).unwrap().tracks, 1);
+    }
+
+    #[tokio::test]
+    async fn storage_failure_during_apply_preserves_staged_work_for_next_run() {
+        let drive = TestDrive::default();
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        store::tests::track(&a);
+        store::enroll(&a, "same-account").unwrap();
+        store::enroll(&b, "same-account").unwrap();
+        exchange(&a, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        a.connect()
+            .unwrap()
+            .execute(
+                "UPDATE tracks SET favorite=1 WHERE youtube_id='abcdefghijk'",
+                [],
+            )
+            .unwrap();
+        exchange(&a, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        let db = b.connect().unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER test_storage_failure BEFORE INSERT ON sync_progress
+             WHEN NEW.seq=2 BEGIN SELECT RAISE(ABORT,'database or disk is full'); END;",
+        )
+        .unwrap();
+        let changed = Arc::new(AtomicBool::new(false));
+        let changed_in_worker = changed.clone();
+        let result = exchange(&b, &drive, CancellationToken::new(), move || {
+            changed_in_worker.store(true, Ordering::SeqCst)
+        })
+        .await;
+        assert!(result.unwrap_err().contains("disk is full"));
+        assert!(changed.load(Ordering::SeqCst));
+        assert_eq!(counts(&b).unwrap().tracks, 1);
+        assert_eq!(counts(&b).unwrap().favorites, 0);
+        let pending = store::state_on(&db).unwrap();
+        assert_eq!(pending.waiting, 1);
+        assert_eq!(
+            pending.progress.values().copied().collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(pending.cursor.is_some());
+        db.execute_batch("DROP TRIGGER test_storage_failure")
+            .unwrap();
+        exchange(&b, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        assert_eq!(counts(&b).unwrap().tracks, 1);
+        assert_eq!(counts(&b).unwrap().favorites, 1);
+        assert_eq!(store::state_on(&db).unwrap().waiting, 0);
+    }
+}

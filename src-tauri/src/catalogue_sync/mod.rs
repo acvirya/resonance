@@ -1,10 +1,414 @@
-﻿mod protocol;
+mod auth;
+mod drive;
+mod protocol;
 mod store;
+mod worker;
 
+#[cfg(target_os = "android")]
+pub(crate) use auth::android_plugin;
 pub(crate) use store::install;
+
+use crate::catalogue::Catalogue;
+use reqwest::Client;
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Emitter, State};
+use tokio::sync::Mutex as AsyncMutex;
+use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, String>;
 
+const HISTORY_LOST: &str = "Google Drive sync history is missing or changed. The local catalogue and pending edits are safe.";
+const WRONG_ACCOUNT: &str =
+    "This catalogue is linked to a different Google account. Reconnect that account.";
+
 fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+struct PreviewSession {
+    account: String,
+    auth: auth::Session,
+    expires: Instant,
+}
+
+struct CachedToken {
+    access: Zeroizing<String>,
+    expires: Instant,
+}
+
+pub(crate) struct Sync {
+    client: Client,
+    gate: AsyncMutex<()>,
+    preview: AsyncMutex<Option<PreviewSession>>,
+    access: AsyncMutex<Option<CachedToken>>,
+    error: Mutex<Option<String>>,
+    cancel: Mutex<Option<CancellationToken>>,
+}
+
+impl Sync {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            client: drive::client()?,
+            gate: AsyncMutex::new(()),
+            preview: AsyncMutex::new(None),
+            access: AsyncMutex::new(None),
+            error: Mutex::new(None),
+            cancel: Mutex::new(None),
+        })
+    }
+
+    fn set_error(&self, error: Option<String>) {
+        if let Ok(mut slot) = self.error.lock() {
+            *slot = error;
+        }
+    }
+
+    async fn active_drive(&self, app: &AppHandle, catalogue: &Catalogue) -> Result<drive::Drive> {
+        let mut cache = self.access.lock().await;
+        if let Some(token) = cache.as_ref().filter(|t| t.expires > Instant::now()) {
+            return Ok(drive::Drive::new(self.client.clone(), token.access.clone()));
+        }
+        let root = catalogue.root().to_owned();
+        let grant = auth::authorize(app, &self.client, root.clone(), false).await?;
+        let token = auth::persist(root, grant).await?;
+        cache.replace(CachedToken {
+            access: token.clone(),
+            expires: Instant::now() + Duration::from_secs(20 * 60),
+        });
+        Ok(drive::Drive::new(self.client.clone(), token))
+    }
+
+    async fn exchange(
+        &self,
+        app: &AppHandle,
+        catalogue: &Catalogue,
+        account: &str,
+        cancel: CancellationToken,
+    ) -> Result<()> {
+        let mut remote = self.active_drive(app, catalogue).await?;
+        let actual_account = match remote.account().await {
+            Err(error) if error == drive::REAUTHORIZE => {
+                self.access.lock().await.take();
+                remote = self.active_drive(app, catalogue).await?;
+                remote.account().await?
+            }
+            result => result?,
+        };
+        if actual_account != account {
+            self.access.lock().await.take();
+            return Err(WRONG_ACCOUNT.into());
+        }
+        let app = app.clone();
+        worker::exchange(catalogue, &remote, cancel, move || {
+            let _ = app.emit("catalogue-sync-updated", ());
+        })
+        .await
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Status {
+    #[serde(flatten)]
+    catalogue: store::State,
+    available: bool,
+    busy: bool,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Preview {
+    local: worker::Counts,
+    remote: worker::Counts,
+    reconnect: bool,
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_status(
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+) -> Result<Status> {
+    status(&catalogue, &sync).await
+}
+
+async fn status(catalogue: &Catalogue, sync: &Sync) -> Result<Status> {
+    let busy = sync.gate.try_lock().is_err();
+    let error = sync.error.lock().map_err(err)?.clone();
+    let catalogue = catalogue
+        .run(|cat| store::state_on(&cat.connect()?))
+        .await?;
+    Ok(Status {
+        catalogue,
+        available: cfg!(any(desktop, target_os = "android")),
+        busy,
+        error,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_preview(
+    app: AppHandle,
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+) -> Result<Preview> {
+    let _guard = sync
+        .gate
+        .try_lock()
+        .map_err(|_| "Catalogue sync is busy. Try again shortly.")?;
+    sync.preview.lock().await.take();
+    let grant = auth::authorize(&app, &sync.client, catalogue.root().to_owned(), true).await?;
+    let remote = drive::Drive::new(sync.client.clone(), grant.access.clone());
+    let account = remote.account().await?;
+    let state = catalogue
+        .run(|cat| store::state_on(&cat.connect()?))
+        .await?;
+    if state
+        .account
+        .as_ref()
+        .is_some_and(|current| current != &account)
+    {
+        return Err(WRONG_ACCOUNT.into());
+    }
+    let local = catalogue.run(|cat| worker::counts(&cat)).await?;
+    let cloud = worker::preview(&remote).await?;
+    sync.preview.lock().await.replace(PreviewSession {
+        account,
+        auth: grant,
+        expires: Instant::now() + Duration::from_secs(300),
+    });
+    Ok(Preview {
+        local,
+        remote: cloud,
+        reconnect: state.connected,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_confirm(
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+) -> Result<()> {
+    let _guard = sync
+        .gate
+        .try_lock()
+        .map_err(|_| "Catalogue sync is busy. Try again shortly.")?;
+    let pending = sync
+        .preview
+        .lock()
+        .await
+        .take()
+        .filter(|preview| preview.expires > Instant::now())
+        .ok_or("The Google Drive preview expired. Connect again to review the merge.")?;
+    let PreviewSession { account, auth, .. } = pending;
+    let backup = catalogue
+        .run(|cat| {
+            if store::state_on(&cat.connect()?)?.account.is_none() {
+                cat.automatic_backup("before-sync", true)?;
+            }
+            Ok(())
+        })
+        .await;
+    if let Err(error) = backup {
+        sync.preview.lock().await.replace(PreviewSession {
+            account,
+            auth,
+            expires: Instant::now() + Duration::from_secs(300),
+        });
+        return Err(error);
+    }
+    let access = auth::persist(catalogue.root().to_owned(), auth).await?;
+    catalogue
+        .run(move |cat| store::enroll(&cat, &account))
+        .await?;
+    sync.access.lock().await.replace(CachedToken {
+        access,
+        expires: Instant::now() + Duration::from_secs(20 * 60),
+    });
+    sync.set_error(None);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_cancel_preview(sync: State<'_, Sync>) -> Result<()> {
+    sync.preview.lock().await.take();
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_pause(
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+    forget: bool,
+) -> Result<()> {
+    if let Some(running) = sync.cancel.lock().map_err(err)?.as_ref() {
+        running.cancel();
+    }
+    let _guard = sync.gate.lock().await;
+    catalogue
+        .run(move |cat| {
+            let mut db = cat.connect()?;
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(err)?;
+            tx.execute("UPDATE sync_state SET enabled=0 WHERE row=1", [])
+                .map_err(err)?;
+            if forget {
+                tx.execute(
+                    "UPDATE sync_credentials SET consent_required=1 WHERE row=1",
+                    [],
+                )
+                .map_err(err)?;
+            }
+            tx.commit().map_err(err)
+        })
+        .await?;
+    sync.access.lock().await.take();
+    sync.preview.lock().await.take();
+    sync.set_error(None);
+    if forget {
+        auth::remove(catalogue.root().to_owned()).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_resume(
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+) -> Result<()> {
+    let _guard = sync
+        .gate
+        .try_lock()
+        .map_err(|_| "Catalogue sync is busy. Try again shortly.")?;
+    catalogue
+        .run(|cat| {
+            let changed = cat
+                .connect()?
+                .execute(
+                    "UPDATE sync_state SET enabled=1 WHERE row=1 AND account IS NOT NULL
+             AND (SELECT consent_required FROM sync_credentials WHERE row=1)=0",
+                    [],
+                )
+                .map_err(err)?;
+            if changed == 0 {
+                Err(drive::REAUTHORIZE.into())
+            } else {
+                Ok(())
+            }
+        })
+        .await?;
+    sync.set_error(None);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_recheck(
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+) -> Result<()> {
+    let _guard = sync
+        .gate
+        .try_lock()
+        .map_err(|_| "Catalogue sync is busy. Try again shortly.")?;
+    catalogue
+        .run(|cat| {
+            cat.connect()?
+                .execute(
+                    "UPDATE sync_state SET blocked=NULL,cursor=NULL WHERE row=1",
+                    [],
+                )
+                .map_err(err)?;
+            Ok(())
+        })
+        .await?;
+    sync.set_error(None);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_run(
+    app: AppHandle,
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+) -> Result<Status> {
+    let Ok(guard) = sync.gate.try_lock() else {
+        return status(&catalogue, &sync).await;
+    };
+    let state = catalogue
+        .run(|cat| store::state_on(&cat.connect()?))
+        .await?;
+    if let Some(account) = state
+        .account
+        .filter(|_| state.enabled && !state.consent_required && state.blocked.is_none())
+    {
+        let token = CancellationToken::new();
+        sync.cancel.lock().map_err(err)?.replace(token.clone());
+        let result = tokio::select! {
+            biased;
+            _ = token.cancelled() => None,
+            result = sync.exchange(&app,&catalogue,&account,token.clone()) => Some(result),
+        };
+        sync.cancel.lock().map_err(err)?.take();
+        if let Some(result) = result {
+            if let Err(error) = result {
+                if error == drive::REAUTHORIZE {
+                    sync.access.lock().await.take();
+                }
+                if error == HISTORY_LOST
+                    || error.starts_with("Catalogue checksum differs")
+                    || error.starts_with("Invalid catalogue sync")
+                    || error.starts_with("Google Drive contains a catalogue sync format")
+                {
+                    let problem = error.clone();
+                    catalogue
+                        .run(move |cat| {
+                            cat.connect()?
+                                .execute("UPDATE sync_state SET blocked=?1 WHERE row=1", [problem])
+                                .map_err(err)?;
+                            Ok(())
+                        })
+                        .await?;
+                }
+                sync.set_error(Some(error));
+            } else {
+                sync.set_error(None);
+            }
+        }
+    }
+    drop(guard);
+    status(&catalogue, &sync).await
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_conflicts(
+    catalogue: State<'_, Catalogue>,
+) -> Result<Vec<store::Conflict>> {
+    catalogue.run(|cat| store::conflicts(&cat.connect()?)).await
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_resolve(
+    app: AppHandle,
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+    key: protocol::Entity,
+    field: String,
+    value: Value,
+) -> Result<()> {
+    let _guard = sync
+        .gate
+        .try_lock()
+        .map_err(|_| "Catalogue sync is busy. Try again shortly.")?;
+    catalogue
+        .run(move |cat| store::resolve(&cat, key, field, value))
+        .await?;
+    let _ = app.emit("catalogue-sync-updated", ());
+    Ok(())
 }

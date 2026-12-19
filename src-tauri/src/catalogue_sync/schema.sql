@@ -5,6 +5,10 @@
   blocked TEXT, ack TEXT
 );
 INSERT OR IGNORE INTO sync_state(row,device) VALUES(1,lower(hex(randomblob(16))));
+CREATE TABLE IF NOT EXISTS sync_credentials (
+  row INTEGER PRIMARY KEY CHECK(row=1), consent_required INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO sync_credentials(row) VALUES(1);
 CREATE TABLE IF NOT EXISTS sync_dirty (
   kind TEXT NOT NULL, entity TEXT NOT NULL, item TEXT NOT NULL,
   PRIMARY KEY(kind,entity,item)
@@ -116,3 +120,6 @@ CREATE TRIGGER IF NOT EXISTS sync_remote_no_events BEFORE INSERT ON event_outbox
 WHEN (SELECT applying FROM sync_state WHERE row=1)=1 BEGIN
   SELECT RAISE(IGNORE);
 END;
+CREATE TABLE IF NOT EXISTS sync_ack_upload (
+  row INTEGER PRIMARY KEY CHECK(row=1), body TEXT NOT NULL, drive_id TEXT
+);

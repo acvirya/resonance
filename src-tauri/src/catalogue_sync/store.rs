@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use tokio_util::sync::CancellationToken;
 
 const CAPTURE_ENTITIES: u32 = 48;
 type Registers = BTreeMap<String, Vec<Claim>>;
@@ -354,6 +355,11 @@ pub(super) fn enroll(catalogue: &Catalogue, account: &str) -> Result<()> {
         [account],
     )
     .map_err(err)?;
+    tx.execute(
+        "UPDATE sync_credentials SET consent_required=0 WHERE row=1",
+        [],
+    )
+    .map_err(err)?;
     if bound.is_none() {
         tx.execute_batch(
             "INSERT INTO sync_incarnations SELECT 'track',youtube_id,lower(hex(randomblob(16))) FROM tracks WHERE in_library=1 AND removed=0;
@@ -541,9 +547,30 @@ fn project_packet(catalogue: &Catalogue, db: &Connection, packet: &Packet) -> Re
     Ok(())
 }
 
-pub(super) fn apply_ready(catalogue: &Catalogue) -> Result<bool> {
+pub(super) fn apply_ready(
+    catalogue: &Catalogue,
+    cancel: &CancellationToken,
+    on_changed: impl FnOnce(),
+) -> Result<()> {
     let mut changed = false;
-    loop {
+    let result = apply_packets(catalogue, cancel, &mut changed);
+    if changed {
+        on_changed();
+    }
+    result?;
+    if changed {
+        // The durable cleanup journal is retried by Catalogue maintenance as well.
+        catalogue.storage().retry_cleanup()?;
+    }
+    Ok(())
+}
+
+fn apply_packets(
+    catalogue: &Catalogue,
+    cancel: &CancellationToken,
+    changed: &mut bool,
+) -> Result<()> {
+    while !cancel.is_cancelled() {
         let guard = catalogue.storage().lock_assets()?;
         let mut db = catalogue.connect()?;
         let tx = db
@@ -585,14 +612,10 @@ pub(super) fn apply_ready(catalogue: &Catalogue) -> Result<bool> {
         .map_err(err)?;
         tx.commit().map_err(err)?;
         drop(guard);
-        changed = true;
+        *changed = true;
         std::thread::yield_now();
     }
-    if changed {
-        // The durable cleanup journal is retried by Catalogue maintenance as well.
-        catalogue.storage().retry_cleanup()?;
-    }
-    Ok(changed)
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -612,6 +635,7 @@ pub(super) struct State {
     pub account: Option<String>,
     pub connected: bool,
     pub enabled: bool,
+    pub consent_required: bool,
     #[serde(skip)]
     pub cursor: Option<String>,
     pub last_sync: Option<i64>,
@@ -644,6 +668,13 @@ pub(super) fn state_on(db: &Connection) -> Result<State> {
                     r.get(5)?,
                 ))
             },
+        )
+        .map_err(err)?;
+    let consent_required = db
+        .query_row(
+            "SELECT consent_required FROM sync_credentials WHERE row=1",
+            [],
+            |r| r.get(0),
         )
         .map_err(err)?;
     let (pending, waiting) = db.query_row(
@@ -680,6 +711,7 @@ pub(super) fn state_on(db: &Connection) -> Result<State> {
         connected: account.is_some(),
         account,
         enabled,
+        consent_required,
         cursor,
         last_sync,
         blocked,
@@ -742,17 +774,19 @@ pub(super) fn make_ack(db: &Connection) -> Result<Option<Ack>> {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Conflict {
+pub(crate) struct Conflict {
     pub key: Entity,
     pub field: String,
+    pub title: String,
     pub choices: Vec<Value>,
 }
 
 pub(super) fn conflicts(db: &Connection) -> Result<Vec<Conflict>> {
     let mut stmt = db
         .prepare(
-            "SELECT r.entity,r.field,r.claims,e.claims FROM sync_registers r JOIN sync_registers e
+            "SELECT r.entity,r.field,r.claims,e.claims,t.title FROM sync_registers r JOIN sync_registers e
          ON e.kind=r.kind AND e.entity=r.entity AND e.item=r.item AND e.field='exists'
+         JOIN tracks t ON t.youtube_id=r.entity AND t.in_library=1
          WHERE r.kind='track' AND r.field IN ('titles','artists','context','album')
            AND json_array_length(r.claims)>1 ORDER BY r.entity,r.field",
         )
@@ -776,6 +810,7 @@ pub(super) fn conflicts(db: &Connection) -> Result<Vec<Conflict>> {
             conflicts.push(Conflict {
                 key: Entity::new("track", &row.get::<_, String>(0).map_err(err)?, ""),
                 field: row.get(1).map_err(err)?,
+                title: row.get(4).map_err(err)?,
                 choices,
             });
         }
@@ -858,7 +893,7 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
         let packet: Packet = decode(body).map_err(|_| "Invalid catalogue sync batch JSON.")?;
         packet.validate()?;
         if name != batch_name(&packet.device, packet.seq) {
-            return Err("The Drive filename does not match its catalogue batch.".into());
+            return Err("Invalid catalogue sync batch filename.".into());
         }
         let progress = clock(&tx)?;
         if packet.seq <= progress.get(&packet.device).copied().unwrap_or(0) {
@@ -875,14 +910,19 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
                 return Err("A new sync file reused an applied catalogue sequence.".into());
             }
         } else {
-            tx.execute(
-                "INSERT INTO sync_inbox VALUES(?1,?2,?3)",
-                params![packet.device, packet.seq, body],
-            )
-            .map_err(err)?;
+            if tx
+                .execute(
+                    "INSERT OR IGNORE INTO sync_inbox VALUES(?1,?2,?3)",
+                    params![packet.device, packet.seq, body],
+                )
+                .map_err(err)?
+                == 0
+            {
+                return Err("A new sync file reused a staged catalogue sequence.".into());
+            }
         }
     } else if name.starts_with(&format!("{PREFIX}ack-")) {
-        let ack: Ack = decode(body).map_err(|_| "Invalid sync acknowledgement JSON.")?;
+        let ack: Ack = decode(body).map_err(|_| "Invalid catalogue sync acknowledgement JSON.")?;
         if ack.version != VERSION
             || !device_id(&ack.device)
             || !validate_clock(&ack.progress)
@@ -892,7 +932,7 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
             || ack.at < 0
             || name != ack_name(&ack.device, ack.revision)
         {
-            return Err("Invalid sync acknowledgement.".into());
+            return Err("Invalid catalogue sync acknowledgement.".into());
         }
         tx.execute(
             "INSERT INTO sync_peers SELECT ?1,?2,?3,?4,?5 WHERE ?1<>(SELECT device FROM sync_state WHERE row=1)
@@ -901,7 +941,7 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
             params![ack.device,ack.revision,json!(ack.progress).to_string(),ack.digest,ack.at],
         ).map_err(err)?;
     } else {
-        return Err("This sync file format is unsupported.".into());
+        return Err("Invalid catalogue sync file name.".into());
     }
     tx.execute(
         "INSERT INTO sync_files VALUES(?1,?2,?3)",
@@ -912,7 +952,7 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::fs;
 
@@ -947,10 +987,10 @@ mod tests {
         for (id, name, body) in files {
             stage(&mut catalogue.connect().unwrap(), id, name, body).unwrap();
         }
-        apply_ready(catalogue).unwrap();
+        apply_ready(catalogue, &CancellationToken::new(), || {}).unwrap();
     }
 
-    fn track(catalogue: &Catalogue) {
+    pub(in crate::catalogue_sync) fn track(catalogue: &Catalogue) {
         let body = json!({"id":"youtube:abcdefghijk","youtubeId":"abcdefghijk","source":"youtube",
             "title":"Source title","rawTitle":"Source title","artist":"Source artist","album":"Source album",
             "musicMetadata":true,"duration":120,"filePath":"C:/device-only/file",

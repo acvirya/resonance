@@ -31,7 +31,7 @@ pub struct LocalBackup {
 }
 
 fn backup_kind(name: &str) -> Option<&'static str> {
-    let kind = ["daily", "before-restore", "pre-migration", "before-update"]
+    let kind = ["daily", "before-restore", "pre-migration", "before-update", "before-sync"]
         .into_iter()
         .find(|kind| name.starts_with(kind))?;
     let suffix = name.strip_prefix(kind)?.strip_prefix('-')?;
@@ -135,7 +135,7 @@ impl Catalogue {
         list(self.root())
     }
     pub fn automatic_backup(&self, kind: &str, force: bool) -> Result<bool> {
-        if !["daily", "before-restore", "before-update"].contains(&kind) {
+        if !["daily", "before-restore", "before-update", "before-sync"].contains(&kind) {
             return Err("Invalid backup type".into());
         }
         let dir = directory(self.root());

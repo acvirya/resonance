@@ -9,7 +9,7 @@ pub(super) type Clock = BTreeMap<String, i64>;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Entity {
+pub(crate) struct Entity {
     pub kind: String,
     pub entity: String,
     pub item: String,
@@ -25,13 +25,7 @@ impl Entity {
     }
 
     pub fn validate(&self) -> bool {
-        let playlist = |id: &str| {
-            !id.is_empty()
-                && id.len() <= 128
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        };
+        let playlist = |id: &str| !id.is_empty() && id.len() <= 200;
         let video = |id: &str| crate::models::validate_youtube_id(id).is_ok();
         match self.kind.as_str() {
             "track" => self.item.is_empty() && video(&self.entity),
@@ -53,6 +47,7 @@ pub(super) struct Field {
 }
 
 impl Field {
+    #[cfg(test)]
     pub fn new(value: Value) -> Self {
         Self {
             value,
@@ -164,7 +159,7 @@ impl Packet {
                 || !patch.data.validate(&patch.key, &patch.field)
                 || !keys.insert((&patch.key, &patch.field))
             {
-                return Err("Invalid or duplicate catalogue sync field.".into());
+                return Err("Invalid catalogue sync field or duplicate field.".into());
             }
         }
         Ok(())
