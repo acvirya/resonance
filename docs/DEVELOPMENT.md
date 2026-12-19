@@ -2,6 +2,8 @@
 
 Panduan ini mencakup menjalankan aplikasi dari kode sumber, pengujian, pembuatan installer, dan persiapan rilis. Untuk detail implementasi, lihat [arsitektur](ARCHITECTURE.md) dan [spesifikasi proyek](PROJECT_SPEC.md).
 
+Penyiapan OAuth untuk uji Google Drive dan desain fitur sinkronisasi ada di [rencana sinkronisasi katalog](CATALOGUE_SYNC_PLAN.md).
+
 ## Menjalankan di Windows
 
 Windows x64 membundel yt-dlp/EJS, Deno, FFmpeg/ffprobe, NewPipeExtractor dan Java runtime. Pengguna tidak perlu memasang tool, mengatur PATH, atau memilih provider. Resolusi stream menjalankan yt-dlp dan NewPipe bersamaan, memakai hasil valid pertama dan membatalkan permintaan lainnya. Metadata diambil dari YouTube Music berdasarkan ID video yang sama.
