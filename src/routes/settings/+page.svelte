@@ -4,6 +4,7 @@
   import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
   import { version as appVersion } from '../../../package.json';
   import { onMount } from 'svelte';
+  import SyncSettings from '$lib/catalogue-sync/SyncSettings.svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import { toasts } from '$lib/stores/toasts.svelte';
   import StorageUsage from '$lib/components/StorageUsage.svelte';
@@ -30,7 +31,7 @@
   import { eventHistory } from '$lib/events/history';
 
   const mobile = getUiPlatform() === 'mobile';
-  let tab = $state<'general' | 'recommendation' | 'events' | 'errors'>('general');
+  let tab = $state<'general' | 'recommendation' | 'events' | 'errors' | 'sync'>('general');
   type RestorePreview = {
     tracks: number;
     playlists: number;
@@ -240,6 +241,8 @@
       <div class="flex flex-wrap gap-2" aria-label="Settings sections">
         <button class={tab === 'general' ? 'button-primary' : 'button-secondary'}
           aria-pressed={tab === 'general'} onclick={() => tab = 'general'}>General</button>
+        <button class={tab === 'sync' ? 'button-primary' : 'button-secondary'}
+          aria-pressed={tab === 'sync'} onclick={() => tab = 'sync'}>Sync</button>
         <button class={tab === 'recommendation' ? 'button-primary' : 'button-secondary'}
           aria-pressed={tab === 'recommendation'} onclick={() => tab = 'recommendation'}>Recommendation System</button>
         <button class={tab === 'events' ? 'button-primary' : 'button-secondary'}
@@ -249,7 +252,9 @@
       </div>
     {/if}
   </PageHeader>
-  {#if tab === 'recommendation'}
+  {#if tab === 'sync'}
+    <SyncSettings />
+  {:else if tab === 'recommendation'}
     <RecommendationSettings />
   {:else if tab === 'events'}
     <EventsLog />

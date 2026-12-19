@@ -1,0 +1,222 @@
+﻿<script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
+  import { onMount } from 'svelte';
+  import { LoaderCircle, RefreshCw } from 'lucide-svelte';
+  import Modal from '$lib/components/Modal.svelte';
+  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
+  import { catalogueSync as sync, type Conflict, type MergePreview } from './sync.svelte';
+
+  let preview = $state<MergePreview>();
+  let conflicts = $state<Conflict[]>([]);
+  let busy = $state(false);
+  let error = $state('');
+  let disconnect = $state(false);
+
+  const categories = [
+    { key: 'tracks', label: 'Collections' },
+    { key: 'favorites', label: 'Favorites' },
+    { key: 'playlists', label: 'Playlists' },
+    { key: 'edits', label: 'Manual metadata edits' },
+  ] as const;
+
+  const fields: Record<string, string> = {
+    titles: 'Titles',
+    artists: 'Artists',
+    context: 'Context description',
+    album: 'Album',
+  };
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  function display(value: unknown): string {
+    if (value == null || value === '' || (Array.isArray(value) && value.length === 0)) return 'Empty';
+    if (Array.isArray(value)) {
+      return value.map((item: unknown) =>
+        typeof item === 'object' && item && 'name' in item ? String(item.name) : String(item),
+      ).join(' · ');
+    }
+    return String(value);
+  }
+
+  async function update() {
+    await sync.refresh();
+    conflicts = await invoke<Conflict[]>('catalogue_sync_conflicts');
+  }
+
+  async function action(work: () => Promise<void>) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    try {
+      await work();
+    } catch (failure) {
+      error = String(failure);
+    } finally {
+      busy = false;
+    }
+  }
+
+  onMount(() => { void action(update); });
+
+  $effect(() => {
+    const status = sync.status;
+    if (status?.connected && status.lastSync) {
+      void invoke<Conflict[]>('catalogue_sync_conflicts')
+        .then((items) => { conflicts = items; })
+        .catch((failure) => { error = String(failure); });
+    }
+  });
+
+  function connect() {
+    void action(async () => { preview = await invoke<MergePreview>('catalogue_sync_preview'); });
+  }
+
+  function closePreview() {
+    preview = undefined;
+    void invoke('catalogue_sync_cancel_preview').catch((failure) => { error = String(failure); });
+  }
+
+  function confirm() {
+    void action(async () => {
+      await invoke('catalogue_sync_confirm');
+      preview = undefined;
+      await update();
+      await sync.run(true);
+    });
+  }
+
+  function syncNow() {
+    error = '';
+    void sync.run(true).catch((failure) => { error = String(failure); });
+  }
+
+  function send(command: string, args?: Record<string, unknown>, run = false) {
+    void action(async () => {
+      await invoke(command, args);
+      disconnect = false;
+      await update();
+      if (run) await sync.run(true);
+    });
+  }
+
+  let status = $derived(sync.status);
+  let locked = $derived(busy || sync.running || !!status?.busy);
+  let message = $derived(error || status?.blocked || status?.error);
+</script>
+
+<SettingsSection title="Google Drive sync"
+  description="Keep Collections, favorites, playlists, and track metadata in sync between your devices. Audio and listening history stay on each device.">
+  {#if !status && busy}
+    <p class="text-sm text-zinc-400" role="status">Loading sync settings…</p>
+  {:else if status && !status.available}
+    <p class="text-sm text-zinc-400">Google Drive sync is unavailable on this platform.</p>
+  {:else if !status?.connected || status.consentRequired}
+    <button class="button-primary" type="button" disabled={locked || !status?.available} onclick={connect}>
+      {#if busy}<LoaderCircle class="size-4 animate-spin" aria-hidden="true" />{/if}
+      {busy ? 'Waiting for Google Drive…' : status?.consentRequired ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+    </button>
+  {:else}
+    <dl class="grid grid-cols-2 gap-3 rounded-xl border border-zinc-800 p-4 text-sm sm:grid-cols-4">
+      <div><dt class="text-zinc-400">Status</dt><dd>{status.blocked ? 'Needs attention' : !status.enabled ? 'Paused' : sync.running ? 'Syncing' : 'Connected'}</dd></div>
+      <div><dt class="text-zinc-400">Pending upload</dt><dd>{status.pending}</dd></div>
+      <div><dt class="text-zinc-400">Waiting for batches</dt><dd>{status.waiting}</dd></div>
+      <div><dt class="text-zinc-400">Last sync</dt><dd>{status.lastSync ? date.format(status.lastSync) : 'Not synced yet'}</dd></div>
+    </dl>
+    <div class="flex flex-wrap items-center gap-2">
+      {#if status.blocked}
+        <button type="button" class="button-primary" disabled={locked}
+          onclick={() => send('catalogue_sync_recheck', undefined, true)}>Recheck Drive history</button>
+      {:else if status.enabled}
+        <button type="button" class="button-primary" disabled={locked} onclick={syncNow}>
+          <RefreshCw class={sync.running ? 'size-4 animate-spin' : 'size-4'} aria-hidden="true" /> Sync now
+        </button>
+      {:else}
+        <button type="button" class="button-primary" disabled={locked}
+          onclick={() => send('catalogue_sync_resume', undefined, true)}>Resume sync</button>
+      {/if}
+      {#if status.enabled}
+        <button type="button" class="button-secondary" disabled={busy}
+          onclick={() => send('catalogue_sync_pause', { forget: false })}>Pause</button>
+      {/if}
+      <button type="button" class="button-secondary" disabled={locked} onclick={connect}>Reconnect</button>
+      <button type="button" class="button-secondary" disabled={busy} onclick={() => disconnect = true}>Disconnect</button>
+    </div>
+  {/if}
+
+  {#if message}
+    <p role="alert" class="rounded-lg border border-amber-700/50 bg-amber-950/40 p-3 text-sm text-amber-100">{message}</p>
+  {/if}
+</SettingsSection>
+
+{#if status?.connected}
+  <SettingsSection title="Devices"
+    description="Compare the latest revision confirmed by each device. A device must sync again to confirm newer changes.">
+    <p class="text-sm text-zinc-400">This device <span class="font-mono text-zinc-200">{status.device.slice(0, 8)}</span>
+      · revision {status.progress[status.device] ?? 0}</p>
+    {#each status.peers as peer (peer.device)}
+      <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-zinc-800 py-2 text-sm">
+        <span class="font-mono">{peer.device.slice(0, 8)}</span>
+        <span class="text-zinc-400">Updated {date.format(peer.at)}</span>
+        <span>{peer.matches === false ? 'Checksum mismatch' : peer.matches === true ? 'Same catalogue' :
+          (peer.progress[status.device] ?? 0) >= (status.progress[status.device] ?? 0)
+            ? 'Different revision' : 'Waiting for this device’s edits'}</span>
+      </div>
+    {:else}
+      <p class="text-sm text-zinc-400">No other devices have confirmed a sync.</p>
+    {/each}
+  </SettingsSection>
+
+  <SettingsSection title="Metadata conflicts"
+    description="Choose which value to keep when two devices edited the same field while offline. Your choice is shared on the next sync.">
+    {#each conflicts as conflict (conflict.key.entity + conflict.field)}
+      <div class="space-y-2 border-t border-zinc-800 pt-3">
+        <h3 class="font-medium">{conflict.title || conflict.key.entity}</h3>
+        <p class="text-sm text-zinc-400">{fields[conflict.field] ?? conflict.field}</p>
+        <div class="flex flex-wrap gap-2">
+          {#each conflict.choices as choice}
+            <button type="button" class="button-secondary max-w-full text-left wrap-anywhere" disabled={locked}
+              onclick={() => send('catalogue_sync_resolve', { key: conflict.key, field: conflict.field, value: choice }, status?.enabled)}>
+              Keep {display(choice)}
+            </button>
+          {/each}
+        </div>
+      </div>
+    {:else}
+      <p class="text-sm text-zinc-400">No unresolved metadata conflicts.</p>
+    {/each}
+  </SettingsSection>
+{/if}
+
+{#if preview}
+  {@const data = preview}
+  <Modal title={data.reconnect ? 'Reconnect Google Drive' : 'Review catalogue merge'} onclose={closePreview} {busy}>
+    <p class="text-sm text-zinc-400">Matching tracks and playlists are merged by ID. Resonance backs up your catalogue before the initial merge.</p>
+    <table class="my-4 w-full text-left text-sm">
+      <thead class="text-zinc-400"><tr><th scope="col" class="pb-2">Items</th><th scope="col" class="pb-2">This device</th><th scope="col" class="pb-2">Drive</th></tr></thead>
+      <tbody>
+        {#each categories as category (category.key)}
+          <tr class="border-t border-zinc-800">
+            <th scope="row" class="py-2 pr-2 font-normal">{category.label}</th>
+            <td>{data.local[category.key]}</td>
+            <td>{data.remote[category.key]}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+    {#if error}<p class="mb-3 text-sm text-amber-200" role="alert">{error}</p>{/if}
+    <div class="flex flex-wrap justify-end gap-2">
+      <button type="button" class="button-secondary" disabled={busy} data-initial-focus onclick={closePreview}>Cancel</button>
+      <button type="button" class="button-primary" disabled={busy} onclick={confirm}>{data.reconnect ? 'Reconnect' : 'Merge and enable sync'}</button>
+    </div>
+  </Modal>
+{/if}
+
+{#if disconnect}
+  <Modal title="Disconnect Google Drive?" onclose={() => disconnect = false} {busy}>
+    <p class="text-sm text-zinc-400">Sync stops on this device. Pending edits are kept for the same Google account when you reconnect.</p>
+    <div class="mt-4 flex flex-wrap justify-end gap-2">
+      <button type="button" class="button-secondary" disabled={busy} data-initial-focus onclick={() => disconnect = false}>Cancel</button>
+      <button type="button" class="button-primary" disabled={busy}
+        onclick={() => send('catalogue_sync_pause', { forget: true })}>Disconnect</button>
+    </div>
+  </Modal>
+{/if}

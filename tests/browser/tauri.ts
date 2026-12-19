@@ -118,6 +118,19 @@ export async function installTauriFixture(
       let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
       const transfers = new Map<string, { finish: () => void; cancel: () => void }>();
+      const syncDevice = 'e0123456789abcdef0123456789abcde';
+      const syncPeer = 'a0123456789abcdef0123456789abcde';
+      const initialSync = {
+        available: platform !== 'ios', connected: false, enabled: false, consentRequired: false,
+        device: syncDevice, busy: false, error: null, blocked: null, lastSync: null as number | null,
+        pending: 0, waiting: 0, progress: {} as Record<string, number>,
+        peers: [] as { device: string; progress: Record<string, number>; matches: boolean; at: number }[],
+      };
+      const syncStatus = Object.assign(initialSync, JSON.parse(sessionStorage.getItem('fixture-sync') ?? '{}'));
+      const syncConflicts = [{ key: { kind: 'track', entity: '00000000000', item: '' },
+        title: 'Song 00000', field: 'album', choices: ['Album A', 'Album B'] }];
+      let mergePreview = false;
+      const persistSync = () => sessionStorage.setItem('fixture-sync', JSON.stringify(syncStatus));
       if (holdDownloads) {
         Object.assign(window, {
           __finishFixtureDownloads: (jobId?: string) => {
@@ -297,6 +310,45 @@ export async function installTauriFixture(
           async invoke(command: string, args: Record<string, unknown> = {}) {
             calls.push({ command, args });
             switch (command) {
+              case 'catalogue_sync_status':
+                return structuredClone(syncStatus);
+              case 'catalogue_sync_run':
+                if (syncStatus.enabled) {
+                  const at = Date.now();
+                  const progress = { [syncDevice]: 1, [syncPeer]: 1 };
+                  Object.assign(syncStatus, { lastSync: at, progress,
+                    peers: [{ device: syncPeer, progress, matches: true, at }] });
+                  persistSync();
+                }
+                return structuredClone(syncStatus);
+              case 'catalogue_sync_preview':
+                mergePreview = true;
+                return { local: { tracks: 1, favorites: 1, playlists: 0, edits: 0 },
+                  remote: { tracks: 2, favorites: 1, playlists: 1, edits: 1 }, reconnect: syncStatus.connected };
+              case 'catalogue_sync_cancel_preview':
+                mergePreview = false;
+                return;
+              case 'catalogue_sync_confirm':
+                if (!mergePreview) throw new Error('A merge preview is required.');
+                mergePreview = false;
+                Object.assign(syncStatus, { connected: true, enabled: true, consentRequired: false });
+                persistSync();
+                return;
+              case 'catalogue_sync_pause':
+                syncStatus.enabled = false;
+                syncStatus.consentRequired ||= args.forget === true;
+                persistSync();
+                return;
+              case 'catalogue_sync_resume':
+                if (syncStatus.consentRequired) throw new Error('Google authorization expired.');
+                syncStatus.enabled = true;
+                persistSync();
+                return;
+              case 'catalogue_sync_conflicts':
+                return syncStatus.connected ? structuredClone(syncConflicts) : [];
+              case 'catalogue_sync_resolve':
+                syncConflicts.length = 0;
+                return;
               case 'events_renderer_started':
               case 'events_checkpoint':
                 return;

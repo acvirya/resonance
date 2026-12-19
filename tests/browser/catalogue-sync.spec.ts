@@ -1,0 +1,44 @@
+import { expect, test } from '@playwright/test';
+import { installTauriFixture } from './tauri';
+
+test('previews both catalogues before enabling Google Drive sync and resolves metadata conflicts', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Sync', exact: true }).click();
+  const connect = page.getByRole('button', { name: 'Connect Google Drive', exact: true });
+  await connect.click();
+  const preview = page.getByRole('dialog', { name: 'Review catalogue merge' });
+  const collections = preview.getByRole('row', { name: 'Collections 1 2' });
+  await expect(collections).toBeVisible();
+  await preview.getByRole('button', { name: 'Cancel' }).click();
+  await expect(connect).toBeEnabled();
+  await expect(page.getByText('Last sync', { exact: true })).toBeHidden();
+
+  await connect.click();
+  await preview.getByRole('button', { name: 'Merge and enable sync' }).click();
+  await expect(page.getByText('Same catalogue', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Song 00000' })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep Album B' }).click();
+  await expect(page.getByText('No unresolved metadata conflicts.')).toBeVisible();
+});
+
+test('Android keeps pause across reload and disconnect requires explicit reconnection', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await installTauriFixture(page, { platform: 'android' });
+  await page.goto('/settings');
+  const syncTab = page.getByRole('button', { name: 'Sync', exact: true });
+  await syncTab.click();
+  await page.getByRole('button', { name: 'Connect Google Drive' }).click();
+  await page.getByRole('button', { name: 'Merge and enable sync' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByText('Paused', { exact: true })).toBeVisible();
+  await page.reload();
+  await syncTab.click();
+  await page.getByRole('button', { name: 'Resume sync' }).click();
+  await expect(page.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Disconnect Google Drive?' })
+    .getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Reconnect Google Drive' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume sync' })).toHaveCount(0);
+});

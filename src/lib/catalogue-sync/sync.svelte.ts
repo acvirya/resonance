@@ -1,0 +1,104 @@
+﻿import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { refreshCatalogue } from '$lib/services/catalogue';
+import { undo } from '$lib/stores/undo.svelte';
+import { recordError } from '$lib/services/error-log';
+
+type Clock = Record<string, number>;
+
+export interface SyncStatus {
+  available: boolean;
+  device: string;
+  connected: boolean;
+  enabled: boolean;
+  consentRequired: boolean;
+  busy: boolean;
+  error: string | null;
+  blocked: string | null;
+  lastSync: number | null;
+  pending: number;
+  waiting: number;
+  progress: Clock;
+  peers: { device: string; progress: Clock; matches: boolean | null; at: number }[];
+}
+
+export interface Counts {
+  tracks: number;
+  favorites: number;
+  playlists: number;
+  edits: number;
+}
+
+export interface MergePreview {
+  local: Counts;
+  remote: Counts;
+  reconnect: boolean;
+}
+
+export interface Conflict {
+  key: { kind: string; entity: string; item: string };
+  field: string;
+  title: string;
+  choices: unknown[];
+}
+
+class CatalogueSync {
+  status = $state<SyncStatus>();
+  running = $state(false);
+  #run: Promise<void> | undefined;
+  #lastRun = 0;
+
+  async refresh() {
+    this.status = await invoke<SyncStatus>('catalogue_sync_status');
+  }
+
+  run(manual = false): Promise<void> {
+    if (this.#run) return this.#run;
+    if (!manual && (!navigator.onLine || document.visibilityState !== 'visible'
+      || (this.status != null && (!this.status.enabled || this.status.blocked))
+      || Date.now() - this.#lastRun < 10_000)) return Promise.resolve();
+
+    this.#lastRun = Date.now();
+    this.running = true;
+    this.#run = invoke<SyncStatus>('catalogue_sync_run')
+      .then((status) => { this.status = status; })
+      .finally(() => {
+        this.#run = undefined;
+        this.running = false;
+      });
+    return this.#run;
+  }
+
+  connect() {
+    if (!isTauri()) return () => {};
+    let disposed = false;
+    let refresh: Promise<void> = Promise.resolve();
+    const report = (error: unknown) => recordError('Catalogue sync', error);
+    const listener = listen('catalogue-sync-updated', () => {
+      refresh = refresh.then(async () => {
+        if (!disposed) await Promise.all([refreshCatalogue(), undo.refresh()]);
+      }).catch(report);
+    });
+    void listener.catch(report);
+    const wake = () => { void this.run().catch(report); };
+    const online = () => {
+      this.#lastRun = 0;
+      wake();
+    };
+    const timer = window.setInterval(wake, 45_000);
+    window.addEventListener('online', online);
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
+    wake();
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      window.removeEventListener('online', online);
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', wake);
+      void listener.then((unlisten) => unlisten(), () => {});
+    };
+  }
+}
+
+export const catalogueSync = new CatalogueSync();

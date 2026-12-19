@@ -1,6 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { onMount, tick, untrack } from 'svelte';
+  import { catalogueSync } from '$lib/catalogue-sync/sync.svelte';
   import { pushState } from '$app/navigation';
   import { page } from '$app/state';
   import { preferences } from '$lib/stores/preferences.svelte';
@@ -123,6 +124,7 @@
     });
     void androidBack?.catch((error) => recordError('Android navigation', error));
     const releaseErrors = connectErrorLog();
+    const releaseCatalogueSync = catalogueSync.connect();
     const releaseConnectivity = connectivity.connect();
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releaseMembership = library.subscribeMembership((tracks) => {
@@ -157,6 +159,7 @@
       void androidBack?.then((listener) => listener.unregister(), () => {}).catch((error) =>
         recordError('Android navigation', error));
       releaseErrors();
+      releaseCatalogueSync();
       releasePlayback();
       releaseRadio();
       releasePreparation();
