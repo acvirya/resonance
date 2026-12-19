@@ -1,6 +1,6 @@
 # Rencana sinkronisasi katalog
 
-**Status** — Implementasi Catalogue Sync tersedia lewat **Settings → Sync**. Otorisasi Windows dan Android serta pertukaran berkas probe dua arah melalui Google Drive `appDataFolder` telah terverifikasi. Pengujian fitur katalog memakai dua profil lokal dan Drive tiruan. Uji penggabungan katalog penuh melalui akun Google pada dua perangkat tetap tercatat di bawah.
+**Status** — Catalogue Sync tersedia lewat **Settings → Sync**. Android berhasil mengunggah dan membaca ulang katalog melalui Google Drive `appDataFolder`. Pengujian sebelumnya memverifikasi pertukaran berkas probe antara Windows dan Android melalui Drive nyata. Pengujian inti memverifikasi penggabungan dua katalog melalui Drive tiruan. Uji penggabungan katalog Windows dan Android melalui Drive nyata menunggu otorisasi Windows.
 
 ## Cakupan pertama
 
@@ -66,7 +66,10 @@ Pertahankan batch pada rilis pertama. Pemangkasan memerlukan snapshot terverifik
 - [x] Tambahkan koneksi di Settings, preview penggabungan awal, progres per perangkat, pause, serta penyelesaian konflik. Uji kedua tata letak melalui IPC tiruan Playwright.
 - [x] Buka **Settings → Sync** di aplikasi Windows WebView2 pada profil terisolasi dan periksa status melalui IPC asli. Build APK debug Android arm64 berhasil.
 - [x] Pasang APK debug melalui ADB di Samsung Galaxy A35, buka **Settings → Sync**, dan verifikasi bahwa **Connect Google Drive** menampilkan pratinjau penggabungan dengan jumlah katalog lokal dan Drive. **Cancel** menutup pratinjau dan mengembalikan layar ke **Connect Google Drive**.
-- [ ] Ulangi penggabungan dan pemulihan melalui akun Google nyata pada Windows dan Android, termasuk perangkat bergantian offline, kedaluwarsa token, dan izin dicabut.
-- [ ] Ukur durasi sinkronisasi awal dan respons UI pada katalog besar di perangkat terpasang.
+- [x] Jalankan penggabungan awal dari Galaxy A35 ke Drive yang kosong. Pratinjau baca ulang dari Drive merekonstruksi 4.742 trek, 118 favorit, 3 playlist, dan 3 edit metadata. Aplikasi membuat backup lokal sebelum penggabungan. Antrean unggahan kosong saat selesai, dan pemeriksaan ID trek, ID favorit, serta isi dan urutan playlist lokal cocok dengan kondisi awal.
+- [x] Hentikan paksa dan buka ulang APK debug. Sinkronisasi otomatis kembali berjalan dengan katalog yang sama. Setelah penambahan izin Android `ACCESS_NETWORK_STATE`, WebView mendeteksi perpindahan offline dan online. Perubahan playlist yang disimpan saat perangkat offline terunggah otomatis sekitar 10 detik setelah koneksi kembali. Penghapusan playlist sementara juga terunggah. [Izin jaringan Android](https://developer.android.com/develop/connectivity/network-ops/connecting)
+- [ ] Verifikasi penggabungan dengan profil Windows terisolasi melalui Drive nyata. Uji perubahan dari kedua arah saat salah satu perangkat offline dan pastikan kedua perangkat melaporkan **Same catalogue**. Profil Windows masih menunggu persetujuan akun Google yang sama dengan Android.
+- [ ] Uji perilaku pada kedua perangkat saat token kedaluwarsa atau akses Drive dicabut.
+- [ ] Ukur respons UI pada katalog besar di perangkat terpasang. Unggahan awal Android pada uji ini berlangsung 3 menit 53 detik dengan 99 batch. Dua pembacaan 100 trek pada offset 4.600 selama unggahan membutuhkan 184 ms dan 199 ms melalui IPC native. Pengukuran waktu render dan respons interaksi UI masih diperlukan.
 
 Jika verifikasi langsung gagal, periksa apakah kedua perangkat memakai akun uji yang sama. Untuk diagnostik, catat proyek, tipe client, package, sidik jari sertifikat, dan kategori error. Identitas akun dan token tetap di luar log yang diekspor.
