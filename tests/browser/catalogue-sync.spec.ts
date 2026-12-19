@@ -51,6 +51,30 @@ test('previews both catalogues before enabling Google Drive sync and resolves me
   await expect(page.getByText('No unresolved metadata conflicts.')).toBeVisible();
 });
 
+test('allows reconnect retry after a background sync observes a busy preview', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', holdSyncPreview: true });
+  await page.goto('/settings');
+  await page.evaluate(() => sessionStorage.setItem('fixture-sync', JSON.stringify({ connected: true, enabled: true })));
+  await page.reload();
+  await page.getByRole('button', { name: 'Sync', exact: true }).click();
+  const reconnect = page.getByRole('button', { name: 'Reconnect', exact: true });
+  await reconnect.click();
+  await expect(page.getByText('Waiting for Google sign-in…')).toBeVisible();
+  const syncCalls = () => page.evaluate(() => {
+    const { __calls } = window as unknown as { __calls: { command: string }[] };
+    return __calls.filter(({ command }) => command === 'catalogue_sync_run').length;
+  });
+  const before = await syncCalls();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(syncCalls).toBe(before + 1);
+  await page.evaluate(() => {
+    const fixture = window as unknown as { finishSyncPreview: (failure: string) => void };
+    fixture.finishSyncPreview('The Google Drive connection was interrupted.');
+  });
+  await expect(page.getByRole('alert')).toContainText('The Google Drive connection was interrupted.');
+  await expect(reconnect).toBeEnabled();
+});
+
 test('Android keeps pause across reload and disconnect requires explicit reconnection', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await installTauriFixture(page, { platform: 'android' });

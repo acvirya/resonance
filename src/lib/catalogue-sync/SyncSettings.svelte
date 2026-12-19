@@ -114,8 +114,8 @@
   }
 
   let status = $derived(sync.status);
-  let locked = $derived(busy || sync.running || !!status?.busy);
-  let message = $derived(error || status?.blocked || status?.error);
+  let locked = $derived(busy || sync.running);
+  let message = $derived(error || status?.blocked || (!connection && status?.error));
 </script>
 
 <SettingsSection title="Google Drive sync"

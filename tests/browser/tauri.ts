@@ -132,6 +132,7 @@ export async function installTauriFixture(
       const syncConflicts = [{ key: { kind: 'track', entity: '00000000000', item: '' },
         title: 'Song 00000', field: 'album', choices: ['Album A', 'Album B'] }];
       let mergePreview = false;
+      let readingSyncPreview = false;
       const persistSync = () => sessionStorage.setItem('fixture-sync', JSON.stringify(syncStatus));
       if (holdDownloads) {
         Object.assign(window, {
@@ -315,6 +316,7 @@ export async function installTauriFixture(
               case 'catalogue_sync_status':
                 return structuredClone(syncStatus);
               case 'catalogue_sync_run':
+                if (readingSyncPreview) return { ...structuredClone(syncStatus), busy: true };
                 if (syncStatus.enabled) {
                   const at = Date.now();
                   const progress = { [syncDevice]: 1, [syncPeer]: 1 };
@@ -327,17 +329,23 @@ export async function installTauriFixture(
                 if (holdSyncPreview) {
                   const { id } = args.progress as { id: number };
                   let index = 0;
-                  await new Promise<void>((resolve) => {
-                    Object.assign(window, {
-                      reportSyncPreview(message: unknown) {
-                        callbacks.get(id)?.({ index: index++, message });
-                      },
-                      finishSyncPreview() {
-                        callbacks.get(id)?.({ index, end: true });
-                        resolve();
-                      },
+                  readingSyncPreview = true;
+                  try {
+                    await new Promise<void>((resolve, reject) => {
+                      Object.assign(window, {
+                        reportSyncPreview(message: unknown) {
+                          callbacks.get(id)?.({ index: index++, message });
+                        },
+                        finishSyncPreview(failure?: string) {
+                          callbacks.get(id)?.({ index, end: true });
+                          if (failure) reject(new Error(failure));
+                          else resolve();
+                        },
+                      });
                     });
-                  });
+                  } finally {
+                    readingSyncPreview = false;
+                  }
                 }
                 mergePreview = true;
                 return { local: { tracks: 1, favorites: 1, playlists: 0, edits: 0 },
