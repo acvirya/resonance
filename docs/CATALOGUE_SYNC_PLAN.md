@@ -1,6 +1,6 @@
 # Rencana sinkronisasi katalog
 
-**Status** — Catalogue Sync tersedia lewat **Settings → Sync**. Android berhasil mengunggah dan membaca ulang katalog melalui Google Drive `appDataFolder`. Pengujian sebelumnya memverifikasi pertukaran berkas probe antara Windows dan Android melalui Drive nyata. Pengujian inti memverifikasi penggabungan dua katalog melalui Drive tiruan. Uji penggabungan katalog Windows dan Android melalui Drive nyata menunggu otorisasi Windows.
+**Status** — Catalogue Sync tersedia lewat **Settings → Sync**. Penggabungan dan sinkronisasi dua arah melalui Google Drive `appDataFolder` sudah diuji antara profil Windows terisolasi dan APK debug pada Galaxy A35. Uji dengan paket rilis dan akun OAuth distribusi mengikuti [panduan rilis](RELEASE.md).
 
 ## Cakupan pertama
 

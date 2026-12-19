@@ -23,7 +23,7 @@ The pilot ran on a Samsung Galaxy A35 with Android 16 (API 36).
 | Screen-off playback | When the first downloaded track ended, the second downloaded track started and advanced with the device screen off. Repeat One restarted the sample with the screen off. |
 | Background media controls | Android registered the media session and posted a foreground media notification. The smoke test checks that the service stays in the foreground after pausing for 16 seconds with the screen off. Android media commands must resume and move backward and forward without reporting a media control error. |
 
-The release manifest was checked for loopback audio access. A signed release and sync still need device testing.
+The release manifest was checked for loopback audio access. Two-way Drive sync was tested with the debug APK. Use the [release checklist](RELEASE.md) for device tests of the signed APK, including upgrade and OAuth consent with the release certificate.
 
 Settings → Error Log lists application errors from the last 30 days, including runtime, playback, downloads, and background extraction errors reported by the app. The log is stored on the device and scrubs credentials and stream access tokens from recorded messages.
 
