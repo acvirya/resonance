@@ -1,0 +1,212 @@
+name: Prepare Resonance release
+
+on:
+  workflow_dispatch:
+    inputs:
+      android_version_code:
+        description: 'Android version code (leave blank for a Windows-only release)'
+        type: string
+      create_draft:
+        description: 'Create a GitHub release draft for this tag after builds pass'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.ref_type == 'tag'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: ${{ contains(github.ref_name, '-') && 'release-staging-signing' || 'release-signing' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check tag and install dependencies
+        run: |
+          node tools/releases/channel.mjs check-tag $env:GITHUB_REF_NAME
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci
+      - name: Verify build inputs and run tests
+        run: |
+          npm run tools:prepare
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:all
+      - name: Build signed Windows installer
+        env:
+          RESONANCE_UPDATE_PUBLIC_KEY: ${{ vars.RESONANCE_UPDATE_PUBLIC_KEY }}
+          RESONANCE_UPDATE_ENDPOINT: ${{ vars.RESONANCE_UPDATE_ENDPOINT }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RESONANCE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.RESONANCE_GOOGLE_OAUTH_CLIENT_ID }}
+          RESONANCE_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.RESONANCE_GOOGLE_OAUTH_CLIENT_SECRET }}
+          RESONANCE_WINDOWS_PFX_BASE64: ${{ secrets.RESONANCE_WINDOWS_PFX_BASE64 }}
+          RESONANCE_WINDOWS_PFX_PASSWORD: ${{ secrets.RESONANCE_WINDOWS_PFX_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing Tauri release signing key' }
+          $prerelease = $env:GITHUB_REF_NAME -match '-'
+          if (-not $prerelease -and $env:RESONANCE_UPDATE_ENDPOINT) {
+            throw 'Stable packages must use the default production update endpoint'
+          }
+          if ($prerelease) {
+            $productionEndpoint = (Get-Content src-tauri/update-channel.json -Raw | ConvertFrom-Json).endpoint
+            if (-not $env:RESONANCE_UPDATE_ENDPOINT -or $env:RESONANCE_UPDATE_ENDPOINT -eq $productionEndpoint) {
+              throw 'Prereleases require a separate HTTPS update endpoint'
+            }
+          }
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $config = Join-Path $env:RUNNER_TEMP 'resonance-windows.json'
+          node tools/releases/channel.mjs config $version $config
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $certificate = $null
+          $pfx = Join-Path $env:RUNNER_TEMP 'resonance-code-signing.pfx'
+          try {
+            if ($env:RESONANCE_WINDOWS_PFX_BASE64) {
+              if (-not $env:RESONANCE_WINDOWS_PFX_PASSWORD) { throw 'Missing Windows signing password' }
+              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:RESONANCE_WINDOWS_PFX_BASE64))
+              $password = ConvertTo-SecureString $env:RESONANCE_WINDOWS_PFX_PASSWORD -AsPlainText -Force
+              $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+              $overlay = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json -AsHashtable
+              $overlay.bundle.windows = @{
+                certificateThumbprint = $certificate.Thumbprint
+                digestAlgorithm = 'sha256'
+                timestampUrl = 'http://timestamp.digicert.com'
+                tsp = $true
+              }
+              $overlay | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $config
+            }
+            npm run tauri -- build --ci --target x86_64-pc-windows-msvc --bundles nsis --config $config
+            if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+            git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
+            if ($LASTEXITCODE -ne 0) { throw 'Build changed a dependency lockfile' }
+            $installers = @(Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter '*setup.exe')
+            if ($installers.Count -ne 1) { throw 'Expected one Windows installer' }
+            $installer = $installers[0]
+            if ($certificate -and (Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status -ne 'Valid') {
+              throw 'Invalid or untrusted Windows code signature'
+            }
+            $output = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'resonance-windows')
+            Copy-Item -LiteralPath $installer.FullName, "$($installer.FullName).sig" -Destination $output.FullName
+            $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/"
+            node tools/releases/channel.mjs manifest $version $installer.FullName $base (Join-Path $output.FullName 'latest.json')
+            if ($LASTEXITCODE -ne 0) { throw 'Updater manifest generation failed' }
+          } finally {
+            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx }
+            if ($certificate) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-x64
+          path: ${{ runner.temp }}/resonance-windows/
+          if-no-files-found: error
+
+  android:
+    if: github.ref_type == 'tag' && inputs.android_version_code != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ contains(github.ref_name, '-') && 'release-staging-signing' || 'release-signing' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install dependencies
+        run: |
+          node tools/releases/channel.mjs check-tag "$GITHUB_REF_NAME"
+          npm ci
+          rustup target add aarch64-linux-android
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - name: Sign and verify Android APK
+        env:
+          ANDROID_VERSION_CODE: ${{ inputs.android_version_code }}
+          RESONANCE_ANDROID_KEYSTORE_BASE64: ${{ secrets.RESONANCE_ANDROID_KEYSTORE_BASE64 }}
+          RESONANCE_ANDROID_STORE_PASSWORD: ${{ secrets.RESONANCE_ANDROID_STORE_PASSWORD }}
+          RESONANCE_ANDROID_KEY_ALIAS: ${{ secrets.RESONANCE_ANDROID_KEY_ALIAS }}
+          RESONANCE_ANDROID_KEY_PASSWORD: ${{ secrets.RESONANCE_ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          umask 077
+          export RESONANCE_ANDROID_KEYSTORE="$RUNNER_TEMP/resonance-release.keystore"
+          trap 'rm -f -- "$RESONANCE_ANDROID_KEYSTORE"' EXIT
+          test -n "$RESONANCE_ANDROID_KEYSTORE_BASE64"
+          printf '%s' "$RESONANCE_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RESONANCE_ANDROID_KEYSTORE"
+          unset RESONANCE_ANDROID_KEYSTORE_BASE64
+          version="${GITHUB_REF_NAME#v}"
+          node tools/releases/channel.mjs android-config "$version" "$ANDROID_VERSION_CODE" "$RUNNER_TEMP/android-release.json"
+          npm run tauri -- android build --apk --target aarch64 --ci --config "$RUNNER_TEMP/android-release.json"
+          git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
+          mapfile -t packages < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-release.apk' ! -name '*-unsigned.apk')
+          test "${#packages[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "${packages[0]}"
+          mkdir "$RUNNER_TEMP/resonance-android"
+          cp -- "${packages[0]}" "$RUNNER_TEMP/resonance-android/Resonance_${version}_arm64.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-arm64
+          path: ${{ runner.temp }}/resonance-android/
+          if-no-files-found: error
+
+  draft:
+    needs: [windows, android]
+    if: >-
+      !cancelled() && inputs.create_draft && needs.windows.result == 'success' &&
+      (needs.android.result == 'success' || needs.android.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: '*'
+          merge-multiple: true
+          path: release-assets
+      - name: Assemble the release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version=$(node tools/releases/channel.mjs check-tag "$GITHUB_REF_NAME")
+          source="release-assets/Resonance_${version}_source.zip"
+          git archive --format=zip --prefix="Resonance_${version}/" -o "$source" HEAD
+          cp -- tools/online/THIRD_PARTY.md release-assets/
+          flags=()
+          if [[ "$version" == *-* ]]; then
+            flags+=(--prerelease)
+          else
+            previous_tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+            if [[ -n "$previous_tag" ]]; then
+              gh release download "$previous_tag" --pattern latest.json --output release-assets/previous.json
+            fi
+          fi
+          node tools/releases/channel.mjs checksums release-assets/SHA256SUMS.txt release-assets/*
+          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --draft --generate-notes "${flags[@]}"
