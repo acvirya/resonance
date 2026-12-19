@@ -31,8 +31,27 @@ fn public_key(app: &tauri::AppHandle) -> String {
         .trim()
         .to_owned()
 }
-fn channel() -> Result<Channel> {
-    serde_json::from_str(include_str!("../update-channel.json")).map_err(err)
+fn channel(config: &tauri::Config) -> Result<Channel> {
+    let Some(endpoints) = config
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|v| v.get("endpoints"))
+    else {
+        return serde_json::from_str(include_str!("../update-channel.json")).map_err(err);
+    };
+    let endpoints: [String; 1] = serde_json::from_value(endpoints.clone()).map_err(err)?;
+    let endpoint = secure_url(&endpoints[0])?;
+    if !endpoint.path().ends_with("/latest.json")
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return Err("The startup update feed must end with /latest.json".into());
+    }
+    Ok(Channel {
+        rollback_endpoint: endpoint.join("previous.json").map_err(err)?.to_string(),
+        endpoint: endpoint.to_string(),
+    })
 }
 fn secure_url(raw: &str) -> Result<reqwest::Url> {
     let url = reqwest::Url::parse(raw).map_err(err)?;
@@ -94,7 +113,7 @@ pub fn update_status(app: tauri::AppHandle, state: tauri::State<'_, Updates>) ->
 }
 async fn check(app: &tauri::AppHandle, state: &Updates, rollback: bool) -> Result<Option<Offer>> {
     let _busy = Busy::acquire(&state.busy)?;
-    let config = channel()?;
+    let config = channel(app.config())?;
     if public_key(app).is_empty() {
         return Err("Signed updates are unavailable for this build".into());
     }
@@ -272,6 +291,40 @@ pub fn start_checks(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_release_feed_keeps_rollback_on_the_same_channel() {
+        let mut config = tauri::Config::default();
+        assert!(
+            channel(&config)
+                .unwrap()
+                .endpoint
+                .contains("/releases/latest/")
+        );
+        for (feed, valid) in [
+            ("https://downloads.example/rc/latest.json", true),
+            ("http://downloads.example/rc/latest.json", false),
+            (
+                "https://downloads.example/rc/latest.json?mode=remote",
+                false,
+            ),
+            ("https://downloads.example/rc/alternate.json", false),
+        ] {
+            config
+                .plugins
+                .0
+                .insert("updater".into(), serde_json::json!({"endpoints":[feed]}));
+            if valid {
+                let actual = channel(&config).unwrap();
+                assert_eq!(actual.endpoint, feed);
+                assert_eq!(
+                    actual.rollback_endpoint,
+                    "https://downloads.example/rc/previous.json"
+                );
+            } else {
+                assert!(channel(&config).is_err());
+            }
+        }
+    }
     #[test]
     fn release_urls_and_single_writer_guard() {
         for url in [

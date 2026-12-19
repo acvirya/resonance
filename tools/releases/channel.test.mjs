@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { releaseConfig, manifest } from './channel.mjs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  androidReleaseConfig,
+  checksums,
+  releaseConfig,
+  manifest,
+  taggedVersion,
+} from './channel.mjs';
 const key = Buffer.from(
   'untrusted comment: test public key\n' + Buffer.alloc(42).toString('base64'),
 ).toString('base64');
@@ -15,6 +24,43 @@ test('release configuration requires a public key and enables version-bound sign
   assert.equal(config.bundle.createUpdaterArtifacts, true);
   assert.equal(config.plugins.updater.requireSignedVersion, true);
   assert.equal(config.plugins.updater.pubkey, key);
+});
+test('release tags use matching versions across the build inputs', () => {
+  assert.equal(taggedVersion('v1.2.3-rc.1', { app: '1.2.3-rc.1' }), '1.2.3-rc.1');
+  assert.throws(() => taggedVersion('v1.2.3', { app: '1.2.4' }), /app version/);
+  for (const tag of ['1.2.3', 'v01.2.3', 'v1.2.3-rc.01', 'v1.2.3-', 'v1.2.3+other'])
+    assert.throws(() => taggedVersion(tag, {}));
+  assert.deepEqual(androidReleaseConfig('1.2.3', '30').bundle.android, { versionCode: 30 });
+  for (const code of [undefined, '01', '0', '-1', '1.5', '2100000001'])
+    assert.throws(() => androidReleaseConfig('1.2.3', code));
+});
+test('a candidate can use a separate HTTPS feed baked into the build', () => {
+  const endpoint = 'https://downloads.example/rc/latest.json';
+  assert.deepEqual(releaseConfig(key, '1.2.3-rc.1', endpoint).plugins.updater.endpoints, [
+    endpoint,
+  ]);
+  for (const invalid of [
+    'http://downloads.example/latest.json',
+    `${endpoint}#fragment`,
+    `${endpoint}?a=1`,
+    'https://downloads.example/other.json',
+  ])
+    assert.throws(() => releaseConfig(key, '1.2.3', invalid));
+});
+test('the checksum file is deterministic and rejects collisions or missing artifacts', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'resonance-release-checksums-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const apk = join(root, 'Android.apk');
+  const installer = join(root, 'Windows x64.exe');
+  await Promise.all([writeFile(apk, ''), writeFile(installer, 'abc')]);
+  assert.equal(
+    await checksums([installer, apk]),
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  Android.apk\n' +
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  Windows x64.exe\n',
+  );
+  await assert.rejects(checksums([apk, apk]), /unique/);
+  await assert.rejects(checksums([join(root, 'missing.apk')]), /ENOENT/);
+  await assert.rejects(checksums([]), /at least one/);
 });
 test('release manifest rejects unsigned, relabelled and insecure artifacts', () => {
   for (const invalid of ['', 'corrupt'])
