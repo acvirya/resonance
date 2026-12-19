@@ -16,7 +16,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, ipc::Channel};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -130,6 +130,14 @@ pub(crate) struct Preview {
     reconnect: bool,
 }
 
+#[derive(Serialize)]
+#[serde(tag = "phase", rename_all = "camelCase")]
+pub(crate) enum PreviewProgress {
+    CheckingAccount,
+    Reading { files: usize },
+    Applying,
+}
+
 #[tauri::command]
 pub(crate) async fn catalogue_sync_status(
     catalogue: State<'_, Catalogue>,
@@ -157,6 +165,7 @@ pub(crate) async fn catalogue_sync_preview(
     app: AppHandle,
     catalogue: State<'_, Catalogue>,
     sync: State<'_, Sync>,
+    progress: Channel<PreviewProgress>,
 ) -> Result<Preview> {
     let _guard = sync
         .gate
@@ -164,6 +173,7 @@ pub(crate) async fn catalogue_sync_preview(
         .map_err(|_| "Catalogue sync is busy. Try again shortly.")?;
     sync.preview.lock().await.take();
     let grant = auth::authorize(&app, &sync.client, catalogue.root().to_owned(), true).await?;
+    let _ = progress.send(PreviewProgress::CheckingAccount);
     let remote = drive::Drive::new(sync.client.clone(), grant.access.clone());
     let account = remote.account().await?;
     let state = catalogue
@@ -177,7 +187,10 @@ pub(crate) async fn catalogue_sync_preview(
         return Err(WRONG_ACCOUNT.into());
     }
     let local = catalogue.run(|cat| worker::counts(&cat)).await?;
-    let cloud = worker::preview(&remote).await?;
+    let cloud = worker::preview(&remote, |event| {
+        let _ = progress.send(event);
+    })
+    .await?;
     sync.preview.lock().await.replace(PreviewSession {
         account,
         auth: grant,

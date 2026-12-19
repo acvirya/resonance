@@ -1,6 +1,35 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('shows catalogue preview progress after Google sign-in', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', holdSyncPreview: true });
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Sync', exact: true }).click();
+  await page.getByRole('button', { name: 'Connect Google Drive' }).click();
+  const progress = page.getByRole('region', { name: 'Google Drive sync' }).getByRole('status');
+  await expect(progress).toHaveText('Waiting for Google sign-in…');
+  await page.evaluate(() => {
+    const fixture = window as unknown as { reportSyncPreview: (event: { phase: string }) => void };
+    fixture.reportSyncPreview({ phase: 'checkingAccount' });
+  });
+  await expect(progress).toHaveText('Checking your Google Drive account…');
+  await page.evaluate(() => {
+    const fixture = window as unknown as { reportSyncPreview: (event: { phase: string; files: number }) => void };
+    fixture.reportSyncPreview({ phase: 'reading', files: 25 });
+  });
+  await expect(progress).toHaveText('Reading the Drive catalogue… 25 files checked.');
+  await page.evaluate(() => {
+    const fixture = window as unknown as { reportSyncPreview: (event: { phase: string }) => void };
+    fixture.reportSyncPreview({ phase: 'applying' });
+  });
+  await expect(progress).toHaveText('Preparing the catalogue merge preview…');
+  await page.evaluate(() => {
+    (window as unknown as { finishSyncPreview: () => void }).finishSyncPreview();
+  });
+  await expect(page.getByRole('dialog', { name: 'Review catalogue merge' })).toBeVisible();
+  await expect(progress).toBeHidden();
+});
+
 test('previews both catalogues before enabling Google Drive sync and resolves metadata conflicts', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');

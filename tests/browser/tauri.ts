@@ -41,6 +41,7 @@ export async function installTauriFixture(
     localRecommendations?: boolean;
     homeMixDelay?: number;
     extractionGpu?: { device: string; packageAvailable: boolean };
+    holdSyncPreview?: boolean;
   } = {},
 ) {
   const audio = Buffer.alloc(44 + 8000 * 2 * 30);
@@ -114,6 +115,7 @@ export async function installTauriFixture(
       localRecommendations,
       homeMixDelay,
       extractionGpu,
+      holdSyncPreview,
     }) => {
       let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
@@ -322,6 +324,21 @@ export async function installTauriFixture(
                 }
                 return structuredClone(syncStatus);
               case 'catalogue_sync_preview':
+                if (holdSyncPreview) {
+                  const { id } = args.progress as { id: number };
+                  let index = 0;
+                  await new Promise<void>((resolve) => {
+                    Object.assign(window, {
+                      reportSyncPreview(message: unknown) {
+                        callbacks.get(id)?.({ index: index++, message });
+                      },
+                      finishSyncPreview() {
+                        callbacks.get(id)?.({ index, end: true });
+                        resolve();
+                      },
+                    });
+                  });
+                }
                 mergePreview = true;
                 return { local: { tracks: 1, favorites: 1, playlists: 0, edits: 0 },
                   remote: { tracks: 2, favorites: 1, playlists: 1, edits: 1 }, reconnect: syncStatus.connected };
@@ -1371,6 +1388,7 @@ export async function installTauriFixture(
       localRecommendations: options.localRecommendations ?? false,
       homeMixDelay: options.homeMixDelay ?? 0,
       extractionGpu: options.extractionGpu ?? null,
+      holdSyncPreview: options.holdSyncPreview ?? false,
       platform: options.platform,
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,

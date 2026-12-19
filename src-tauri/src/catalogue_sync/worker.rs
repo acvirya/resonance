@@ -1,5 +1,5 @@
 use super::{
-    HISTORY_LOST, Result,
+    HISTORY_LOST, PreviewProgress, Result,
     drive::{File, Remote},
     err, store,
 };
@@ -51,7 +51,12 @@ fn sync_file(name: &str) -> Result<bool> {
     }
 }
 
-async fn stage_file(catalogue: &Catalogue, remote: &impl Remote, file: File) -> Result<()> {
+async fn stage_file(
+    catalogue: &Catalogue,
+    remote: &impl Remote,
+    file: File,
+    on_read: &mut impl FnMut(),
+) -> Result<()> {
     let File { id, name, trashed } = file;
     if trashed || !sync_file(&name)? {
         return missing(catalogue, id).await;
@@ -68,7 +73,9 @@ async fn stage_file(catalogue: &Catalogue, remote: &impl Remote, file: File) -> 
                 }
             })
         })
-        .await
+        .await?;
+    on_read();
+    Ok(())
 }
 
 async fn missing(catalogue: &Catalogue, id: String) -> Result<()> {
@@ -82,7 +89,11 @@ async fn missing(catalogue: &Catalogue, id: String) -> Result<()> {
         .await
 }
 
-async fn initial(catalogue: &Catalogue, remote: &impl Remote) -> Result<String> {
+async fn initial(
+    catalogue: &Catalogue,
+    remote: &impl Remote,
+    on_read: &mut impl FnMut(),
+) -> Result<String> {
     let start = remote.start().await?;
     let known: HashSet<String> = catalogue
         .run(|cat| {
@@ -100,7 +111,7 @@ async fn initial(catalogue: &Catalogue, remote: &impl Remote) -> Result<String> 
         let page = remote.list(token.as_deref()).await?;
         for file in page.files {
             if !file.trashed && sync_file(&file.name)? && seen.insert(file.id.clone()) {
-                stage_file(catalogue, remote, file).await?;
+                stage_file(catalogue, remote, file, on_read).await?;
             }
         }
         match page.next_page_token {
@@ -115,7 +126,12 @@ async fn initial(catalogue: &Catalogue, remote: &impl Remote) -> Result<String> 
     Ok(start)
 }
 
-async fn pull(catalogue: &Catalogue, remote: &impl Remote, mut cursor: String) -> Result<()> {
+async fn pull(
+    catalogue: &Catalogue,
+    remote: &impl Remote,
+    mut cursor: String,
+    on_read: &mut impl FnMut(),
+) -> Result<()> {
     loop {
         let changes = remote.changes(&cursor).await?;
         for change in changes.changes {
@@ -124,7 +140,7 @@ async fn pull(catalogue: &Catalogue, remote: &impl Remote, mut cursor: String) -
                     missing(catalogue, id).await?;
                 }
             } else if let Some(file) = change.file {
-                stage_file(catalogue, remote, file).await?;
+                stage_file(catalogue, remote, file, on_read).await?;
             }
         }
         let has_next = changes.next_page_token.is_some();
@@ -151,14 +167,26 @@ async fn pull(catalogue: &Catalogue, remote: &impl Remote, mut cursor: String) -
     }
 }
 
-pub(super) async fn preview(remote: &impl Remote) -> Result<Counts> {
+pub(super) async fn preview(
+    remote: &impl Remote,
+    mut report: impl FnMut(PreviewProgress),
+) -> Result<Counts> {
+    let mut files = 0;
+    report(PreviewProgress::Reading { files });
+    let mut on_read = || {
+        files += 1;
+        if files == 1 || files % 5 == 0 {
+            report(PreviewProgress::Reading { files });
+        }
+    };
     let dir = tempfile::tempdir().map_err(err)?;
     let root = dir.path().to_owned();
     let catalogue = tokio::task::spawn_blocking(move || Catalogue::new(&root))
         .await
         .map_err(err)??;
-    let cursor = initial(&catalogue, remote).await?;
-    pull(&catalogue, remote, cursor).await?;
+    let cursor = initial(&catalogue, remote, &mut on_read).await?;
+    pull(&catalogue, remote, cursor, &mut on_read).await?;
+    report(PreviewProgress::Applying);
     catalogue
         .run(|cat| {
             store::apply_ready(&cat, &CancellationToken::new(), || {})?;
@@ -288,9 +316,9 @@ pub(super) async fn exchange(
     let first = state.cursor.is_none();
     let cursor = match state.cursor {
         Some(cursor) => cursor,
-        None => initial(catalogue, remote).await?,
+        None => initial(catalogue, remote, &mut || {}).await?,
     };
-    pull(catalogue, remote, cursor).await?;
+    pull(catalogue, remote, cursor, &mut || {}).await?;
     catalogue
         .run(move |cat| {
             let db = cat.connect()?;
@@ -503,7 +531,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(drive.files_named("batch-"), reserved);
-        let cloud = preview(&drive).await.unwrap();
+        let mut progress = Vec::new();
+        let cloud = preview(&drive, |event| progress.push(event)).await.unwrap();
+        assert!(matches!(
+            progress.as_slice(),
+            [
+                PreviewProgress::Reading { files: 0 },
+                PreviewProgress::Reading { files: 1 },
+                ..,
+                PreviewProgress::Applying
+            ]
+        ));
         assert_eq!(
             (cloud.tracks, cloud.favorites, cloud.playlists, cloud.edits),
             (1, 0, 0, 0)

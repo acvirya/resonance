@@ -1,5 +1,5 @@
 ﻿<script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { Channel, invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import { LoaderCircle, RefreshCw } from 'lucide-svelte';
   import Modal from '$lib/components/Modal.svelte';
@@ -9,8 +9,13 @@
   let preview = $state<MergePreview>();
   let conflicts = $state<Conflict[]>([]);
   let busy = $state(false);
+  let connection = $state<ConnectionProgress>();
   let error = $state('');
   let disconnect = $state(false);
+
+  type ConnectionProgress =
+    | { phase: 'authorizing' | 'checkingAccount' | 'applying' }
+    | { phase: 'reading'; files: number };
 
   const categories = [
     { key: 'tracks', label: 'Collections' },
@@ -67,7 +72,17 @@
   });
 
   function connect() {
-    void action(async () => { preview = await invoke<MergePreview>('catalogue_sync_preview'); });
+    void action(async () => {
+      connection = { phase: 'authorizing' };
+      const progress = new Channel<ConnectionProgress>((event) => {
+        if (connection) connection = event;
+      });
+      try {
+        preview = await invoke<MergePreview>('catalogue_sync_preview', { progress });
+      } finally {
+        connection = undefined;
+      }
+    });
   }
 
   function closePreview() {
@@ -112,7 +127,7 @@
   {:else if !status?.connected || status.consentRequired}
     <button class="button-primary" type="button" disabled={locked || !status?.available} onclick={connect}>
       {#if busy}<LoaderCircle class="size-4 animate-spin" aria-hidden="true" />{/if}
-      {busy ? 'Waiting for Google Drive…' : status?.consentRequired ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+      {connection ? 'Connecting…' : status?.consentRequired ? 'Reconnect Google Drive' : 'Connect Google Drive'}
     </button>
   {:else}
     <dl class="grid grid-cols-2 gap-3 rounded-xl border border-zinc-800 p-4 text-sm sm:grid-cols-4">
@@ -140,6 +155,25 @@
       <button type="button" class="button-secondary" disabled={locked} onclick={connect}>Reconnect</button>
       <button type="button" class="button-secondary" disabled={busy} onclick={() => disconnect = true}>Disconnect</button>
     </div>
+  {/if}
+
+  {#if connection}
+    <p class="flex items-center gap-2 text-sm text-zinc-400" role="status">
+      {#if status?.connected}
+        <LoaderCircle class="size-4 shrink-0 animate-spin" aria-hidden="true" />
+      {/if}
+      {#if connection.phase === 'authorizing'}
+        Waiting for Google sign-in…
+      {:else if connection.phase === 'checkingAccount'}
+        Checking your Google Drive account…
+      {:else if connection.phase === 'reading'}
+        Reading the Drive catalogue…
+        {#if connection.files === 1}1 file checked.
+        {:else if connection.files > 1}{connection.files} files checked.{/if}
+      {:else}
+        Preparing the catalogue merge preview…
+      {/if}
+    </p>
   {/if}
 
   {#if message}
