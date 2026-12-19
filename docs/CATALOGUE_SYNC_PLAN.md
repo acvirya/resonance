@@ -65,6 +65,7 @@ Pertahankan batch pada rilis pertama. Pemangkasan memerlukan snapshot terverifik
 - [x] Uji inti Catalogue Sync dengan Drive tiruan untuk cursor bertahap, batch terbalik, konflik offline, perubahan playlist dan Favorites melalui API Catalogue, penghapusan riwayat, kegagalan penulisan, dan upload ulang ID yang sama setelah restart.
 - [x] Tambahkan koneksi di Settings, preview penggabungan awal, progres per perangkat, pause, serta penyelesaian konflik. Uji kedua tata letak melalui IPC tiruan Playwright.
 - [x] Buka **Settings → Sync** di aplikasi Windows WebView2 pada profil terisolasi dan periksa status melalui IPC asli. Build APK debug Android arm64 berhasil.
+- [x] Pasang APK debug melalui ADB di Samsung Galaxy A35, buka **Settings → Sync**, dan verifikasi bahwa **Connect Google Drive** menampilkan pratinjau penggabungan dengan jumlah katalog lokal dan Drive. **Cancel** menutup pratinjau dan mengembalikan layar ke **Connect Google Drive**.
 - [ ] Ulangi penggabungan dan pemulihan melalui akun Google nyata pada Windows dan Android, termasuk perangkat bergantian offline, kedaluwarsa token, dan izin dicabut.
 - [ ] Ukur durasi sinkronisasi awal dan respons UI pada katalog besar di perangkat terpasang.
 
