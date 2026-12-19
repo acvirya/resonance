@@ -139,31 +139,40 @@ jobs:
           npm ci
           rustup target add aarch64-linux-android
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
-      - name: Sign and verify Android APK
+      - name: Build Android APK
         env:
           ANDROID_VERSION_CODE: ${{ inputs.android_version_code }}
+        shell: bash
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          version="${GITHUB_REF_NAME#v}"
+          node tools/releases/channel.mjs android-config "$version" "$ANDROID_VERSION_CODE" "$RUNNER_TEMP/android-release.json"
+          npm run tauri -- android build --apk --target aarch64 --ci --config "$RUNNER_TEMP/android-release.json"
+          git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
+      - name: Sign and verify Android APK
+        env:
           RESONANCE_ANDROID_KEYSTORE_BASE64: ${{ secrets.RESONANCE_ANDROID_KEYSTORE_BASE64 }}
           RESONANCE_ANDROID_STORE_PASSWORD: ${{ secrets.RESONANCE_ANDROID_STORE_PASSWORD }}
           RESONANCE_ANDROID_KEY_ALIAS: ${{ secrets.RESONANCE_ANDROID_KEY_ALIAS }}
           RESONANCE_ANDROID_KEY_PASSWORD: ${{ secrets.RESONANCE_ANDROID_KEY_PASSWORD }}
         shell: bash
         run: |
-          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           umask 077
-          export RESONANCE_ANDROID_KEYSTORE="$RUNNER_TEMP/resonance-release.keystore"
-          trap 'rm -f -- "$RESONANCE_ANDROID_KEYSTORE"' EXIT
+          keystore="$(mktemp "$RUNNER_TEMP/resonance-release.XXXXXX")"
+          trap 'rm -f -- "$keystore"' EXIT
           test -n "$RESONANCE_ANDROID_KEYSTORE_BASE64"
-          printf '%s' "$RESONANCE_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RESONANCE_ANDROID_KEYSTORE"
+          printf '%s' "$RESONANCE_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           unset RESONANCE_ANDROID_KEYSTORE_BASE64
-          version="${GITHUB_REF_NAME#v}"
-          node tools/releases/channel.mjs android-config "$version" "$ANDROID_VERSION_CODE" "$RUNNER_TEMP/android-release.json"
-          npm run tauri -- android build --apk --target aarch64 --ci --config "$RUNNER_TEMP/android-release.json"
-          git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
-          mapfile -t packages < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-release.apk' ! -name '*-unsigned.apk')
+          mapfile -t packages < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-release-unsigned.apk')
           test "${#packages[@]}" -eq 1
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "${packages[0]}"
+          version="${GITHUB_REF_NAME#v}"
           mkdir "$RUNNER_TEMP/resonance-android"
-          cp -- "${packages[0]}" "$RUNNER_TEMP/resonance-android/Resonance_${version}_arm64.apk"
+          output="$RUNNER_TEMP/resonance-android/Resonance_${version}_arm64.apk"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$apksigner" sign --ks "$keystore" --ks-key-alias "$RESONANCE_ANDROID_KEY_ALIAS" \
+            --ks-pass env:RESONANCE_ANDROID_STORE_PASSWORD --key-pass env:RESONANCE_ANDROID_KEY_PASSWORD \
+            --out "$output" "${packages[0]}"
+          "$apksigner" verify --print-certs "$output"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-arm64
