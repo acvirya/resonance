@@ -3,6 +3,7 @@ use crate::{
     catalogue::{Catalogue, canonical},
     history,
     models::Track,
+    persistence::document::Document,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -350,29 +351,43 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
 }
 
 #[tauri::command]
-pub async fn catalogue_export(state: tauri::State<'_, Catalogue>, path: String) -> Result<Summary> {
-    state
-        .run(move |db| db.export_catalogue(Path::new(&path)))
-        .await
+pub async fn catalogue_export(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Catalogue>,
+    path: String,
+) -> Result<Summary> {
+    let document = Document::for_write(&app, path.into())?;
+    let (document, summary) = state
+        .run(move |db| {
+            let summary = db.export_catalogue(document.path())?;
+            Ok((document, summary))
+        })
+        .await?;
+    document.publish(&app).await?;
+    Ok(summary)
 }
 #[tauri::command]
 pub async fn catalogue_import(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Catalogue>,
     path: String,
     expected_digest: String,
 ) -> Result<Summary> {
+    let document = Document::for_read(&app, path.into(), MAX_BACKUP_BYTES).await?;
     state
-        .run(move |db| db.import_catalogue_confirmed(Path::new(&path), Some(&expected_digest)))
+        .run(move |db| db.import_catalogue_confirmed(document.path(), Some(&expected_digest)))
         .await
 }
 
 #[tauri::command]
 pub async fn catalogue_preview(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Catalogue>,
     path: String,
 ) -> Result<RestorePreview> {
+    let document = Document::for_read(&app, path.into(), MAX_BACKUP_BYTES).await?;
     state
-        .run(move |db| db.preview_catalogue(Path::new(&path)))
+        .run(move |db| db.preview_catalogue(document.path()))
         .await
 }
 

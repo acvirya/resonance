@@ -41,10 +41,19 @@ fn export(root: &std::path::Path, path: &std::path::Path) -> Result<()> {
 
 #[tauri::command]
 pub(crate) async fn recommendation_export(
+    app: AppHandle,
     catalogue: State<'_, Catalogue>,
     path: std::path::PathBuf,
 ) -> Result<()> {
-    catalogue.run(move |cat| export(cat.root(), &path)).await
+    use crate::persistence::document::Document;
+    let document = Document::for_write(&app, path)?;
+    let document = catalogue
+        .run(move |cat| {
+            export(cat.root(), document.path())?;
+            Ok(document)
+        })
+        .await?;
+    document.publish(&app).await
 }
 
 #[tauri::command]

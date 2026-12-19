@@ -56,7 +56,9 @@ pub fn run() {
                 .build(),
         );
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(catalogue_sync::android_plugin());
+    let builder = builder
+        .plugin(catalogue_sync::android_plugin())
+        .plugin(persistence::document::android_plugin());
     #[cfg(desktop)]
     let builder = builder
         .manage(desktop::DesktopState::default())

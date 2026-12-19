@@ -580,10 +580,17 @@ pub(crate) async fn events_checkpoint(
 
 #[tauri::command]
 pub(crate) async fn events_export(app: tauri::AppHandle, path: std::path::PathBuf) -> Result<()> {
+    use crate::persistence::document::Document;
     use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || app.state::<EventLog>().export(&path))
-        .await
-        .map_err(err)?
+    let document = Document::for_write(&app, path)?;
+    let worker = app.clone();
+    let document = tauri::async_runtime::spawn_blocking(move || {
+        worker.state::<EventLog>().export(document.path())?;
+        Ok::<_, String>(document)
+    })
+    .await
+    .map_err(err)??;
+    document.publish(&app).await
 }
 
 #[tauri::command]

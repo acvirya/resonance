@@ -134,6 +134,8 @@ pub async fn diagnostics_export(
     library: tauri::State<'_, crate::catalogue::Catalogue>,
     path: String,
 ) -> Result<(), String> {
+    use crate::persistence::document::Document;
+    let document = Document::for_write(&app, path.into())?;
     let tools = serde_json::to_value(resolver.diagnostics().await).map_err(|e| e.to_string())?;
     let versions = ["ytDlp", "newpipe", "ffmpeg"].into_iter().filter_map(|name| {
         let status = tools.get(name)?;
@@ -154,9 +156,9 @@ pub async fn diagnostics_export(
         "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"created":crate::persistence::now(),
         "tools":versions,"bundledTools":bundled,
         "operations":crate::diagnostics::events(),"limit":256});
-    library
+    let document = library
         .run(move |library| {
-            let path = std::path::Path::new(&path);
+            let path = document.path();
             let parent = path
                 .parent()
                 .filter(|p| p.is_dir())
@@ -172,9 +174,10 @@ pub async fn diagnostics_export(
             serde_json::to_writer_pretty(&mut temp, &report).map_err(|e| e.to_string())?;
             temp.as_file().sync_all().map_err(|e| e.to_string())?;
             temp.persist(path).map_err(|e| e.to_string())?;
-            Ok(())
+            Ok(document)
         })
-        .await
+        .await?;
+    document.publish(&app).await
 }
 
 #[cfg(test)]
