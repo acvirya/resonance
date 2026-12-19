@@ -757,6 +757,8 @@ export async function installTauriFixture(
                 };
               case 'app_platform':
                 return platform;
+              case 'plugin:app|version':
+                return '0.1.2-rc.3';
               case 'recommendation_settings':
                 return recommendationSettings;
               case 'home_catalogue':

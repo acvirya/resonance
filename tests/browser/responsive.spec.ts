@@ -215,6 +215,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await fitsViewport(page);
     await page.getByRole('heading', { name: 'About Resonance' }).scrollIntoViewIfNeeded();
     await expect(page.getByRole('heading', { name: 'About Resonance' })).toBeInViewport();
+    await expect(page.getByText('Resonance Music Player v0.1.2-rc.3')).toBeVisible();
     await testInfo.attach(`settings-${width}`, {
       body: await page.screenshot({ path: testInfo.outputPath(`settings-${width}.png`) }),
       contentType: 'image/png',

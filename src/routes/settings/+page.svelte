@@ -2,7 +2,6 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MetadataSettings from '$lib/components/MetadataSettings.svelte';
   import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
-  import { version as appVersion } from '../../../package.json';
   import { onMount } from 'svelte';
   import SyncSettings from '$lib/catalogue-sync/SyncSettings.svelte';
   import { isTauri } from '@tauri-apps/api/core';
@@ -24,13 +23,14 @@
   import { listen } from '@tauri-apps/api/event';
   import Drawer from '$lib/components/Drawer.svelte';
   import AppUpdates from '$lib/components/AppUpdates.svelte';
-  import { getUiPlatform } from '$lib/platform';
+  import { detectAppVersion, getUiPlatform } from '$lib/platform';
   import RecommendationSettings from '$lib/recommendation/RecommendationSettings.svelte';
   import EventsLog from '$lib/events/EventsLog.svelte';
   import ErrorLog from '$lib/components/settings/ErrorLog.svelte';
   import { eventHistory } from '$lib/events/history';
 
   const mobile = getUiPlatform() === 'mobile';
+  let appVersion = $state<string>();
   let tab = $state<'general' | 'recommendation' | 'events' | 'errors' | 'sync'>('general');
   type RestorePreview = {
     tracks: number;
@@ -55,6 +55,9 @@
   }
   onMount(() => {
     if (isTauri()) void loadBackups();
+    void detectAppVersion()
+      .then((version) => (appVersion = version))
+      .catch(() => {});
   });
   async function previewRestore(path: string) {
     const preview = await invoke<RestorePreview>('catalogue_preview', { path });
@@ -621,7 +624,10 @@
   </SettingsSection>
 
   {#if !mobile}<AppUpdates />{/if}
-  <SettingsSection title="About Resonance" description={`Resonance Music Player v${appVersion}`} />
+  <SettingsSection
+    title="About Resonance"
+    description={appVersion ? `Resonance Music Player v${appVersion}` : 'Resonance Music Player'}
+  />
   {/if}
 </div>
 
