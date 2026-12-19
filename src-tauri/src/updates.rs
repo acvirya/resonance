@@ -343,6 +343,6 @@ mod tests {
         assert!(Busy::acquire(&busy).is_err());
         drop(guard);
         assert!(Busy::acquire(&busy).is_ok());
-        assert!(channel().is_ok());
+        assert!(channel(&tauri::Config::default()).is_ok());
     }
 }
