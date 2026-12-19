@@ -173,6 +173,7 @@ jobs:
             --ks-pass env:RESONANCE_ANDROID_STORE_PASSWORD --key-pass env:RESONANCE_ANDROID_KEY_PASSWORD \
             --out "$output" "${packages[0]}"
           "$apksigner" verify --print-certs "$output"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$output"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-arm64
