@@ -291,9 +291,11 @@ export class PlayerStore {
       provider = resolved.provider;
       next = new Audio(resolved.url);
       next.preload = 'none';
-      next.volume = 0;
+      // Chromium can abort even audio-only playback started at zero volume in the background.
+      next.volume = this.volume / 100;
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
+        if (resumeAt > 0) next.currentTime = resumeAt;
         await Promise.race([
           next.play(),
           new Promise<never>((_, reject) => {
@@ -303,13 +305,19 @@ export class PlayerStore {
             );
           }),
         ]);
-        if (resumeAt > 0) next.currentTime = resumeAt;
         break;
       } catch (error) {
         next.pause();
         next.removeAttribute('src');
         next.load();
         if (request !== this.loadRevision) return false;
+        if (
+          error instanceof DOMException &&
+          error.name === 'AbortError' &&
+          error.message.includes('paused to save power')
+        ) {
+          throw error;
+        }
         if (attempt === -1) continue;
         if (attempt > 0 || excludedProvider) throw error;
         excluded = provider ?? undefined;

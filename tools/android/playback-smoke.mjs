@@ -21,11 +21,13 @@ const port = adb('forward', 'tcp:0', 'localabstract:webview_devtools_remote_' + 
 let browser;
 let slept = false;
 try {
-  browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
+  browser = await chromium.connectOverCDP('http://127.0.0.1:' + port, { noDefaults: true });
   const [page] = browser.contexts()[0].pages();
   page.setDefaultTimeout(12000);
   const player = page.getByRole('contentinfo', { name: 'Music player' });
   const expanded = page.getByRole('dialog', { name: 'Now playing' });
+  const playButton = expanded.getByRole('button', { name: 'Play', exact: true });
+  const pauseButton = expanded.getByRole('button', { name: 'Pause', exact: true });
   const drawer = page.getByRole('dialog', { name: 'Playing tracks' });
   const downloads = await page.evaluate(() =>
     window.__TAURI_INTERNALS__.invoke('library_query', {
@@ -75,9 +77,8 @@ try {
   await expect(title(sample)).toBeVisible();
   await openExpanded();
   await seek(0);
-  if (await expanded.getByRole('button', { name: 'Pause', exact: true }).isVisible()) {
-    await expanded.getByRole('button', { name: 'Pause', exact: true }).click();
-  }
+  await expect(playButton.or(pauseButton)).toHaveCount(1);
+  if (await pauseButton.count()) await pauseButton.click();
   await expanded.getByRole('button', { name: 'Close full player' }).click();
   await search.fill(next.title);
   await search.blur();
@@ -127,7 +128,8 @@ try {
   async function testLockedPlayback() {
     await openExpanded();
     await seek(0);
-    await expanded.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(playButton.or(pauseButton)).toHaveCount(1);
+    if (await playButton.count()) await playButton.click();
     await expanded.getByRole('button', { name: 'Close full player' }).click();
     await expect.poll(() => adb('shell', 'cmd', 'media_session', 'list-sessions')).toContain(pkg);
     await expect.poll(isForeground).toBe(true);
@@ -142,6 +144,7 @@ try {
     await expect
       .poll(() => adb('shell', 'dumpsys power | grep mWakefulness='))
       .toMatch(/=(Asleep|Dozing)$/);
+    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('hidden');
     dispatch('pause');
     await expect.poll(async () => (await audio()).paused).toBe(true);
     await expect(player.getByRole('button', { name: 'Play', exact: true })).toHaveCount(1);

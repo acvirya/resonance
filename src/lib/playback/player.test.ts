@@ -12,6 +12,50 @@ const song = {
   duration: 10,
 };
 
+it.each([32, 0])('starts at the requested volume (%s) and restored position', async (volume) => {
+  const store = new PlayerStore();
+  const starts: { volume: number; position: number }[] = [];
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (
+    this: HTMLMediaElement,
+  ) {
+    starts.push({ volume: this.volume, position: this.currentTime });
+  });
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  vi.mocked(invoke).mockReset().mockResolvedValue({ url: '/audio', provider: null });
+  try {
+    store.setVolume(volume);
+    expect(await store.loadTrack(song, 2)).toBe(true);
+    expect(starts).toEqual([{ volume: volume / 100, position: 2 }]);
+  } finally {
+    store.dispose();
+    play.mockRestore();
+    pause.mockRestore();
+    load.mockRestore();
+  }
+});
+
+it('does not re-resolve the audio when Chromium suspends playback to save power', async () => {
+  const store = new PlayerStore();
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
+    .mockRejectedValue(new DOMException('Playback was paused to save power.', 'AbortError'));
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  vi.mocked(invoke).mockReset().mockResolvedValue({ url: '/audio', provider: null });
+  try {
+    store.setVolume(0);
+    expect(await store.loadTrack(song)).toBe(false);
+    expect(store.error).toContain('paused to save power');
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('resolve_stream', { youtubeId: song.youtubeId });
+    expect(play).toHaveBeenCalledOnce();
+  } finally {
+    store.dispose();
+    play.mockRestore();
+    pause.mockRestore();
+    load.mockRestore();
+  }
+});
+
 it.each([false, true])(
   'delivers the active track end after a failed switch (ended during switch: %s)',
   async (duringSwitch) => {
