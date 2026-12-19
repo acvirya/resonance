@@ -52,14 +52,11 @@ mod desktop {
     }
 
     async fn registration(app: &AppHandle) -> Result<Registration> {
-        if let (Some(client_id), Some(client_secret)) = (
+        if let Some(client) = bundled_registration(
             option_env!("RESONANCE_GOOGLE_OAUTH_CLIENT_ID"),
             option_env!("RESONANCE_GOOGLE_OAUTH_CLIENT_SECRET"),
-        ) {
-            return validate(Registration {
-                client_id: client_id.into(),
-                client_secret: client_secret.into(),
-            });
+        )? {
+            return Ok(client);
         }
         let mut paths = Vec::<PathBuf>::new();
         if let Some(path) = std::env::var_os("RESONANCE_GOOGLE_OAUTH_CLIENT") {
@@ -91,6 +88,22 @@ mod desktop {
             }
         }
         Err("This build has no Google Desktop OAuth client configured.".into())
+    }
+
+    fn bundled_registration(
+        client_id: Option<&str>,
+        client_secret: Option<&str>,
+    ) -> Result<Option<Registration>> {
+        let client_id = client_id.unwrap_or_default();
+        let client_secret = client_secret.unwrap_or_default();
+        if client_id.is_empty() && client_secret.is_empty() {
+            return Ok(None);
+        }
+        validate(Registration {
+            client_id: client_id.into(),
+            client_secret: client_secret.into(),
+        })
+        .map(Some)
     }
 
     fn validate(client: Registration) -> Result<Registration> {
@@ -154,6 +167,23 @@ mod desktop {
                 "<!doctype html><title>Resonance</title><p>Invalid or expired connection request.</p>",
             ),
         )
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn bundled_oauth_registration_distinguishes_empty_and_incomplete_settings() {
+        let client_id = Some("resonance-test.apps.googleusercontent.com");
+        assert!(bundled_registration(None, None).unwrap().is_none());
+        assert!(bundled_registration(Some(""), Some("")).unwrap().is_none());
+        assert!(bundled_registration(client_id, Some("")).is_err());
+        assert!(bundled_registration(Some(""), Some("fixture-secret")).is_err());
+        assert_eq!(
+            bundled_registration(client_id, Some("fixture-secret"))
+                .unwrap()
+                .as_ref()
+                .map(|registration| registration.client_id.as_str()),
+            client_id
+        );
     }
 
     #[cfg(test)]
