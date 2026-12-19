@@ -4,12 +4,14 @@ use super::{
     err, store,
 };
 use crate::catalogue::Catalogue;
+use futures_util::{StreamExt, stream};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 
 const BACKUP_PATCHES: i64 = 200;
+const INITIAL_READ_CONCURRENCY: usize = 4;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,14 +59,19 @@ async fn stage_file(
     file: File,
     on_read: &mut impl FnMut(),
 ) -> Result<()> {
-    let File { id, name, trashed } = file;
-    if trashed || !sync_file(&name)? {
-        return missing(catalogue, id).await;
+    if file.trashed || !sync_file(&file.name)? {
+        return missing(catalogue, file.id).await;
     }
-    let body = remote.read(&id).await?;
+    let body = remote.read(&file.id).await?;
+    stage_body(catalogue, file, body).await?;
+    on_read();
+    Ok(())
+}
+
+async fn stage_body(catalogue: &Catalogue, file: File, body: String) -> Result<()> {
     catalogue
         .run(move |cat| {
-            store::stage(&mut cat.connect()?, &id, &name, &body).map_err(|e| {
+            store::stage(&mut cat.connect()?, &file.id, &file.name, &body).map_err(|e| {
                 if e.starts_with("A previously verified") || e.starts_with("A new sync file reused")
                 {
                     HISTORY_LOST.into()
@@ -73,9 +80,7 @@ async fn stage_file(
                 }
             })
         })
-        .await?;
-    on_read();
-    Ok(())
+        .await
 }
 
 async fn missing(catalogue: &Catalogue, id: String) -> Result<()> {
@@ -109,10 +114,23 @@ async fn initial(
     let mut token = None;
     loop {
         let page = remote.list(token.as_deref()).await?;
+        let mut files = Vec::with_capacity(page.files.len());
         for file in page.files {
             if !file.trashed && sync_file(&file.name)? && seen.insert(file.id.clone()) {
-                stage_file(catalogue, remote, file, on_read).await?;
+                files.push(file);
             }
+        }
+        let downloads = stream::iter(files)
+            .map(|file| async move {
+                let body = remote.read(&file.id).await?;
+                Ok::<_, String>((file, body))
+            })
+            .buffered(INITIAL_READ_CONCURRENCY);
+        tokio::pin!(downloads);
+        while let Some(download) = downloads.next().await {
+            let (file, body) = download?;
+            stage_body(catalogue, file, body).await?;
+            on_read();
         }
         match page.next_page_token {
             Some(next) if token.as_ref() != Some(&next) => token = Some(next),
@@ -384,7 +402,7 @@ mod tests {
         collections::BTreeMap,
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
     };
 
@@ -392,6 +410,9 @@ mod tests {
     struct TestDrive {
         state: Mutex<Cloud>,
         lose_response: AtomicBool,
+        listing_page_size: Option<usize>,
+        active_reads: AtomicUsize,
+        peak_reads: AtomicUsize,
     }
 
     #[derive(Default)]
@@ -439,7 +460,7 @@ mod tests {
                 .values()
                 .rev()
                 .skip(offset)
-                .take(1)
+                .take(self.listing_page_size.unwrap_or(1))
                 .map(|(file, _)| file.clone())
                 .collect::<Vec<_>>();
             Ok(Files {
@@ -462,6 +483,10 @@ mod tests {
         }
 
         async fn read(&self, id: &str) -> Result<String> {
+            let active = self.active_reads.fetch_add(1, Ordering::Relaxed) + 1;
+            self.peak_reads.fetch_max(active, Ordering::Relaxed);
+            tokio::task::yield_now().await;
+            self.active_reads.fetch_sub(1, Ordering::Relaxed);
             self.state
                 .lock()
                 .unwrap()
@@ -504,6 +529,40 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn preview_reads_drive_history_concurrently_with_a_fixed_limit() {
+        let drive = TestDrive {
+            listing_page_size: Some(10),
+            ..Default::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(dir.path()).unwrap();
+        store::enroll(&catalogue, "same-account").unwrap();
+        for index in 0..6 {
+            catalogue
+                .playlist_mutate(
+                    &format!("playlist-{index}"),
+                    "create",
+                    Some(format!("Playlist {index}")),
+                    None,
+                )
+                .unwrap();
+            exchange(&catalogue, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+        }
+        assert!(drive.state.lock().unwrap().files.len() > 10);
+        assert_eq!(drive.peak_reads.swap(0, Ordering::Relaxed), 1);
+
+        let counts = preview(&drive, |_| {}).await.unwrap();
+
+        assert_eq!(counts.playlists, 6);
+        assert_eq!(
+            drive.peak_reads.load(Ordering::Relaxed),
+            INITIAL_READ_CONCURRENCY
+        );
     }
 
     #[tokio::test]
