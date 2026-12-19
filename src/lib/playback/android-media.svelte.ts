@@ -21,9 +21,11 @@ export function connectAndroidMedia(): () => void {
     const timeBucket = $derived(Math.floor(player.currentTime / 5));
     $effect(() => {
       timeBucket;
-      const track = queue.currentTrack;
+      const current = queue.currentTrack;
+      const loading = queue.loadingTrack;
+      const track = loading ?? current;
       const title = track && preferences.displayTitle(track);
-      const state = player.isLoading || player.isBuffering ||
+      const state = loading || player.isLoading || player.isBuffering ||
         (queue.isNavigating && player.isFinished && !player.error)
         ? 'buffering'
         : player.isPlaying ? 'playing' : 'paused';
@@ -34,7 +36,9 @@ export function connectAndroidMedia(): () => void {
       }
       if (state === 'paused' && !published) return;
       published = true;
-      const sample = untrack(() => player.playbackSample());
+      const sample = loading && loading.queueEntryId !== current?.queueEntryId
+        ? { duration: track.duration, position: 0 }
+        : untrack(() => player.playbackSample());
       bridge.postMessage(JSON.stringify({
         title,
         artist: track.artist?.trim() || 'Unknown Artist',

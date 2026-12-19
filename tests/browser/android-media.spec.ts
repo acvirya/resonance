@@ -1,6 +1,38 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('Android controls start while the first audio source is still loading', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'android', trackCount: 3 });
+  await page.addInitScript(() => {
+    const target = window as Window & { mediaStates?: object[]; resonanceMedia?: object };
+    const states: object[] = [];
+    target.mediaStates = states;
+    target.resonanceMedia = { postMessage: (json: string) => { states.push(JSON.parse(json)); } };
+  });
+  let releaseAudio!: () => void;
+  const audioGate = new Promise<void>((resolve) => { releaseAudio = resolve; });
+  await page.route('**/fixture.wav', async (route) => {
+    await audioGate;
+    await route.fallback();
+  });
+  await page.goto('/collections');
+  const mediaStates = () => page.evaluate(() =>
+    (window as Window & { mediaStates?: object[] }).mediaStates ?? [],
+  );
+  try {
+    await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
+    await expect.poll(mediaStates).toEqual([expect.objectContaining({
+      title: 'Song 00000', state: 'buffering', position: 0,
+    })]);
+  } finally {
+    releaseAudio();
+  }
+  await expect.poll(async () => (await mediaStates()).at(-1)).toMatchObject({
+    title: 'Song 00000', state: 'playing',
+  });
+  expect(await mediaStates()).not.toContainEqual({});
+});
+
 test('Android controls publish queue state and use the existing playback commands', async ({ page }) => {
   await installTauriFixture(page, { platform: 'android', trackCount: 3 });
   await page.addInitScript(() => {

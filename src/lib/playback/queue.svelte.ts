@@ -76,6 +76,9 @@ export class QueueStore {
           track.queueEntryId ? sameEntry(item, track) : item === track || sameTrack(item, track),
         ) ?? (track.queueEntryId ? track : newEntry(track)));
   }
+  get loadingTrack(): Track | null {
+    return this.loadingEntry;
+  }
   /** Refresh the display metadata without replacing queue occurrence identities. */
   refreshTracks(project: (track: Track) => Track): void {
     const refresh = (track: Track): Track => {
@@ -106,7 +109,7 @@ export class QueueStore {
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
   private generation = 0;
-  private loadingEntry: Track | null = null;
+  private loadingEntry = $state.raw<Track | null>(null);
   private offlineSources = new Set<string>();
   private failedEntries = new Set<string>();
   private unavailableSources = new Set<string>();
