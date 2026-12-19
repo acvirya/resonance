@@ -13,6 +13,7 @@ export default defineConfig(() => ({
   // Discover them before serving the first page to avoid an optimizer-triggered reload.
   optimizeDeps: {
     include: [
+      '@tauri-apps/api/app',
       '@tauri-apps/api/core',
       '@tauri-apps/api/event',
       '@tauri-apps/api/path',
