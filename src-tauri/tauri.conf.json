@@ -36,6 +36,8 @@
   },
   "bundle": {
     "active": true,
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../LICENSE",
     "targets": "all",
     "resources": {
       "resources/online/": "online/"

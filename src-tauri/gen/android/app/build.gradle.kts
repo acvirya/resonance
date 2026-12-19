@@ -23,6 +23,7 @@ val rustlsAndroidVersion = providers.fileContents(layout.projectDirectory.file("
 val newPipeBuild = layout.buildDirectory.dir("generated/newpipe")
 val onlineTools = rootProject.file("../../../tools/online")
 val prepareNewPipe = tasks.register<Exec>("prepareNewPipe") {
+    inputs.file(rootProject.file("../../../LICENSE"))
     inputs.files(fileTree(onlineTools) {
         include("prepare-android.mjs", "prepare.mjs", "artifacts.lock.json", "THIRD_PARTY.md")
     })

@@ -22,7 +22,7 @@
     "test:live": "cargo test --locked --manifest-path src-tauri/Cargo.toml --test live_online -- --ignored --nocapture",
     "test:all": "npm run test:tools && npm run check && npm test && npm run test:integration && npm run test:rust"
   },
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/api": "^2",

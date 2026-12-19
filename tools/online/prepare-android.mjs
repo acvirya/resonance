@@ -18,3 +18,4 @@ for (const asset of lock.assets) {
   await writeFile(join(jar ? libs : notices, asset.name), bytes);
 }
 await copyFile(new URL('./THIRD_PARTY.md', import.meta.url), join(notices, 'THIRD_PARTY.md'));
+await copyFile(new URL('../../LICENSE', import.meta.url), join(notices, 'RESONANCE-GPL-3.0.txt'));

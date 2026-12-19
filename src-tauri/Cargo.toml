@@ -2,7 +2,8 @@
 name = "tauri-app"
 version = "0.1.1"
 description = "A Tauri App"
-authors = ["you"]
+authors = ["Resonance contributors"]
+license = "GPL-3.0-or-later"
 edition = "2024"
 default-run = "tauri-app"
 

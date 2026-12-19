@@ -36,3 +36,7 @@ Menghapus lagu dari **Collections** juga menghapus unduhan, status favorit, dan 
 Untuk melaporkan masalah, sertakan versi Resonance, versi Windows, dan langkah yang memunculkan masalah. Untuk gangguan pencarian, streaming, atau unduhan, Anda juga bisa menyertakan diagnostik dari **Settings → Export diagnostics** setelah meninjau isinya. [GitHub Issues](https://github.com/acvirya/resonance/issues)
 
 Untuk build, pengujian, dan pengemasan installer, lihat [panduan pengembangan](docs/DEVELOPMENT.md). Pemberitahuan untuk komponen bawaan tersedia di [Third-party notices](tools/online/THIRD_PARTY.md).
+
+## Lisensi
+
+Kode Resonance tersedia di bawah [GNU GPL versi 3 atau yang lebih baru](LICENSE). Komponen pihak ketiga dan [bobot model opsional](tools/recommendation/README.md) memiliki ketentuan lisensi masing-masing.
