@@ -3,7 +3,7 @@ use futures_util::StreamExt;
 use reqwest::{Client, Response, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 use zeroize::Zeroizing;
 
 #[cfg(desktop)]
@@ -11,6 +11,10 @@ pub(super) const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE: &str = "https://www.googleapis.com/drive/v3/";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
 const PAGE_SIZE: &str = "200";
+const CONNECTION_INTERRUPTED: &str = "The Google Drive connection was interrupted.";
+const REQUEST_TIMED_OUT: &str = "The Google Drive request timed out.";
+const CONNECTION_FAILED: &str =
+    "Could not reach Google Drive. Check your connection and try again.";
 
 pub(super) fn client() -> Result<Client> {
     Client::builder()
@@ -31,7 +35,7 @@ pub(super) async fn body(response: Response, limit: usize) -> Result<Vec<u8>> {
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| "The Google Drive connection was interrupted.")?;
+        let chunk = chunk.map_err(|_| CONNECTION_INTERRUPTED)?;
         if bytes.len() + chunk.len() > limit {
             return Err("A Google Drive sync response exceeded the size limit.".into());
         }
@@ -43,11 +47,28 @@ pub(super) async fn body(response: Response, limit: usize) -> Result<Vec<u8>> {
 pub(super) async fn send(request: reqwest::RequestBuilder) -> Result<Response> {
     request.send().await.map_err(|error| {
         if error.is_timeout() {
-            "The Google Drive request timed out.".into()
+            REQUEST_TIMED_OUT.into()
         } else {
-            "Could not reach Google Drive. Sync will retry when the connection is available.".into()
+            CONNECTION_FAILED.into()
         }
     })
+}
+
+async fn retry_read<T, F>(mut read: impl FnMut() -> F) -> Result<T>
+where
+    F: Future<Output = Result<T>> + Send,
+{
+    let result = read().await;
+    if result.as_ref().is_err_and(|error| {
+        matches!(
+            error.as_str(),
+            CONNECTION_INTERRUPTED | REQUEST_TIMED_OUT | CONNECTION_FAILED
+        )
+    }) {
+        tokio::time::sleep(Duration::from_millis(750)).await;
+        return read().await;
+    }
+    result
 }
 
 pub(super) const REAUTHORIZE: &str =
@@ -170,10 +191,16 @@ impl Drive {
         }
     }
     async fn json<T: serde::de::DeserializeOwned>(&self, url: Url) -> Result<T> {
-        let response = Self::check(send(self.get(url)).await?).await?;
-        let bytes = body(response, MAX_BODY).await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|_| "Google Drive returned an invalid sync response.".into())
+        retry_read(|| {
+            let request = self.get(url.clone());
+            async {
+                let response = Self::check(send(request).await?).await?;
+                let bytes = body(response, MAX_BODY).await?;
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| "Google Drive returned an invalid sync response.".into())
+            }
+        })
+        .await
     }
     pub async fn account(&self) -> Result<String> {
         let value: Value = self
@@ -236,12 +263,16 @@ impl Remote for Drive {
         if !valid_id(id) {
             return Err("Google Drive returned an invalid file ID.".into());
         }
-        let response = Self::check(
-            send(self.get(Self::url(&format!("files/{id}"), &[("alt", "media")]))).await?,
-        )
-        .await?;
-        String::from_utf8(body(response, MAX_BODY).await?)
-            .map_err(|_| "Invalid catalogue sync file encoding.".into())
+        let url = Self::url(&format!("files/{id}"), &[("alt", "media")]);
+        retry_read(|| {
+            let request = self.get(url.clone());
+            async {
+                let response = Self::check(send(request).await?).await?;
+                String::from_utf8(body(response, MAX_BODY).await?)
+                    .map_err(|_| "Invalid catalogue sync file encoding.".into())
+            }
+        })
+        .await
     }
     async fn reserve(&self) -> Result<String> {
         let value: Value = self
@@ -293,5 +324,41 @@ impl Remote for Drive {
             return Err(super::HISTORY_LOST.into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::ready;
+
+    #[tokio::test]
+    async fn retries_an_interrupted_read_once() {
+        let mut attempts = 0;
+        let result = retry_read(|| {
+            attempts += 1;
+            ready(if attempts == 1 {
+                Err(CONNECTION_INTERRUPTED.into())
+            } else {
+                Ok("file contents")
+            })
+        })
+        .await;
+        assert_eq!(result.unwrap(), "file contents");
+        assert_eq!(attempts, 2);
+    }
+
+    #[tokio::test]
+    async fn bounds_retries_and_preserves_permanent_errors() {
+        for (error, expected_attempts) in [(CONNECTION_FAILED, 2), (REAUTHORIZE, 1)] {
+            let mut attempts = 0;
+            let result = retry_read(|| {
+                attempts += 1;
+                ready(Err::<(), _>(error.into()))
+            })
+            .await;
+            assert_eq!(result.unwrap_err(), error);
+            assert_eq!(attempts, expected_attempts);
+        }
     }
 }
