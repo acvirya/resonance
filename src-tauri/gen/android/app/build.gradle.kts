@@ -1,3 +1,4 @@
+import com.virya.tauri_app.kotlin.GenerateNetworkSecurityConfig
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -30,6 +31,11 @@ if (hasReleaseSigning) {
 val rustlsAndroidVersion = providers.fileContents(layout.projectDirectory.file("../../../Cargo.lock")).asText.map { lockfile ->
     Regex("""(?m)^name = "rustls-platform-verifier-android"\r?\nversion = "([^"]+)"""")
         .find(lockfile)?.groupValues?.get(1) ?: error("Missing rustls-platform-verifier-android in Cargo.lock")
+}
+val rustlsAndroidModule = rustlsAndroidVersion.map { "org.rustls:rustls-platform-verifier:$it" }
+val rustlsNetworkPolicy = configurations.dependencyScope("rustlsNetworkPolicy")
+val rustlsNetworkPolicyArchive = configurations.resolvable("rustlsNetworkPolicyArchive") {
+    extendsFrom(rustlsNetworkPolicy.get())
 }
 
 val newPipeBuild = layout.buildDirectory.dir("generated/newpipe")
@@ -124,7 +130,8 @@ rust {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation(fileTree(newPipeBuild.map { it.dir("libs") }) { include("*.jar") }.builtBy(prepareNewPipe))
-    implementation(rustlsAndroidVersion.map { "org.rustls:rustls-platform-verifier:$it" })
+    implementation(rustlsAndroidModule)
+    add(rustlsNetworkPolicy.name, rustlsAndroidModule.map { "$it@aar" })
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
@@ -134,6 +141,14 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val generatePolicy = tasks.register<GenerateNetworkSecurityConfig>("generate${variantName}NetworkSecurityConfig") {
+        verifierArchive.from(rustlsNetworkPolicyArchive)
+    }
+    variant.sources.res?.addGeneratedSourceDirectory(generatePolicy, GenerateNetworkSecurityConfig::outputDirectory)
 }
 
 tasks.named("preBuild") { dependsOn(prepareNewPipe) }

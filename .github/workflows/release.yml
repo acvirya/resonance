@@ -148,6 +148,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           node tools/releases/channel.mjs android-config "$version" "$ANDROID_VERSION_CODE" "$RUNNER_TEMP/android-release.json"
           npm run tauri -- android build --apk --target aarch64 --ci --config "$RUNNER_TEMP/android-release.json"
+          src-tauri/gen/android/gradlew -p src-tauri/gen/android :buildSrc:test --console=plain
           git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
       - name: Sign and verify Android APK
         env:

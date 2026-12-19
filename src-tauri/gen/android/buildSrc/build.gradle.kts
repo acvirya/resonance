@@ -19,4 +19,5 @@ repositories {
 dependencies {
     compileOnly(gradleApi())
     implementation("com.android.tools.build:gradle:9.3.1")
+    testImplementation("junit:junit:4.13.2")
 }
