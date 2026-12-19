@@ -33,6 +33,8 @@ const track = {
   duration: 19,
   source: 'youtube',
 };
+const trackRow = () =>
+  page.getByRole('row', { name: /^(Play|Pause|Resume) Me at the zoo$/i });
 const report = { executable, profile, checks: [], errors: [] };
 let app, browser, page;
 async function launch() {
@@ -117,7 +119,7 @@ try {
   });
   await check('live playback decoded in WebView2 with cache disabled', async () => {
     await navigate('/settings');
-    await page.getByRole('checkbox', { name: 'Enable online audio cache' }).uncheck();
+    await page.getByRole('switch', { name: 'Enable online audio cache' }).uncheck();
     await page.getByLabel('Volume', { exact: true }).first().fill('0');
     await page.evaluate(installAudioProbe);
     await page.evaluate(
@@ -129,7 +131,7 @@ try {
       track,
     );
     await navigate('/collections');
-    await page.getByRole('row', { name: `Play ${track.title}`, exact: true }).click();
+    await trackRow().dblclick();
     const time = () =>
       page.evaluate(() =>
         Math.max(
@@ -146,16 +148,14 @@ try {
   });
   await check('download UI publishes a native offline asset', async () => {
     await navigate('/collections');
-    const actions = () =>
-      page.getByRole('button', { name: `Actions for ${track.title}`, exact: true });
-    await actions().click();
+    await trackRow().click({ button: 'right' });
     await page.getByRole('menuitem', { name: `Download ${track.title}`, exact: true }).click();
     await navigate('/downloads?tab=history');
     await expect(page.getByRole('button', { name: `Delete download ${track.title}` })).toBeEnabled({
       timeout: 110_000,
     });
     await page.getByRole('tab', { name: 'Downloaded', exact: true }).click();
-    await expect(actions()).toBeVisible();
+    await expect(trackRow()).toBeVisible();
     return { status: 'completed', track: track.youtubeId };
   });
   await check('restart restores download history, queue and offline playback', async () => {
