@@ -1,0 +1,1088 @@
+use super::{Result, err, protocol::*};
+use crate::{
+    catalogue::{Catalogue, backup::portable, metadata},
+    models::Track,
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+const CAPTURE_ENTITIES: u32 = 48;
+type Registers = BTreeMap<String, Vec<Claim>>;
+
+pub(crate) fn install(db: &Connection) -> Result<()> {
+    db.execute_batch(include_str!("schema.sql").trim_start_matches('\u{feff}'))
+        .map_err(err)
+}
+
+fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
+    serde_json::from_str(value).map_err(err)
+}
+
+pub(super) fn hash(value: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(value))
+}
+
+fn clock(db: &Connection) -> Result<Clock> {
+    db.prepare("SELECT device,seq FROM sync_progress")
+        .map_err(err)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Clock>>()
+        .map_err(err)
+}
+
+fn registers(db: &Connection, key: &Entity) -> Result<Registers> {
+    let mut statement = db
+        .prepare_cached(
+            "SELECT field,claims FROM sync_registers WHERE kind=?1 AND entity=?2 AND item=?3",
+        )
+        .map_err(err)?;
+    let mut result = Registers::new();
+    let rows = statement
+        .query_map(params![key.kind, key.entity, key.item], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(err)?;
+    for row in rows {
+        let (field, claims) = row.map_err(err)?;
+        result.insert(field, decode(&claims)?);
+    }
+    Ok(result)
+}
+
+fn incarnation(db: &Connection, kind: &str, id: &str) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT token FROM sync_incarnations WHERE kind=?1 AND entity=?2",
+        params![kind, id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(err)
+}
+
+fn live_scopes(registers: &Registers) -> BTreeSet<String> {
+    let Some(claims) = registers.get("exists") else {
+        return BTreeSet::new();
+    };
+    if claims.iter().any(|claim| claim.field.value.is_null()) {
+        return BTreeSet::new();
+    }
+    claims
+        .iter()
+        .filter_map(|c| c.field.value.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn projected<'a>(
+    registers: &'a Registers,
+    field: &str,
+    scopes: &[&BTreeSet<String>],
+) -> Option<&'a Claim> {
+    let claims = registers.get(field)?;
+    winner(
+        field,
+        claims.iter().filter(|claim| {
+            claim.field.scope.len() == scopes.len()
+                && claim
+                    .field
+                    .scope
+                    .iter()
+                    .zip(scopes)
+                    .all(|(token, scopes)| scopes.contains(token))
+        }),
+    )
+}
+
+fn current_fields(db: &Connection, key: &Entity) -> Result<BTreeMap<String, Field>> {
+    let mut fields = BTreeMap::new();
+    let mut put = |field: &str, value: Value, scope: &[String], manual| {
+        fields.insert(
+            field.into(),
+            Field {
+                value,
+                scope: scope.to_vec(),
+                manual,
+            },
+        );
+    };
+    let id = &key.entity;
+    if key.kind == "member" {
+        let Some(playlist) = incarnation(db, "playlist", id)? else {
+            return Ok(fields);
+        };
+        let Some(track) = incarnation(db, "track", &key.item)? else {
+            return Ok(fields);
+        };
+        let pos: Option<i64> = db
+            .query_row(
+                "SELECT position FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2",
+                params![id, key.item],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        put("position", json!(pos), &[playlist, track], false);
+        return Ok(fields);
+    }
+    let token = incarnation(db, &key.kind, id)?;
+    if key.kind == "track" {
+        let row: Option<(String, bool, i64)> = db.query_row(
+            "SELECT json,favorite,added FROM tracks WHERE youtube_id=?1 AND in_library=1 AND removed=0",
+            [id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        ).optional().map_err(err)?;
+        if let (Some((raw, favorite, added)), Some(token)) = (row, token) {
+            let (source, overrides) = metadata::sync_fields(&portable(decode::<Track>(&raw)?)?);
+            put("exists", json!(&token), &[], false);
+            let scope = [token];
+            put("source", json!(source), &scope, false);
+            put("favorite", json!(favorite), &scope, false);
+            put("added", json!(added.max(0)), &scope, false);
+            let overrides: BTreeMap<_, _> =
+                overrides.into_iter().map(|(k, v, m)| (k, (v, m))).collect();
+            for (field, empty) in [
+                ("titles", json!([])),
+                ("artists", json!([])),
+                ("context", Value::Null),
+                ("album", Value::Null),
+                ("extraction", Value::Null),
+            ] {
+                let (value, manual) = overrides.get(field).cloned().unwrap_or((empty, false));
+                put(field, value, &scope, manual);
+            }
+        } else {
+            put("exists", Value::Null, &[], false);
+        }
+    } else {
+        let row: Option<(String, bool, Option<String>)> = db
+            .query_row(
+                "SELECT name,pinned,cover FROM playlists WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(err)?;
+        if let (Some((name, pinned, cover)), Some(token)) = (row, token) {
+            put("exists", json!(&token), &[], false);
+            let scope = [token];
+            put("name", json!(name), &scope, false);
+            put("pinned", json!(pinned), &scope, false);
+            put(
+                "cover",
+                cover
+                    .as_deref()
+                    .map(decode)
+                    .transpose()?
+                    .unwrap_or(Value::Null),
+                &scope,
+                false,
+            );
+        } else {
+            put("exists", Value::Null, &[], false);
+        }
+    }
+    Ok(fields)
+}
+
+fn save_packet(db: &Connection, packet: &Packet) -> Result<()> {
+    for patch in &packet.patches {
+        let key = &patch.key;
+        let mut statement = db.prepare_cached(
+            "SELECT claims FROM sync_registers WHERE kind=?1 AND entity=?2 AND item=?3 AND field=?4",
+        ).map_err(err)?;
+        let mut claims = statement
+            .query_row(params![key.kind, key.entity, key.item, patch.field], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()
+            .map_err(err)?
+            .as_deref()
+            .map(decode)
+            .transpose()?
+            .unwrap_or_default();
+        merge(&mut claims, packet, &patch.data);
+        db.execute(
+            "INSERT INTO sync_registers VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(kind,entity,item,field) DO UPDATE SET claims=excluded.claims",
+            params![
+                key.kind,
+                key.entity,
+                key.item,
+                patch.field,
+                json!(claims).to_string()
+            ],
+        )
+        .map_err(err)?;
+    }
+    db.execute("INSERT INTO sync_progress VALUES(?1,?2) ON CONFLICT(device) DO UPDATE SET seq=excluded.seq",
+        params![packet.device,packet.seq]).map_err(err)?;
+    Ok(())
+}
+
+fn local_packet(db: &Connection, patches: Vec<Patch>) -> Result<()> {
+    if patches.is_empty() {
+        return Ok(());
+    }
+    let device: String = db
+        .query_row("SELECT device FROM sync_state WHERE row=1", [], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    let seen = clock(db)?;
+    let packet = Packet {
+        version: VERSION,
+        seq: seen.get(&device).unwrap_or(&0) + 1,
+        device,
+        seen,
+        patches,
+    };
+    let body = serde_json::to_string(&packet).map_err(err)?;
+    if body.len() > MAX_BODY {
+        return Err("A catalogue sync batch is larger than the supported limit.".into());
+    }
+    packet.validate()?;
+    save_packet(db, &packet)?;
+    db.execute(
+        "INSERT INTO sync_outbox(seq,body) VALUES(?1,?2)",
+        params![packet.seq, body],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+/// The dirty keys are a transactional, coalescing outbox. Capture before ingest to give
+/// offline edits the causal history that was actually visible on this device.
+pub(super) fn capture(catalogue: &Catalogue) -> Result<()> {
+    let mut db = catalogue.connect()?;
+    loop {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let more = capture_on(&tx)?;
+        tx.commit().map_err(err)?;
+        if !more {
+            return Ok(());
+        }
+        std::thread::yield_now();
+    }
+}
+
+fn capture_on(db: &Connection) -> Result<bool> {
+    let mut stmt = db.prepare(
+        "SELECT kind,entity,item FROM sync_dirty ORDER BY kind='member',kind,entity,item LIMIT ?1",
+    ).map_err(err)?;
+    let keys = stmt
+        .query_map([CAPTURE_ENTITIES], |r| {
+            Ok(Entity {
+                kind: r.get(0)?,
+                entity: r.get(1)?,
+                item: r.get(2)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut patches = Vec::new();
+    for key in &keys {
+        let saved = registers(db, key)?;
+        let fields = current_fields(db, key)?;
+        let scopes = if key.kind == "member" {
+            vec![
+                live_scopes(&registers(db, &Entity::new("playlist", &key.entity, ""))?),
+                live_scopes(&registers(db, &Entity::new("track", &key.item, ""))?),
+            ]
+        } else {
+            vec![live_scopes(&saved)]
+        };
+        for (field, data) in fields {
+            let active: Vec<_> = scopes.iter().collect();
+            let previous = if field == "exists" {
+                projected(&saved, &field, &[])
+            } else if data
+                .scope
+                .iter()
+                .zip(&scopes)
+                .all(|(token, set)| set.contains(token))
+            {
+                projected(&saved, &field, &active)
+            } else {
+                saved.get(&field).and_then(|claims| {
+                    winner(
+                        &field,
+                        claims.iter().filter(|c| c.field.scope == data.scope),
+                    )
+                })
+            };
+            if previous
+                .is_some_and(|c| c.field.value == data.value && c.field.manual == data.manual)
+                || previous.is_none() && data.value.is_null() && field == "position"
+            {
+                continue;
+            }
+            patches.push(Patch {
+                key: key.clone(),
+                field,
+                data,
+            });
+        }
+        db.execute(
+            "DELETE FROM sync_dirty WHERE kind=?1 AND entity=?2 AND item=?3",
+            params![key.kind, key.entity, key.item],
+        )
+        .map_err(err)?;
+    }
+    local_packet(db, patches)?;
+    Ok(keys.len() == CAPTURE_ENTITIES as usize)
+}
+
+pub(super) fn enroll(catalogue: &Catalogue, account: &str) -> Result<()> {
+    let mut db = catalogue.connect()?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let bound = state_on(&tx)?.account;
+    if bound.as_deref().is_some_and(|bound| bound != account) {
+        return Err(
+            "This catalogue is linked to a different Google account. Reconnect that account."
+                .into(),
+        );
+    }
+    tx.execute(
+        "UPDATE sync_state SET account=?1,enabled=1 WHERE row=1",
+        [account],
+    )
+    .map_err(err)?;
+    if bound.is_none() {
+        tx.execute_batch(
+            "INSERT INTO sync_incarnations SELECT 'track',youtube_id,lower(hex(randomblob(16))) FROM tracks WHERE in_library=1 AND removed=0;
+             INSERT INTO sync_incarnations SELECT 'playlist',id,lower(hex(randomblob(16))) FROM playlists;
+             INSERT INTO sync_dirty SELECT kind,entity,'' FROM sync_incarnations;
+             INSERT INTO sync_dirty SELECT 'member',playlist_id,youtube_id FROM playlist_tracks;
+             INSERT INTO sync_undo_blocked SELECT id FROM undo_events WHERE id IN (SELECT event_id FROM undo_changes
+               WHERE sql NOT LIKE '% recommendation_exclusions %' AND sql NOT LIKE '% assets %');",
+        ).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
+fn sync_scope(db: &Connection, key: &Entity, records: &Registers) -> Result<()> {
+    if let Some(claim) = projected(records, "exists", &[]) {
+        if let Some(token) = claim.field.value.as_str() {
+            db.execute(
+                "INSERT INTO sync_incarnations VALUES(?1,?2,?3)
+                 ON CONFLICT(kind,entity) DO UPDATE SET token=excluded.token",
+                params![key.kind, key.entity, token],
+            )
+            .map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+fn project_track(catalogue: &Catalogue, db: &Connection, key: &Entity) -> Result<()> {
+    let id = &key.entity;
+    let records = registers(db, key)?;
+    let scopes = live_scopes(&records);
+    if scopes.is_empty() {
+        let removed = db
+            .execute(
+                "UPDATE tracks SET in_library=0,favorite=0,removed=1,generation=generation+1
+             WHERE youtube_id=?1 AND in_library=1",
+                [id],
+            )
+            .map_err(err)?;
+        if removed > 0 {
+            db.execute("DELETE FROM playlist_tracks WHERE youtube_id=?1", [id])
+                .map_err(err)?;
+            catalogue.storage().schedule_removal(db, id, false)?;
+        }
+        return Ok(());
+    }
+    sync_scope(db, key, &records)?;
+    let value = |field| projected(&records, field, &[&scopes]).map(|c| c.field.value.clone());
+    let Some(base) = value("source") else {
+        return Err("A collection entry is missing its source metadata.".into());
+    };
+    let mut track = portable(serde_json::from_value::<Track>(base).map_err(err)?)?;
+    metadata::apply_sync_fields(
+        &mut track,
+        ["titles", "artists", "context", "album", "extraction"]
+            .into_iter()
+            .filter_map(|field| {
+                projected(&records, field, &[&scopes])
+                    .map(|c| (field.into(), c.field.value.clone(), c.field.manual))
+            }),
+    )?;
+    let favorite = value("favorite").and_then(|v| v.as_bool()).unwrap_or(false);
+    let added = value("added").and_then(|v| v.as_i64()).unwrap_or(0);
+    let edited = track.metadata_edit_state() == metadata::MetadataEditState::User;
+    db.execute(
+        "INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library,favorite,added,edited)
+         VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8,?9)
+         ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,title=excluded.title,artist=excluded.artist,
+           album=excluded.album,duration=excluded.duration,in_library=1,favorite=excluded.favorite,
+           added=excluded.added,edited=excluded.edited,removed=0,
+           generation=tracks.generation+CASE WHEN tracks.in_library=0 OR tracks.removed=1 THEN 1 ELSE 0 END",
+        params![id,json!(track).to_string(),track.title,track.artist.as_deref().unwrap_or(""),
+            track.album.as_deref().unwrap_or(""),track.duration,favorite,added,edited],
+    ).map_err(err)?;
+    Ok(())
+}
+
+fn project_playlist(db: &Connection, key: &Entity) -> Result<()> {
+    let records = registers(db, key)?;
+    let scopes = live_scopes(&records);
+    if scopes.is_empty() {
+        db.execute("DELETE FROM playlists WHERE id=?1", [&key.entity])
+            .map_err(err)?;
+        return Ok(());
+    }
+    sync_scope(db, key, &records)?;
+    let get = |field| projected(&records, field, &[&scopes]).map(|c| &c.field.value);
+    let name = get("name")
+        .and_then(Value::as_str)
+        .ok_or("A synced playlist has no name.")?;
+    let pinned = get("pinned").and_then(Value::as_bool).unwrap_or(false);
+    let cover = get("cover").filter(|v| !v.is_null()).map(Value::to_string);
+    db.execute(
+        "INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET
+        name=excluded.name,pinned=excluded.pinned,cover=excluded.cover",
+        params![key.entity, name, pinned, cover],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+fn project_member(db: &Connection, key: &Entity) -> Result<()> {
+    let playlist = live_scopes(&registers(db, &Entity::new("playlist", &key.entity, ""))?);
+    let track = live_scopes(&registers(db, &Entity::new("track", &key.item, ""))?);
+    let position = projected(&registers(db, key)?, "position", &[&playlist, &track])
+        .and_then(|c| c.field.value.as_i64());
+    if let Some(position) = position {
+        db.execute(
+            "INSERT INTO playlist_tracks VALUES(?1,?2,?3) ON CONFLICT(playlist_id,youtube_id)
+            DO UPDATE SET position=excluded.position",
+            params![key.entity, key.item, position],
+        )
+        .map_err(err)?;
+    } else {
+        db.execute(
+            "DELETE FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2",
+            params![key.entity, key.item],
+        )
+        .map_err(err)?;
+    }
+    Ok(())
+}
+
+fn project_packet(catalogue: &Catalogue, db: &Connection, packet: &Packet) -> Result<()> {
+    let mut members = BTreeSet::new();
+    let mut parents = BTreeSet::new();
+    for patch in &packet.patches {
+        if patch.key.kind == "member" {
+            members.insert(patch.key.clone());
+        } else {
+            parents.insert(&patch.key);
+            if patch.field == "exists" {
+                let sql = if patch.key.kind == "track" {
+                    "SELECT playlist_id,youtube_id FROM playlist_tracks WHERE youtube_id=?1"
+                } else {
+                    "SELECT playlist_id,youtube_id FROM playlist_tracks WHERE playlist_id=?1"
+                };
+                let mut statement = db.prepare_cached(sql).map_err(err)?;
+                let entries = statement
+                    .query_map([&patch.key.entity], |row| {
+                        Ok(Entity {
+                            kind: "member".into(),
+                            entity: row.get(0)?,
+                            item: row.get(1)?,
+                        })
+                    })
+                    .map_err(err)?;
+                for entry in entries {
+                    members.insert(entry.map_err(err)?);
+                }
+            }
+        }
+    }
+    db.execute("UPDATE sync_state SET applying=1 WHERE row=1", [])
+        .map_err(err)?;
+    for key in parents {
+        if key.kind == "track" {
+            project_track(catalogue, db, key)?;
+        } else {
+            project_playlist(db, key)?;
+        }
+        // Protect raw-SQL Undo steps that predate a synced change on this entity,
+        // including membership cascades.
+        db.execute(
+            "INSERT INTO sync_undo_blocked SELECT event_id FROM sync_undo_entities
+             WHERE (kind=?1 AND entity=?2 AND item=?3)
+                OR (?1='track' AND kind='member' AND item=?2)
+                OR (?1='playlist' AND kind='member' AND entity=?2)
+             ON CONFLICT DO NOTHING",
+            params![key.kind, key.entity, key.item],
+        )
+        .map_err(err)?;
+    }
+    for key in members {
+        project_member(db, &key)?;
+        db.execute(
+            "INSERT INTO sync_undo_blocked SELECT event_id FROM sync_undo_entities
+             WHERE kind='member' AND entity=?1 AND item=?2 ON CONFLICT DO NOTHING",
+            params![key.entity, key.item],
+        )
+        .map_err(err)?;
+    }
+    db.execute("UPDATE sync_state SET applying=0 WHERE row=1", [])
+        .map_err(err)?;
+    Ok(())
+}
+
+pub(super) fn apply_ready(catalogue: &Catalogue) -> Result<bool> {
+    let mut changed = false;
+    loop {
+        let guard = catalogue.storage().lock_assets()?;
+        let mut db = catalogue.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        // Do not observe a remote packet until any edit that landed between turns is captured.
+        if capture_on(&tx)? {
+            tx.commit().map_err(err)?;
+            continue;
+        }
+        let progress = clock(&tx)?;
+        let next =
+            {
+                let mut stmt = tx.prepare(
+                "SELECT i.body FROM sync_inbox i LEFT JOIN sync_progress p ON i.device=p.device
+                 WHERE i.seq=COALESCE(p.seq,0)+1 ORDER BY i.device",
+            ).map_err(err)?;
+                let mut rows = stmt.query([]).map_err(err)?;
+                let mut next = None;
+                while let Some(row) = rows.next().map_err(err)? {
+                    let packet: Packet = decode(&row.get::<_, String>(0).map_err(err)?)?;
+                    if packet.ready(&progress) {
+                        next = Some(packet);
+                        break;
+                    }
+                }
+                next
+            };
+        let Some(next) = next else {
+            tx.commit().map_err(err)?;
+            break;
+        };
+        save_packet(&tx, &next)?;
+        project_packet(catalogue, &tx, &next)?;
+        tx.execute(
+            "DELETE FROM sync_inbox WHERE device=?1 AND seq=?2",
+            params![next.device, next.seq],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+        drop(guard);
+        changed = true;
+        std::thread::yield_now();
+    }
+    if changed {
+        // The durable cleanup journal is retried by Catalogue maintenance as well.
+        catalogue.storage().retry_cleanup()?;
+    }
+    Ok(changed)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Peer {
+    pub device: String,
+    pub progress: Clock,
+    pub matches: Option<bool>,
+    pub at: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct State {
+    pub device: String,
+    #[serde(skip)]
+    pub account: Option<String>,
+    pub connected: bool,
+    pub enabled: bool,
+    #[serde(skip)]
+    pub cursor: Option<String>,
+    pub last_sync: Option<i64>,
+    pub blocked: Option<String>,
+    pub pending: i64,
+    pub waiting: i64,
+    pub progress: Clock,
+    pub peers: Vec<Peer>,
+}
+
+pub(super) fn state_on(db: &Connection) -> Result<State> {
+    let (device, account, enabled, cursor, last_sync, blocked): (
+        String,
+        Option<String>,
+        bool,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+    ) = db
+        .query_row(
+            "SELECT device,account,enabled,cursor,last_sync,blocked FROM sync_state WHERE row=1",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .map_err(err)?;
+    let (pending, waiting) = db.query_row(
+        "SELECT (SELECT count(*) FROM sync_dirty)+(SELECT count(*) FROM sync_outbox WHERE uploaded=0),
+                (SELECT count(*) FROM sync_inbox)",
+        [], |r| Ok((r.get(0)?,r.get(1)?)),
+    ).map_err(err)?;
+    let progress = clock(db)?;
+    let ack: Option<String> = db
+        .query_row("SELECT ack FROM sync_state WHERE row=1", [], |r| r.get(0))
+        .map_err(err)?;
+    let ack = ack.as_deref().map(decode::<Ack>).transpose()?;
+    let mut peers = Vec::new();
+    let mut stmt = db
+        .prepare("SELECT device,progress,digest,at FROM sync_peers ORDER BY at DESC")
+        .map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        let peer_progress = decode(&row.get::<_, String>(1).map_err(err)?)?;
+        let digest = row.get::<_, String>(2).map_err(err)?;
+        let matches = ack
+            .as_ref()
+            .filter(|ack| ack.progress == peer_progress && ack.progress == progress)
+            .map(|ack| ack.digest == digest);
+        peers.push(Peer {
+            device: row.get(0).map_err(err)?,
+            progress: peer_progress,
+            matches,
+            at: row.get(3).map_err(err)?,
+        });
+    }
+    Ok(State {
+        device,
+        connected: account.is_some(),
+        account,
+        enabled,
+        cursor,
+        last_sync,
+        blocked,
+        pending,
+        waiting,
+        progress,
+        peers,
+    })
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Ack {
+    pub version: u8,
+    pub device: String,
+    pub revision: i64,
+    pub progress: Clock,
+    pub digest: String,
+    pub at: i64,
+}
+
+pub(super) fn make_ack(db: &Connection) -> Result<Option<Ack>> {
+    let (device, previous): (String, Option<String>) = db
+        .query_row("SELECT device,ack FROM sync_state WHERE row=1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .map_err(err)?;
+    let progress = clock(db)?;
+    let previous = previous.as_deref().map(decode::<Ack>).transpose()?;
+    if previous
+        .as_ref()
+        .is_some_and(|ack| ack.progress == progress)
+    {
+        return Ok(None);
+    }
+    let mut digest = Sha256::new();
+    let mut stmt = db.prepare("SELECT kind,entity,item,field,claims FROM sync_registers ORDER BY kind,entity,item,field").map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        for i in 0..5 {
+            let part = row
+                .get_ref(i)
+                .map_err(err)?
+                .as_str()
+                .map_err(err)?
+                .as_bytes();
+            digest.update((part.len() as u64).to_be_bytes());
+            digest.update(part);
+        }
+    }
+    Ok(Some(Ack {
+        version: VERSION,
+        device,
+        revision: previous.map_or(1, |ack| ack.revision + 1),
+        progress,
+        digest: format!("{:x}", digest.finalize()),
+        at: crate::persistence::now(),
+    }))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Conflict {
+    pub key: Entity,
+    pub field: String,
+    pub choices: Vec<Value>,
+}
+
+pub(super) fn conflicts(db: &Connection) -> Result<Vec<Conflict>> {
+    let mut stmt = db
+        .prepare(
+            "SELECT r.entity,r.field,r.claims,e.claims FROM sync_registers r JOIN sync_registers e
+         ON e.kind=r.kind AND e.entity=r.entity AND e.item=r.item AND e.field='exists'
+         WHERE r.kind='track' AND r.field IN ('titles','artists','context','album')
+           AND json_array_length(r.claims)>1 ORDER BY r.entity,r.field",
+        )
+        .map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    let mut conflicts = Vec::new();
+    while let Some(row) = rows.next().map_err(err)? {
+        let exists = decode::<Vec<Claim>>(&row.get::<_, String>(3).map_err(err)?)?;
+        let scopes = live_scopes(&Registers::from([("exists".into(), exists)]));
+        let claims = decode::<Vec<Claim>>(&row.get::<_, String>(2).map_err(err)?)?;
+        let mut choices = Vec::new();
+        for claim in claims {
+            if claim.field.manual
+                && scopes.contains(&claim.field.scope[0])
+                && !choices.contains(&claim.field.value)
+            {
+                choices.push(claim.field.value);
+            }
+        }
+        if choices.len() > 1 {
+            conflicts.push(Conflict {
+                key: Entity::new("track", &row.get::<_, String>(0).map_err(err)?, ""),
+                field: row.get(1).map_err(err)?,
+                choices,
+            });
+        }
+    }
+    Ok(conflicts)
+}
+
+pub(super) fn resolve(
+    catalogue: &Catalogue,
+    key: Entity,
+    field: String,
+    value: Value,
+) -> Result<()> {
+    let mut db = catalogue.connect()?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    while capture_on(&tx)? {}
+    let conflict = conflicts(&tx)?
+        .into_iter()
+        .find(|c| c.key == key && c.field == field && c.choices.contains(&value))
+        .ok_or("The conflict changed. Refresh the list and try again.")?;
+    let token =
+        incarnation(&tx, "track", &key.entity)?.ok_or("The collection entry is unavailable.")?;
+    local_packet(
+        &tx,
+        vec![Patch {
+            key: conflict.key.clone(),
+            field,
+            data: Field {
+                value,
+                scope: vec![token],
+                manual: true,
+            },
+        }],
+    )?;
+    tx.execute("UPDATE sync_state SET applying=1 WHERE row=1", [])
+        .map_err(err)?;
+    project_track(catalogue, &tx, &conflict.key)?;
+    tx.execute("UPDATE sync_state SET applying=0 WHERE row=1", [])
+        .map_err(err)?;
+    tx.commit().map_err(err)
+}
+pub(super) const PREFIX: &str = "resonance-catalogue-v1-";
+
+pub(super) fn batch_name(device: &str, seq: i64) -> String {
+    format!("{PREFIX}batch-{device}-{seq}.json")
+}
+
+pub(super) fn ack_name(device: &str, seq: i64) -> String {
+    format!("{PREFIX}ack-{device}-{seq}.json")
+}
+
+pub(super) fn known_file(db: &Connection, id: &str) -> Result<Option<(String, String)>> {
+    db.query_row(
+        "SELECT name,digest FROM sync_files WHERE id=?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(err)
+}
+
+pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Result<()> {
+    if body.len() > MAX_BODY || !name.starts_with(PREFIX) {
+        return Err("Invalid catalogue sync file.".into());
+    }
+    let digest = hash(body.as_bytes());
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    if let Some(known) = known_file(&tx, id)? {
+        return if known == (name.to_owned(), digest) {
+            Ok(())
+        } else {
+            Err("A previously verified sync file changed on Google Drive.".into())
+        };
+    }
+    if name.starts_with(&format!("{PREFIX}batch-")) {
+        let packet: Packet = decode(body).map_err(|_| "Invalid catalogue sync batch JSON.")?;
+        packet.validate()?;
+        if name != batch_name(&packet.device, packet.seq) {
+            return Err("The Drive filename does not match its catalogue batch.".into());
+        }
+        let progress = clock(&tx)?;
+        if packet.seq <= progress.get(&packet.device).copied().unwrap_or(0) {
+            // The only unstaged repeat can be this device's upload after a lost acknowledgement.
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE seq=?1 AND body=?2)
+                 AND (SELECT device FROM sync_state WHERE row=1)=?3",
+                    params![packet.seq, body, packet.device],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            if !exists {
+                return Err("A new sync file reused an applied catalogue sequence.".into());
+            }
+        } else {
+            tx.execute(
+                "INSERT INTO sync_inbox VALUES(?1,?2,?3)",
+                params![packet.device, packet.seq, body],
+            )
+            .map_err(err)?;
+        }
+    } else if name.starts_with(&format!("{PREFIX}ack-")) {
+        let ack: Ack = decode(body).map_err(|_| "Invalid sync acknowledgement JSON.")?;
+        if ack.version != VERSION
+            || !device_id(&ack.device)
+            || !validate_clock(&ack.progress)
+            || ack.revision <= 0
+            || ack.digest.len() != 64
+            || !ack.digest.bytes().all(|c| c.is_ascii_hexdigit())
+            || ack.at < 0
+            || name != ack_name(&ack.device, ack.revision)
+        {
+            return Err("Invalid sync acknowledgement.".into());
+        }
+        tx.execute(
+            "INSERT INTO sync_peers SELECT ?1,?2,?3,?4,?5 WHERE ?1<>(SELECT device FROM sync_state WHERE row=1)
+             ON CONFLICT(device) DO UPDATE SET revision=excluded.revision,progress=excluded.progress,
+                 digest=excluded.digest,at=excluded.at WHERE excluded.revision>sync_peers.revision",
+            params![ack.device,ack.revision,json!(ack.progress).to_string(),ack.digest,ack.at],
+        ).map_err(err)?;
+    } else {
+        return Err("This sync file format is unsupported.".into());
+    }
+    tx.execute(
+        "INSERT INTO sync_files VALUES(?1,?2,?3)",
+        params![id, name, digest],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn catalogue() -> (std::path::PathBuf, Catalogue) {
+        let root = std::env::temp_dir().join(format!("resonance-sync-{}", uuid::Uuid::new_v4()));
+        let catalogue = Catalogue::new(&root).unwrap();
+        (root, catalogue)
+    }
+
+    fn export(catalogue: &Catalogue) -> Vec<(String, String, String)> {
+        capture(catalogue).unwrap();
+        let db = catalogue.connect().unwrap();
+        let device = state_on(&db).unwrap().device;
+        let mut statement = db
+            .prepare("SELECT seq,body FROM sync_outbox ORDER BY seq")
+            .unwrap();
+        statement
+            .query_map([], |r| {
+                let seq = r.get(0)?;
+                Ok((
+                    format!("{device}-{seq}"),
+                    batch_name(&device, seq),
+                    r.get(1)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    fn receive(catalogue: &Catalogue, files: &[(String, String, String)]) {
+        for (id, name, body) in files {
+            stage(&mut catalogue.connect().unwrap(), id, name, body).unwrap();
+        }
+        apply_ready(catalogue).unwrap();
+    }
+
+    fn track(catalogue: &Catalogue) {
+        let body = json!({"id":"youtube:abcdefghijk","youtubeId":"abcdefghijk","source":"youtube",
+            "title":"Source title","rawTitle":"Source title","artist":"Source artist","album":"Source album",
+            "musicMetadata":true,"duration":120,"filePath":"C:/device-only/file",
+            "coverUrl":"https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"});
+        catalogue
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library,added)
+             VALUES('abcdefghijk',?1,'Source title','Source artist','Source album',120,1,123)",
+                [body.to_string()],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn offline_changes_receive_out_of_order_and_converge_without_echo_or_remote_events() {
+        let (root_a, a) = catalogue();
+        let (root_b, b) = catalogue();
+        track(&a);
+        enroll(&a, "test-account").unwrap();
+        enroll(&b, "test-account").unwrap();
+        let first = export(&a);
+        a.edit_metadata(
+            "abcdefghijk",
+            BTreeMap::from([("album".into(), json!("My album"))]),
+        )
+        .unwrap();
+        let all = export(&a);
+        let before_count: i64 = b
+            .connect()
+            .unwrap()
+            .query_row("SELECT count(*) FROM event_outbox", [], |r| r.get(0))
+            .unwrap();
+        receive(&b, &all[1..]);
+        assert_eq!(state_on(&b.connect().unwrap()).unwrap().waiting, 1);
+        drop(b);
+        let b = Catalogue::new(&root_b).unwrap();
+        receive(&b, &first);
+        receive(&b, &all);
+        assert!(export(&b).is_empty());
+        let after_count: i64 = b
+            .connect()
+            .unwrap()
+            .query_row("SELECT count(*) FROM event_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(before_count, after_count);
+        let track: Track = decode(
+            &b.connect()
+                .unwrap()
+                .query_row(
+                    "SELECT json FROM tracks WHERE youtube_id='abcdefghijk'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(track.album.as_deref(), Some("My album"));
+        assert!(track.file_path.is_none());
+        assert_eq!(
+            make_ack(&a.connect().unwrap()).unwrap().unwrap().digest,
+            make_ack(&b.connect().unwrap()).unwrap().unwrap().digest
+        );
+        assert!(enroll(&a, "another-account").is_err());
+        drop((a, b));
+        fs::remove_dir_all(root_a).unwrap();
+        fs::remove_dir_all(root_b).unwrap();
+    }
+
+    #[test]
+    fn concurrent_manual_conflict_resolution_and_removal_are_durable() {
+        let (root_a, a) = catalogue();
+        let (root_b, b) = catalogue();
+        track(&a);
+        enroll(&a, "account").unwrap();
+        enroll(&b, "account").unwrap();
+        receive(&b, &export(&a));
+        for (catalogue, album) in [(&a, "Alpha"), (&b, "Beta")] {
+            catalogue
+                .edit_metadata(
+                    "abcdefghijk",
+                    BTreeMap::from([("album".into(), json!(album))]),
+                )
+                .unwrap();
+        }
+        let left = export(&a);
+        let right = export(&b);
+        receive(&a, &right);
+        receive(&b, &left[1..]);
+        for catalogue in [&a, &b] {
+            let list = conflicts(&catalogue.connect().unwrap()).unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].choices.len(), 2);
+        }
+        resolve(
+            &a,
+            Entity::new("track", "abcdefghijk", ""),
+            "album".into(),
+            json!("Beta"),
+        )
+        .unwrap();
+        receive(&b, &export(&a)[2..]);
+        assert!(conflicts(&b.connect().unwrap()).unwrap().is_empty());
+        a.connect()
+            .unwrap()
+            .execute_batch(
+                "UPDATE tracks SET in_library=0,removed=1 WHERE youtube_id='abcdefghijk'",
+            )
+            .unwrap();
+        b.connect()
+            .unwrap()
+            .execute_batch("UPDATE tracks SET favorite=1 WHERE youtube_id='abcdefghijk'")
+            .unwrap();
+        let left = export(&a);
+        let right = export(&b);
+        receive(&a, &right[1..]);
+        receive(&b, &left[3..]);
+        for catalogue in [&a, &b] {
+            let active: bool = catalogue
+                .connect()
+                .unwrap()
+                .query_row(
+                    "SELECT in_library FROM tracks WHERE youtube_id='abcdefghijk'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(!active);
+        }
+        drop((a, b));
+        fs::remove_dir_all(root_a).unwrap();
+        fs::remove_dir_all(root_b).unwrap();
+    }
+}

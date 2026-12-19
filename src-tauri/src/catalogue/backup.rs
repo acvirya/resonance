@@ -50,7 +50,7 @@ pub struct Summary {
     pub tracks: usize,
     pub playlists: usize,
 }
-fn portable(track: Track) -> Result<Track> {
+pub(crate) fn portable(track: Track) -> Result<Track> {
     let mut track = canonical(track)?;
     track.is_favorite = None;
     track.play_count = None;
@@ -70,7 +70,7 @@ fn portable(track: Track) -> Result<Track> {
     });
     Ok(track)
 }
-fn valid_cover(cover: &Option<serde_json::Value>) -> bool {
+pub(crate) fn valid_cover(cover: &Option<serde_json::Value>) -> bool {
     cover.as_ref().is_none_or(|v| {
         let icons = [
             "music",

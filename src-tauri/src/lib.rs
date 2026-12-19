@@ -3,6 +3,7 @@ mod android;
 mod audio_features;
 pub mod catalogue;
 pub mod catalogue_actions;
+mod catalogue_sync;
 #[cfg(desktop)]
 pub mod desktop;
 pub mod diagnostics;

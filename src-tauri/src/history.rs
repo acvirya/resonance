@@ -209,7 +209,13 @@ pub fn finish(db: &Connection) -> Result<()> {
 impl Catalogue {
     pub fn undo_history(&self) -> Result<Vec<Change>> {
         let db = self.connect()?;
-        let mut statement = db.prepare("SELECT id,label,created FROM undo_events WHERE created>=?1 ORDER BY rowid DESC LIMIT 50").map_err(err)?;
+        let mut statement = db
+            .prepare(
+                "SELECT id,label,created FROM undo_events WHERE created>=?1
+            AND id NOT IN (SELECT event_id FROM sync_undo_blocked)
+            ORDER BY rowid DESC LIMIT 50",
+            )
+            .map_err(err)?;
         statement
             .query_map([now() - 86_400_000], |r| {
                 Ok(Change {
@@ -233,7 +239,8 @@ impl Catalogue {
                 .map_err(err)?;
             let latest: Option<String> = plan
                 .query_row(
-                    "SELECT id FROM undo_events WHERE created>=?1 ORDER BY rowid DESC LIMIT 1",
+                    "SELECT id FROM undo_events WHERE created>=?1
+                     AND id NOT IN (SELECT event_id FROM sync_undo_blocked) ORDER BY rowid DESC LIMIT 1",
                     [now() - 86_400_000],
                     |r| r.get(0),
                 )
@@ -263,7 +270,8 @@ impl Catalogue {
                 .map_err(err)?;
             let latest: Option<String> = tx
                 .query_row(
-                    "SELECT id FROM undo_events WHERE created>=?1 ORDER BY rowid DESC LIMIT 1",
+                    "SELECT id FROM undo_events WHERE created>=?1
+                     AND id NOT IN (SELECT event_id FROM sync_undo_blocked) ORDER BY rowid DESC LIMIT 1",
                     [now() - 86_400_000],
                     |r| r.get(0),
                 )

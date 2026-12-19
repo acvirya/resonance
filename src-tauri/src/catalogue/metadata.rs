@@ -174,6 +174,91 @@ fn project(track: &mut Track, metadata: TrackMetadata) {
         (metadata.manual.any() || metadata.extraction_id.is_some()).then_some(metadata);
 }
 
+/// Split the source snapshot from overrides so concurrent edits to different fields merge.
+pub(crate) fn sync_fields(track: &Track) -> (Track, Vec<(&'static str, serde_json::Value, bool)>) {
+    use serde_json::json;
+    let mut source = track.clone();
+    let Some(metadata) = source.metadata.take() else {
+        return (source, Vec::new());
+    };
+    let album = source.album.clone();
+    source.title = metadata.source.title;
+    source.artist = metadata.source.artist;
+    source.album = metadata.source.album.flatten();
+    let fields = vec![
+        (
+            "titles",
+            json!(metadata.fields.titles),
+            metadata.manual.titles,
+        ),
+        (
+            "artists",
+            json!(metadata.fields.artists),
+            metadata.manual.artists,
+        ),
+        (
+            "context",
+            json!(metadata.fields.context_description),
+            metadata.manual.context_description,
+        ),
+        (
+            "album",
+            if metadata.manual.album {
+                json!(album)
+            } else {
+                serde_json::Value::Null
+            },
+            metadata.manual.album,
+        ),
+        ("extraction", json!(metadata.extraction_id), false),
+    ];
+    (source, fields)
+}
+
+pub(crate) fn apply_sync_fields(
+    track: &mut Track,
+    fields: impl IntoIterator<Item = (String, serde_json::Value, bool)>,
+) -> Result<()> {
+    let mut metadata = metadata_for(track);
+    for (field, value, manual) in fields {
+        match field.as_str() {
+            "titles" => {
+                metadata.fields.titles =
+                    normalize_titles(serde_json::from_value(value).map_err(err)?);
+                metadata.manual.titles = manual;
+            }
+            "artists" => {
+                metadata.fields.artists =
+                    normalize_artists(serde_json::from_value(value).map_err(err)?);
+                metadata.manual.artists = manual;
+            }
+            "context" => {
+                let value: Option<String> = serde_json::from_value(value).map_err(err)?;
+                metadata.fields.context_description = value.and_then(|v| clean(&v, 4000));
+                metadata.manual.context_description = manual;
+            }
+            "album" if manual => {
+                let value: Option<String> = serde_json::from_value(value).map_err(err)?;
+                track.album = value.and_then(|v| clean(&v, 300));
+                metadata.manual.album = true;
+            }
+            "extraction" => {
+                metadata.extraction_id = serde_json::from_value(value).map_err(err)?;
+            }
+            _ => {}
+        }
+    }
+    if metadata.manual.any()
+        || metadata.extraction_id.is_some()
+        || !metadata.fields.titles.is_empty()
+        || !metadata.fields.artists.is_empty()
+        || metadata.fields.context_description.is_some()
+    {
+        project(track, metadata);
+    }
+    Ok(())
+}
+
 pub(crate) fn manual_edit(track: &mut Track, requested: Track) -> Result<()> {
     let mut metadata = metadata_for(track);
     let title = requested.title.trim();
