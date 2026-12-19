@@ -21,7 +21,7 @@ The pilot ran on a Samsung Galaxy A35 with Android 16 (API 36).
 | New download | An uncached 16-second track was downloaded and published to managed storage. It appeared in Downloaded and played when the WebView reported an offline connection. The test simulated the WebView's offline signal while leaving the device network available. |
 | Android Back | With the queue open over the full player, the first Back closed the drawer, the second closed the full player, and the third returned to Library. |
 | Screen-off playback | When the first downloaded track ended, the second downloaded track started and advanced with the device screen off. Repeat One restarted the sample with the screen off. |
-| Background media controls | Android registered the media session and posted a foreground media notification. Android media commands paused, resumed, and moved backward and forward while the screen was off. |
+| Background media controls | Android registered the media session and posted a foreground media notification. The smoke test checks that the service stays in the foreground after pausing for 16 seconds with the screen off. Android media commands must resume and move backward and forward without reporting a media control error. |
 
 The release manifest was checked for loopback audio access. A signed release and sync still need device testing.
 
@@ -50,7 +50,9 @@ node tools/android/device-smoke.mjs --count 4740 --sample SAMPLE_VIDEO_ID --resu
 node tools/android/device-smoke.mjs --count 4740 --online --download SHORT_COLLECTIONS_VIDEO_ID
 ```
 
-With the debug app running in the foreground on an unlocked device, pass the YouTube IDs of two downloaded tracks. Use a short first track so the playback test can wait for its natural end. The test replaces the debug playback queue and turns the screen off. Wake the device afterward and unlock it if prompted. Add `--back-only` to test navigation without turning the screen off.
+With the debug app running in the foreground on an unlocked device, pass the YouTube IDs of two downloaded tracks. Use a short first track so the playback test can wait for its natural end. The test replaces the debug playback queue and turns the screen off. Wake the device afterward and unlock it if prompted. Use `--back-only` for navigation or `--foreground-only` for the screen-off pause and resume check.
+
+Paused playback controls remain available for up to ten minutes. Dismissing the paused controls, clearing the queue, or removing the app from Recents ends the foreground session sooner. After the session ends, resume from the app to show the controls again.
 
 ```powershell
 node tools/android/playback-smoke.mjs SHORT_DOWNLOADED_VIDEO_ID NEXT_DOWNLOADED_VIDEO_ID

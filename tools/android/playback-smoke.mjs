@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 
 const [sampleId, nextId] = process.argv.slice(2);
 const backOnly = process.argv.includes('--back-only');
 const playbackOnly = process.argv.includes('--playback-only');
+const foregroundOnly = process.argv.includes('--foreground-only');
 assert.ok(sampleId && nextId && sampleId !== nextId, 'Pass two downloaded YouTube IDs');
 const pkg = 'com.virya.tauri_app.debug';
 const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', timeout: 10000 }).trim();
 const key = (value) => adb('shell', 'input', 'keyevent', 'KEYCODE_' + value);
 const dispatch = (action) => adb('shell', 'cmd', 'media_session', 'dispatch', action);
+const isForeground = () => /isForeground=true/.test(
+  adb('shell', 'dumpsys', 'activity', 'services', pkg + '/com.virya.tauri_app.PlaybackControlsService'),
+);
 const pid = adb('shell', 'pidof', pkg);
 assert.match(pid, /^\d+$/);
 const port = adb('forward', 'tcp:0', 'localabstract:webview_devtools_remote_' + pid);
@@ -32,10 +37,15 @@ try {
   assert.ok(sample?.downloaded && next?.downloaded, 'Fixtures must both be downloaded');
   await page.goto(new URL('/library', page.url()).href);
   await page.getByRole('link', { name: 'Downloads' }).click();
+  await expect(page).toHaveURL(/\/downloads$/);
   const originalUrl = page.url();
   await page.evaluate(() => {
     const play = HTMLMediaElement.prototype.play;
     window.smokeEnded = 0;
+    window.smokeMediaErrors = [];
+    window.addEventListener('resonance:media-error', (event) => {
+      window.smokeMediaErrors.push(event.detail.message);
+    });
     HTMLMediaElement.prototype.play = function () {
       window.smokeAudio = this;
       if (!this.smokeInstrumented) {
@@ -95,7 +105,7 @@ try {
     }, fraction);
   }
   await repeat('off');
-  if (!playbackOnly) {
+  if (!playbackOnly && !foregroundOnly) {
     await expanded.getByRole('button', { name: 'Toggle Queue' }).click();
     await expect(drawer).toBeFocused();
     key('BACK');
@@ -116,11 +126,11 @@ try {
 
   async function testLockedPlayback() {
     await openExpanded();
-    await seek(0.6);
+    await seek(0);
     await expanded.getByRole('button', { name: 'Play', exact: true }).click();
     await expanded.getByRole('button', { name: 'Close full player' }).click();
     await expect.poll(() => adb('shell', 'cmd', 'media_session', 'list-sessions')).toContain(pkg);
-    assert.match(adb('shell', 'dumpsys', 'activity', 'services', pkg), /isForeground=true/);
+    await expect.poll(isForeground).toBe(true);
     assert.ok(
       adb('shell', 'dumpsys notification | grep -F pkg=' + pkg)
         .split('\n')
@@ -132,22 +142,34 @@ try {
     await expect
       .poll(() => adb('shell', 'dumpsys power | grep mWakefulness='))
       .toMatch(/=(Asleep|Dozing)$/);
-    await expect(title(next)).toHaveCount(1, { timeout: 25000 });
-    await expect
-      .poll(async () => (await audio()).position, { timeout: 12000 })
-      .toBeGreaterThan(0.5);
-    assert.ok((await audio()).ended >= 1);
     dispatch('pause');
     await expect.poll(async () => (await audio()).paused).toBe(true);
+    await expect(player.getByRole('button', { name: 'Play', exact: true })).toHaveCount(1);
+    assert.ok(isForeground(), 'Playback service stays foreground when paused');
+    await delay(16000);
+    assert.ok(isForeground(), 'Playback service is still foreground after a background pause');
+    const pausedAt = (await audio()).position;
     dispatch('play');
     await expect.poll(async () => (await audio()).paused).toBe(false);
+    await expect.poll(async () => (await audio()).position).toBeGreaterThan(pausedAt + 0.3);
+    assert.deepEqual(await page.evaluate(() => window.smokeMediaErrors), []);
+    console.log('Screen off: Android paused and resumed after 16 seconds while the service stayed foreground');
+    if (foregroundOnly) {
+      dispatch('pause');
+      return;
+    }
+
+    await openButton.evaluate((element) => element.click());
+    await seek(0.6);
+    await expanded.getByRole('button', { name: 'Close full player' }).evaluate((element) => element.click());
+    await expect(title(next)).toHaveCount(1, { timeout: 25000 });
+    await expect.poll(async () => (await audio()).position).toBeGreaterThan(0.5);
+    assert.ok((await audio()).ended >= 1);
     dispatch('previous');
     await expect(title(sample)).toHaveCount(1);
     dispatch('next');
     await expect(title(next)).toHaveCount(1);
-    console.log(
-      'Screen off: natural downloaded transition and Android pause/play/previous/next passed',
-    );
+    console.log('Screen off: natural downloaded transition and Android previous/next passed');
 
     dispatch('previous');
     await expect(title(sample)).toHaveCount(1);
@@ -166,6 +188,7 @@ try {
     await expanded
       .getByRole('button', { name: 'Close full player' })
       .evaluate((element) => element.click());
+    assert.deepEqual(await page.evaluate(() => window.smokeMediaErrors), []);
   }
 } finally {
   if (slept) {

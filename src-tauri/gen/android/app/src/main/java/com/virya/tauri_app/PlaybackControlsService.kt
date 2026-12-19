@@ -12,7 +12,10 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 
@@ -21,6 +24,8 @@ class PlaybackControlsService : Service() {
     private lateinit var notifications: NotificationManager
     private var foreground = false
     private var snapshot: MediaSnapshot? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val pauseTimeout = Runnable { dismissPaused() }
 
     override fun onCreate() {
         super.onCreate()
@@ -39,6 +44,9 @@ class PlaybackControlsService : Service() {
                 override fun onSkipToPrevious() = AndroidPlaybackControls.control("previous")
                 override fun onSeekTo(pos: Long) = AndroidPlaybackControls.control("seek", pos)
                 override fun onStop() = AndroidPlaybackControls.control("pause")
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    if (action == DISMISS) dismissPaused()
+                }
             })
             isActive = true
         }
@@ -48,11 +56,17 @@ class PlaybackControlsService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action == START) {
-            val current = pending
+            val launch = pending
             pending = null
-            if (current == null) stopSelf() else update(current, starting = true)
+            if (launch == null) {
+                stopSelf()
+            } else {
+                // A clear can arrive before Android delivers START. Complete the foreground start before stopping.
+                update(launch.notification, starting = true)
+                if (launch.cancelled) stopSelf()
+            }
         } else if (action == DISMISS) {
-            if (snapshot?.active != true) stopSelf()
+            dismissPaused()
         } else if (snapshot != null && action in listOf("play", "pause", "previous", "next")) {
             AndroidPlaybackControls.control(action!!)
         } else if (snapshot == null) {
@@ -82,13 +96,12 @@ class PlaybackControlsService : Service() {
         val actions = PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
             PlaybackState.ACTION_SKIP_TO_NEXT
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(if (state.duration > 0) actions or PlaybackState.ACTION_SEEK_TO else actions)
-                .setState(playbackState, state.position, if (state.state == "playing") 1f else 0f,
-                    SystemClock.elapsedRealtime())
-                .build(),
-        )
+        val controls = PlaybackState.Builder()
+            .setActions(if (state.duration > 0) actions or PlaybackState.ACTION_SEEK_TO else actions)
+            .setState(playbackState, state.position, if (state.state == "playing") 1f else 0f,
+                SystemClock.elapsedRealtime())
+        if (!state.active) controls.addCustomAction(DISMISS, DISMISS_LABEL, DISMISS_ICON)
+        session.setPlaybackState(controls.build())
         if ((state.active || starting) && !foreground) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -102,21 +115,26 @@ class PlaybackControlsService : Service() {
                 stopSelf()
                 return
             }
-        }
-        if (!state.active && foreground) {
-            stopForeground(STOP_FOREGROUND_DETACH)
-            foreground = false
-            notifications.notify(NOTIFICATION, notification(state))
         } else if (changed || old?.state != state.state) {
             notifications.notify(NOTIFICATION, notification(state))
         }
+        // Keep the existing foreground session resumable while Android blocks background starts.
+        if (state.active && old?.active == false) {
+            handler.removeCallbacks(pauseTimeout)
+        } else if (!state.active && old?.active != false) {
+            handler.postDelayed(pauseTimeout, PAUSE_TIMEOUT_MS)
+        }
+    }
+
+    private fun dismissPaused() {
+        if (snapshot?.active != true) stopSelf()
     }
 
     @Suppress("DEPRECATION")
     private fun notification(state: MediaSnapshot): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, CHANNEL) else Notification.Builder(this)
-        return builder
+        builder
             .setSmallIcon(R.drawable.ic_playback_notification)
             .setContentTitle(state.title)
             .setContentText(state.artist)
@@ -130,7 +148,8 @@ class PlaybackControlsService : Service() {
                 else button(android.R.drawable.ic_media_play, "Play", "play", 3))
             .addAction(button(android.R.drawable.ic_media_next, "Next", "next", 4))
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
-            .build()
+        if (!state.active) builder.addAction(button(DISMISS_ICON, DISMISS_LABEL, DISMISS, 5))
+        return builder.build()
     }
 
     private fun button(icon: Int, title: String, control: String, request: Int): Notification.Action =
@@ -151,6 +170,7 @@ class PlaybackControlsService : Service() {
 
     override fun onDestroy() {
         if (running === this) running = null
+        handler.removeCallbacks(pauseTimeout)
         session.release()
         notifications.cancel(NOTIFICATION)
         super.onDestroy()
@@ -163,30 +183,41 @@ class PlaybackControlsService : Service() {
         private const val NOTIFICATION = 1207
         private const val START = "start-playback-controls"
         private const val DISMISS = "dismiss-playback-controls"
+        private const val DISMISS_LABEL = "Dismiss playback controls"
+        private const val DISMISS_ICON = android.R.drawable.ic_menu_close_clear_cancel
+        private const val PAUSE_TIMEOUT_MS = 10 * 60 * 1000L
         private var running: PlaybackControlsService? = null
-        private var pending: MediaSnapshot? = null
+        private var pending: PendingPlaybackStart? = null
 
         internal fun publish(context: Context, state: MediaSnapshot?) {
+            val launch = pending
             val service = running
-            if (state == null) {
-                pending = null
+            if (launch != null) {
+                pending = launch.copy(latest = state)
+            } else if (state == null) {
                 service?.stopSelf()
             } else if (service != null) {
                 service.update(state)
-            } else if (state.active || pending != null) {
-                val starting = pending != null
-                pending = state
-                if (!starting) {
-                    try {
-                        ContextCompat.startForegroundService(
-                            context, Intent(context, PlaybackControlsService::class.java).setAction(START),
-                        )
-                    } catch (error: RuntimeException) {
-                        pending = null
-                        AndroidPlaybackControls.reportError(error.message ?: "Android could not start playback controls")
-                    }
+            } else if (state.active) {
+                pending = PendingPlaybackStart(state)
+                try {
+                    ContextCompat.startForegroundService(
+                        context, Intent(context, PlaybackControlsService::class.java).setAction(START),
+                    )
+                } catch (error: RuntimeException) {
+                    pending = null
+                    AndroidPlaybackControls.reportError(error.message ?: "Android could not start playback controls")
                 }
             }
         }
     }
+}
+
+internal data class PendingPlaybackStart(
+    private val initial: MediaSnapshot,
+    val latest: MediaSnapshot? = initial,
+) {
+    // The start still needs a foreground notification if the track was cleared before START arrived.
+    val notification: MediaSnapshot get() = latest ?: initial.copy(state = "paused")
+    val cancelled: Boolean get() = latest == null
 }

@@ -1,7 +1,6 @@
 package com.virya.tauri_app
 
 import android.content.Context
-import android.content.Intent
 import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
@@ -43,7 +42,7 @@ internal object AndroidPlaybackControls {
     fun detach(context: Context) {
         if (view.get()?.context !== context) return
         view.clear()
-        context.stopService(Intent(context, PlaybackControlsService::class.java))
+        PlaybackControlsService.publish(context, null)
     }
 
     fun control(action: String, position: Long? = null) {
