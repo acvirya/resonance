@@ -41,7 +41,7 @@ for (const width of [320, 1440]) {
 
     await page.getByRole('button', { name: 'Recommendation System', exact: true }).click();
     const offline = page.getByRole('switch', { name: 'Enable Offline Recommendations' });
-    await expect(offline).toHaveAccessibleDescription(/build Up Next locally/);
+    await expect(offline).toHaveAccessibleDescription(/Home mixes and the Offline mode in Up Next/);
     if (width > 320) {
       const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
       await expect(gpu).toHaveAccessibleDescription(/GPU extraction requires/);
