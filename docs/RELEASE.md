@@ -33,6 +33,20 @@ Untuk staging, letakkan manifest dan paket di HTTPS yang dapat dibaca oleh aplik
 
 Cadangkan katalog lewat **Settings → General → Export catalogue**. Pemulihan portabel memakai **Import catalogue**, lalu pratinjau **Restore catalogue**. Paket updater mengganti executable dan extractor. Untuk memakai kembali database pra-migrasi, tutup aplikasi dan pulihkan snapshot yang cocok dari `music-library/data/backups`. Simpan salinan profil saat ini sebelum mengganti database. Catat hasil media keys, sleep, dan pemulihan setelah OS restart secara terpisah dari tes browser. [Panduan pengembangan](DEVELOPMENT.md) · [Uji Android](ANDROID_PILOT.md) · [Rancangan dan hasil uji Sync](CATALOGUE_SYNC_PLAN.md)
 
+## Hasil uji kandidat lokal
+
+Kandidat `0.1.2-rc.1` dibangun dan diuji pada 20 Desember 2026 dengan profil terpisah dan kunci penandatanganan khusus pengujian. Versi kandidat berasal dari konfigurasi build lokal. Artefak dan `SHA256SUMS.txt` tersedia di `.svelte-kit/release-candidate/`. Gunakan artefak ini untuk pengujian lokal. [Uji Android sebelumnya](ANDROID_PILOT.md)
+
+| Area | Hasil |
+| --- | --- |
+| Windows x64 (NSIS) | Pemasangan dan startup di profil terpisah lulus. Ketiga alat bawaan terdeteksi. Pencarian YouTube, pemutaran WebView2 dengan cache dimatikan, download, serta pemulihan queue dan pemutaran file unduhan setelah restart lulus. Kondisi offline disimulasikan di WebView2. Uji IPC untuk ekspor, pratinjau, Undo, restore, dan backup otomatis juga lulus. Menutup jendela ke tray mempertahankan proses aplikasi. |
+| Android ARM64 | APK rilis dengan identitas uji dipasang pada Galaxy A35 dengan Android 16. Pencarian, startup playback untuk trek berdurasi 29 menit, daftar Radio, dan navigasi Back yang menutup Queue Drawer lulus. Notifikasi kontrol media terdaftar dan posisi playback terus maju saat layar mati. Aksi play dan pause melalui Android MediaSession juga lulus di latar belakang dan setelah layar dimatikan. APK dengan ID distribusi dibangun ulang dan lulus verifikasi tanda tangan uji, penyertaan lisensi, serta alignment ZIP dan ELF 16 KB. |
+| Pemeriksaan otomatis | Svelte check lulus. Tes tool 14 lulus, unit 346 lulus, browser 252 lulus dan 3 dilewati, Rust 246 lulus dan 10 diabaikan, serta tes generator aturan jaringan Android 3 lulus. Uji kegagalan penyimpanan menggunakan injeksi ENOSPC. |
+
+Build rilis Android kini menyertakan aturan akses loopback untuk audio lokal bersama daftar domain pemeriksaan pencabutan sertifikat dari verifier TLS. Sampel streaming yang sebelumnya gagal dapat diputar setelah perbaikan. Sampel lain masih mengembalikan kesalahan ekstraksi atau HTTP 403. Status jeda retry dan pembatalan download terverifikasi pada perangkat. [Catatan rilis rustls-platform-verifier](https://github.com/rustls/rustls-platform-verifier/releases)
+
+Windows masih memerlukan Authenticode produksi, smoke test upgrade dan rollback melalui kanal HTTPS staging, serta uji membuka kembali dari tray, media keys fisik, pergantian output, sleep, dan sesi panjang. Di Android, lanjutkan dengan download sampai selesai, pemutaran offline setelah restart, pergantian jaringan, perpindahan trek saat layar terkunci, dan upgrade dengan sertifikat yang sama. Untuk Drive Sync rilis, gunakan OAuth Desktop dan Android yang sesuai dengan paket bertanda tangan produksi dan ulangi pengujian dua perangkat.
+
 ## Pemeriksaan sebelum publikasi
 
 - Tinjau jalur distribusi dan fungsi streaming serta download YouTube terhadap ketentuan layanan yang berlaku. Tentukan fungsi dan izin yang mendukung jalur rilis yang dipilih. [YouTube Terms of Service](https://www.youtube.com/t/terms)
