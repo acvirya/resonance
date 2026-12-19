@@ -14,6 +14,18 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val releaseSigning = listOf(
+    "RESONANCE_ANDROID_KEYSTORE",
+    "RESONANCE_ANDROID_STORE_PASSWORD",
+    "RESONANCE_ANDROID_KEY_ALIAS",
+    "RESONANCE_ANDROID_KEY_PASSWORD",
+).associateWith { providers.environmentVariable(it).orNull?.takeIf(String::isNotBlank) }
+val hasReleaseSigning = releaseSigning.values.any { it != null }
+if (hasReleaseSigning) {
+    val missing = releaseSigning.filterValues { it == null }.keys
+    require(missing.isEmpty()) { "Incomplete Android release signing: ${missing.joinToString()}" }
+}
+
 // The Kotlin verifier must match the native crate selected by Cargo.
 val rustlsAndroidVersion = providers.fileContents(layout.projectDirectory.file("../../../Cargo.lock")).asText.map { lockfile ->
     Regex("""(?m)^name = "rustls-platform-verifier-android"\r?\nversion = "([^"]+)"""")
@@ -48,6 +60,15 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    if (hasReleaseSigning) {
+        signingConfigs.create("resonanceRelease") {
+            storeFile = file(releaseSigning.getValue("RESONANCE_ANDROID_KEYSTORE")!!)
+            require(storeFile?.isFile == true) { "Android release keystore file is missing" }
+            storePassword = releaseSigning.getValue("RESONANCE_ANDROID_STORE_PASSWORD")
+            keyAlias = releaseSigning.getValue("RESONANCE_ANDROID_KEY_ALIAS")
+            keyPassword = releaseSigning.getValue("RESONANCE_ANDROID_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".debug"
@@ -62,6 +83,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("resonanceRelease")
             optimization {
                enable = true
             }
