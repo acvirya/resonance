@@ -1,6 +1,6 @@
 # Rencana sinkronisasi katalog
 
-**Status** — Persiapan kredensial uji. Integrasi OAuth dan sinkronisasi belum diimplementasikan.
+**Status** — Kredensial Windows dan Android untuk pilot telah diperiksa. Otorisasi Windows dan akses baca `appDataFolder` terverifikasi melalui probe lokal. Uji otorisasi native Android dan pertukaran berkas lintas perangkat masih tertunda.
 
 ## Cakupan pertama
 
@@ -50,7 +50,9 @@ Pertahankan batch pada rilis pertama. Pemangkasan memerlukan snapshot terverifik
 ## Milestone dan verifikasi
 
 - [x] Verifikasi package dan SHA-1 dari APK debug yang terpasang pada perangkat pilot.
-- [ ] Buat proyek dan client OAuth. Uji Windows dan Android dengan akun yang sama. Tulis berkas uji kecil dari Windows, baca dari Android, dan coba arah sebaliknya. Verifikasi penemuan perubahan dengan cursor, upload ulang, pembaruan token, dan penolakan izin.
+- [x] Verifikasi bahwa ekspor client Desktop dan Android memakai ID berbeda dalam proyek Google Cloud yang sama. Ekspor Android tidak memuat package atau SHA-1. Konfigurasi tersebut diuji melalui persetujuan Android.
+- [x] Uji consent di browser Windows, pertukaran kode OAuth, dan permintaan baca Drive `appDataFolder`.
+- [ ] Uji consent native Android dengan akun Google yang sama. Tulis berkas uji kecil dari Windows, baca dari Android, dan coba arah sebaliknya. Verifikasi penemuan perubahan dengan cursor, upload ulang, pembaruan token, dan penolakan izin.
 - [ ] Uji inti Catalogue Sync dengan Drive tiruan. Jalankan pengujian unit untuk aturan penggabungan dan pengujian integrasi untuk batch terbalik, duplikat, dua perangkat offline, database penuh, dan restart di tengah penerapan.
 - [ ] Tambahkan koneksi di Settings, preview penggabungan awal, progres per perangkat, dan pemulihan. Uji perubahan massal dan respons UI pada katalog besar di Windows dan Android.
 
