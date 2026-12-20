@@ -19,6 +19,7 @@ const productName = 'Resonance Updater Test';
 const thumbprint = process.env.RESONANCE_WINDOWS_CERTIFICATE_THUMBPRINT;
 const signing = thumbprint ? { thumbprint, selfSigned: true } : undefined;
 const channelCli = resolve('tools/releases/channel.mjs');
+let signedBuildStarted = false;
 
 function run(executable, args, options) {
   const result = spawnSync(executable, args, { stdio: 'inherit', ...options });
@@ -115,6 +116,7 @@ try {
         productName,
       }),
     );
+    signedBuildStarted = Boolean(signing);
     run(
       process.execPath,
       [
@@ -149,8 +151,13 @@ try {
       { env: { ...env, RESONANCE_UPDATE_ENDPOINT: channel + '/latest.json' } },
     );
   }
-  console.log(`node tools/releases/windows-updater-smoke.mjs "${directory}"`);
 } finally {
   await rm(caKey, { force: true });
   await rm(signingKey, { force: true });
+  if (signedBuildStarted) {
+    // Tauri signs bundled executables in place. Restore the pinned tools for local development.
+    await rm(resolve('src-tauri/resources/online/ready'), { force: true });
+    run(process.execPath, [resolve('tools/online/prepare.mjs')]);
+  }
 }
+console.log(`node tools/releases/windows-updater-smoke.mjs "${directory}"`);
