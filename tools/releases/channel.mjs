@@ -25,7 +25,7 @@ function stagingFeed(endpoint) {
     throw new Error('The staging feed must end with /latest.json and have no query or fragment');
   return url;
 }
-export function releaseConfig(key, releaseVersion, endpoint) {
+export function releaseConfig(key, releaseVersion, endpoint, signing) {
   const decoded = Buffer.from(key ?? '', 'base64')
     .toString('utf8')
     .trim()
@@ -38,9 +38,20 @@ export function releaseConfig(key, releaseVersion, endpoint) {
     throw new Error('Set RESONANCE_UPDATE_PUBLIC_KEY to the Tauri public key, never a private key');
   const updater = { pubkey: key.trim(), requireSignedVersion: true };
   if (endpoint) updater.endpoints = [stagingFeed(endpoint).href];
+  const bundle = { createUpdaterArtifacts: true, targets: ['nsis'] };
+  if (signing) {
+    const { thumbprint, selfSigned } = signing;
+    if (!/^[0-9A-F]{40}$/i.test(thumbprint ?? ''))
+      throw new Error('A Windows signing certificate thumbprint is required');
+    bundle.windows = { certificateThumbprint: thumbprint, digestAlgorithm: 'sha256' };
+    if (!selfSigned) {
+      bundle.windows.timestampUrl = 'http://timestamp.digicert.com';
+      bundle.windows.tsp = true;
+    }
+  }
   return {
     version: version(releaseVersion),
-    bundle: { createUpdaterArtifacts: true, targets: ['nsis'] },
+    bundle,
     plugins: { updater },
   };
 }
@@ -100,12 +111,15 @@ async function main() {
   const [action, releaseVersion, artifact, baseUrl, output, notesPath] = process.argv.slice(2);
   if (action === 'config') {
     const destination = resolve(artifact ?? '.svelte-kit/release-config.json');
+    const thumbprint = process.env.RESONANCE_WINDOWS_CERTIFICATE_THUMBPRINT;
+    const selfSigned = process.env.RESONANCE_WINDOWS_SELF_SIGNED === 'true';
     await publishJson(
       destination,
       releaseConfig(
         process.env.RESONANCE_UPDATE_PUBLIC_KEY,
         releaseVersion,
         process.env.RESONANCE_UPDATE_ENDPOINT,
+        thumbprint || selfSigned ? { thumbprint, selfSigned } : undefined,
       ),
     );
     console.log(destination);

@@ -27,6 +27,20 @@ test('release configuration requires a public key and enables version-bound sign
   assert.equal(config.bundle.createUpdaterArtifacts, true);
   assert.equal(config.plugins.updater.requireSignedVersion, true);
   assert.equal(config.plugins.updater.pubkey, key);
+  assert.equal(config.bundle.windows, undefined);
+});
+test('Windows signing uses the selected certificate and timestamps issued signatures', () => {
+  const thumbprint = '0123456789abcdef'.repeat(2) + '01234567';
+  const config = (signing) => releaseConfig(key, '1.2.3', undefined, signing).bundle.windows;
+  for (const invalid of [undefined, '', `${thumbprint} `, 'G'.repeat(40)])
+    assert.throws(() => config({ thumbprint: invalid, selfSigned: true }), /thumbprint/);
+  const expected = { certificateThumbprint: thumbprint, digestAlgorithm: 'sha256' };
+  assert.deepEqual(config({ thumbprint, selfSigned: true }), expected);
+  assert.deepEqual(config({ thumbprint }), {
+    ...expected,
+    timestampUrl: 'http://timestamp.digicert.com',
+    tsp: true,
+  });
 });
 test('release tags use matching versions across the build inputs', () => {
   assert.equal(taggedVersion('v1.2.3-rc.1', { app: '1.2.3-rc.1' }), '1.2.3-rc.1');
@@ -76,6 +90,33 @@ test('release manifest rejects unsigned, relabelled and insecure artifacts', () 
       .signature,
     signature,
   );
+});
+
+test('the config CLI writes the self-signed Windows overlay', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'resonance-windows-signing-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = join(root, 'config.json');
+  const script = fileURLToPath(new URL('./channel.mjs', import.meta.url));
+  const run = promisify(execFile);
+  const args = [script, 'config', '1.2.3-rc.1', output];
+  const env = {
+    ...process.env,
+    RESONANCE_UPDATE_PUBLIC_KEY: key,
+    RESONANCE_UPDATE_ENDPOINT: 'https://downloads.example/staging/latest.json',
+    RESONANCE_WINDOWS_SELF_SIGNED: 'true',
+    RESONANCE_WINDOWS_CERTIFICATE_THUMBPRINT: '',
+  };
+  await assert.rejects(run(process.execPath, args, { env }), /thumbprint/);
+  const thumbprint = 'A'.repeat(40);
+  await run(process.execPath, args, {
+    env: { ...env, RESONANCE_WINDOWS_CERTIFICATE_THUMBPRINT: thumbprint },
+  });
+  const config = JSON.parse(await readFile(output, 'utf8'));
+  assert.deepEqual(config.bundle.windows, {
+    certificateThumbprint: thumbprint,
+    digestAlgorithm: 'sha256',
+  });
+  assert.equal(config.plugins.updater.requireSignedVersion, true);
 });
 
 test('the manifest CLI points staged installers at the configured HTTPS feed directory', async (t) => {

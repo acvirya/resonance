@@ -15,6 +15,9 @@ import { assertIsolatedTestExecutable } from '../windows/native-profile.mjs';
 import { version } from './channel.mjs';
 
 const channel = 'https://127.0.0.1:9412';
+const stagingPath = '/staging';
+const latestPath = `${stagingPath}/latest.json`;
+const previousPath = `${stagingPath}/previous.json`;
 const product = 'Resonance Updater Test';
 const target = 'windows-x86_64';
 const youtubeId = randomBytes(8).toString('base64url');
@@ -41,7 +44,7 @@ async function release(manifestName) {
   const manifest = JSON.parse(await readFile(join(directory, manifestName), 'utf8'));
   const name = `${product}_${version(manifest.version)}_x64-setup.exe`;
   const artifact = manifest.platforms[target];
-  const path = `/${encodeURIComponent(name)}`;
+  const path = `${stagingPath}/${encodeURIComponent(name)}`;
   assert.equal(artifact.url, `${channel}${path}`);
   const file = join(directory, name);
   assert.equal(artifact.signature, (await readFile(`${file}.sig`, 'utf8')).trim());
@@ -57,10 +60,10 @@ const server = createServer(
   },
   async (request, response) => {
     const path = request.url;
-    if (path === '/latest.json' || path === '/previous.json') {
-      const manifest = path === '/latest.json' ? current.manifest : old.manifest;
+    if (path === latestPath || path === previousPath) {
+      const manifest = path === latestPath ? current.manifest : old.manifest;
       const body =
-        mode === 'wrong-version' && path === '/latest.json'
+        mode === 'wrong-version' && path === latestPath
           ? { ...manifest, version: '9999.0.0' }
           : manifest;
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));

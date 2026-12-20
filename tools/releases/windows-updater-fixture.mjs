@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { manifest, releaseConfig } from './channel.mjs';
+import { releaseConfig } from './channel.mjs';
 
 assert.equal(process.platform, 'win32');
 const directory = join(tmpdir(), 'resonance-update-' + randomUUID().replaceAll('-', ''));
@@ -14,8 +14,11 @@ const password = randomBytes(24).toString('hex');
 const cli = resolve('node_modules/@tauri-apps/cli/tauri.js');
 const target = 'x86_64-pc-windows-msvc';
 const cargoTarget = resolve(process.env.CARGO_TARGET_DIR ?? 'src-tauri/target');
-const channel = 'https://127.0.0.1:9412';
+const channel = 'https://127.0.0.1:9412/staging';
 const productName = 'Resonance Updater Test';
+const thumbprint = process.env.RESONANCE_WINDOWS_CERTIFICATE_THUMBPRINT;
+const signing = thumbprint ? { thumbprint, selfSigned: true } : undefined;
+const channelCli = resolve('tools/releases/channel.mjs');
 
 function run(executable, args, options) {
   const result = spawnSync(executable, args, { stdio: 'inherit', ...options });
@@ -107,7 +110,7 @@ try {
     await writeFile(
       config,
       JSON.stringify({
-        ...releaseConfig(publicKey, releaseVersion, channel + '/latest.json'),
+        ...releaseConfig(publicKey, releaseVersion, channel + '/latest.json', signing),
         identifier: 'com.virya.resonance-test-update',
         productName,
       }),
@@ -133,9 +136,18 @@ try {
     const installer = join(cargoTarget, target, 'release/bundle/nsis', name);
     await copyFile(installer, join(directory, name));
     await copyFile(installer + '.sig', join(directory, name + '.sig'));
-    const signature = await readFile(installer + '.sig', 'utf8');
-    const feed = manifest(releaseVersion, channel + '/' + encodeURIComponent(name), signature);
-    await writeFile(join(directory, file), JSON.stringify(feed));
+    run(
+      process.execPath,
+      [
+        channelCli,
+        'manifest',
+        releaseVersion,
+        join(directory, name),
+        '--staging-feed',
+        join(directory, file),
+      ],
+      { env: { ...env, RESONANCE_UPDATE_ENDPOINT: channel + '/latest.json' } },
+    );
   }
   console.log(`node tools/releases/windows-updater-smoke.mjs "${directory}"`);
 } finally {
