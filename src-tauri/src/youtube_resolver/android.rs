@@ -4,7 +4,7 @@ use jni::{
     refs::Global,
 };
 use serde::Deserialize;
-use std::{sync::OnceLock, time::Duration};
+use std::sync::OnceLock;
 use tokio::sync::Semaphore;
 
 static BRIDGE: OnceLock<(JavaVM, Global<JClass<'static>>)> = OnceLock::new();
@@ -27,7 +27,7 @@ enum Response {
 pub(super) async fn run(operation: &str, arguments: &[&str]) -> Result<String, String> {
     let input = serde_json::to_string(arguments).map_err(|error| error.to_string())?;
     let operation = operation.to_owned();
-    tokio::time::timeout(Duration::from_secs(90), async move {
+    tokio::time::timeout(super::bridge_timeout(&operation), async move {
         let permit = WORKERS.acquire().await.map_err(|error| error.to_string())?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;

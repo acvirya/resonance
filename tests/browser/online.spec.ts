@@ -261,6 +261,7 @@ test('surfaces online failures and tool diagnostics and permits retry', async ({
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'General' }).click();
   await page.getByRole('button', { name: 'Check online tools' }).click();
   await expect(page.getByText('fixture-version', { exact: false })).toBeVisible();
   await expect(page.getByText('FFmpeg missing', { exact: false })).toBeVisible();
@@ -303,4 +304,32 @@ test('audio preparation uses the play button spinner without inserting a page ba
   await expect(
     page.locator('footer').getByRole('button', { name: 'Pause', exact: true }),
   ).toBeVisible();
+});
+
+test('subscribes from an artist page and filters Subscription News from Settings', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await installTauriFixture(page, { platform: 'android' });
+  const artist = '/explore/artist/UC1234567890123456789012?source=music';
+  await page.goto(artist);
+  await page.getByRole('button', { name: 'Subscribe', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unsubscribe' })).toBeEnabled();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Subscription News' })).toContainText('New subscription upload');
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Subscriptions', exact: true }).click();
+  const minimum = page.getByRole('spinbutton', { name: 'Minimum duration (seconds)' });
+  const maximum = page.getByRole('spinbutton', { name: 'Maximum duration (seconds)' });
+  await expect(minimum).toHaveValue('60');
+  await expect(maximum).toHaveValue('0');
+  await maximum.fill('40');
+  await expect(page.getByRole('button', { name: 'Save filters' })).toBeDisabled();
+  await maximum.fill('140');
+  await page.getByRole('button', { name: 'Save filters' }).click();
+  await expect(page.getByRole('button', { name: 'Save filters' })).toBeDisabled();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Subscription News' })).toContainText('No uploads match');
+  await page.goto(artist);
+  await page.getByRole('button', { name: 'Unsubscribe' }).click();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Subscription News' })).toHaveCount(0);
 });

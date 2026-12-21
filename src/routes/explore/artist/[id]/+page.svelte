@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { toasts } from '$lib/stores/toasts.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { untrack } from 'svelte';
-  import { ArrowLeft, LoaderCircle, Search } from 'lucide-svelte';
+  import { ArrowLeft, Bell, BellRing, LoaderCircle, Search } from 'lucide-svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import LoadMore from '$lib/components/LoadMore.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
@@ -18,6 +20,41 @@
   const catalogue = $derived(artistCatalogue(id, music ? 'youtubeMusic' : 'youtube', query));
   const tracks = $derived(catalogue.results.map((track) => library.snapshot(track)));
   let draft = $state('');
+  const name = $derived(catalogue.metadata || artist?.name || 'Artist');
+  const subscribable = $derived(isTauri() && /^UC[a-zA-Z0-9_-]{22}$/.test(id));
+  let subscribed = $state<boolean>();
+  let savingSubscription = $state(false);
+
+  $effect(() => {
+    const channelId = id;
+    let active = true;
+    subscribed = undefined;
+    savingSubscription = false;
+    if (subscribable) {
+      void invoke<boolean>('subscription_status', { channelId })
+        .then((status) => { if (active) subscribed = status; })
+        .catch((error) => {
+          if (!active) return;
+          toasts.show(error);
+        });
+    }
+    return () => { active = false; };
+  });
+
+  async function toggleSubscription() {
+    if (subscribed === undefined || savingSubscription) return;
+    const channelId = id;
+    const enabled = !subscribed;
+    savingSubscription = true;
+    try {
+      await invoke('subscription_set', { channelId, name: name === 'Artist' ? channelId : name, enabled });
+      if (id === channelId) subscribed = enabled;
+    } catch (error) {
+      toasts.show(error);
+    } finally {
+      if (id === channelId) savingSubscription = false;
+    }
+  }
 
   $effect(() => {
     id;
@@ -44,7 +81,7 @@
 </script>
 
 <div class="page-content">
-  <PageHeader title={catalogue.metadata || artist?.name || 'Artist'}>
+  <PageHeader title={name}>
     {#snippet leading()}
       <a
         href="/explore?tab=artists"
@@ -54,6 +91,17 @@
       >
         <ArrowLeft class="size-4" />
       </a>
+    {/snippet}
+    {#snippet trailing()}
+      {#if subscribable}
+        <button type="button" class="button-secondary min-h-9 shrink-0 px-2.5 py-1 text-xs sm:px-3 sm:text-sm"
+          disabled={(!subscribed && !artist?.name && !catalogue.metadata) || subscribed === undefined || savingSubscription}
+          onclick={() => void toggleSubscription()}>
+          {#if subscribed}<BellRing class="size-4" aria-hidden="true" />
+          {:else}<Bell class="size-4" aria-hidden="true" />{/if}
+          {subscribed ? 'Unsubscribe' : 'Subscribe'}
+        </button>
+      {/if}
     {/snippet}
     <form
       class="flex items-stretch gap-2"

@@ -1172,6 +1172,30 @@ export async function installTauriFixture(
                   nextOffset: null,
                   previousOffset: null,
                 };
+              case 'subscription_status':
+                return Boolean(sessionStorage.getItem('subscription:' + String(args.channelId)));
+              case 'subscription_set': {
+                const key = 'subscription:' + String(args.channelId);
+                if (args.enabled) sessionStorage.setItem(key, String(args.name));
+                else sessionStorage.removeItem(key);
+                return;
+              }
+              case 'subscription_news': {
+                const channelName = sessionStorage.getItem('subscription:UC1234567890123456789012');
+                const filters = JSON.parse(sessionStorage.getItem('subscription:filters') ?? '{"minDuration":60,"maxDuration":0}');
+                return {
+                  subscribed: !!channelName,
+                  uploads: channelName && filters.minDuration <= 150 && (!filters.maxDuration || filters.maxDuration >= 150)
+                    ? [{ track: { ...remote, title: 'New subscription upload' }, channelName, publishedAt: Date.now() }]
+                    : [],
+                  hasMore: false, checking: false, unavailable: false,
+                };
+              }
+              case 'subscription_filters':
+                return JSON.parse(sessionStorage.getItem('subscription:filters') ?? '{"minDuration":60,"maxDuration":0}');
+              case 'subscription_configure':
+                sessionStorage.setItem('subscription:filters', JSON.stringify(args.settings));
+                return;
               case 'search_online_artists':
                 if (args.query === 'offline') throw 'Artist catalogue network unavailable';
                 if (args.cursor)

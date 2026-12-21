@@ -4,6 +4,7 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import GeneralSettings from '$lib/components/settings/GeneralSettings.svelte';
   import StorageSettings from '$lib/components/settings/StorageSettings.svelte';
+  import SubscriptionSettings from '$lib/subscriptions/SubscriptionSettings.svelte';
   import RecommendationSettings from '$lib/recommendation/RecommendationSettings.svelte';
   import MetadataSettings from '$lib/components/MetadataSettings.svelte';
   import MetadataManager from '$lib/components/MetadataManager.svelte';
@@ -31,6 +32,8 @@
     <GeneralSettings />
   {:else if section?.id === 'storage'}
     <StorageSettings />
+  {:else if section?.id === 'subscriptions'}
+    <SubscriptionSettings />
   {:else if section?.id === 'recommendation'}
     <RecommendationSettings />
   {:else if section?.id === 'metadata'}

@@ -341,7 +341,7 @@ fn channel_page_url(id: &str, tab: &str) -> Url {
     Url::parse(&format!("https://www.youtube.com/channel/{id}/{tab}")).unwrap()
 }
 
-fn valid_channel_id(id: &str) -> bool {
+pub(crate) fn valid_channel_id(id: &str) -> bool {
     id.len() == 24
         && id.starts_with("UC")
         && id

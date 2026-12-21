@@ -5,6 +5,7 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
   import { queue } from '$lib/playback/queue.svelte';
+  import SubscriptionNews from '$lib/subscriptions/SubscriptionNews.svelte';
   import HomeTracks from '$lib/recommendation/HomeTracks.svelte';
   import HomeMixes from '$lib/recommendation/HomeMixes.svelte';
   import { home, homeMixKey, homeMixes, listeningTime, pickHomeTracks, rediscoverReason, visibleHomeMixes } from '$lib/recommendation/home.svelte';
@@ -13,6 +14,7 @@
 
   let timestamp = $state(Date.now());
   let loaded = $state(false);
+  let subscribed = $state(false);
   const day = $derived(new Date(timestamp).toDateString());
   const mixKey = $derived(homeMixKey(day));
   const pinned = $derived(playlists.items.filter((playlist) => playlist.pinned).slice(0, 6));
@@ -80,12 +82,13 @@
         {/each}
       </ul>
     {/if}
+    <SubscriptionNews bind:subscribed />
     <HomeTracks title="Jump back in" items={shelves.recent} />
     <HomeTracks title="On Repeat" items={shelves.onRepeat} />
     <HomeTracks title="Rediscover Your Collection" items={shelves.rediscover} />
     <HomeMixes key={mixKey} {timestamp} mixes={shelves.mixes} />
     <HomeTracks title="Recently Added" items={shelves.added} />
-    {#if loaded && !pinned.length && ![shelves.recent, shelves.onRepeat, shelves.rediscover, shelves.added, shelves.mixes].some((shelf) => shelf.length)}
+    {#if loaded && !subscribed && !pinned.length && ![shelves.recent, shelves.onRepeat, shelves.rediscover, shelves.added, shelves.mixes].some((shelf) => shelf.length)}
       <section aria-label="Find music" class="panel flex flex-col items-start gap-3">
         <p class="text-sm text-zinc-400">Find tracks and artists to start listening.</p>
         <a href="/explore" class="button-primary"><Compass class="size-4" />Explore music</a>

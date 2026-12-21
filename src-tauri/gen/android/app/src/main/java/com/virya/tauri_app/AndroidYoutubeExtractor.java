@@ -31,22 +31,22 @@ public final class AndroidYoutubeExtractor extends Downloader {
 
     // Called from a Rust blocking worker through JNI.
     public static String run(String operation, String input) {
-        deadline.set(SystemClock.elapsedRealtime() + 85_000);
+        deadline.set(SystemClock.elapsedRealtime() + (operation.equals("channel-news") ? 295_000 : 85_000));
         try {
             JSONArray arguments = new JSONArray(input);
             String[] values = new String[arguments.length()];
             for (int i = 0; i < values.length; i++) values[i] = arguments.getString(i);
             return JsonWriter.string(Map.of("output", ResonanceExtractor.run(operation, values)));
         } catch (Exception | LinkageError error) {
-            String message = String.valueOf(error.getMessage());
-            return JsonWriter.string(Map.of("error", error.getClass().getSimpleName() + ": "
-                + message.substring(0, Math.min(message.length(), 1000))));
+            String message = ResonanceExtractor.errorMessage(error);
+            return JsonWriter.string(Map.of("error", message.substring(0, Math.min(message.length(), 1000))));
         } finally {
             deadline.remove();
         }
     }
 
     @Override public Response execute(Request request) throws IOException {
+        ResonanceExtractor.beforeRequest();
         HttpURLConnection connection = (HttpURLConnection) new URL(request.url()).openConnection();
         try {
             connection.setConnectTimeout(timeout(15_000));
@@ -66,6 +66,7 @@ public final class AndroidYoutubeExtractor extends Downloader {
                 try (var output = connection.getOutputStream()) { output.write(body); }
             }
             int code = connection.getResponseCode();
+            ResonanceExtractor.checkNewsResponse(code);
             Map<String, List<String>> headers = new LinkedHashMap<>(connection.getHeaderFields());
             headers.remove(null);
             try (InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream()) {

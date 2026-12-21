@@ -24,6 +24,7 @@ public final class ResonanceBridge {
             if (args.length < 2) throw new IllegalArgumentException("Missing operation/input");
             NewPipe.init(new Downloader() {
                 @Override public Response execute(Request request) throws IOException {
+                    ResonanceExtractor.beforeRequest();
                     try {
                         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(request.url())).timeout(Duration.ofSeconds(25));
                         request.headers().forEach((name, values) -> {
@@ -34,6 +35,7 @@ public final class ResonanceBridge {
                         byte[] body = request.dataToSend();
                         builder.method(request.httpMethod(), body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(body));
                         HttpResponse<String> response = HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                        ResonanceExtractor.checkNewsResponse(response.statusCode());
                         return new Response(response.statusCode(), "", response.headers().map(), response.body(), response.uri().toString());
                     } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
                 }
@@ -43,7 +45,7 @@ public final class ResonanceBridge {
                 input[0] = new String(Base64.getDecoder().decode(input[0]), StandardCharsets.UTF_8);
             OUTPUT.println(ResonanceExtractor.run(args[0], input));
         } catch (Exception error) {
-            ERRORS.println(error.getClass().getSimpleName() + ": " + error.getMessage());
+            ERRORS.println(ResonanceExtractor.errorMessage(error));
             System.exit(1);
         }
     }

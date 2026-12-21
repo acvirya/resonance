@@ -19,6 +19,7 @@ pub mod playback;
 mod profile;
 mod recommendation;
 mod recovery_test;
+mod subscriptions;
 #[cfg(desktop)]
 pub mod updates;
 pub mod youtube_resolver;
@@ -121,6 +122,10 @@ pub fn run() {
             app.manage(catalogue.storage().clone());
             app.manage(catalogue.clone());
             app.manage(resolver.clone());
+            let subscriptions = subscriptions::Subscriptions::default();
+            subscriptions::Subscriptions::install(&catalogue).map_err(std::io::Error::other)?;
+            subscriptions.start(app.handle().clone(), catalogue.clone(), resolver.clone());
+            app.manage(subscriptions);
             app.manage(
                 playback::Playback::new(resolver.clone(), audio_cache)
                     .map_err(std::io::Error::other)?,
@@ -148,6 +153,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_platform,
+            subscriptions::subscription_status,
+            subscriptions::subscription_set,
+            subscriptions::subscription_news,
+            subscriptions::subscription_filters,
+            subscriptions::subscription_configure,
             catalogue_sync::catalogue_sync_status,
             catalogue_sync::catalogue_sync_preview,
             catalogue_sync::catalogue_sync_confirm,

@@ -1,8 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  let { title, leading, children }: { title: string; leading?: Snippet; children?: Snippet } =
-    $props();
+  let { title, leading, trailing, children }: {
+    title: string;
+    leading?: Snippet;
+    trailing?: Snippet;
+    children?: Snippet;
+  } = $props();
 
   function measure(header: HTMLElement) {
     const content = header.parentElement!;
@@ -30,7 +34,8 @@
 >
   <div class="flex min-h-8 min-w-0 items-center gap-2">
     {@render leading?.()}
-    <h2 class="page-heading min-w-0 truncate" {title}>{title}</h2>
+    <h2 class="page-heading min-w-0 flex-1 truncate" {title}>{title}</h2>
+    {@render trailing?.()}
   </div>
   {@render children?.()}
 </header>

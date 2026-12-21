@@ -1,0 +1,82 @@
+<script lang="ts">
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
+  import { onMount } from 'svelte';
+  import type { Track } from '$lib/types/music';
+  import HomeTracks from '$lib/recommendation/HomeTracks.svelte';
+  import LoadMore from '$lib/components/LoadMore.svelte';
+
+  interface Upload { track: Track; channelName: string; publishedAt: number }
+  interface News {
+    uploads: Upload[];
+    subscribed: boolean;
+    checking: boolean;
+    unavailable: boolean;
+    hasMore: boolean;
+  }
+
+  let { subscribed = $bindable(false) }: { subscribed?: boolean } = $props();
+  let news = $state<News>();
+  let loading = $state(false);
+  let error = $state('');
+  let version = 0;
+
+  async function refresh(append = false) {
+    const request = ++version;
+    const previous = append ? news?.uploads ?? [] : [];
+    loading = true;
+    error = '';
+    try {
+      const next = await invoke<News>('subscription_news', { offset: previous.length });
+      if (request !== version) return;
+      news = { ...next, uploads: [...previous, ...next.uploads] };
+      subscribed = next.subscribed;
+    } catch (cause) {
+      if (request === version) error = String(cause);
+    } finally {
+      if (request === version) loading = false;
+    }
+  }
+
+  onMount(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const unlisten = listen('subscription-news-updated', () => void refresh());
+    // The initial read also covers results committed while Home was closed.
+    void unlisten.catch(() => {}).then(() => { if (active) void refresh(); });
+    return () => {
+      active = false;
+      ++version;
+      void unlisten.then((stop) => stop()).catch(() => {});
+    };
+  });
+
+  const dateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+  const items = $derived((news?.uploads ?? []).map(({ track, channelName, publishedAt }) => ({
+    track,
+    reason: channelName + ' ? ' + dateFormat.format(publishedAt),
+  })));
+</script>
+
+{#if news?.subscribed || error}
+  {#if items.length}
+    <HomeTracks title="Subscription News" {items} />
+  {:else}
+    <section aria-label="Subscription News" class="space-y-1.5">
+      <h3 class="text-lg font-semibold">Subscription News</h3>
+      {#if !error}
+        <p role="status" class="text-sm text-zinc-400">
+          {news?.checking ? 'Checking for new uploads?' : news?.unavailable
+            ? 'Some channels could not be checked. Resonance will retry automatically.'
+            : 'No uploads match your filters in the last 30 days.'}
+        </p>
+      {/if}
+    </section>
+  {/if}
+  {#if news?.hasMore}
+    <LoadMore {loading} {error} onclick={() => void refresh(true)} />
+  {:else if error}
+    <p role="status" class="text-sm text-amber-300">{error}</p>
+    <button type="button" class="button-secondary" onclick={() => void refresh()}>Retry subscription news</button>
+  {/if}
+{/if}

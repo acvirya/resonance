@@ -5,6 +5,7 @@ pub mod artists;
 mod music_metadata;
 pub mod radio;
 mod search;
+pub(crate) mod subscriptions;
 
 pub use search::TrackSearchPage;
 
@@ -132,6 +133,16 @@ impl YoutubeResolver {
         args: &[String],
         directory: Option<&Path>,
     ) -> Result<String, String> {
+        self.capture_with_timeout(program, args, directory, Duration::from_secs(90))
+            .await
+    }
+    async fn capture_with_timeout(
+        &self,
+        program: &Path,
+        args: &[String],
+        directory: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<String, String> {
         if cfg!(target_os = "android") {
             return Err("This desktop tool is not bundled on Android".into());
         }
@@ -145,9 +156,9 @@ impl YoutubeResolver {
         if let Some(directory) = directory {
             child.current_dir(directory);
         }
-        let output = tokio::time::timeout(Duration::from_secs(90), child.output())
+        let output = tokio::time::timeout(timeout, child.output())
             .await
-            .map_err(|_| "The process timed out after 90 seconds".to_owned())?
+            .map_err(|_| format!("The process timed out after {} seconds", timeout.as_secs()))?
             .map_err(|e| {
                 format!(
                     "Could not start the bundled tool {}: {e}.",
@@ -227,8 +238,13 @@ impl YoutubeResolver {
                 argument.to_string()
             }
         }));
-        self.capture_in(&root.join("jre/bin/java.exe"), &args, Some(&root))
-            .await
+        self.capture_with_timeout(
+            &root.join("jre/bin/java.exe"),
+            &args,
+            Some(&root),
+            bridge_timeout(operation),
+        )
+        .await
     }
     async fn resolve_primary(&self, id: &str) -> Result<StreamInfo, String> {
         let url = video_url(id)?;
@@ -612,6 +628,10 @@ pub(crate) fn parse_youtube_results(
         .as_array()
         .ok_or("The search response contains no entries")?;
     Ok(parse_youtube_entries(entries, music_metadata, 20))
+}
+
+fn bridge_timeout(operation: &str) -> Duration {
+    Duration::from_secs(if operation == "channel-news" { 300 } else { 90 })
 }
 
 fn parse_youtube_entries(entries: &[Value], music_metadata: bool, limit: usize) -> Vec<Track> {
