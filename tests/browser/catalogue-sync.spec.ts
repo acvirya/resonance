@@ -69,3 +69,21 @@ test('connected Android resumes automatic sync after reload and can disconnect',
     .getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(region.getByRole('button', { name: 'Connect Google Drive' })).toBeVisible();
 });
+
+test('a linked catalogue syncs when connectivity returns with the window hidden', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings/storage');
+  await page.getByRole('button', { name: 'Connect Google Drive' }).click();
+  await page.getByRole('button', { name: 'Merge and enable sync' }).click();
+  await expect(page.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+  await page.evaluate(() => {
+    const { __calls } = window as unknown as { __calls: { command: string }[] };
+    __calls.length = 0;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect.poll(() => page.evaluate(() => {
+    const { __calls } = window as unknown as { __calls: { command: string }[] };
+    return __calls.some(({ command }) => command === 'catalogue_sync_run');
+  })).toBe(true);
+});
