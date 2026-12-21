@@ -226,7 +226,7 @@
               onclick={() => void act('resume', metadataAi.resume)}>Resume queue</button
             >
           {/if}
-          <a href="/settings" class="min-h-9 content-center underline">Open Settings</a>
+          <a href="#ai-metadata-settings" class="min-h-9 content-center underline">Open AI metadata settings</a>
         </div>
       {:else if retryAt}
         <p

@@ -107,6 +107,22 @@ test('removes a queued extraction through the queue action', async ({ page }) =>
   ]);
 });
 
+test('persists the auto-confirm preference without enabling automatic extraction', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings/metadata');
+  const autoConfirm = page.getByRole('switch', { name: 'Auto-confirm extracted metadata' });
+  const autoExtract = page.getByRole('switch', { name: 'Auto-extract metadata' });
+  await expect(autoConfirm).not.toBeChecked();
+  await autoConfirm.click();
+  await expect(autoConfirm).toBeChecked();
+  await expect(autoExtract).not.toBeChecked();
+  await page.reload();
+  await expect(autoConfirm).toBeChecked();
+  await expect(autoExtract).not.toBeChecked();
+  await autoConfirm.click();
+  await expect(autoConfirm).not.toBeChecked();
+});
+
 test('clears queued jobs after confirmation and keeps a submitted extraction visible', async ({
   page,
 }) => {
@@ -356,7 +372,8 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(editor).not.toBeVisible();
   await expect(row).toBeVisible();
 
-  await page.goto('/settings/metadata');
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Metadata Manager' }).click();
   await expect(page.getByRole('button', { name: 'Reasoning effort' })).toHaveText('Low');
   await expect(page.getByText('$0.12', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Reasoning effort' }).click();
@@ -384,7 +401,8 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(page.getByRole('heading', { name: 'YouTube Fixture', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'All tracks' }).click();
   await expect(page.getByRole('button', { name: 'YouTube Fixture', exact: true })).toBeVisible();
-  await page.goto('/collections');
+  await page.getByRole('link', { name: 'Library', exact: true }).click();
+  await page.getByRole('link', { name: 'Collections', exact: true }).click();
   await expect(
     page.getByRole('row', { name: 'Play Reviewed fixture title', exact: true }),
   ).toBeVisible();

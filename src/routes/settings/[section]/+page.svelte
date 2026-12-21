@@ -38,7 +38,9 @@
   {:else if section?.id === 'recommendation'}
     <RecommendationSettings />
   {:else if section?.id === 'metadata'}
-    <MetadataSettings />
+    <div id="ai-metadata-settings" class="scroll-mt-16">
+      <MetadataSettings />
+    </div>
     <MetadataManager />
   {:else if section?.id === 'events'}
     <EventsLog />
