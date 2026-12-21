@@ -1,7 +1,7 @@
 # Resonance
 
 > [!WARNING]
-> **Resonance masih dalam tahap pengembangan.** Fitur dapat berubah dan gangguan masih mungkin terjadi. Sebelum memperbarui aplikasi, simpan salinan katalog melalui **Settings → Export catalogue**.
+> **Resonance masih dalam tahap pengembangan.** Fitur dapat berubah dan gangguan masih mungkin terjadi. Sebelum memperbarui aplikasi, simpan salinan katalog melalui **Settings → Storage & Sync → Export catalogue**.
 
 Resonance adalah pemutar musik untuk YouTube dan YouTube Music. Cari lagu dan artis, susun koleksi dan playlist, lalu simpan audio yang ingin Anda dengarkan tanpa internet.
 
@@ -29,11 +29,11 @@ Pencarian dan streaming memerlukan internet. Anda bisa mulai mendengarkan tanpa 
 
 Koleksi, favorit, playlist, dan edit metadata disimpan di perangkat. Ekspor katalog dari **Settings** mencakup data tersebut. File audio unduhan tersimpan terpisah di penyimpanan aplikasi.
 
-**Settings → Sync** menyediakan sinkronisasi katalog opsional melalui Google Drive pada build yang mendukungnya. Unduhan perlu disimpan di masing-masing perangkat. Lihat [pemberitahuan privasi](PRIVACY.md) untuk mengetahui data yang dikirim ke Drive, YouTube, GitHub, dan penyedia metadata AI.
+**Settings → Storage & Sync** menyediakan sinkronisasi katalog opsional melalui Google Drive pada build yang mendukungnya. Unduhan perlu disimpan di masing-masing perangkat. Lihat [pemberitahuan privasi](PRIVACY.md) untuk mengetahui data yang dikirim ke Drive, YouTube, GitHub, dan penyedia metadata AI.
 
 Menghapus lagu dari **Collections** juga menghapus unduhan, status favorit, dan lagu tersebut dari semua playlist. Untuk menghapus audio unduhan saja, gunakan **Delete download**.
 
-Simpan backup katalog sebelum upgrade. Untuk memulihkannya, buka **Settings → General → Import catalogue**, pilih backup, dan periksa ringkasan di **Restore catalogue** sebelum menerapkannya.
+Simpan backup katalog sebelum upgrade. Untuk memulihkannya, buka **Settings → Storage & Sync → Import catalogue**, pilih backup, dan periksa ringkasan di **Restore catalogue** sebelum menerapkannya.
 
 ## Bantuan dan masukan
 
