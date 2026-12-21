@@ -69,18 +69,16 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .tooltip("Resonance")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                }
-            }
+            "show" => show_main(app),
             "quit" => app.exit(0),
             action => {
                 let _ = app.emit("media-control", action);
             }
         });
+    #[cfg(windows)]
+    {
+        tray = with_windows_tray_clicks(tray, menu.clone());
+    }
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -120,6 +118,131 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct TrayClicks {
+    pending: Option<u64>,
+    sequence: u64,
+    ignore_release: bool,
+}
+
+#[cfg(windows)]
+impl TrayClicks {
+    fn left_release(&mut self) -> Option<u64> {
+        if std::mem::take(&mut self.ignore_release) {
+            return None;
+        }
+        self.sequence = self.sequence.wrapping_add(1);
+        self.pending = Some(self.sequence);
+        self.pending
+    }
+
+    fn double_click(&mut self) {
+        self.pending = None;
+        self.ignore_release = true;
+    }
+
+    fn open_menu(&mut self, sequence: u64) -> bool {
+        if self.pending != Some(sequence) {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+}
+
+#[cfg(windows)]
+fn with_windows_tray_clicks(
+    tray: TrayIconBuilder<tauri::Wry>,
+    menu: Menu<tauri::Wry>,
+) -> TrayIconBuilder<tauri::Wry> {
+    use std::{sync::Arc, time::Duration};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+    // SAFETY: GetDoubleClickTime reads a Windows setting and takes no pointers.
+    let delay = Duration::from_millis(u64::from(unsafe {
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()
+    }));
+    let clicks = Arc::new(Mutex::new(TrayClicks::default()));
+    tray.show_menu_on_left_click(false)
+        .on_tray_icon_event(move |icon, event| {
+            let app = icon.app_handle();
+            match event {
+                TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    clicks
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .double_click();
+                    show_main(app);
+                }
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Down,
+                    ..
+                } => {
+                    clicks
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .ignore_release = false;
+                }
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    position,
+                    ..
+                } => {
+                    let ticket = clicks
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .left_release();
+                    let Some(ticket) = ticket else { return };
+                    let (app, clicks, menu) = (app.clone(), clicks.clone(), menu.clone());
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(delay).await;
+                        let handle = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if !clicks
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .open_menu(ticket)
+                            {
+                                return;
+                            }
+                            if let Some(window) = handle.get_webview_window("main")
+                                && let Ok(origin) = window.inner_position()
+                            {
+                                let _ = window.popup_menu_at(
+                                    &menu,
+                                    tauri::PhysicalPosition::new(
+                                        position.x as i32 - origin.x,
+                                        position.y as i32 - origin.y,
+                                    ),
+                                );
+                            }
+                        });
+                    });
+                }
+                TrayIconEvent::Click {
+                    button: MouseButton::Right,
+                    ..
+                } => {
+                    clicks.lock().unwrap_or_else(|e| e.into_inner()).pending = None;
+                }
+                _ => {}
+            }
+        })
 }
 
 #[derive(serde::Serialize)]
@@ -186,6 +309,19 @@ pub fn toggle_mini_player(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn double_click_suppresses_both_single_click_menu_requests() {
+        let mut clicks = TrayClicks::default();
+        let first = clicks.left_release().unwrap();
+        clicks.double_click();
+        assert!(clicks.left_release().is_none());
+        assert!(!clicks.open_menu(first));
+        let next = clicks.left_release().unwrap();
+        assert!(clicks.open_menu(next));
+        assert!(!clicks.open_menu(next));
+    }
+
     #[test]
     fn close_behavior_defaults_to_tray_and_accepts_only_supported_policies() {
         let state = DesktopState::default();
