@@ -421,7 +421,7 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await expect(first).toHaveAttribute('aria-selected', 'true');
   expect((await first.boundingBox())!.y).toBe(initialY);
   const columns = page.getByRole('group', { name: 'Track columns' });
-  await expect(columns.getByText('Title', { exact: true })).toBeVisible();
+  await expect(columns.getByRole('button', { name: 'Title & Artists' })).toBeVisible();
   await expect(first.locator('..').getByText('1', { exact: true })).toBeVisible();
   await expect(first.locator('..')).toHaveAttribute('data-selected', 'true');
   await expect(page.getByRole('status').filter({ hasText: /^\d+ selected$/ })).toHaveCount(0);

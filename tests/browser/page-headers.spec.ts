@@ -64,8 +64,9 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(first).toBeVisible();
     await expect(main.getByText('Your collection', { exact: true })).toHaveCount(0);
     await expect(main.getByText('220 tracks found in collection')).toHaveCount(0);
-    await expect(columns.getByText('Actions', { exact: true })).toBeVisible();
-    if (width >= 1024) await expect(columns.getByText('Album', { exact: true })).toBeVisible();
+    await expect(columns.getByRole('button', { name: /Title & Artists/ })).toBeVisible();
+    await expect(columns.getByRole('button', { name: 'Sort by Album' })).toBeVisible();
+    await expect(columns.getByRole('button', { name: 'Sort by Duration' })).toBeVisible();
 
     const headingY = (await heading.boundingBox())!.y;
     const searchY = (await search.boundingBox())!.y;
