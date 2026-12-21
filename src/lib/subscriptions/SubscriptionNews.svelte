@@ -54,7 +54,7 @@
   const dateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
   const items = $derived((news?.uploads ?? []).map(({ track, channelName, publishedAt }) => ({
     track,
-    reason: channelName + ' ? ' + dateFormat.format(publishedAt),
+    reason: channelName + ' \u2022 ' + dateFormat.format(publishedAt),
   })));
 </script>
 
@@ -66,7 +66,7 @@
       <h3 class="text-lg font-semibold">Subscription News</h3>
       {#if !error}
         <p role="status" class="text-sm text-zinc-400">
-          {news?.checking ? 'Checking for new uploads?' : news?.unavailable
+          {news?.checking ? 'Checking for new uploads\u2026' : news?.unavailable
             ? 'Some channels could not be checked. Resonance will retry automatically.'
             : 'No uploads match your filters in the last 30 days.'}
         </p>

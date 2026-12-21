@@ -69,6 +69,6 @@
     <p role="status" class="text-sm text-amber-300">{error}</p>
     <button type="button" class="button-secondary" onclick={() => void load()}>Retry</button>
   {:else}
-    <p role="status" class="text-sm text-zinc-400">Loading filters?</p>
+    <p role="status" class="text-sm text-zinc-400">Loading filters&hellip;</p>
   {/if}
 </SettingsSection>
