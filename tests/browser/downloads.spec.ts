@@ -12,6 +12,7 @@ test('automatic downloads recover from a full disk without reloading or creating
   });
   await page.goto('/collections');
   await navigate(page, 'Settings');
+  await page.getByRole('link', { name: 'Storage & Sync' }).click();
   await page.getByRole('button', { name: 'Automatic downloads', exact: true }).click();
   await page.getByRole('option', { name: 'All Collections', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm automatic downloads' }).click();

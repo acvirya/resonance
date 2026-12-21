@@ -69,7 +69,6 @@ test('GPU extraction is preferred by default and a CPU override survives reload'
   await expect(gpu).not.toBeChecked();
 
   await page.reload();
-  await settings.click();
   await expect(gpu).not.toBeChecked();
   await gpu.click();
   await expect(gpu).toBeChecked();

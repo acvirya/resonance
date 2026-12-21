@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
 test('keyboard jumps keep the focused review below the sticky page header', async ({ page }) => {
-  await installTauriFixture(page, { metadataListCount: 1500 });
+  await installTauriFixture(page, { platform: 'windows', metadataListCount: 1500 });
   await page.goto('/settings/metadata?filter=confirmation');
   const reviews = page.getByRole('list', { name: 'Need Confirmation tracks' });
   const first = reviews.locator('[data-virtual-index="0"]');
@@ -19,7 +19,7 @@ test('keyboard jumps keep the focused review below the sticky page header', asyn
 test('jumps through metadata review and usage ranges without loading the intervening pages', async ({
   page,
 }) => {
-  await installTauriFixture(page, { metadataListCount: 1510 });
+  await installTauriFixture(page, { platform: 'windows', metadataListCount: 1510 });
   await page.goto('/settings/metadata?filter=confirmation');
   const main = page.locator('main');
   const reviews = page.getByRole('list', { name: 'Need Confirmation tracks' });
@@ -64,7 +64,7 @@ test('jumps through metadata review and usage ranges without loading the interve
 
 test('shows a scheduled provider retry on the existing queue job', async ({ page }) => {
   const retryAt = Date.now() + 60_000;
-  await installTauriFixture(page, { metadataRetryAt: retryAt });
+  await installTauriFixture(page, { platform: 'windows', metadataRetryAt: retryAt });
   await page.goto('/settings/metadata');
   const notice = page.getByText(/Extraction will retry automatically after/);
   await expect(notice).toBeVisible();
@@ -75,7 +75,7 @@ test('shows a scheduled provider retry on the existing queue job', async ({ page
 });
 
 test('retries a pending suggestion in place', async ({ page }) => {
-  await installTauriFixture(page, { metadataReady: true });
+  await installTauriFixture(page, { platform: 'windows', metadataReady: true });
   await page.goto('/settings/metadata?filter=confirmation');
   await page.getByText('Review suggested metadata').click();
   await page.getByRole('button', { name: 'Extract again' }).click();
@@ -93,7 +93,7 @@ test('retries a pending suggestion in place', async ({ page }) => {
 });
 
 test('removes a queued extraction through the queue action', async ({ page }) => {
-  await installTauriFixture(page, { metadataRetryAt: Date.now() + 60_000 });
+  await installTauriFixture(page, { platform: 'windows', metadataRetryAt: Date.now() + 60_000 });
   await page.goto('/settings/metadata');
   await page.getByRole('button', { name: 'Remove from queue' }).click();
   await expect(page.getByText('There are no jobs in the queue.')).toBeVisible();
@@ -111,7 +111,7 @@ test('clears queued jobs after confirmation and keeps a submitted extraction vis
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  await installTauriFixture(page, { metadataRetryAt: Date.now() + 60_000, metadataBatch: true });
+  await installTauriFixture(page, { platform: 'windows', metadataRetryAt: Date.now() + 60_000, metadataBatch: true });
   await page.goto('/settings/metadata');
   const clear = page.getByRole('button', { name: 'Clear queue', exact: true });
   const modal = page.getByRole('alertdialog', { name: 'Clear metadata queue?' });
@@ -129,7 +129,7 @@ test('clears queued jobs after confirmation and keeps a submitted extraction vis
 test('confirms suggestions across search results and shows the updated track as extracted', async ({
   page,
 }) => {
-  await installTauriFixture(page, { metadataReady: true });
+  await installTauriFixture(page, { platform: 'windows', metadataReady: true });
   await page.goto('/settings/metadata?filter=confirmation');
   await page.getByRole('searchbox', { name: 'Search metadata tracks' }).fill('missing-title-test');
   await expect(page.getByText('No matching tracks.')).toBeVisible();
@@ -146,7 +146,7 @@ test('confirms suggestions across search results and shows the updated track as 
 test('saves model, provider and valid reasoning automatically across tabs and reloads', async ({
   page,
 }) => {
-  await installTauriFixture(page);
+  await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/metadata');
   const model = page.getByRole('button', { name: 'Choose extraction model' });
   await model.click();
@@ -189,7 +189,7 @@ test('saves model, provider and valid reasoning automatically across tabs and re
 test('shows the Batch wait and retention and protects a submitted job from duplicate retry', async ({
   page,
 }) => {
-  await installTauriFixture(page, { metadataBatch: true });
+  await installTauriFixture(page, { platform: 'windows', metadataBatch: true });
   await page.goto('/settings/metadata');
   const model = page.getByRole('button', { name: 'Choose extraction model' });
   await model.click();
@@ -204,7 +204,7 @@ test('shows the Batch wait and retention and protects a submitted job from dupli
 test('keeps OpenAI connection modes and model catalogues separate across reloads', async ({
   page,
 }) => {
-  await installTauriFixture(page);
+  await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/metadata');
   const connection = page.getByRole('button', { name: 'OpenAI connection' });
   const key = page.getByLabel('OpenAI API key', { exact: true });
@@ -248,7 +248,7 @@ test('confirms both scan scopes and retains override when automatic extraction i
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  await installTauriFixture(page);
+  await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/metadata');
   const settings = page.getByRole('region', { name: 'AI metadata' });
   const auto = settings.getByRole('switch', { name: /auto-extract metadata/i });
@@ -302,7 +302,7 @@ test('confirms both scan scopes and retains override when automatic extraction i
 test('saves keys without retaining them in the WebView and reviews an explicit AI overwrite', async ({
   page,
 }) => {
-  await installTauriFixture(page);
+  await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/metadata');
   const settings = page.getByRole('region', { name: 'AI metadata' });
   const auto = settings.getByRole('switch', { name: /auto-extract metadata/i });
@@ -338,13 +338,15 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await page.getByRole('link', { name: 'Collections', exact: true }).click();
   const row = page.getByRole('row', { name: 'Play YouTube Fixture', exact: true });
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
   await editor.getByLabel('Album', { exact: true }).fill('My album');
   await editor.getByRole('button', { name: 'Save metadata' }).click();
   await expect(editor).not.toBeVisible();
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await expect(editor.getByLabel('Album', { exact: true })).toHaveValue('My album');
   await editor.getByRole('button', { name: 'Extract with AI' }).click();
   await expect(
@@ -382,14 +384,15 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await expect(page.getByRole('heading', { name: 'YouTube Fixture', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'All tracks' }).click();
   await expect(page.getByRole('button', { name: 'YouTube Fixture', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Back to Settings' }).click();
+  await page.goto('/collections');
   await expect(
     page.getByRole('row', { name: 'Play Reviewed fixture title', exact: true }),
   ).toBeVisible();
   await page
     .getByRole('row', { name: 'Play Reviewed fixture title', exact: true })
     .click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('Reviewed fixture title');
   await expect(editor.getByLabel('Title 2', { exact: true })).toHaveValue('English fixture title');
   await expect(editor.getByLabel('Title 3', { exact: true })).toHaveCount(0);
@@ -424,7 +427,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
 test('reviews titles extracted from one video and uses the saved fallback language', async ({
   page,
 }) => {
-  await installTauriFixture(page, { metadataReady: true });
+  await installTauriFixture(page, { platform: 'windows', metadataReady: true });
   await page.goto('/settings/metadata?filter=confirmation');
   await page.getByText('Review suggested metadata').click();
   await expect(page.getByLabel('Release title')).toHaveCount(0);
@@ -434,17 +437,17 @@ test('reviews titles extracted from one video and uses the saved fallback langua
   await page.getByRole('button', { name: 'Apply suggestion' }).click();
   await expect(page.getByText('There are no suggestions to review.')).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'General' }).click();
   await page.getByLabel('Preferred language').fill('Latin');
   await page.getByLabel('Preferred language').press('Tab');
   await page.getByRole('link', { name: 'Library', exact: true }).click();
   await page.getByRole('link', { name: 'Collections', exact: true }).click();
-  await page.getByRole('link', { name: 'Back to Settings' }).click();
   const row = page.getByRole('row', { name: 'Play Localized fixture title', exact: true });
   const playerTitle = page
     .getByRole('contentinfo', { name: 'Music player' })
     .getByRole('heading', { name: 'Localized fixture title' });
   await expect(row).toBeVisible();
-  await row.click();
+  await row.dblclick();
   await expect(playerTitle).toBeVisible();
   await page.reload();
   await expect(
@@ -456,7 +459,7 @@ test('reviews titles extracted from one video and uses the saved fallback langua
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`AI metadata controls fit the main pane at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
-    await installTauriFixture(page);
+    await installTauriFixture(page, { platform: 'windows' });
     await page.goto('/settings/metadata');
     const main = page.getByRole('main');
     await expect(main.getByRole('region', { name: 'Extraction model' })).toBeVisible();
@@ -470,11 +473,12 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
       await main.evaluate((el) => el.clientWidth),
     );
-    await page.getByRole('link', { name: 'Back to Settings' }).click();
+    await page.goto('/collections');
     await page
       .getByRole('row', { name: 'Play YouTube Fixture', exact: true })
       .click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Track details' }).click();    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Track details' }).click();
+    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
     const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
     await expect(editor.getByLabel('Title', { exact: true })).toBeVisible();
     expect(await editor.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(

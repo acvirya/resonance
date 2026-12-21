@@ -3,7 +3,7 @@ import { installTauriFixture } from './tauri';
 
 test('diagnostics can be exported from settings', async ({ page }) => {
   await installTauriFixture(page);
-  await page.goto('/settings/storage');
+  await page.goto('/settings/general');
   await page.getByRole('button', { name: 'Export diagnostics', exact: true }).click();
   await expect(page.getByText('Diagnostics saved.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).__exportedDiagnostics)).toBe(

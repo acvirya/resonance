@@ -8,9 +8,9 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
   test(`${platform} exposes recommendation settings without using the extraction worker`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await installTauriFixture(page, { platform });
-    await page.goto('/settings/general');
-
-    await page.getByRole('button', { name: 'Recommendation System' }).tap();
+    await page.goto('/settings');
+    await expect(page.getByRole('link', { name: 'Metadata Manager' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Recommendation System' }).tap();
     const offline = page.getByRole('switch', { name: 'Enable Offline Recommendations' });
     await offline.tap();
     await expect(offline).toBeChecked();
@@ -60,6 +60,7 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
     await swipe(page, handle, 0, 120);
     await expect(drawer).toHaveCount(0);
     await navigation.getByRole('link', { name: 'Settings' }).tap();
+    await page.getByRole('link', { name: 'General' }).tap();
     const undo = page.getByRole('region', { name: 'Undo changes' });
     await undo.getByRole('button', { name: 'Undo Clear queue' }).tap();
     await expect(undo.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();

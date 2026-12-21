@@ -75,7 +75,7 @@ test('opening a mix preserves playback and the three actions use the normal queu
   await dialog.getByRole('button', { name: 'Queue Last', exact: true }).click();
   await expect.poll(order).toEqual(['Play Song 00001', 'Play Song 00002', 'Play Song 00003', 'Play Song 00002', 'Play Song 00003', 'Play Song 00002', 'Play Song 00003']);
   await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: 'Recommendation System' }).click();
+  await page.getByRole('link', { name: 'Recommendation System' }).click();
   await page.getByRole('switch', { name: 'Enable Offline Recommendations' }).click();
   await expect(page.getByRole('switch', { name: 'Enable Offline Recommendations' })).not.toBeChecked();
   await page.getByRole('link', { name: 'Home', exact: true }).click();

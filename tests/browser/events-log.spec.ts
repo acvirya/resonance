@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
 test('listening totals are available globally and for an individual track', async ({ page }) => {
-  await installTauriFixture(page, { trackCount: 3 });
+  await installTauriFixture(page, { platform: 'windows', trackCount: 3 });
   await page.goto('/settings');
   await page.getByRole('link', { name: 'Events Log', exact: true }).click();
   const global = page.getByRole('region', { name: 'Listening statistics' });
@@ -11,10 +11,12 @@ test('listening totals are available globally and for an individual track', asyn
 
   await page.goto('/collections');
   await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click({ button: 'right' });
-  await page.getByText('Listening statistics', { exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Listening statistics' });
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Track details' });
   await expect(dialog.getByText('Song 00000')).toBeVisible();
-  await expect(dialog.getByText('2', { exact: true })).toHaveCount(3);
+  const stats = dialog.getByRole('region', { name: 'Playing statistics' });
+  await expect(stats.getByText('2', { exact: true })).toHaveCount(2);
+  await expect(stats.getByText('Time listened')).toBeVisible();
   await expect(dialog.getByText('Unique tracks')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -81,7 +83,6 @@ test('settings shows the ordered events from one playback action and retains the
   await expect(page.getByRole('button', { name: /Seek playback/ })).toHaveCount(0);
 
   await page.reload();
-  await page.getByRole('link', { name: 'Events Log', exact: true }).click();
   await action.click();
   await expect(events.getByRole('listitem')).toHaveCount(5);
 });

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
+  import { isTauri } from '@tauri-apps/api/core';
   import { ArrowLeft } from 'lucide-svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import GeneralSettings from '$lib/components/settings/GeneralSettings.svelte';
@@ -17,7 +18,7 @@
   const section = $derived(settingsSections.find((entry) =>
     entry.id === page.params.section &&
     (!('desktop' in entry) || platform === 'desktop') &&
-    (!('native' in entry) || platform !== 'web')));
+    (!('native' in entry) || isTauri())));
 </script>
 
 <div class="page-content">

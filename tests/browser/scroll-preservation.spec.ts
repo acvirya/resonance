@@ -42,7 +42,8 @@ for (const path of ['/collections', '/favorites', '/recent', '/playlists/scroll'
     await row.click({ button: 'right' });
     const before = await main.evaluate((el) => el.scrollTop);
     expect(before).toBeGreaterThan(1000);
-    await page.getByRole('menuitem', { name: 'Track details' }).click();    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Track details' }).click();
+    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Metadata', exact: true });
     await dialog.getByLabel('Artist', { exact: true }).fill('Edited artist');
     await dialog.getByRole('button', { name: 'Save metadata', exact: true }).click();

@@ -11,9 +11,7 @@ test('Error Log persists playback diagnostics and removes entries older than 30 
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
 
-  await page.goto('/settings');
-  const tab = page.getByRole('link', { name: 'Error Log', exact: true });
-  await tab.click();
+  await page.goto('/settings/errors');
   const entries = page.getByRole('list', { name: 'Recorded errors' });
   await expect(entries).toContainText('Playback');
   await expect(entries).toContainText('Fixture playback failure https://example.test/audio');
@@ -37,7 +35,6 @@ test('Error Log persists playback diagnostics and removes entries older than 30 
     return [entry.at, entry.id];
   });
   await page.reload();
-  await tab.click();
   await expect(entries).toContainText('Fixture playback failure');
   await expect(entries).not.toContainText('Expired error');
   expect(

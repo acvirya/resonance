@@ -1,11 +1,12 @@
 <script lang="ts">
   import { ChevronRight } from 'lucide-svelte';
+  import { isTauri } from '@tauri-apps/api/core';
   import { settingsSections } from '$lib/components/settings/sections';
   import { getUiPlatform } from '$lib/platform';
   import PageHeader from '$lib/components/PageHeader.svelte';
   const platform = getUiPlatform();
   const sections = settingsSections.filter((section) =>
-    (!('desktop' in section) || platform === 'desktop') && (!('native' in section) || platform !== 'web'));
+    (!('desktop' in section) || platform === 'desktop') && (!('native' in section) || isTauri()));
 </script>
 
 <div class="page-content">

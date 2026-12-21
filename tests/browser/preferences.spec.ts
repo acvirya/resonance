@@ -201,6 +201,7 @@ test('automatic downloads require confirmation, follow scope changes and persist
 
   await navigate(page, 'Settings');
   await page.getByRole('link', { name: 'Storage & Sync' }).click();
+  await expect(page).toHaveURL(/\/settings\/storage$/);
   await page.reload();
   await expect(dropdown).toHaveText('All Favorites');
   await navigate(page, 'Collections');
