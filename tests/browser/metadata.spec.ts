@@ -6,7 +6,7 @@ test('dismisses catalogue dialogs by their close button or backdrop without savi
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 640 });
-  await installTauriFixture(page);
+  await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/collections');
   const row = page.getByRole('row', { name: 'Play YouTube Fixture', exact: true });
   const titleBar = page.locator('header[aria-label="Title bar"]');
@@ -22,7 +22,8 @@ test('dismisses catalogue dialogs by their close button or backdrop without savi
   };
   for (const closeWith of ['button', 'backdrop']) {
     await row.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Track details' }).click();    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Track details' }).click();
+    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Metadata' });
     const title = dialog.getByLabel('Title', { exact: true });
     await expect(title).toBeFocused();
@@ -61,7 +62,8 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await page.getByLabel('Search tracks').fill('YouTube');
   await expect(row).toBeVisible();
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel(/album artist|genre|track number|disc number/i)).toHaveCount(0);
   await dialog.getByLabel('Title', { exact: true }).fill('Edited Song');
@@ -69,6 +71,7 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await dialog.getByLabel('Title 2', { exact: true }).fill('Alternative');
   await dialog.getByLabel('Language 2').fill('English');
   await dialog.getByLabel('Artist', { exact: true }).fill('Edited artist');
+  await dialog.getByLabel('Album', { exact: true }).fill('Edited album');
   await dialog.getByLabel('Context description').fill('From the video');
   await expect(dialog.getByLabel('Release year')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Save metadata' }).click();
@@ -102,7 +105,10 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await page
     .getByRole('row', { name: 'Resume Edited Song', exact: true })
     .click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  await expect(page.getByRole('dialog', { name: 'Track details' })
+    .getByText('Edited artist \u2022 Edited album', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await expect(page.getByRole('dialog').getByLabel('Artist', { exact: true })).toHaveValue(
     'Edited artist',
   );
@@ -129,7 +135,8 @@ test('Music titles stay separate from protected source titles across edits and r
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Add to collections', exact: true }).click();
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   const editor = page.getByRole('dialog');
   await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('Music Source Title');
   await expect(editor.getByLabel('Artist', { exact: true })).toHaveCount(0);
@@ -158,7 +165,8 @@ test('Music titles stay separate from protected source titles across edits and r
   });
   expect(saved).not.toHaveProperty('uploader');
   await page.getByRole('row', { name: /My Music Title/ }).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('My Music Title');
   await expect(editor.getByText('Music Source Title', { exact: true })).toHaveCount(0);
   await editor.getByRole('button', { name: 'Reset metadata' }).click();

@@ -68,7 +68,7 @@
   <div class="space-y-5">
     <div>
       <p class="break-words font-semibold text-zinc-100">{preferences.displayTitle(track)}</p>
-      <p class="break-words text-sm text-zinc-400">{track.artist || 'Unknown Artist'}{#if track.album} ? {track.album}{/if}</p>
+      <p class="break-words text-sm text-zinc-400">{track.artist || 'Unknown Artist'}{#if track.album} &bull; {track.album}{/if}</p>
     </div>
     {#if error}
       <p class="break-words text-sm text-red-400" role="status">Could not load audio analysis. {error}</p>

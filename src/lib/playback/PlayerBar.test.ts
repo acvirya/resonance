@@ -37,7 +37,7 @@ it.each([false, true])('opens shared track actions in the bar with mini mode %s'
   await fireEvent.click(actions);
   expect(contextMenu.isOpen).toBe(true);
   expect(contextMenu.items.map((item) => item.label)).toEqual(
-    expect.arrayContaining(['Edit Metadata', 'Add to playlist', 'Queue Next', 'Queue Last']),
+    expect.arrayContaining(['Track details', 'Add to playlist', 'Queue Next', 'Queue Last']),
   );
   expect(queue.currentTrack).toMatchObject(track);
   expect(desktop.mini).toBe(mini);

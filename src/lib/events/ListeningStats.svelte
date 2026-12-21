@@ -55,7 +55,7 @@
   <dl class="space-y-2 text-sm">
     <div class="flex gap-3"><dt class="min-w-32 text-zinc-400">Plays</dt><dd>{count.format(stats.lifetime.playStarts)}</dd></div>
     <div class="flex gap-3"><dt class="min-w-32 text-zinc-400">Time listened</dt><dd>{listeningTime(stats.lifetime.listenedMs)}</dd></div>
-    <div class="flex gap-3"><dt class="min-w-32 text-zinc-400">Skipped</dt><dd>{count.format(stats.lifetime.manualSkips)}</dd></div>
+    <div class="flex gap-3"><dt class="min-w-32 text-zinc-400">Skipped with Next</dt><dd>{count.format(stats.lifetime.manualSkips)}</dd></div>
   </dl>
 {:else if stats}
   {#if !stats.verifiedAt}<p class="text-sm text-zinc-400" role="status">Listening history is being verified.</p>{/if}

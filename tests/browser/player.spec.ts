@@ -88,7 +88,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       await actions.focus();
       await page.keyboard.press('Enter');
       await expect(
-        page.getByRole('menuitem', { name: 'Edit Metadata', exact: true }),
+        page.getByRole('menuitem', { name: 'Track details', exact: true }),
       ).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.getByRole('menu')).toHaveCount(0);
