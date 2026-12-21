@@ -111,12 +111,12 @@ test('an extraction can be cancelled during cooldown and manually restarted afte
   await run.click();
   await expect(cancel).toBeEnabled();
   await expect(benchmark).toBeDisabled();
-  await expect(run).toBeDisabled();
+  await expect(run).toHaveCount(0);
   await page.evaluate(() => sessionStorage.setItem('fixture-extraction-state', 'cooldown'));
   await expect(worker).toContainText('Resumes after');
   await cancel.click();
   await expect(worker).toContainText('Cooldown ends at');
-  await expect(cancel).toBeDisabled();
+  await expect(cancel).toHaveCount(0);
   await expect(run).toBeDisabled();
   await expect(benchmark).toBeDisabled();
   await page.evaluate(() => sessionStorage.setItem('fixture-extraction-state', 'ready'));

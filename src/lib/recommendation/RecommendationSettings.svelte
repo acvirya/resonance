@@ -20,7 +20,7 @@
     gpuPackageAvailable: boolean;
     counts: Record<'ready' | 'waiting' | 'running' | 'failed' | 'extracted', number> & { scanning: boolean };
     worker: { phase: string; current: string | null; backend: string | null; gpuFallback: boolean; completedChunks: number; cooldownUntil: number | null; thermalTelemetry: boolean; error: string | null };
-    controls: { canRun: boolean; canCancel: boolean; canBenchmark: boolean };
+    controls: { running?: boolean; canRun: boolean; canCancel: boolean; canBenchmark: boolean };
     jobs: Job[];
     nextRun: number | null;
   };
@@ -213,7 +213,14 @@
         {/if}
       </div>
       <div class="space-y-5 border-t border-zinc-800 pt-5">
-        {@render numberInput('Concurrent chunks', 'Process up to this many audio segments at once. Higher values can use more memory.', current.concurrentChunks, 1, 4, (concurrentChunks) => void save({ concurrentChunks }))}
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="min-w-44 flex-1">
+          {@render numberInput('Concurrent chunks', 'Process up to this many audio segments at once. Higher values can use more memory.', current.concurrentChunks, 1, 4, (concurrentChunks) => void save({ concurrentChunks }))}
+          </div>
+          <button class="button-secondary" onclick={() => void runBenchmark()} disabled={!status?.controls.canBenchmark || benchmarking || pendingAction !== null}>
+            {benchmarking ? 'Benchmarking…' : 'Benchmark Concurrent Chunks'}
+          </button>
+        </div>
         {@render numberInput('CPU threads', 'Limit the number of threads used during CPU inference.', current.cpuThreads, 1, 16, (cpuThreads) => void save({ cpuThreads }))}
         {@render numberInput('Minimum battery (%)', 'Require at least this charge level to extract while running on battery.', current.minimumBattery, 0, 100, (minimumBattery) => void save({ minimumBattery }))}
         {#if status?.worker.thermalTelemetry}
@@ -229,11 +236,11 @@
       description="Scan Collections and cached tracks for missing data, start or stop a run, or measure how many chunks your device can process at once.">
       <div class="flex flex-wrap gap-2">
         <button class="button-secondary" onclick={() => void action('check')} disabled={status?.counts.scanning}>Check extraction data</button>
-        <button class="button-primary" onclick={() => void action('run')} disabled={!current.extractionEnabled || !status?.controls.canRun || benchmarking || pendingAction !== null}>Run now</button>
-        <button class="button-secondary" onclick={() => void action('cancel')} disabled={!status?.controls.canCancel || pendingAction !== null}>Cancel current run</button>
-        <button class="button-secondary" onclick={() => void runBenchmark()} disabled={!status?.controls.canBenchmark || benchmarking || pendingAction !== null}>
-          {benchmarking ? 'Benchmarking…' : 'Benchmark Concurrent Chunks'}
-        </button>
+        {#if status?.controls.running || status?.controls.canCancel || pendingAction === 'run' || pendingAction === 'cancel'}
+          <button class="button-secondary" onclick={() => void action('cancel')} disabled={!status?.controls.canCancel || pendingAction !== null}>Cancel current run</button>
+        {:else}
+          <button class="button-primary" onclick={() => void action('run')} disabled={!current.extractionEnabled || !status?.controls.canRun || benchmarking || pendingAction !== null}>Run now</button>
+        {/if}
       </div>
       {#if benchmark}
         <div class="space-y-2" aria-live="polite">

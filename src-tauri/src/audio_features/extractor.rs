@@ -432,6 +432,7 @@ struct RunControl {
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Controls {
+    running: bool,
     can_run: bool,
     can_cancel: bool,
     can_benchmark: bool,
@@ -442,6 +443,7 @@ impl RunControl {
         let busy = self.active.is_some() || self.requested || self.draining;
         let idle = !busy && available && !blocked;
         Controls {
+            running: busy,
             can_run: idle && eligible,
             can_cancel: busy && !self.cancelling,
             can_benchmark: idle,
@@ -952,7 +954,12 @@ impl Worker {
             .await;
         if !matches!(result, Ok(true)) {
             if let Err(error) = &result {
-                crate::diagnostics::report(app, "Audio feature extraction", error, Some(job.id.as_str()));
+                crate::diagnostics::report(
+                    app,
+                    "Audio feature extraction",
+                    error,
+                    Some(job.id.as_str()),
+                );
             }
             self.settle_job(catalogue, job, result.as_ref().err().map(String::as_str))
                 .await;
