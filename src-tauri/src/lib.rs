@@ -116,7 +116,9 @@ pub fn run() {
             let metadata_store = llm_metadata::MetadataStore::new(&catalogue);
             let metadata = llm_metadata::MetadataExtractor::new(resolver.clone())
                 .map_err(std::io::Error::other)?;
-            metadata.start(app.handle().clone(), metadata_store.clone());
+            if cfg!(desktop) {
+                metadata.start(app.handle().clone(), metadata_store.clone());
+            }
             app.manage(metadata_store);
             app.manage(metadata);
             app.manage(catalogue.storage().clone());
