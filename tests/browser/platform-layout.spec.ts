@@ -8,7 +8,7 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
   test(`${platform} exposes recommendation settings without using the extraction worker`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await installTauriFixture(page, { platform });
-    await page.goto('/settings');
+    await page.goto('/settings/general');
 
     await page.getByRole('button', { name: 'Recommendation System' }).tap();
     const offline = page.getByRole('switch', { name: 'Enable Offline Recommendations' });

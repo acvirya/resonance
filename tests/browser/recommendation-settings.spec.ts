@@ -52,7 +52,7 @@ test('track details show vocal presence, arousal and the current audio tags', as
 test('keeps the local recommendation toggle without a ranking version selector', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');
-  await page.getByRole('button', { name: 'Recommendation System' }).click();
+  await page.getByRole('link', { name: 'Recommendation System' }).click();
   await expect(page.getByRole('switch', { name: 'Enable Offline Recommendations' })).toBeVisible();
   await expect(page.getByLabel('Offline ranking', { exact: true })).toHaveCount(0);
 });
@@ -60,7 +60,7 @@ test('keeps the local recommendation toggle without a ranking version selector',
 test('GPU extraction is preferred by default and a CPU override survives reload', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', extractionGpu: { device, packageAvailable: true } });
   await page.goto('/settings');
-  const settings = page.getByRole('button', { name: 'Recommendation System' });
+  const settings = page.getByRole('link', { name: 'Recommendation System' });
   await settings.click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
   await expect(gpu).toHaveAccessibleDescription(new RegExp(device));
@@ -78,7 +78,7 @@ test('GPU extraction is preferred by default and a CPU override survives reload'
 test('the preference remains editable when the GPU model is unavailable', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', extractionGpu: { device, packageAvailable: false } });
   await page.goto('/settings');
-  await page.getByRole('button', { name: 'Recommendation System' }).click();
+  await page.getByRole('link', { name: 'Recommendation System' }).click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
   await expect(gpu).toBeEnabled();
   await expect(gpu).toHaveAccessibleDescription(/needs the CUDA-enabled MERT package/);
@@ -89,7 +89,7 @@ test('the preference remains editable when the GPU model is unavailable', async 
 test('CPU extraction remains available without a detected GPU', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');
-  await page.getByRole('button', { name: 'Recommendation System' }).click();
+  await page.getByRole('link', { name: 'Recommendation System' }).click();
   await expect(page.getByRole('switch', { name: 'Enable Audio Extraction' })).toBeEnabled();
   await expect(page.getByRole('checkbox', { name: 'Use GPU for extraction' }))
     .toHaveAccessibleDescription(/Extraction uses the CPU on this device/);
@@ -99,7 +99,7 @@ test('an extraction can be cancelled during cooldown and manually restarted afte
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');
   await page.evaluate(() => sessionStorage.setItem('fixture-extraction-state', 'ready'));
-  await page.getByRole('button', { name: 'Recommendation System' }).click();
+  await page.getByRole('link', { name: 'Recommendation System' }).click();
   const run = page.getByRole('button', { name: 'Run now' });
   const cancel = page.getByRole('button', { name: 'Cancel current run' });
   const benchmark = page.getByRole('button', { name: 'Benchmark Concurrent Chunks' });
@@ -135,7 +135,7 @@ test('shows expiry for retained extractions and deletes one or all with confirma
       { id: 'track000003', title: 'Third cached track', artist: 'Third artist', expires },
     ]));
   }, expires);
-  await page.getByRole('button', { name: 'Recommendation System' }).click();
+  await page.getByRole('link', { name: 'Recommendation System' }).click();
   const list = page.getByRole('region', { name: 'Extractions outside Collections' });
   await expect(list.locator('time').first()).toHaveAttribute('datetime', new Date(expires).toISOString());
   await list.getByRole('button', { name: 'Load more extractions' }).click();

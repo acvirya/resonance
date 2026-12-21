@@ -3,7 +3,7 @@ import { installTauriFixture } from './tauri';
 
 test('builds without a release trust key cannot check or install updates', async ({ page }) => {
   await installTauriFixture(page);
-  await page.goto('/settings');
+  await page.goto('/settings/general');
   const updates = page.getByRole('region', { name: 'Application updates' });
   await expect(
     updates.getByRole('button', { name: 'Check for updates', exact: true }),
@@ -14,7 +14,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   test(`update review fits ${width}px and cancellation does not install`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await installTauriFixture(page, { updateConfigured: true });
-    await page.goto('/settings');
+    await page.goto('/settings/general');
     await page.getByRole('button', { name: 'Check for updates', exact: true }).click();
     const review = page.getByRole('dialog', { name: 'Application update', exact: true });
     await expect(review).toContainText('Update Resonance 0.2.0');
@@ -35,7 +35,7 @@ test('rollback describes catalogue limits and failed verification retains the re
   page,
 }) => {
   await installTauriFixture(page, { updateConfigured: true, updateInstallFailure: true });
-  await page.goto('/settings');
+  await page.goto('/settings/general');
   await page.getByRole('button', { name: 'Check rollback', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Application update', exact: true });
   await expect(review).toContainText('Rollback Resonance 0.0.9');

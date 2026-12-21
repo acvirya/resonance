@@ -1,5 +1,6 @@
 <script lang="ts">
   import { toasts } from '$lib/stores/toasts.svelte';
+  import { getUiPlatform } from '$lib/platform';
   import { tick } from 'svelte';
   import { replaceCatalogueTrack } from '$lib/services/catalogue';
   import { metadataAi } from '$lib/services/metadata-ai';
@@ -13,6 +14,7 @@
   import MetadataFieldsEditor from './MetadataFieldsEditor.svelte';
   import Modal from './Modal.svelte';
   const track = editor.track!;
+  const mobile = getUiPlatform() === 'mobile';
   const initial = catalogueFields(track);
   let draft = $state(createMetadataDraft(initial));
   let saving = $state(false);
@@ -47,7 +49,7 @@
     error = '';
     try {
       await metadataAi.enqueue(track.youtubeId, true);
-      toasts.show('Ekstraksi dijadwalkan. Tinjau hasilnya di Metadata Manager.', 'info');
+      toasts.show('Extraction queued. Find it in Settings under Metadata Manager.', 'info');
       editor.track = null;
     } catch (failure) {
       error = String(failure);
@@ -88,7 +90,7 @@
     <fieldset class="min-w-0" disabled={saving}>
       <MetadataFieldsEditor bind:draft editAlbum />
     </fieldset>
-    {#if track.youtubeId}
+    {#if track.youtubeId && !mobile}
       <div class="-mt-2 space-y-2 text-right">
         {#if confirmAi}
           <p class="text-sm text-zinc-300">

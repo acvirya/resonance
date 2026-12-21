@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import Settings from './+page.svelte';
+import Settings from '$lib/components/settings/GeneralSettings.svelte';
 import { player } from '$lib/playback/player.svelte';
 import SettingBoolean from '$lib/components/settings/SettingBoolean.svelte';
 

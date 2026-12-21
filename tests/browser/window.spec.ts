@@ -54,7 +54,7 @@ test('persists the close preference and applies it to native close requests afte
   page,
 }) => {
   await installTauriFixture(page);
-  await page.goto('/settings');
+  await page.goto('/settings/general');
   const behavior = page.getByRole('button', { name: 'Close behavior', exact: true });
   await expect(behavior).toContainText('Hide to Tray');
   await behavior.click();

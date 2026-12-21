@@ -4,7 +4,7 @@ import { installTauriFixture } from './tauri';
 test('shows catalogue preview progress after Google sign-in', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', holdSyncPreview: true });
   await page.goto('/settings');
-  await page.getByRole('button', { name: 'Sync', exact: true }).click();
+  await page.getByRole('link', { name: 'Storage & Sync', exact: true }).click();
   await page.getByRole('button', { name: 'Connect Google Drive' }).click();
   const progress = page.getByRole('region', { name: 'Google Drive sync' }).getByRole('status');
   await expect(progress).toHaveText('Waiting for Google sign-in…');
@@ -33,7 +33,7 @@ test('shows catalogue preview progress after Google sign-in', async ({ page }) =
 test('previews both catalogues before enabling Google Drive sync and resolves metadata conflicts', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');
-  await page.getByRole('button', { name: 'Sync', exact: true }).click();
+  await page.getByRole('link', { name: 'Storage & Sync', exact: true }).click();
   const connect = page.getByRole('button', { name: 'Connect Google Drive', exact: true });
   await connect.click();
   const preview = page.getByRole('dialog', { name: 'Review catalogue merge' });
@@ -56,7 +56,7 @@ test('allows reconnect retry after a background sync observes a busy preview', a
   await page.goto('/settings');
   await page.evaluate(() => sessionStorage.setItem('fixture-sync', JSON.stringify({ connected: true, enabled: true })));
   await page.reload();
-  await page.getByRole('button', { name: 'Sync', exact: true }).click();
+  await page.getByRole('link', { name: 'Storage & Sync', exact: true }).click();
   const reconnect = page.getByRole('button', { name: 'Reconnect', exact: true });
   await reconnect.click();
   await expect(page.getByText('Waiting for Google sign-in…')).toBeVisible();
@@ -79,7 +79,7 @@ test('Android keeps pause across reload and disconnect requires explicit reconne
   await page.setViewportSize({ width: 375, height: 812 });
   await installTauriFixture(page, { platform: 'android' });
   await page.goto('/settings');
-  const syncTab = page.getByRole('button', { name: 'Sync', exact: true });
+  const syncTab = page.getByRole('link', { name: 'Storage & Sync', exact: true });
   await syncTab.click();
   await page.getByRole('button', { name: 'Connect Google Drive' }).click();
   await page.getByRole('button', { name: 'Merge and enable sync' }).click();

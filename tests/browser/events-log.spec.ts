@@ -4,7 +4,7 @@ import { installTauriFixture } from './tauri';
 test('listening totals are available globally and for an individual track', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 3 });
   await page.goto('/settings');
-  await page.getByRole('button', { name: 'Events Log', exact: true }).click();
+  await page.getByRole('link', { name: 'Events Log', exact: true }).click();
   const global = page.getByRole('region', { name: 'Listening statistics' });
   await expect(global.getByText('Unique tracks')).toHaveCount(3);
   await expect(global.getByText('8', { exact: true })).toHaveCount(3);
@@ -22,7 +22,7 @@ test('listening totals are available globally and for an individual track', asyn
 
 test('settings exports history and characteristics to separate SQLite files', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 3 });
-  await page.goto('/settings');
+  await page.goto('/settings/storage');
   await page.getByRole('button', { name: 'Export listening history' }).click();
   await expect(page.getByText('Listening history exported.')).toBeVisible();
   await page.getByRole('button', { name: 'Export track characteristics' }).click();
@@ -49,7 +49,7 @@ test('settings shows the ordered events from one playback action and retains the
   await expect(footer.getByRole('heading', { name: 'Song 00001' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Events Log', exact: true }).click();
+  await page.getByRole('link', { name: 'Events Log', exact: true }).click();
   const action = page.getByRole('button', { name: /Play track.*5 events/ });
   await action.click();
   const events = page.getByRole('list', { name: 'Recorded events' });
@@ -81,7 +81,7 @@ test('settings shows the ordered events from one playback action and retains the
   await expect(page.getByRole('button', { name: /Seek playback/ })).toHaveCount(0);
 
   await page.reload();
-  await page.getByRole('button', { name: 'Events Log', exact: true }).click();
+  await page.getByRole('link', { name: 'Events Log', exact: true }).click();
   await action.click();
   await expect(events.getByRole('listitem')).toHaveCount(5);
 });

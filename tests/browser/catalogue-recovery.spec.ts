@@ -3,7 +3,7 @@ import { installTauriFixture } from './tauri';
 
 test('diagnostics can be exported from settings', async ({ page }) => {
   await installTauriFixture(page);
-  await page.goto('/settings');
+  await page.goto('/settings/storage');
   await page.getByRole('button', { name: 'Export diagnostics', exact: true }).click();
   await expect(page.getByText('Diagnostics saved.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).__exportedDiagnostics)).toBe(
@@ -14,7 +14,7 @@ test('diagnostics can be exported from settings', async ({ page }) => {
 test('automatic backup restore requires a preview and explicit confirmation', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 640 });
   await installTauriFixture(page);
-  await page.goto('/settings');
+  await page.goto('/settings/storage');
   const section = page.getByRole('region', { name: 'Catalogue backup and recovery' });
   await section.getByRole('button', { name: 'Automatic backup' }).click();
   await page.getByRole('option', { name: /daily/ }).click();
@@ -43,7 +43,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   }, testInfo) => {
     await page.setViewportSize({ width, height: 800 });
     await installTauriFixture(page);
-    await page.goto('/settings');
+    await page.goto('/settings/storage');
     const section = page.getByRole('region', { name: 'Catalogue backup and recovery' });
     await expect(section.getByRole('button', { name: 'Export catalogue' })).toBeEnabled();
     await expect(section.getByRole('button', { name: 'Import catalogue' })).toBeEnabled();
@@ -71,7 +71,7 @@ test('audit exposes progress and cancellation while the settings page remains us
   page,
 }) => {
   await installTauriFixture(page, { auditDelay: 60_000 });
-  await page.goto('/settings');
+  await page.goto('/settings/storage');
   const storage = page.getByRole('region', { name: 'Storage consistency' });
   await storage.getByRole('button', { name: 'Check storage', exact: true }).click();
   await expect(storage.getByRole('status', { name: 'Storage audit progress' })).toContainText(

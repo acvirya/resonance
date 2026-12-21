@@ -14,7 +14,7 @@ test('size budget persists and deleting a download retains Collections and favor
   await actions.click();
   await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
   await expect(page.getByRole('img', { name: 'Available offline' })).toBeVisible();
-  await page.goto('/settings');
+  await page.goto('/settings/storage');
   const size = page.getByLabel('Cache size limit in GB');
   await size.fill('1.5');
   await size.press('Tab');
@@ -37,7 +37,7 @@ test('storage accounts for Undo, staging and disk headroom without overflowing m
 }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await installTauriFixture(page, { lowDisk: true });
-  await page.goto('/settings');
+  await page.goto('/settings/storage');
   const usage = page.getByLabel('Storage usage');
   await expect(usage).toContainText('Undo storage');
   await expect(usage).toContainText('Download staging');
