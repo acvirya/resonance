@@ -1,6 +1,6 @@
 # Rencana sinkronisasi katalog
 
-**Status** — Catalogue Sync tersedia lewat **Settings → Sync**. Penggabungan dan sinkronisasi dua arah melalui Google Drive `appDataFolder` sudah diuji antara profil Windows terisolasi dan APK debug pada Galaxy A35. Uji dengan paket rilis dan akun OAuth distribusi mengikuti [panduan rilis](RELEASE.md).
+Catalogue Sync tersedia lewat **Settings → Storage & Sync**. Penggabungan dan sinkronisasi dua arah melalui Google Drive `appDataFolder` sudah diuji antara profil Windows terisolasi dan APK debug pada Galaxy A35. Untuk kredensial distribusi dan uji akun publik, gunakan [panduan publikasi Google Drive Sync](RELEASE.md#publikasi-google-drive-sync).
 
 ## Cakupan pertama
 
@@ -26,7 +26,7 @@ Build desktop debug membaca konfigurasi pilot tadi. Build desktop juga menerima 
 
 ## Menghubungkan perangkat
 
-1. Di perangkat pertama, buka **Settings → Sync → Connect Google Drive**. Pilih akun Google dan izinkan akses folder data aplikasi.
+1. Di perangkat pertama, buka **Settings → Storage & Sync → Connect Google Drive**. Pilih akun Google dan izinkan akses folder data aplikasi.
 2. Tinjau jumlah Collections, Favorites, playlist, dan edit manual di kedua sisi. Jumlah menunjukkan isi masing-masing sisi sebelum penggabungan. Tekan **Merge and enable sync** untuk menyimpan backup lokal dan memulai pertukaran.
 3. Hubungkan perangkat kedua dengan akun yang sama. Setelah keduanya mengirim konfirmasi pada revisi yang sama, panel **Devices** menampilkan **Same catalogue**. Pembaruan tanpa intervensi berlangsung ketika Resonance aktif, termasuk saat aplikasi kembali ke latar depan atau perangkat tersambung kembali. **Sync now** menjalankan pertukaran segera.
 4. Buka **Metadata conflicts** untuk memilih nilai ketika dua edit manual menyentuh field yang sama. Jika panel melaporkan masalah riwayat, **Recheck Drive history** memindai ulang folder tanpa menghapus katalog atau perubahan lokal.
