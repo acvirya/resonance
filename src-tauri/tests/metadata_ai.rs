@@ -515,6 +515,57 @@ fn older_queue_migration_recovers_removed_jobs_without_reopening_rejected_result
 }
 
 #[test]
+fn queue_shows_active_and_ready_work_before_deferred_retries() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
+    store
+        .configure_metadata(|config| config.auto_extract = true)
+        .unwrap();
+    let first_waiting = "first______";
+    let retry = "retry______";
+    for id in [SONG, OTHER, PLAYBACK, first_waiting, retry] {
+        db.remember(missing_title(id), "add").unwrap();
+    }
+    for id in [SONG, retry, OTHER] {
+        store.enqueue_metadata(id, false).unwrap();
+    }
+    store.seed_metadata_jobs().unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute("UPDATE metadata_jobs SET due=1,created=1", [])
+        .unwrap();
+    for (id, created, due) in [
+        (SONG, 0, 0),
+        (retry, 1, i64::MAX),
+        (first_waiting, 2, 1),
+        (PLAYBACK, 3, 1),
+    ] {
+        sql.execute(
+            "UPDATE metadata_jobs SET created=?2,due=?3 WHERE youtube_id=?1",
+            rusqlite::params![id, created, due],
+        )
+        .unwrap();
+    }
+    let active = store.claim_metadata().unwrap().unwrap();
+    assert_eq!(active.track.youtube_id.as_deref(), Some(SONG));
+    let queue = store.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!(
+        queue
+            .items
+            .iter()
+            .map(|job| job.track.youtube_id.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        [SONG, OTHER, first_waiting, PLAYBACK, retry]
+    );
+    assert_eq!(queue.items[0].status, "running");
+    for expected in [OTHER, first_waiting, PLAYBACK] {
+        let next = store.claim_metadata().unwrap().unwrap();
+        assert_eq!(next.track.youtube_id.as_deref(), Some(expected));
+    }
+    assert!(store.claim_metadata().unwrap().is_none());
+}
+
+#[test]
 fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_missing_jobs() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();

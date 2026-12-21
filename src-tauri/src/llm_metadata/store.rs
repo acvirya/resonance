@@ -686,8 +686,12 @@ impl MetadataStore {
         let order = match category {
             Category::Queue => {
                 "CASE m.status WHEN 'running' THEN 0 WHEN 'submitted' THEN 1
-                                    WHEN 'queued' THEN 2 ELSE 3 END,
-                                    m.manual DESC,m.due,m.created,t.youtube_id"
+                  WHEN 'queued' THEN CASE
+                    WHEN m.manual=0 AND NOT ?4 THEN 4
+                    WHEN m.due>?3 THEN 3 ELSE 2 END
+                  ELSE 5 END,
+                 CASE WHEN m.status='queued' AND m.due>?3 THEN m.due END,
+                 m.manual DESC,m.due,m.created,t.youtube_id"
             }
             _ => "m.created IS NULL,m.created,t.youtube_id",
         };
@@ -697,18 +701,24 @@ impl MetadataStore {
              ORDER BY {order} LIMIT 30 OFFSET ?2"
             ))
             .map_err(err)?;
-        let rows = statement
-            .query_map(params![terms, offset], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<bool>>(3)?,
-                    r.get(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                ))
-            })
-            .map_err(err)?;
+        let read_row = |r: &rusqlite::Row<'_>| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<bool>>(3)?,
+                r.get(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        };
+        let rows = match category {
+            Category::Queue => statement.query_map(
+                params![terms, offset, now(), has_setting(&tx, "metadata_auto")?],
+                read_row,
+            ),
+            _ => statement.query_map(params![terms, offset], read_row),
+        }
+        .map_err(err)?;
         let items = rows
             .map(|row| {
                 let (json, token, status, replace_edits, error, proposal) = row.map_err(err)?;
