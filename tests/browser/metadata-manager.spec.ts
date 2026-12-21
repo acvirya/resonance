@@ -338,13 +338,13 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await page.getByRole('link', { name: 'Collections', exact: true }).click();
   const row = page.getByRole('row', { name: 'Play YouTube Fixture', exact: true });
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
   await editor.getByLabel('Album', { exact: true }).fill('My album');
   await editor.getByRole('button', { name: 'Save metadata' }).click();
   await expect(editor).not.toBeVisible();
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await expect(editor.getByLabel('Album', { exact: true })).toHaveValue('My album');
   await editor.getByRole('button', { name: 'Extract with AI' }).click();
   await expect(
@@ -389,7 +389,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await page
     .getByRole('row', { name: 'Play Reviewed fixture title', exact: true })
     .click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('Reviewed fixture title');
   await expect(editor.getByLabel('Title 2', { exact: true })).toHaveValue('English fixture title');
   await expect(editor.getByLabel('Title 3', { exact: true })).toHaveCount(0);
@@ -474,7 +474,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await page
       .getByRole('row', { name: 'Play YouTube Fixture', exact: true })
       .click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+    await page.getByRole('menuitem', { name: 'Track details' }).click();    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
     const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
     await expect(editor.getByLabel('Title', { exact: true })).toBeVisible();
     expect(await editor.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(

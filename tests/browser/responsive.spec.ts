@@ -78,7 +78,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     const actions = page.getByRole('button', { name: 'Actions for YouTube Fixture', exact: true });
     await actions.focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+    await page.getByRole('menuitem', { name: 'Track details' }).click();    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
     const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
     await expect(editor).toBeVisible();
     await fitsViewport(page);

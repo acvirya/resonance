@@ -19,7 +19,7 @@
     maintenanceError: string | null;
   };
 
-  let { youtubeId = null }: { youtubeId?: string | null } = $props();
+  let { youtubeId = null, summary = false }: { youtubeId?: string | null; summary?: boolean } = $props();
   let stats = $state<Statistics>();
   let error = $state('');
   let loading = $state(false);
@@ -51,6 +51,12 @@
 
 {#if error}
   <p class="text-sm text-red-400" role="status">Could not load listening statistics. {error}</p>
+{:else if stats && summary}
+  <dl class="space-y-2 text-sm">
+    <div class="flex gap-3"><dt class="min-w-32 text-zinc-400">Plays</dt><dd>{count.format(stats.lifetime.playStarts)}</dd></div>
+    <div class="flex gap-3"><dt class="min-w-32 text-zinc-400">Time listened</dt><dd>{listeningTime(stats.lifetime.listenedMs)}</dd></div>
+    <div class="flex gap-3"><dt class="min-w-32 text-zinc-400">Skipped</dt><dd>{count.format(stats.lifetime.manualSkips)}</dd></div>
+  </dl>
 {:else if stats}
   {#if !stats.verifiedAt}<p class="text-sm text-zinc-400" role="status">Listening history is being verified.</p>{/if}
   {#if stats.maintenanceError}<p class="text-sm text-amber-300" role="status">History maintenance is paused. {stats.maintenanceError}</p>{/if}
@@ -71,6 +77,9 @@
 {:else}
   <p class="text-sm text-zinc-400" role="status">Loading listening statistics…</p>
 {/if}
+{#if !summary}
 <button type="button" class="mt-4 text-sm font-medium text-emerald-400 hover:underline disabled:opacity-50" disabled={loading} onclick={refresh}>
   Refresh statistics
 </button>
+
+{/if}

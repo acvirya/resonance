@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { Pencil } from 'lucide-svelte';
+  import ListeningStats from '$lib/events/ListeningStats.svelte';
+  import { library } from '$lib/stores/library.svelte';
+  import { editor } from '$lib/stores/editor.svelte';
+  import { preferences } from '$lib/stores/preferences.svelte';
+  import { invoke, isTauri } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import Modal from '$lib/components/Modal.svelte';
   import type { Track } from '$lib/types/music';
@@ -13,6 +18,7 @@
   let error = $state('');
 
   onMount(() => {
+    if (!isTauri() || !track.youtubeId) { details = null; return; }
     void invoke<Details | null>('recommendation_track_details', { youtubeId: track.youtubeId })
       .then((saved) => { details = saved; })
       .catch((failure) => { error = String(failure); });
@@ -47,10 +53,22 @@
 {/snippet}
 
 <Modal title="Track details" width="2xl" {onclose}>
+  {#snippet actions()}
+    {#if library.isInLibrary(track)}
+      <button type="button" class="icon-button shrink-0" aria-label="Edit metadata"
+        onclick={() => {
+          if (!library.isInLibrary(track)) return;
+          editor.track = library.snapshot(track);
+          onclose();
+        }}>
+        <Pencil class="size-4" aria-hidden="true" />
+      </button>
+    {/if}
+  {/snippet}
   <div class="space-y-5">
     <div>
-      <p class="break-words font-semibold text-zinc-100">{track.title}</p>
-      <p class="break-words text-sm text-zinc-400">{track.artist || 'Unknown Artist'}</p>
+      <p class="break-words font-semibold text-zinc-100">{preferences.displayTitle(track)}</p>
+      <p class="break-words text-sm text-zinc-400">{track.artist || 'Unknown Artist'}{#if track.album} ? {track.album}{/if}</p>
     </div>
     {#if error}
       <p class="break-words text-sm text-red-400" role="status">Could not load audio analysis. {error}</p>
@@ -64,19 +82,28 @@
       {:else}
         <p class="text-sm text-zinc-400">Genre and mood tags are not available yet.</p>
       {/if}
-      <dl class="flex flex-wrap gap-x-8 gap-y-3 text-sm" aria-label="Audio characteristics">
-        <div>
-          <dt class="text-zinc-400">Vocal Presence</dt>
-          <dd class="text-zinc-100">{vocalLabels[details.vocalPresence]}</dd>
-        </div>
-        <div>
-          <dt class="text-zinc-400">Arousal Level</dt>
-          <dd class="text-zinc-100">{details.arousal.toFixed(1)} / 9</dd>
-        </div>
-      </dl>
       {#if details.tags}
         {@render tagsByTier('Mood', details.tags.moods)}
       {/if}
+      <section class="space-y-2" aria-label="Miscellaneous">
+        <h3 class="font-medium text-zinc-100">Miscellaneous</h3>
+        <dl class="space-y-2 text-sm" aria-label="Audio characteristics">
+          <div class="flex gap-3">
+            <dt class="min-w-32 text-zinc-400">Vocal Presence</dt>
+            <dd>{vocalLabels[details.vocalPresence]}</dd>
+          </div>
+          <div class="flex gap-3">
+            <dt class="min-w-32 text-zinc-400">Arousal Level</dt>
+            <dd>{details.arousal.toFixed(1)} / 9</dd>
+          </div>
+        </dl>
+      </section>
+    {/if}
+    {#if isTauri() && track.youtubeId}
+      <section class="space-y-2" aria-label="Playing statistics">
+        <h3 class="font-medium">Playing statistics</h3>
+        <ListeningStats youtubeId={track.youtubeId} summary />
+      </section>
     {/if}
   </div>
 </Modal>

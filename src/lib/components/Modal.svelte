@@ -10,6 +10,7 @@
     busy = false,
     width = 'md',
     descriptionId,
+    actions,
   }: {
     title: string;
     onclose: () => void;
@@ -17,6 +18,7 @@
     busy?: boolean;
     width?: 'md' | '2xl';
     descriptionId?: string;
+    actions?: Snippet;
   } = $props();
   const titleId = $props.id();
   let dialog: HTMLDivElement;
@@ -84,11 +86,12 @@
       ? 'max-w-md'
       : 'max-w-2xl'}"
   >
-    <header class="flex shrink-0 items-center justify-between gap-3 px-4 pt-3 pb-2 sm:px-6">
+    <header class="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2 sm:px-6">
       <h2 id={titleId} class="text-lg font-semibold sm:text-xl">{title}</h2>
+      {@render actions?.()}
       <button
         type="button"
-        class="icon-button shrink-0"
+        class="icon-button ml-auto shrink-0"
         aria-label="Close dialog"
         disabled={busy}
         onclick={dismiss}><X class="size-5" aria-hidden="true" /></button

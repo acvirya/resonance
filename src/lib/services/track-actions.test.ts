@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { trackMenu, youtubeLinkItems } from './track-actions';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { library } from '$lib/stores/library.svelte';
-import { editor } from '$lib/stores/editor.svelte';
+import { trackDetails } from '$lib/recommendation/track-details.svelte';
 import { queue } from '$lib/playback/queue.svelte';
 import type { Track } from '$lib/types/music';
 
@@ -16,7 +16,7 @@ const track: Track = {
 afterEach(() => {
   vi.restoreAllMocks();
   contextMenu.close();
-  editor.track = null;
+  trackDetails.track = null;
   library.pendingRemoval = null;
 });
 
@@ -51,13 +51,9 @@ it('shares membership restrictions, download protection and playlist actions wit
   expect(download.disabled).toBe(true);
   download.action();
   expect(onDownload).toHaveBeenCalledOnce();
-  contextMenu.items.find((item) => item.label === 'Edit Metadata')!.action();
-  expect(editor.track?.id).toBe(track.id);
-  member = false;
-  editor.track = null;
-  contextMenu.items.find((item) => item.label === 'Edit Metadata')!.action();
-  expect(editor.track).toBeNull();
-  member = true;
+  expect(contextMenu.items.some((item) => item.label === 'Edit Metadata')).toBe(false);
+  contextMenu.items.find((item) => item.label === 'Track details')!.action();
+  expect(trackDetails.track?.id).toBe(track.id);
   contextMenu.items.find((item) => item.label === 'Remove from collections')!.action();
   expect(library.pendingRemoval?.id).toBe(track.id);
 });

@@ -17,7 +17,6 @@ import { downloads } from '$lib/downloads/downloads.svelte';
 import { listeningStats } from '$lib/events/listening-stats.svelte';
 import { trackDetails } from '$lib/recommendation/track-details.svelte';
 import { homeMixes } from '$lib/recommendation/home.svelte';
-import { editor } from '$lib/stores/editor.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { queue } from '$lib/playback/queue.svelte';
 import type { Track } from '$lib/types/music';
@@ -103,24 +102,13 @@ export function trackMenu(
         else void library.add(track);
       },
     },
-    ...(library.isInLibrary(track)
-      ? [
-          {
-            label: 'Edit Metadata',
-            action: () => {
-              if (library.isInLibrary(track)) editor.track = library.snapshot(track);
-            },
-          },
-        ]
-      : []),
     { label: 'Add to playlist', playlistTracks: [track], action: () => {} },
     ...(!onRemoveFromQueue ? [
       { label: 'Queue Next', icon: CornerDownRight, action: () => queue.queueNext(track) },
       { label: 'Queue Last', icon: ListPlus, action: () => queue.queueLast(track) },
     ] : []),
+    { label: 'Track details', icon: Info, action: () => (trackDetails.track = library.snapshot(track)) },
     ...(isTauri() && track.youtubeId ? [{
-      label: 'Track details', icon: Info, action: () => (trackDetails.track = library.snapshot(track)),
-    }, {
       label: 'Listening statistics', icon: BarChart3, action: () => (listeningStats.track = track),
     }] : []),
   ];

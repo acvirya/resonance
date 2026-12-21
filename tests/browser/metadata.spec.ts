@@ -22,7 +22,7 @@ test('dismisses catalogue dialogs by their close button or backdrop without savi
   };
   for (const closeWith of ['button', 'backdrop']) {
     await row.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+    await page.getByRole('menuitem', { name: 'Track details' }).click();    await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Metadata' });
     const title = dialog.getByLabel('Title', { exact: true });
     await expect(title).toBeFocused();
@@ -61,7 +61,7 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await page.getByLabel('Search tracks').fill('YouTube');
   await expect(row).toBeVisible();
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel(/album artist|genre|track number|disc number/i)).toHaveCount(0);
   await dialog.getByLabel('Title', { exact: true }).fill('Edited Song');
@@ -102,7 +102,7 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   await page
     .getByRole('row', { name: 'Resume Edited Song', exact: true })
     .click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Edit Metadata' }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await expect(page.getByRole('dialog').getByLabel('Artist', { exact: true })).toHaveValue(
     'Edited artist',
   );
@@ -129,7 +129,7 @@ test('Music titles stay separate from protected source titles across edits and r
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Add to collections', exact: true }).click();
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Edit Metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   const editor = page.getByRole('dialog');
   await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('Music Source Title');
   await expect(editor.getByLabel('Artist', { exact: true })).toHaveCount(0);
@@ -158,7 +158,7 @@ test('Music titles stay separate from protected source titles across edits and r
   });
   expect(saved).not.toHaveProperty('uploader');
   await page.getByRole('row', { name: /My Music Title/ }).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Edit Metadata', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Track details' }).click();  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('My Music Title');
   await expect(editor.getByText('Music Source Title', { exact: true })).toHaveCount(0);
   await editor.getByRole('button', { name: 'Reset metadata' }).click();
@@ -167,4 +167,22 @@ test('Music titles stay separate from protected source titles across edits and r
   await expect(player.getByText('Music Source Title', { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('row', { name: /Music Source Title/ })).toBeVisible();
+});
+
+test('back closes the metadata editor before leaving Collections', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/library');
+  await page.getByRole('link', { name: 'Collections' }).click();
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  const details = page.getByRole('dialog', { name: 'Track details' });
+  await expect(details.getByRole('region', { name: 'Playing statistics' })).toBeVisible();
+  await details.getByRole('button', { name: 'Edit metadata' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit Metadata' });
+  await expect(editor).toBeVisible();
+  await page.evaluate(() => history.back());
+  await expect(editor).toHaveCount(0);
+  await expect(page).toHaveURL(/\/collections$/);
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(/\/library$/);
 });

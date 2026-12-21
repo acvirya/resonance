@@ -275,7 +275,7 @@ test('Now Playing actions share track permissions and Escape closes the menu bef
   const dialog = page.getByRole('dialog', { name: 'Now playing', exact: true });
   const actions = dialog.getByRole('button', { name: 'Track actions' });
   await actions.click();
-  await expect(page.getByRole('menuitem', { name: 'Edit Metadata', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Track details', exact: true })).toBeVisible();
   await expect(
     page.getByRole('menuitem', { name: 'Remove from collections', exact: true }),
   ).toBeVisible();

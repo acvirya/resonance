@@ -20,7 +20,7 @@ test('custom title bar controls the native window and its mode menu supports key
     .getByRole('row', { name: 'Play YouTube Fixture', exact: true })
     .click({ button: 'right' });
   await expect(brand).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('menuitem', { name: 'Edit Metadata', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Track details', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Maximize', exact: true }).click();
   await page.getByRole('button', { name: 'Restore window', exact: true }).click();

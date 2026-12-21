@@ -2,7 +2,7 @@
   import '../app.css';
   import { onMount, tick, untrack } from 'svelte';
   import { catalogueSync } from '$lib/catalogue-sync/sync.svelte';
-  import { pushState } from '$app/navigation';
+  import { beforeNavigate, pushState } from '$app/navigation';
   import { page } from '$app/state';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { library } from '$lib/stores/library.svelte';
@@ -44,6 +44,10 @@
   import { connectErrorLog, recordError } from '$lib/services/error-log';
 
   import { connectNavigationMemory } from '$lib/services/navigation-memory';
+  beforeNavigate((navigation) => {
+    if (navigation.type === 'popstate' && (navigation.delta ?? 0) < 0 && dismissTopOverlay())
+      navigation.cancel();
+  });
   connectNavigationMemory();
   let { children, data } = $props();
   const platform = untrack(() => data.platform);
@@ -242,7 +246,6 @@
 
   <Toasts />
   {#if library.pendingRemoval}{#key library.pendingRemoval.id}<RemoveFromLibrary />{/key}{/if}
-  {#if editor.track}{#key editor.track.id}<TagEditor />{/key}{/if}
   {#if listeningStats.track}
     <Modal title="Listening statistics" width="2xl" onclose={() => (listeningStats.track = null)}>
       <p class="mb-4 truncate font-medium text-zinc-100">{listeningStats.track.title}</p>
@@ -254,5 +257,6 @@
       <TrackDetails track={trackDetails.track} onclose={() => (trackDetails.track = null)} />
     {/key}
   {/if}
+  {#if editor.track}{#key editor.track.id}<TagEditor />{/key}{/if}
   <ContextMenu />
 </div>

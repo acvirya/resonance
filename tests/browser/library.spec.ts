@@ -182,7 +182,7 @@ for (const action of ['favorite', 'playlist', 'download']) {
       ).toHaveAttribute('aria-pressed', 'false');
     }
     await page.getByRole('button', { name: 'Actions for Online Fixture', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'Edit Metadata' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Track details' })).toBeVisible();
     await page.keyboard.press('Escape');
     if (action === 'playlist') {
       await page.goto('/playlists/mix');

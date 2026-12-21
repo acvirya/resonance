@@ -447,7 +447,7 @@ test('desktop mouse selects one, toggles with Ctrl, extends with Shift, and doub
   await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(selectedRows).toHaveCount(4);
   await trackRow(page, 6).click({ button: 'right' });
-  await expect(page.getByRole('menuitem', { name: 'Edit Metadata' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Track details' })).toBeVisible();
   await expect(trackRow(page, 6)).toHaveAttribute('aria-selected', 'true');
   await expect(trackRow(page, 3)).toHaveAttribute('aria-selected', 'false');
   await page.keyboard.press('Escape');
