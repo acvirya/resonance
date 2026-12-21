@@ -1,0 +1,59 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #101014;
+  color: #eeedf2;
+}
+
+body {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: clamp(1.25rem, 5vw, 3rem);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+h1, h2 {
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: clamp(2rem, 6vw, 3rem);
+  margin: .5rem 0;
+}
+
+h2 {
+  margin: 2rem 0 .75rem;
+}
+
+a {
+  color: #c5b4ff;
+}
+
+a:focus-visible {
+  outline: 2px solid #c5b4ff;
+  outline-offset: 4px;
+}
+
+.download {
+  display: inline-block;
+  padding: .55rem 1rem;
+  border-radius: .5rem;
+  background: #c5b4ff;
+  color: #171225;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.note {
+  color: #aaa8b6;
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.5rem;
+  margin-top: 3rem;
+  border-top: 1px solid #34313f;
+  padding-top: 1rem;
+}

@@ -1,0 +1,11 @@
+{
+  "name": "resonance-website",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "marked": "18.4.2"
+  }
+}
