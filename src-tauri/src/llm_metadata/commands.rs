@@ -148,6 +148,7 @@ pub async fn metadata_set_auto(
     ai: State<'_, MetadataExtractor>,
     enabled: Option<bool>,
     override_youtube_music: Option<bool>,
+    auto_confirm: Option<bool>,
 ) -> Result<()> {
     store
         .run(move |store| {
@@ -157,6 +158,9 @@ pub async fn metadata_set_auto(
                 }
                 if let Some(override_youtube_music) = override_youtube_music {
                     config.override_youtube_music = override_youtube_music;
+                }
+                if let Some(auto_confirm) = auto_confirm {
+                    config.auto_confirm = auto_confirm;
                 }
             })
         })

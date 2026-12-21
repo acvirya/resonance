@@ -1466,3 +1466,48 @@ fn catalogue_title_order_uses_preferred_and_fallback_titles_across_ranges() {
     assert_eq!(read(1, false), PLAYBACK);
     assert_eq!(read(0, true), SONG);
 }
+
+#[test]
+fn auto_confirmation_applies_safe_jobs_and_leaves_explicit_replacements_for_review() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
+    for id in [SONG, OTHER] {
+        db.remember(track(id), "add").unwrap();
+    }
+    store
+        .configure_metadata(|config| config.auto_confirm = true)
+        .unwrap();
+    for (id, replace) in [(SONG, false), (OTHER, true)] {
+        store.enqueue_metadata(id, replace).unwrap();
+        let work = store.claim_metadata().unwrap().unwrap();
+        assert_eq!(work.track.youtube_id.as_deref(), Some(id));
+        let confirmed = store
+            .finish_metadata(&work, &store.metadata_configuration().unwrap(), &success())
+            .unwrap();
+        assert_eq!(confirmed, !replace);
+    }
+    assert_eq!(
+        db.get(SONG).unwrap().unwrap().metadata_edit_state(),
+        MetadataEditState::Ai
+    );
+    assert_ne!(
+        db.get(OTHER).unwrap().unwrap().metadata_edit_state(),
+        MetadataEditState::Ai
+    );
+    assert_eq!(
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        1
+    );
+    db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
+    assert_eq!(
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        2
+    );
+}

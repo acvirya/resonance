@@ -148,6 +148,12 @@
       disabled={busy || !settings.configuration.autoExtract}
       onchange={(event) => toggle(event, 'overrideYoutubeMusic')}
     />
+    <SettingBoolean kind="switch" label="Auto-confirm extracted metadata"
+      description="Apply new suggestions automatically when the track has no manual edits. Requests to replace manual edits still require review."
+      checked={settings.configuration.autoConfirm}
+      disabled={busy}
+      onchange={(event) => void change(() => metadataAi.setAutoConfirm(event.currentTarget.checked))}
+    />
     {@render apiKey('openRouter', 'OpenRouter', settings.openRouterKeySaved)}
     <div class="space-y-4 border-t border-zinc-800 pt-5">
       <SettingField label="OpenAI connection"

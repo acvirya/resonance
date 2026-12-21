@@ -115,6 +115,32 @@ impl MetadataStore {
     }
 }
 
+pub(super) fn auto_confirm(tx: &Transaction<'_>, id: &str, token: &str) -> Result<bool> {
+    let Some((json, proposal)) = tx
+        .query_row(
+            &format!(
+                "SELECT t.json,m.proposal FROM metadata_jobs m JOIN tracks t USING(youtube_id)
+            WHERE t.in_library=1 AND m.youtube_id=?1 AND m.token=?2 AND m.replace_edits=0
+              AND {READY_CONDITION}"
+            ),
+            params![id, token],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(err)?
+    else {
+        return Ok(false);
+    };
+    let track: crate::models::Track = serde_json::from_str(&json).map_err(err)?;
+    if track.metadata_edit_state() == metadata::MetadataEditState::User {
+        return Ok(false);
+    }
+    metadata::journal_change(tx, "Apply AI metadata", || {
+        apply_ready_proposal(tx, &json, &proposal, token.into(), MetadataEdits::new())
+    })?;
+    Ok(true)
+}
+
 fn ready_proposal(tx: &Transaction<'_>, id: &str, token: &str) -> Result<(String, String, bool)> {
     tx.query_row(
         &format!("SELECT t.json,m.proposal,m.replace_edits FROM metadata_jobs m JOIN tracks t USING(youtube_id)

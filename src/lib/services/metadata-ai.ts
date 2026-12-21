@@ -34,6 +34,7 @@ export const metadataAi = {
   connectChatGpt: () => invoke<boolean>('metadata_chatgpt_connect'),
   disconnectChatGpt: () => invoke<string | null>('metadata_chatgpt_disconnect'),
   setAuto: (enabled: boolean) => invoke<void>('metadata_set_auto', { enabled }),
+  setAutoConfirm: (autoConfirm: boolean) => invoke<void>('metadata_set_auto', { autoConfirm }),
   setOverrideYoutubeMusic: (overrideYoutubeMusic: boolean) =>
     invoke<void>('metadata_set_auto', { overrideYoutubeMusic }),
   models: (service: MetadataService, refresh = false) =>

@@ -8,6 +8,7 @@ export type OpenAiAuth = 'apiKey' | 'chatGpt';
 export interface MetadataConfiguration {
   autoExtract: boolean;
   overrideYoutubeMusic: boolean;
+  autoConfirm: boolean;
   service: MetadataService;
   openAiAuth: OpenAiAuth;
   model: string;

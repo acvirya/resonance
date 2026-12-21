@@ -246,6 +246,7 @@ export async function installTauriFixture(
         service: 'openrouter',
         openAiAuth: 'apiKey',
         autoExtract: false,
+        autoConfirm: false,
         overrideYoutubeMusic: false,
         model: 'z-ai/glm-5.3-flash',
         provider: 'relace/fp4',
@@ -450,6 +451,7 @@ export async function installTauriFixture(
               case 'metadata_chatgpt_usage':
                 return;
               case 'metadata_set_auto':
+                if (typeof args.autoConfirm === 'boolean') metadataConfig.autoConfirm = args.autoConfirm;
                 if (typeof args.enabled === 'boolean') metadataConfig.autoExtract = args.enabled;
                 if (typeof args.overrideYoutubeMusic === 'boolean')
                   metadataConfig.overrideYoutubeMusic = args.overrideYoutubeMusic;

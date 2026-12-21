@@ -212,21 +212,26 @@ impl MetadataExtractor {
         let pending = Arc::new((work, config, step));
         loop {
             let pending = pending.clone();
-            if store
+            let completed_id = pending.0.track.youtube_id.clone();
+            if let Ok(confirmed) = store
                 .run(move |store| match &pending.2 {
                     Step::Finished(outcome) => {
                         store.finish_metadata(&pending.0, &pending.1, outcome)
                     }
-                    Step::Waiting { id, delay, failure } => store.defer_metadata_batch(
-                        &pending.0,
-                        id,
-                        *delay,
-                        failure.as_ref().map(|failure| failure.message.as_str()),
-                    ),
+                    Step::Waiting { id, delay, failure } => store
+                        .defer_metadata_batch(
+                            &pending.0,
+                            id,
+                            *delay,
+                            failure.as_ref().map(|failure| failure.message.as_str()),
+                        )
+                        .map(|()| false),
                 })
                 .await
-                .is_ok()
             {
+                if confirmed {
+                    let _ = app.emit("metadata-track-updated", &completed_id);
+                }
                 break;
             }
             tokio::time::sleep(Duration::from_secs(5)).await;

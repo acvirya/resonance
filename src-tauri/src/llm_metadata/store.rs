@@ -16,6 +16,8 @@ pub struct Configuration {
     #[serde(default)]
     pub override_youtube_music: bool,
     #[serde(default)]
+    pub auto_confirm: bool,
+    #[serde(default)]
     pub service: Service,
     #[serde(default)]
     pub open_ai_auth: OpenAiAuth,
@@ -29,6 +31,7 @@ impl Default for Configuration {
         Self {
             auto_extract: false,
             override_youtube_music: false,
+            auto_confirm: false,
             service: Service::default(),
             open_ai_auth: OpenAiAuth::default(),
             model: "z-ai/glm-5.3-flash".into(),
@@ -481,7 +484,7 @@ impl MetadataStore {
         work: &Work,
         config: &Configuration,
         outcome: &Outcome,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let id = work
             .track
             .youtube_id
@@ -540,6 +543,7 @@ impl MetadataStore {
                 usage.actual_provider.as_deref().unwrap_or(if config.provider.is_empty() { "Automatic" } else { &config.provider }), now(), usage_status, usage.prompt_tokens,
                 usage.completion_tokens, usage.cached_tokens, usage.cost]
         ).map_err(err)?;
+        let mut confirmed = false;
         if current {
             if let Err(failure) = &outcome.result
                 && let Some(delay) = failure.retry_after
@@ -558,6 +562,9 @@ impl MetadataStore {
                  WHERE youtube_id=?1 AND token=?2",
                 params![id,work.token,status,proposal,error,due]
             ).map_err(err)?;
+            if status == "ready" && configuration(&tx)?.auto_confirm {
+                confirmed = super::review::auto_confirm(&tx, id, &work.token)?;
+            }
         } else {
             tx.execute(
                 "UPDATE metadata_jobs SET status='dismissed',batch_id=NULL,batch_configuration=NULL
@@ -567,7 +574,8 @@ impl MetadataStore {
             .map_err(err)?;
             tx.execute("DELETE FROM metadata_jobs WHERE youtube_id=?1 AND token=?2 AND status='running' AND manual=0", params![id, work.token]).map_err(err)?;
         }
-        tx.commit().map_err(err)
+        tx.commit().map_err(err)?;
+        Ok(confirmed)
     }
 
     pub fn remove_metadata_job(&self, id: &str, token: &str) -> Result<()> {
@@ -675,10 +683,18 @@ impl MetadataStore {
         } else {
             "NULL"
         };
+        let order = match category {
+            Category::Queue => {
+                "CASE m.status WHEN 'running' THEN 0 WHEN 'submitted' THEN 1
+                                    WHEN 'queued' THEN 2 ELSE 3 END,
+                                    m.manual DESC,m.due,m.created,t.youtube_id"
+            }
+            _ => "m.created IS NULL,m.created,t.youtube_id",
+        };
         let mut statement = tx
             .prepare(&format!(
                 "SELECT t.json,m.token,m.status,m.replace_edits,m.error,{proposal} {common}
-             ORDER BY m.manual DESC,m.created DESC,t.youtube_id LIMIT 30 OFFSET ?2"
+             ORDER BY {order} LIMIT 30 OFFSET ?2"
             ))
             .map_err(err)?;
         let rows = statement
