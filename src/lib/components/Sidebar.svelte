@@ -7,7 +7,7 @@
 
 <aside
   aria-label="Navigation"
-  class="hidden h-full min-h-0 w-20 shrink-0 flex-col overflow-y-auto border-r border-zinc-800 bg-zinc-950 p-3 md:flex lg:w-60"
+  class="hidden h-full min-h-0 w-20 shrink-0 flex-col overflow-y-auto overscroll-none border-r border-zinc-800 bg-zinc-950 p-3 md:flex lg:w-60"
 >
   <div class="mb-6 flex h-12 shrink-0 items-center gap-3 px-2">
     <img src={asset('/favicon.png')} alt="" width="40" height="40" class="shrink-0" />

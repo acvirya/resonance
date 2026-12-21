@@ -97,7 +97,7 @@
         onclick={dismiss}><X class="size-5" aria-hidden="true" /></button
       >
     </header>
-    <div class="min-h-0 overflow-y-auto px-4 pt-1 pb-4 sm:px-6 sm:pb-6">
+    <div class="min-h-0 overflow-y-auto overscroll-none px-4 pt-1 pb-4 sm:px-6 sm:pb-6">
       {@render children()}
     </div>
   </div>

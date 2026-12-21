@@ -546,7 +546,7 @@
     /* Keep the player below drawers (40) and action menus/dialogs (50). */
     z-index: 30;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior: none;
     grid-template-columns: minmax(0, 560px);
     grid-template-areas: 'heading' 'info' 'progress' 'controls';
     align-content: start;

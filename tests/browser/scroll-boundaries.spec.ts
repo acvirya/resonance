@@ -1,6 +1,58 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('keeps the window chrome in place when wheel scrolling reaches a boundary', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await installTauriFixture(page, { trackCount: 100 });
+  await page.goto('/collections');
+  await expect(page.getByRole('row').first()).toBeVisible();
+
+  const main = page.getByRole('main');
+  const sidebar = page.getByLabel('Navigation', { exact: true });
+  const titleBar = page.getByLabel('Title bar');
+  const player = page.locator('footer');
+  const chrome = { title: await titleBar.boundingBox(), player: await player.boundingBox() };
+  const scrollTop = () => main.evaluate((host) => host.scrollTop);
+  const paint = () =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
+
+  await main.hover();
+  await page.mouse.wheel(0, -1000);
+  await paint();
+  expect(await scrollTop()).toBe(0);
+
+  await page.mouse.wheel(0, 500);
+  await expect.poll(scrollTop).toBeGreaterThan(0);
+  const bottom = await main.evaluate((host) => {
+    host.scrollTop = host.scrollHeight;
+    return host.scrollTop;
+  });
+  await page.mouse.wheel(0, 1000);
+  await paint();
+  expect(await scrollTop()).toBe(bottom);
+
+  await sidebar.hover();
+  await page.mouse.wheel(0, -1000);
+  await paint();
+  expect(await scrollTop()).toBe(bottom);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(await titleBar.boundingBox()).toEqual(chrome.title);
+  expect(await player.boundingBox()).toEqual(chrome.player);
+
+  // Headless Chromium does not paint the Windows WebView2 rubber-band effect.
+  for (const scroller of [page.locator('html'), page.locator('body'), main, sidebar]) {
+    await expect(scroller).toHaveCSS('overscroll-behavior', 'none');
+  }
+  await expect(page.locator('html')).toHaveCSS('overflow', 'hidden');
+});
+
 test('remeasures visible tracks when content above the list changes height', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 1500 });
   await page.goto('/collections');

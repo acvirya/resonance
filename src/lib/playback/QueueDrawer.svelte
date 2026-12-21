@@ -66,7 +66,7 @@
   <div
     bind:this={scroller}
     data-queue-scroll
-    class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
+    class="relative min-h-0 flex-1 overflow-y-auto overscroll-none [scrollbar-gutter:stable]"
     onscrollcapture={() => contextMenu.closeIfAnchorMoved()}
   >
     <div bind:this={top} bind:clientHeight={topHeight} class="sticky top-0 z-30 bg-zinc-950 px-3 pt-3">
