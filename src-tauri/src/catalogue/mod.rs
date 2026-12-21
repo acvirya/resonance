@@ -85,10 +85,25 @@ pub struct Query {
     pub search: Option<String>,
     pub sort: Option<String>,
     pub descending: Option<bool>,
+    pub title_language: Option<String>,
+    pub title_fallback_language: Option<String>,
     pub offset: Option<u32>,
     pub limit: Option<u32>,
     pub offline_only: Option<bool>,
 }
+fn localized_title_order(preferred: usize, fallback: usize) -> String {
+    format!(
+        "COALESCE((SELECT item.value->>'name'
+         FROM json_each(tracks.json,'$.metadata.titles') item
+         WHERE item.value->>'name' <> '' AND (
+           lower(trim(item.value->>'textLanguage')) = ?{preferred}
+           OR (?{preferred} <> 'unknown' AND lower(trim(item.value->>'textLanguage')) = ?{fallback})
+         )
+         ORDER BY (lower(trim(item.value->>'textLanguage')) = ?{preferred}) DESC,item.key
+         LIMIT 1),title) COLLATE NOCASE"
+    )
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomaticDownloadScope {
@@ -614,7 +629,7 @@ impl Catalogue {
                 bindings.len()
             )
         };
-        let order = if q.playlist_id.is_some() {
+        let mut order = if q.playlist_id.is_some() {
             "(SELECT position FROM playlist_tracks WHERE playlist_tracks.youtube_id=tracks.youtube_id AND playlist_id=?1)"
         } else if q.scope.as_deref() == Some("recent") {
             "recent"
@@ -643,6 +658,24 @@ impl Catalogue {
                 |r| r.get::<_, i64>(0),
             )
             .map_err(err)?;
+        let localized_order;
+        if order == "title COLLATE NOCASE"
+            && let Some(language) = q.title_language.as_deref().map(str::trim)
+            && !language.eq_ignore_ascii_case("original")
+        {
+            let preferred = bindings.len() + 1;
+            bindings.push(language.to_lowercase());
+            let fallback = bindings.len() + 1;
+            bindings.push(
+                q.title_fallback_language
+                    .as_deref()
+                    .unwrap_or("original")
+                    .trim()
+                    .to_lowercase(),
+            );
+            localized_order = localized_title_order(preferred, fallback);
+            order = &localized_order;
+        }
         let mut statement=db.prepare(&format!("SELECT json,in_library,favorite,added FROM tracks WHERE {condition} ORDER BY {order} {direction},youtube_id LIMIT {limit} OFFSET {offset}")).map_err(err)?;
         let rows = statement
             .query_map(rusqlite::params_from_iter(&bindings), |r| {

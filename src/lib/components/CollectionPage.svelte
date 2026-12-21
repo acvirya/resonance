@@ -13,6 +13,7 @@
     type CollectionScope,
   } from '$lib/stores/collection.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
+  import { nextCollectionSort } from '$lib/services/catalogue-query';
   import { resetPageScroll } from '$lib/services/page-scroll';
 
   let { scope = 'library', embedded = false }: { scope?: CollectionScope; embedded?: boolean } =
@@ -28,8 +29,11 @@
     const ready = library.ready;
     library.revision;
     const search = view.search;
-    const { sortField: sort, sortOrder } = preferences.value;
-    const sortKey = `${sort}:${sortOrder}`;
+    const value = preferences.value;
+    const sort = scope === 'library' ? value.sortField : 'title';
+    const sortOrder = scope === 'library' ? value.sortOrder : 'asc';
+    const localized = { titleLanguage: value.titleLanguage, titleFallbackLanguage: value.titleFallbackLanguage };
+    const sortKey = JSON.stringify([sort, sortOrder, sort === 'title' ? localized : null]);
     const key = JSON.stringify([scope, search, sortKey]);
     const url = page.url;
     const currentScope = scope;
@@ -47,6 +51,7 @@
           search,
           sort,
           descending: sortOrder === 'desc',
+          ...(sort === 'title' ? localized : {}),
           offlineOnly: currentScope === 'downloaded',
         },
         changed ? Math.floor(saved / trackRowHeight) : undefined,
@@ -71,7 +76,12 @@
 
 <div class={embedded ? 'min-w-0 space-y-4' : 'page-content'}>
   {#if !embedded}<PageHeader {title}>{@render search()}</PageHeader>{/if}
-  <TrackTable source={collection} resetKey={resultKey} controls={embedded ? search : undefined} />
+  <TrackTable source={collection} resetKey={resultKey} controls={embedded ? search : undefined}
+    sorting={scope === 'library' ? {
+      field: preferences.value.sortField, order: preferences.value.sortOrder,
+      change: (column) => preferences.update(nextCollectionSort(preferences.value.sortField, preferences.value.sortOrder, column)),
+    } : undefined}
+  />
   {#if !collection.error && (!library.ready || collection.total === null)}
     <p role="status" class="text-sm text-zinc-400">
       {library.ready ? 'Loading collections…' : 'Preparing collections…'}

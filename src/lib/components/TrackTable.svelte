@@ -6,7 +6,7 @@
   import { trackRowHeight } from '$lib/stores/collection.svelte';
   import { TrackSelection } from '$lib/stores/track-selection.svelte';
   import TrackSelectionBar from './TrackSelectionBar.svelte';
-  import { MoreHorizontal, Heart, Pause, Check } from 'lucide-svelte';
+  import { MoreHorizontal, Heart, Pause, Check, ArrowUp, ArrowDown } from 'lucide-svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { downloads } from '$lib/downloads/downloads.svelte';
   import { trackMenu } from '$lib/services/track-actions';
@@ -19,6 +19,7 @@
   import { library } from '$lib/stores/library.svelte';
   import { player } from '$lib/playback/player.svelte';
   import { queue } from '$lib/playback/queue.svelte';
+  import type { SortField, SortOrder } from '$lib/services/catalogue-query';
   import { getUiPlatform } from '$lib/platform';
 
   let {
@@ -29,6 +30,7 @@
     resetKey,
     playlistId,
     controls,
+    sorting,
   }: {
     playlistId?: string;
     resetKey?: string | number;
@@ -37,6 +39,8 @@
     onRemove?: (track: Track) => void;
     onDownload?: (track: Track) => void;
     controls?: Snippet;
+    sorting?: { field: SortField; order: SortOrder; change: (column: 'title' | 'album' | 'duration') => void };
+
   } = $props();
 
   const desktop = getUiPlatform() === 'desktop';
@@ -370,6 +374,26 @@
   }
 </script>
 
+{#snippet sortButton(column: 'title' | 'album' | 'duration', label: string, alignment = '')}
+  {#if sorting}
+    {@const active = column === sorting.field || (column === 'title' && sorting.field === 'artist')}
+    {@const direction = sorting.order === 'asc' ? 'ascending' : 'descending'}
+    {@const activeField = sorting.field === 'artist' ? 'Artists' : column === 'title' ? 'Title' : label}
+    <button type="button"
+      class="inline-flex min-h-8 min-w-0 items-center gap-1 text-left hover:text-white focus-visible:text-white {alignment}"
+      class:text-emerald-300={active}
+      aria-label={active ? `${label}, sorted by ${activeField} ${direction}` : `Sort by ${label}`}
+      onclick={() => sorting?.change(column)}>
+      <span>{label}</span>
+      {#if active}
+        {#if column === 'title'}<span class="text-[9px]" aria-hidden="true">{sorting.field === 'artist' ? 'A' : 'T'}</span>{/if}
+        {#if sorting.order === 'asc'}<ArrowUp class="size-3 shrink-0" aria-hidden="true" />
+        {:else}<ArrowDown class="size-3 shrink-0" aria-hidden="true" />{/if}
+      {/if}
+    </button>
+  {/if}
+{/snippet}
+
 <svelte:window
   onpointermove={move}
   onpointerup={cancelPress}
@@ -395,13 +419,22 @@
           <div
             role="group"
             aria-label="Track columns"
-            class="track-grid h-8 items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
+            class="track-grid min-h-8 items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
           >
+            {#if sorting}
+              <div class="col-span-full flex flex-wrap items-center justify-between gap-x-2 lg:contents">
+                <span class="hidden text-center lg:block">#</span>
+                {@render sortButton('title', 'Title & Artists')}
+                {@render sortButton('album', 'Album')}
+                {@render sortButton('duration', 'Duration', desktop ? 'lg:justify-end lg:pr-14' : 'lg:justify-end')}
+              </div>
+            {:else}
             <span class="hidden text-center sm:block">#</span><span>Title</span><span
               class="hidden lg:block">Album</span
             >{#if desktop}<span class="hidden pr-14 text-right sm:block">Duration</span>{:else}<span
                 class="text-right">Actions</span
               >{/if}
+            {/if}
           </div>
         {/if}
         {#if selection.active}

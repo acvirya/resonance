@@ -1423,3 +1423,46 @@ fn interrupted_batch_submission_requires_explicit_retry() {
         work.token
     );
 }
+
+#[test]
+fn catalogue_title_order_uses_preferred_and_fallback_titles_across_ranges() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    for (id, original, language, localized) in [
+        (SONG, "Original A", "Japanese", "Zulu"),
+        (OTHER, "Original B", "English", "Alpha"),
+        (PLAYBACK, "Original C", "English", "Bravo"),
+    ] {
+        db.remember(track(id), "add").unwrap();
+        db.edit_metadata(
+            id,
+            serde_json::from_value(json!({
+                "titles": [
+                    {"textLanguage": "Unknown", "name": original},
+                    {"textLanguage": language, "name": localized}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    let read = |offset, descending| {
+        db.query(Query {
+            scope: Some("library".into()),
+            title_language: Some("Japanese".into()),
+            title_fallback_language: Some("English".into()),
+            limit: Some(1),
+            offset: Some(offset),
+            descending: Some(descending),
+            ..Query::default()
+        })
+        .unwrap()
+        .tracks[0]
+            .youtube_id
+            .clone()
+            .unwrap()
+    };
+    assert_eq!(read(0, false), OTHER);
+    assert_eq!(read(1, false), PLAYBACK);
+    assert_eq!(read(0, true), SONG);
+}

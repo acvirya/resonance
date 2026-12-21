@@ -7,10 +7,10 @@ test.describe('English UI with an Indonesian system locale', () => {
 
   test('renders app labels and search fields in English', async ({ page }) => {
     await installTauriFixture(page);
-    await page.goto('/settings');
+    await page.goto('/settings/general');
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.getByRole('heading', { name: 'Application window' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Collection sorting' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Track title language' })).toBeVisible();
 
     await page.goto('/explore');
     await expect(page.getByPlaceholder('Search tracks or artists…')).toBeVisible();
@@ -21,7 +21,7 @@ for (const width of [320, 1440]) {
   test(`settings align boolean controls and fields at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await installTauriFixture(page, { platform: width === 320 ? 'android' : 'windows' });
-    await page.goto('/settings');
+    await page.goto('/settings/storage');
 
     const cache = page.getByRole('region', { name: 'Online audio cache' });
     const toggle = cache.getByRole('switch', { name: 'Enable online audio cache' });
@@ -39,7 +39,7 @@ for (const width of [320, 1440]) {
     expect(limitBounds.x).toBeCloseTo(limitHelpBounds.x, 0);
     expect(limitBounds.x + limitBounds.width).toBeLessThan(width);
 
-    await page.getByRole('button', { name: 'Recommendation System', exact: true }).click();
+    await page.goto('/settings/recommendation');
     const offline = page.getByRole('switch', { name: 'Enable Offline Recommendations' });
     await expect(offline).toHaveAccessibleDescription(/Home mixes and the Offline mode in Up Next/);
     if (width > 320) {
@@ -52,25 +52,28 @@ for (const width of [320, 1440]) {
   });
 }
 
-test('sorting and managed cache preferences live in Settings, support keyboard and persist', async ({
-  page,
-}) => {
+test('Collections sorting cycles in the table and persists across reloads', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', trackCount: 3 });
+  await page.goto('/collections');
+  for (const [current, next] of [
+    ['Title ascending', 'Title descending'], ['Title descending', 'Artists ascending'],
+    ['Artists ascending', 'Artists descending'], ['Artists descending', 'Title ascending'],
+  ]) {
+    await page.getByRole('button', { name: 'Title & Artists, sorted by ' + current }).click();
+    await expect(page.getByRole('button', { name: 'Title & Artists, sorted by ' + next })).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Sort by Album' }).click();
+  await page.getByRole('button', { name: 'Album, sorted by Album ascending' }).click();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Album, sorted by Album descending' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sort by Duration' }).click();
+  await expect(page.getByRole('button', { name: 'Duration, sorted by Duration ascending' })).toBeVisible();
+});
+
+test('managed cache preferences persist and stay out of Explore', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await installTauriFixture(page);
-  await page.goto('/collections');
-  await expect(page.getByLabel('Sort tracks')).toHaveCount(0);
-  await page.goto('/settings');
-  const sort = page.getByRole('button', { name: 'Sort tracks', exact: true });
-  await sort.click();
-  await expect(page.getByRole('option', { name: 'Title' })).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter');
-  await expect(sort).toHaveText('Artist');
-  await expect(sort).toBeFocused();
-  await expect(page.getByRole('button', { name: 'Download format' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add folder' })).toHaveCount(0);
-  await page.reload();
-  await expect(sort).toHaveText('Artist');
+  await page.goto('/settings/storage');
   await expect(page.getByLabel('Enable online audio cache')).toBeChecked();
   await expect(page.getByLabel('Cached track limit')).toHaveValue('500');
   await page.getByLabel('Cached track limit').fill('0');
@@ -113,6 +116,7 @@ test('clear cache reports progress and preserves downloaded tracks and playback'
   await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
   await expect(row.getByRole('img', { name: 'Available offline' })).toBeVisible();
   await navigate(page, 'Settings');
+  await page.getByRole('link', { name: 'Storage & Sync' }).click();
   const cache = page.getByRole('region', { name: 'Online audio cache' });
   await expect(cache.getByRole('status')).toContainText('3 tracks cached');
   const clear = cache.getByRole('button', { name: 'Clear audio cache' });
@@ -150,6 +154,7 @@ test('automatic downloads require confirmation, follow scope changes and persist
   await page.getByRole('button', { name: 'Add Song 00001 to favorites' }).click();
   await expect(page.getByRole('button', { name: 'Remove Song 00001 from favorites' })).toBeVisible();
   await navigate(page, 'Settings');
+  await page.getByRole('link', { name: 'Storage & Sync' }).click();
   const dropdown = page.getByRole('button', { name: 'Automatic downloads', exact: true });
   const choose = async (option: string) => {
     await dropdown.click();
@@ -175,6 +180,7 @@ test('automatic downloads require confirmation, follow scope changes and persist
   await expect(page.getByRole('img', { name: 'Available offline' })).toHaveCount(1);
 
   await navigate(page, 'Settings');
+  await page.getByRole('link', { name: 'Storage & Sync' }).click();
   await choose('All Collections');
   await expect(dialog).toContainText('tracks in Collections');
   await confirm();
@@ -194,6 +200,7 @@ test('automatic downloads require confirmation, follow scope changes and persist
   expect(await calls('download_track')).toHaveLength(2);
 
   await navigate(page, 'Settings');
+  await page.getByRole('link', { name: 'Storage & Sync' }).click();
   await page.reload();
   await expect(dropdown).toHaveText('All Favorites');
   await navigate(page, 'Collections');
@@ -202,6 +209,7 @@ test('automatic downloads require confirmation, follow scope changes and persist
     { youtubeId: '00000000002', automaticScope: 'favorites' },
   ]);
   await navigate(page, 'Settings');
+  await page.getByRole('link', { name: 'Storage & Sync' }).click();
   await choose('Off');
   await expect(dropdown).toHaveText('Off');
   await finishTransfers();
@@ -211,7 +219,7 @@ test('clear cache errors use a toast and allow retry without clearing displayed 
   page,
 }) => {
   await installTauriFixture(page, { cacheTracks: 2, cacheClearFailures: 1 });
-  await page.goto('/settings');
+  await page.goto('/settings/storage');
   const cache = page.getByRole('region', { name: 'Online audio cache' });
   await expect(cache.getByRole('status')).toContainText('2 tracks cached');
   const clear = cache.getByRole('button', { name: 'Clear audio cache' });
@@ -231,6 +239,7 @@ test('Settings volume updates the player immediately, stays synchronized and sur
   await page.goto('/collections');
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   await navigate(page, 'Settings');
+  await page.getByRole('link', { name: 'General' }).click();
   const slider = page.getByRole('slider', { name: 'Playback volume', exact: true });
   const footer = page.locator('footer');
   await slider.fill('35');
