@@ -15,8 +15,11 @@ test('listening totals are available globally and for an individual track', asyn
   const dialog = page.getByRole('dialog', { name: 'Track details' });
   await expect(dialog.getByText('Song 00000')).toBeVisible();
   const stats = dialog.getByRole('region', { name: 'Playing statistics' });
-  await expect(stats.getByText('2', { exact: true })).toHaveCount(2);
-  await expect(stats.getByText('Time listened')).toBeVisible();
+  const statistic = (label: string) =>
+    stats.getByText(label, { exact: true }).locator('xpath=following-sibling::dd');
+  await expect(statistic('Plays')).toHaveText('2');
+  await expect(statistic('Time listened')).toHaveText('1m 30s');
+  await expect(statistic('Skipped with Next')).toHaveText('1');
   await expect(dialog.getByText('Unique tracks')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
