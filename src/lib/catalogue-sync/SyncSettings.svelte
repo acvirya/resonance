@@ -100,8 +100,14 @@
   }
 
   function syncNow() {
-    error = '';
-    void sync.run(true).catch((failure) => { error = String(failure); });
+    if (status?.consentRequired) {
+      connect();
+    } else if (status?.blocked) {
+      send('catalogue_sync_recheck', undefined, true);
+    } else {
+      error = '';
+      void sync.run(true).catch((failure) => { error = String(failure); });
+    }
   }
 
   function send(command: string, args?: Record<string, unknown>, run = false) {
@@ -124,35 +130,22 @@
     <p class="text-sm text-zinc-400" role="status">Loading sync settings…</p>
   {:else if status && !status.available}
     <p class="text-sm text-zinc-400">Google Drive sync is unavailable on this platform.</p>
-  {:else if !status?.connected || status.consentRequired}
+  {:else if !status?.enabled}
     <button class="button-primary" type="button" disabled={locked || !status?.available} onclick={connect}>
       {#if busy}<LoaderCircle class="size-4 animate-spin" aria-hidden="true" />{/if}
-      {connection ? 'Connecting…' : status?.consentRequired ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+      {connection ? 'Connecting…' : 'Connect Google Drive'}
     </button>
   {:else}
     <dl class="grid grid-cols-2 gap-3 rounded-xl border border-zinc-800 p-4 text-sm sm:grid-cols-4">
-      <div><dt class="text-zinc-400">Status</dt><dd>{status.blocked ? 'Needs attention' : !status.enabled ? 'Paused' : sync.running ? 'Syncing' : 'Connected'}</dd></div>
+      <div><dt class="text-zinc-400">Status</dt><dd>{status.consentRequired ? 'Google authorization required' : status.blocked ? 'Needs attention' : sync.running ? 'Syncing' : 'Connected'}</dd></div>
       <div><dt class="text-zinc-400">Pending upload</dt><dd>{status.pending}</dd></div>
       <div><dt class="text-zinc-400">Waiting for batches</dt><dd>{status.waiting}</dd></div>
       <div><dt class="text-zinc-400">Last sync</dt><dd>{status.lastSync ? date.format(status.lastSync) : 'Not synced yet'}</dd></div>
     </dl>
     <div class="flex flex-wrap items-center gap-2">
-      {#if status.blocked}
-        <button type="button" class="button-primary" disabled={locked}
-          onclick={() => send('catalogue_sync_recheck', undefined, true)}>Recheck Drive history</button>
-      {:else if status.enabled}
-        <button type="button" class="button-primary" disabled={locked} onclick={syncNow}>
-          <RefreshCw class={sync.running ? 'size-4 animate-spin' : 'size-4'} aria-hidden="true" /> Sync now
-        </button>
-      {:else}
-        <button type="button" class="button-primary" disabled={locked}
-          onclick={() => send('catalogue_sync_resume', undefined, true)}>Resume sync</button>
-      {/if}
-      {#if status.enabled}
-        <button type="button" class="button-secondary" disabled={busy}
-          onclick={() => send('catalogue_sync_pause', { forget: false })}>Pause</button>
-      {/if}
-      <button type="button" class="button-secondary" disabled={locked} onclick={connect}>Reconnect</button>
+      <button type="button" class="button-primary" disabled={locked} onclick={syncNow}>
+        <RefreshCw class="size-4" aria-hidden="true" />Sync now
+      </button>
       <button type="button" class="button-secondary" disabled={busy} onclick={() => disconnect = true}>Disconnect</button>
     </div>
   {/if}
@@ -181,7 +174,7 @@
   {/if}
 </SettingsSection>
 
-{#if status?.connected}
+{#if status?.enabled}
   <SettingsSection title="Devices"
     description="Compare the latest revision confirmed by each device. A device must sync again to confirm newer changes.">
     <p class="text-sm text-zinc-400">This device <span class="font-mono text-zinc-200">{status.device.slice(0, 8)}</span>
@@ -239,7 +232,7 @@
     {#if error}<p class="mb-3 text-sm text-amber-200" role="alert">{error}</p>{/if}
     <div class="flex flex-wrap justify-end gap-2">
       <button type="button" class="button-secondary" disabled={busy} data-initial-focus onclick={closePreview}>Cancel</button>
-      <button type="button" class="button-primary" disabled={busy} onclick={confirm}>{data.reconnect ? 'Reconnect' : 'Merge and enable sync'}</button>
+      <button type="button" class="button-primary" disabled={busy} onclick={confirm}>{data.reconnect ? 'Authorize and sync' : 'Merge and enable sync'}</button>
     </div>
   </Modal>
 {/if}
@@ -250,7 +243,7 @@
     <div class="mt-4 flex flex-wrap justify-end gap-2">
       <button type="button" class="button-secondary" disabled={busy} data-initial-focus onclick={() => disconnect = false}>Cancel</button>
       <button type="button" class="button-primary" disabled={busy}
-        onclick={() => send('catalogue_sync_pause', { forget: true })}>Disconnect</button>
+        onclick={() => send('catalogue_sync_disconnect')}>Disconnect</button>
     </div>
   </Modal>
 {/if}

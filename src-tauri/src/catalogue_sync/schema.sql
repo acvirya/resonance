@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS sync_credentials (
   row INTEGER PRIMARY KEY CHECK(row=1), consent_required INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO sync_credentials(row) VALUES(1);
+-- Earlier builds could pause an enrolled device while retaining valid credentials.
+UPDATE sync_state SET enabled=1 WHERE row=1 AND account IS NOT NULL AND enabled=0
+  AND (SELECT consent_required FROM sync_credentials WHERE row=1)=0;
 CREATE TABLE IF NOT EXISTS sync_dirty (
   kind TEXT NOT NULL, entity TEXT NOT NULL, item TEXT NOT NULL,
   PRIMARY KEY(kind,entity,item)

@@ -360,14 +360,8 @@ export async function installTauriFixture(
                 Object.assign(syncStatus, { connected: true, enabled: true, consentRequired: false });
                 persistSync();
                 return;
-              case 'catalogue_sync_pause':
-                syncStatus.enabled = false;
-                syncStatus.consentRequired ||= args.forget === true;
-                persistSync();
-                return;
-              case 'catalogue_sync_resume':
-                if (syncStatus.consentRequired) throw new Error('Google authorization expired.');
-                syncStatus.enabled = true;
+              case 'catalogue_sync_disconnect':
+                Object.assign(syncStatus, { enabled: false, consentRequired: true });
                 persistSync();
                 return;
               case 'catalogue_sync_conflicts':

@@ -55,7 +55,7 @@ class CatalogueSync {
   run(manual = false): Promise<void> {
     if (this.#run) return this.#run;
     if (!manual && (!navigator.onLine || document.visibilityState !== 'visible'
-      || (this.status != null && (!this.status.enabled || this.status.blocked))
+      || (this.status != null && (!this.status.enabled || this.status.consentRequired || this.status.blocked))
       || Date.now() - this.#lastRun < 10_000)) return Promise.resolve();
 
     this.#lastRun = Date.now();

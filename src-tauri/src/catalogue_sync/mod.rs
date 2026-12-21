@@ -255,10 +255,9 @@ pub(crate) async fn catalogue_sync_cancel_preview(sync: State<'_, Sync>) -> Resu
 }
 
 #[tauri::command]
-pub(crate) async fn catalogue_sync_pause(
+pub(crate) async fn catalogue_sync_disconnect(
     catalogue: State<'_, Catalogue>,
     sync: State<'_, Sync>,
-    forget: bool,
 ) -> Result<()> {
     if let Some(running) = sync.cancel.lock().map_err(err)?.as_ref() {
         running.cancel();
@@ -272,53 +271,18 @@ pub(crate) async fn catalogue_sync_pause(
                 .map_err(err)?;
             tx.execute("UPDATE sync_state SET enabled=0 WHERE row=1", [])
                 .map_err(err)?;
-            if forget {
-                tx.execute(
-                    "UPDATE sync_credentials SET consent_required=1 WHERE row=1",
-                    [],
-                )
-                .map_err(err)?;
-            }
+            tx.execute(
+                "UPDATE sync_credentials SET consent_required=1 WHERE row=1",
+                [],
+            )
+            .map_err(err)?;
             tx.commit().map_err(err)
         })
         .await?;
     sync.access.lock().await.take();
     sync.preview.lock().await.take();
     sync.set_error(None);
-    if forget {
-        auth::remove(catalogue.root().to_owned()).await?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub(crate) async fn catalogue_sync_resume(
-    catalogue: State<'_, Catalogue>,
-    sync: State<'_, Sync>,
-) -> Result<()> {
-    let _guard = sync
-        .gate
-        .try_lock()
-        .map_err(|_| "Catalogue sync is busy. Try again shortly.")?;
-    catalogue
-        .run(|cat| {
-            let changed = cat
-                .connect()?
-                .execute(
-                    "UPDATE sync_state SET enabled=1 WHERE row=1 AND account IS NOT NULL
-             AND (SELECT consent_required FROM sync_credentials WHERE row=1)=0",
-                    [],
-                )
-                .map_err(err)?;
-            if changed == 0 {
-                Err(drive::REAUTHORIZE.into())
-            } else {
-                Ok(())
-            }
-        })
-        .await?;
-    sync.set_error(None);
-    Ok(())
+    auth::remove(catalogue.root().to_owned()).await
 }
 
 #[tauri::command]
@@ -373,6 +337,17 @@ pub(crate) async fn catalogue_sync_run(
             if let Err(error) = result {
                 if error == drive::REAUTHORIZE {
                     sync.access.lock().await.take();
+                    catalogue
+                        .run(|cat| {
+                            cat.connect()?
+                                .execute(
+                                    "UPDATE sync_credentials SET consent_required=1 WHERE row=1",
+                                    [],
+                                )
+                                .map_err(err)?;
+                            Ok(())
+                        })
+                        .await?;
                 }
                 if error == HISTORY_LOST
                     || error.starts_with("Catalogue checksum differs")

@@ -51,47 +51,21 @@ test('previews both catalogues before enabling Google Drive sync and resolves me
   await expect(page.getByText('No unresolved metadata conflicts.')).toBeVisible();
 });
 
-test('allows reconnect retry after a background sync observes a busy preview', async ({ page }) => {
-  await installTauriFixture(page, { platform: 'windows', holdSyncPreview: true });
-  await page.goto('/settings');
-  await page.evaluate(() => sessionStorage.setItem('fixture-sync', JSON.stringify({ connected: true, enabled: true })));
-  await page.reload();
-  await page.getByRole('link', { name: 'Storage & Sync', exact: true }).click();
-  const reconnect = page.getByRole('button', { name: 'Reconnect', exact: true });
-  await reconnect.click();
-  await expect(page.getByText('Waiting for Google sign-in…')).toBeVisible();
-  const syncCalls = () => page.evaluate(() => {
-    const { __calls } = window as unknown as { __calls: { command: string }[] };
-    return __calls.filter(({ command }) => command === 'catalogue_sync_run').length;
-  });
-  const before = await syncCalls();
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await expect.poll(syncCalls).toBe(before + 1);
-  await page.evaluate(() => {
-    const fixture = window as unknown as { finishSyncPreview: (failure: string) => void };
-    fixture.finishSyncPreview('The Google Drive connection was interrupted.');
-  });
-  await expect(page.getByRole('alert')).toContainText('The Google Drive connection was interrupted.');
-  await expect(reconnect).toBeEnabled();
-});
-
-test('Android keeps pause across reload and disconnect requires explicit reconnection', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+test('connected Android resumes automatic sync after reload and can disconnect', async ({ page }) => {
   await installTauriFixture(page, { platform: 'android' });
-  await page.goto('/settings');
-  const syncTab = page.getByRole('link', { name: 'Storage & Sync', exact: true });
-  await syncTab.click();
+  await page.goto('/settings/storage');
   await page.getByRole('button', { name: 'Connect Google Drive' }).click();
   await page.getByRole('button', { name: 'Merge and enable sync' }).click();
-  await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await expect(page.getByText('Paused', { exact: true })).toBeVisible();
   await page.reload();
-  await syncTab.click();
-  await page.getByRole('button', { name: 'Resume sync' }).click();
-  await expect(page.getByRole('button', { name: 'Sync now' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  const region = page.getByRole('region', { name: 'Google Drive sync' });
+  await expect(region.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+  await expect(region.getByRole('button', { name: /Pause|Reconnect/ })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => {
+    const { __calls } = window as unknown as { __calls: { command: string }[] };
+    return __calls.some(({ command }) => command === 'catalogue_sync_run');
+  })).toBe(true);
+  await region.getByRole('button', { name: 'Disconnect' }).click();
   await page.getByRole('dialog', { name: 'Disconnect Google Drive?' })
     .getByRole('button', { name: 'Disconnect', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Reconnect Google Drive' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Resume sync' })).toHaveCount(0);
+  await expect(region.getByRole('button', { name: 'Connect Google Drive' })).toBeVisible();
 });
