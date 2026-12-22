@@ -71,8 +71,8 @@ pub(crate) fn portable(track: Track) -> Result<Track> {
     });
     Ok(track)
 }
-pub(crate) fn valid_cover(cover: &Option<serde_json::Value>) -> bool {
-    cover.as_ref().is_none_or(|v| {
+pub(crate) fn valid_cover(cover: Option<&serde_json::Value>) -> bool {
+    cover.is_none_or(|v| {
         let icons = [
             "music",
             "heart",
@@ -97,6 +97,12 @@ pub(crate) fn valid_cover(cover: &Option<serde_json::Value>) -> bool {
         })
     })
 }
+
+pub(crate) fn read_cover(raw: Option<&str>) -> Option<serde_json::Value> {
+    raw.and_then(|value| serde_json::from_str(value).ok())
+        .filter(|value| valid_cover(Some(value)))
+}
+
 impl Catalogue {
     pub fn export_catalogue(&self, path: &Path) -> Result<Summary> {
         self.export_catalogue_to(path, false)
@@ -127,7 +133,7 @@ impl Catalogue {
         let playlists = statement.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get(1)?,r.get(2)?,r.get::<_,Option<String>>(3)?))).map_err(err)?
             .map(|row| { let (id,name,pinned,cover)=row.map_err(err)?;
                 let tracks = tx.prepare("SELECT youtube_id FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position,youtube_id").map_err(err)?.query_map([&id], |r|r.get(0)).map_err(err)?.collect::<std::result::Result<Vec<_>,_>>().map_err(err)?;
-                Ok(SavedPlaylist {id,name,pinned,cover:cover.map(|s|serde_json::from_str(&s)).transpose().map_err(err)?,tracks})
+                Ok(SavedPlaylist {id,name,pinned,cover:read_cover(cover.as_deref()),tracks})
             }).collect::<Result<Vec<_>>>()?;
         let summary = Summary {
             tracks: tracks.len(),
@@ -335,7 +341,7 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
             || !playlist_ids.insert(&p.id)
             || p.name.trim().is_empty()
             || p.name.len() > 800
-            || !valid_cover(&p.cover)
+            || !valid_cover(p.cover.as_ref())
         {
             return Err("Invalid playlist in the backup".into());
         }

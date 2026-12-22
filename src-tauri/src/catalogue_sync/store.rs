@@ -1,6 +1,10 @@
 use super::{HISTORY_LOST, Result, err, protocol::*};
 use crate::{
-    catalogue::{Catalogue, backup::portable, metadata},
+    catalogue::{
+        Catalogue,
+        backup::{portable, read_cover},
+        metadata,
+    },
     models::Track,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -214,11 +218,7 @@ fn current_fields(db: &Connection, key: &Entity) -> Result<BTreeMap<String, Fiel
             put("pinned", json!(pinned), &scope, false);
             put(
                 "cover",
-                cover
-                    .as_deref()
-                    .map(decode)
-                    .transpose()?
-                    .unwrap_or(Value::Null),
+                read_cover(cover.as_deref()).unwrap_or(Value::Null),
                 &scope,
                 false,
             );
@@ -1155,6 +1155,40 @@ pub(super) mod tests {
         );
         assert!(known_file(&db, "duplicate").unwrap().is_none());
         assert_eq!(state_on(&db).unwrap().peers.len(), 1);
+    }
+
+    #[test]
+    fn invalid_legacy_playlist_cover_does_not_block_backup_or_sync() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        let id = "legacy";
+        let invalid = json!({"icon": "retired", "color": "#123456"});
+        a.playlist_mutate(id, "create", Some("Legacy".into()), None)
+            .unwrap();
+        assert!(
+            a.playlist_mutate(id, "cover", None, Some(invalid.clone()))
+                .is_err()
+        );
+        a.connect()
+            .unwrap()
+            .execute(
+                "UPDATE playlists SET cover=?2 WHERE id=?1",
+                params![id, invalid.to_string()],
+            )
+            .unwrap();
+
+        enroll(&a, "test-account").unwrap();
+        receive(&b, &export(&a));
+        let backup = right.path().join("catalogue.json");
+        a.export_catalogue(&backup).unwrap();
+        b.preview_catalogue(&backup).unwrap();
+        for catalogue in [&a, &b] {
+            let summary = serde_json::to_value(catalogue.playlist_catalogue().unwrap()).unwrap();
+            assert_eq!(summary[0]["name"], "Legacy");
+            assert!(summary[0]["cover"].is_null());
+        }
     }
 
     #[test]

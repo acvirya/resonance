@@ -300,7 +300,10 @@ impl Catalogue {
             .map_err(err)?;
         crate::event_log::begin(&tx, "Migrate playlist", "automatic")?;
         if offset == 0 {
-            tx.execute("INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,cover=excluded.cover",params![playlist.id,playlist.name,playlist.pinned.unwrap_or(false),playlist.cover.map(|v|v.to_string())]).map_err(err)?;
+            let cover = playlist
+                .cover
+                .filter(|value| backup::valid_cover(Some(value)));
+            tx.execute("INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,cover=excluded.cover",params![playlist.id,playlist.name,playlist.pinned.unwrap_or(false),cover.map(|v|v.to_string())]).map_err(err)?;
             tx.execute(
                 "DELETE FROM playlist_tracks WHERE playlist_id=?1",
                 [&playlist.id],
@@ -798,7 +801,7 @@ impl Catalogue {
                 id,
                 name,
                 pinned,
-                cover: cover.and_then(|s| serde_json::from_str(&s).ok()),
+                cover: backup::read_cover(cover.as_deref()),
                 tracks: vec![],
                 track_count,
                 total_duration,
@@ -857,6 +860,10 @@ impl Catalogue {
                     .map_err(err)?;
             }
             "cover" => {
+                let cover = cover.filter(|value| !value.is_null());
+                if !backup::valid_cover(cover.as_ref()) {
+                    return Err("Invalid playlist cover".into());
+                }
                 tx.execute(
                     "UPDATE playlists SET cover=?2 WHERE id=?1",
                     params![id, cover.map(|v| v.to_string())],

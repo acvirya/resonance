@@ -84,7 +84,7 @@ impl Field {
             ("track", "added") => self.value.as_i64().is_some_and(|n| n >= 0),
             ("playlist", "name") => text(&self.value, 1024),
             ("playlist", "cover") => crate::catalogue::backup::valid_cover(
-                &(!self.value.is_null()).then(|| self.value.clone()),
+                (!self.value.is_null()).then_some(&self.value),
             ),
             ("member", "position") => self.value.is_null() || self.value.as_i64().is_some(),
             _ => false,
