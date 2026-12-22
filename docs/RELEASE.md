@@ -96,7 +96,19 @@ Kandidat `0.1.2-rc.1` dibangun dan diuji pada 20 Desember 2026 dengan profil ter
 
 Build rilis Android kini menyertakan aturan akses loopback untuk audio lokal bersama daftar domain pemeriksaan pencabutan sertifikat dari verifier TLS. Sampel streaming yang sebelumnya gagal dapat diputar setelah perbaikan. Sampel lain masih mengembalikan kesalahan ekstraksi atau HTTP 403. Status jeda retry dan pembatalan download terverifikasi pada perangkat. [Catatan rilis rustls-platform-verifier](https://github.com/rustls/rustls-platform-verifier/releases)
 
-Uji kanal staging di layanan tujuan masih diperlukan. Untuk Drive Sync rilis, gunakan OAuth Desktop dan Android yang sesuai dengan paket distribusi bertanda tangan dan ulangi pengujian dua perangkat.
+Uji kanal staging di layanan tujuan masih diperlukan.
+
+### Uji Google Drive Sync produksi
+
+Uji lokal pada 23 Desember 2026 memakai client OAuth dari proyek produksi dan paket uji versi `0.1.2`.
+
+| Area | Hasil |
+| --- | --- |
+| Windows x64 | Profil uji terisolasi berhasil melewati persetujuan Google dan mengunggah satu trek Collections, satu favorit, serta satu playlist. Installer QA bertanda tangan self-signed berhasil dipasang. Aplikasi terpasang menggunakan client OAuth yang dibundel dan menyinkronkan profil tersebut kembali secara otomatis setelah restart. |
+| Android ARM64 | APK dengan identitas paket distribusi dan sertifikat rilis lulus verifikasi tanda tangan serta alignment ZIP dan ELF 16 KB. APK berhasil dipasang di Galaxy A35, dibuka, dan mencapai layar otorisasi Google. |
+| Integrasi browser | Empat skenario Sync lulus menggunakan Drive tiruan, termasuk pratinjau penggabungan dan sambungan ulang setelah koneksi kembali. |
+
+Persetujuan Android, sinkronisasi dua arah pada paket terpasang, dan pengujian dengan akun yang belum pernah masuk **Test users** masih perlu dikonfirmasi.
 
 ## Pemeriksaan sebelum publikasi
 
