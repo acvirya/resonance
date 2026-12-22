@@ -4,6 +4,8 @@ Implementasi desktop sampai Phase 3 berfokus pada YouTube dan YouTube Music. Lih
 
 Urutan pemisahan modul dan progresnya dicatat di [ARCHITECTURE_TRANSITION.md](ARCHITECTURE_TRANSITION.md).
 
+Peta penyimpanan per fitur, batas transaksi, dan alur perubahan lintas perangkat tersedia di [audit database dan sinkronisasi](DATABASE_AUDIT.md).
+
 ## Komponen
 
 Resonance adalah monolit modular desktop. SvelteKit menangani UI dan interaksi sesi, sementara Tauri menggabungkan katalog, pengelolaan aset, integrasi sumber, dan fitur desktop dalam satu proses native. Struktur ini memungkinkan katalog dan aset diakses tanpa layanan eksternal serta menjaga transaksi katalog lokal di SQLite.
