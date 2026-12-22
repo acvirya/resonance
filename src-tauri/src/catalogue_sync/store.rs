@@ -223,6 +223,11 @@ fn save_packet(db: &Connection, packet: &Packet) -> Result<()> {
 }
 
 fn local_packet(db: &Connection, patches: Vec<Patch>) -> Result<()> {
+    local_packets(db, &[patches])
+}
+
+fn local_packets(db: &Connection, entities: &[Vec<Patch>]) -> Result<()> {
+    let patches: Vec<_> = entities.iter().flatten().cloned().collect();
     if patches.is_empty() {
         return Ok(());
     }
@@ -241,6 +246,15 @@ fn local_packet(db: &Connection, patches: Vec<Patch>) -> Result<()> {
     };
     let body = serde_json::to_string(&packet).map_err(err)?;
     if body.len() > MAX_BODY {
+        if entities.len() > 1 {
+            // Keep an entity's fields together. A receiver must be able to project
+            // a new collection entry or playlist immediately after its creation.
+            let (first, rest) = entities.split_at(entities.len() / 2);
+            drop(body);
+            drop(packet);
+            local_packets(db, first)?;
+            return local_packets(db, rest);
+        }
         return Err("A catalogue sync batch is larger than the supported limit.".into());
     }
     packet.validate()?;
@@ -285,8 +299,9 @@ fn capture_on(db: &Connection) -> Result<bool> {
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
-    let mut patches = Vec::new();
+    let mut entities = Vec::new();
     for key in &keys {
+        let mut patches = Vec::new();
         let saved = registers(db, key)?;
         let fields = current_fields(db, key)?;
         let scopes = if key.kind == "member" {
@@ -333,8 +348,11 @@ fn capture_on(db: &Connection) -> Result<bool> {
             params![key.kind, key.entity, key.item],
         )
         .map_err(err)?;
+        if !patches.is_empty() {
+            entities.push(patches);
+        }
     }
-    local_packet(db, patches)?;
+    local_packets(db, &entities)?;
     Ok(keys.len() == CAPTURE_ENTITIES as usize)
 }
 
@@ -1004,6 +1022,44 @@ pub(super) mod tests {
                 [body.to_string()],
             )
             .unwrap();
+    }
+
+    #[test]
+    fn capture_splits_large_batches_without_splitting_an_entity() {
+        use crate::catalogue::ImportTrack;
+
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        let title = "a".repeat(50_000);
+        let tracks = (0..CAPTURE_ENTITIES)
+            .map(|index| {
+                let id = format!("{index:011}");
+                ImportTrack {
+                    track: serde_json::from_value(json!({
+                        "id": format!("youtube:{id}"), "youtubeId": id,
+                        "title": title, "duration": 120, "source": "youtube"
+                    }))
+                    .unwrap(),
+                    library: true,
+                    favorite: false,
+                    recent: None,
+                }
+            })
+            .collect();
+        a.import(tracks).unwrap();
+        enroll(&a, "test-account").unwrap();
+        let files = export(&a);
+        assert!(files.len() > 1);
+        assert!(files.iter().all(|(_, _, body)| body.len() <= MAX_BODY));
+
+        receive(&b, &files);
+        assert_eq!(
+            super::super::worker::counts(&b).unwrap().tracks,
+            i64::from(CAPTURE_ENTITIES)
+        );
+        assert_eq!(state_on(&b.connect().unwrap()).unwrap().waiting, 0);
     }
 
     #[test]
