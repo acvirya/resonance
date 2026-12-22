@@ -70,16 +70,7 @@ async fn stage_file(
 
 async fn stage_body(catalogue: &Catalogue, file: File, body: String) -> Result<()> {
     catalogue
-        .run(move |cat| {
-            store::stage(&mut cat.connect()?, &file.id, &file.name, &body).map_err(|e| {
-                if e.starts_with("A previously verified") || e.starts_with("A new sync file reused")
-                {
-                    HISTORY_LOST.into()
-                } else {
-                    e
-                }
-            })
-        })
+        .run(move |cat| store::stage(&mut cat.connect()?, &file.id, &file.name, &body))
         .await
 }
 
@@ -213,10 +204,7 @@ pub(super) async fn preview(
     catalogue
         .run(|cat| {
             store::apply_ready(&cat, &CancellationToken::new(), || {})?;
-            let state = store::state_on(&cat.connect()?)?;
-            if state.waiting > 0 {
-                return Err(HISTORY_LOST.into());
-            }
+            store::verify_complete_history(&cat.connect()?)?;
             counts(&cat)
         })
         .await
@@ -359,7 +347,11 @@ pub(super) async fn exchange(
             if first {
                 save_cursor(&db, &cursor)?;
             }
-            store::apply_ready(&cat, &cancel, on_changed)
+            store::apply_ready(&cat, &cancel, on_changed)?;
+            if first && !cancel.is_cancelled() {
+                store::verify_complete_history(&db)?;
+            }
+            Ok(())
         })
         .await?;
     push(catalogue, remote).await
@@ -714,6 +706,37 @@ mod tests {
             assert_eq!(ids(device), ["abcdefghij1"]);
             assert_eq!(counts(device).unwrap().favorites, 0);
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_device_detects_a_missing_final_batch_confirmed_by_a_peer() {
+        let drive = TestDrive::default();
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        store::tests::track(&a);
+        store::enroll(&a, "same-account").unwrap();
+        exchange(&a, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        drive.remove(&drive.files_named("batch-")[0]);
+
+        assert_eq!(preview(&drive, |_| {}).await.err().unwrap(), HISTORY_LOST);
+        store::enroll(&b, "same-account").unwrap();
+        b.playlist_mutate("offline", "create", Some("Offline".into()), None)
+            .unwrap();
+        assert_eq!(
+            exchange(&b, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap_err(),
+            HISTORY_LOST
+        );
+        let state = store::state_on(&b.connect().unwrap()).unwrap();
+        assert_eq!(state.waiting, 0);
+        assert_eq!(state.pending, 1);
+        assert_eq!(counts(&b).unwrap().playlists, 1);
+        assert!(drive.files_named("batch-").is_empty());
     }
 
     #[tokio::test]

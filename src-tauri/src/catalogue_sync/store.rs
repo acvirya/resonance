@@ -1,4 +1,4 @@
-use super::{Result, err, protocol::*};
+use super::{HISTORY_LOST, Result, err, protocol::*};
 use crate::{
     catalogue::{Catalogue, backup::portable, metadata},
     models::Track,
@@ -933,6 +933,23 @@ pub(super) fn known_file(db: &Connection, id: &str) -> Result<Option<(String, St
     .map_err(err)
 }
 
+pub(super) fn verify_complete_history(db: &Connection) -> Result<()> {
+    let incomplete: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_inbox)
+                 OR EXISTS(SELECT 1 FROM sync_peers AS peer, json_each(peer.progress) AS revision
+                    LEFT JOIN sync_progress AS applied ON applied.device=revision.key
+                    WHERE revision.value>COALESCE(applied.seq,0))",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if incomplete {
+        return Err(HISTORY_LOST.into());
+    }
+    Ok(())
+}
+
 pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Result<()> {
     if body.len() > MAX_BODY || !name.starts_with(PREFIX) {
         return Err("Invalid catalogue sync file.".into());
@@ -945,8 +962,18 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
         return if known == (name.to_owned(), digest) {
             Ok(())
         } else {
-            Err("A previously verified sync file changed on Google Drive.".into())
+            Err(HISTORY_LOST.into())
         };
+    }
+    let reused_name: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_files WHERE name=?1)",
+            [name],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if reused_name {
+        return Err(HISTORY_LOST.into());
     }
     if name.starts_with(&format!("{PREFIX}batch-")) {
         let packet: Packet = decode(body).map_err(|_| "Invalid catalogue sync batch JSON.")?;
@@ -966,7 +993,7 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
                 )
                 .map_err(err)?;
             if !exists {
-                return Err("A new sync file reused an applied catalogue sequence.".into());
+                return Err(HISTORY_LOST.into());
             }
         } else {
             if tx
@@ -977,7 +1004,7 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
                 .map_err(err)?
                 == 0
             {
-                return Err("A new sync file reused a staged catalogue sequence.".into());
+                return Err(HISTORY_LOST.into());
             }
         }
     } else if name.starts_with(&format!("{PREFIX}ack-")) {
@@ -1101,6 +1128,26 @@ pub(super) mod tests {
             i64::from(CAPTURE_ENTITIES)
         );
         assert_eq!(state_on(&b.connect().unwrap()).unwrap().waiting, 0);
+    }
+
+    #[test]
+    fn staging_flags_an_acknowledgement_reused_under_another_drive_id() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        let ack = make_ack(&a.connect().unwrap()).unwrap().unwrap();
+        let name = ack_name(&ack.device, ack.revision);
+        let body = serde_json::to_string(&ack).unwrap();
+        let mut db = b.connect().unwrap();
+        stage(&mut db, "original", &name, &body).unwrap();
+        stage(&mut db, "original", &name, &body).unwrap();
+        assert_eq!(
+            stage(&mut db, "duplicate", &name, &body).unwrap_err(),
+            HISTORY_LOST
+        );
+        assert!(known_file(&db, "duplicate").unwrap().is_none());
+        assert_eq!(state_on(&db).unwrap().peers.len(), 1);
     }
 
     #[test]
