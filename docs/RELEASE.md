@@ -105,10 +105,11 @@ Uji lokal pada 23 Desember 2026 memakai client OAuth dari proyek produksi dan pa
 | Area | Hasil |
 | --- | --- |
 | Windows x64 | Profil uji terisolasi berhasil melewati persetujuan Google dan mengunggah satu trek Collections, satu favorit, serta satu playlist. Installer QA bertanda tangan self-signed berhasil dipasang. Aplikasi terpasang menggunakan client OAuth yang dibundel dan menyinkronkan profil tersebut kembali secara otomatis setelah restart. |
-| Android ARM64 | APK dengan identitas paket distribusi dan sertifikat rilis lulus verifikasi tanda tangan serta alignment ZIP dan ELF 16 KB. APK berhasil dipasang di Galaxy A35, dibuka, dan mencapai layar otorisasi Google. |
+| Android ARM64 | APK dengan identitas paket distribusi dan sertifikat rilis lulus verifikasi tanda tangan serta alignment ZIP dan ELF 16 KB. Pada Galaxy A35, persetujuan Google berhasil dan pratinjau menunjukkan satu trek Collections, satu favorit, dan satu playlist dari Drive. Pratinjau pertama kedaluwarsa setelah lima menit. Membuka ulang sambungan menghasilkan pratinjau baru dan penggabungan berhasil. Waktu sinkronisasi kemudian maju otomatis setelah aplikasi dihentikan dan dibuka kembali, tanpa persetujuan ulang. |
+| Sinkronisasi dua arah | Galaxy menerima dan menampilkan ketiga data uji dari Windows. Playlist baru dari Galaxy muncul di Windows lewat polling otomatis. Panel Devices menampilkan **Same catalogue** dan antrean sinkronisasi kosong. Setelah data uji dihapus, kedua perangkat mengonfirmasi katalog kembali sama. |
 | Integrasi browser | Empat skenario Sync lulus menggunakan Drive tiruan, termasuk pratinjau penggabungan dan sambungan ulang setelah koneksi kembali. |
 
-Persetujuan Android, sinkronisasi dua arah pada paket terpasang, dan pengujian dengan akun yang belum pernah masuk **Test users** masih perlu dikonfirmasi.
+Pengujian akses publik dengan akun yang belum pernah masuk **Test users** masih diperlukan.
 
 ## Pemeriksaan sebelum publikasi
 
