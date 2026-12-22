@@ -343,13 +343,11 @@ pub(super) async fn exchange(
             if affected > 0 && (first || affected >= BACKUP_PATCHES) {
                 cat.automatic_backup("before-sync", true)?;
             }
-            // Keep a first scan or recheck retryable until its backup is durable.
-            if first {
-                save_cursor(&db, &cursor)?;
-            }
             store::apply_ready(&cat, &cancel, on_changed)?;
             if first && !cancel.is_cancelled() {
+                // A restart must repeat any full scan that failed verification.
                 store::verify_complete_history(&db)?;
+                save_cursor(&db, &cursor)?;
             }
             Ok(())
         })
@@ -737,7 +735,16 @@ mod tests {
                 .unwrap_err(),
             HISTORY_LOST
         );
+        drop(b);
+        let b = Catalogue::new(right.path()).unwrap();
         let state = store::state_on(&b.connect().unwrap()).unwrap();
+        assert!(state.cursor.is_none());
+        assert_eq!(
+            exchange(&b, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap_err(),
+            HISTORY_LOST
+        );
         assert_eq!(state.waiting, 0);
         assert_eq!(state.pending, 1);
         assert_eq!(counts(&b).unwrap().playlists, 1);
@@ -829,7 +836,7 @@ mod tests {
             pending.progress.values().copied().collect::<Vec<_>>(),
             vec![1]
         );
-        assert!(pending.cursor.is_some());
+        assert!(pending.cursor.is_none());
         db.execute_batch("DROP TRIGGER test_storage_failure")
             .unwrap();
         exchange(&b, &drive, CancellationToken::new(), || {})
@@ -837,6 +844,8 @@ mod tests {
             .unwrap();
         assert_eq!(counts(&b).unwrap().tracks, 1);
         assert_eq!(counts(&b).unwrap().favorites, 1);
-        assert_eq!(store::state_on(&db).unwrap().waiting, 0);
+        let state = store::state_on(&db).unwrap();
+        assert_eq!(state.waiting, 0);
+        assert!(state.cursor.is_some());
     }
 }
