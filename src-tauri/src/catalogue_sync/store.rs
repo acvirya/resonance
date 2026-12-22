@@ -13,9 +13,51 @@ use tokio_util::sync::CancellationToken;
 const CAPTURE_ENTITIES: u32 = 48;
 type Registers = BTreeMap<String, Vec<Claim>>;
 
-pub(crate) fn install(db: &Connection) -> Result<()> {
-    db.execute_batch(include_str!("schema.sql").trim_start_matches('\u{feff}'))
-        .map_err(err)
+pub(crate) fn install(db: &mut Connection) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let version: i64 = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(err)?;
+    if version >= 18 {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "DROP TRIGGER IF EXISTS sync_undo_capture;
+         DROP TRIGGER IF EXISTS sync_track_insert;
+         DROP TRIGGER IF EXISTS sync_track_delete;
+         DROP TRIGGER IF EXISTS sync_playlist_insert;
+         DROP TRIGGER IF EXISTS sync_playlist_delete;",
+    )
+    .map_err(err)?;
+    tx.execute_batch(include_str!("schema.sql").trim_start_matches('\u{feff}'))
+        .map_err(err)?;
+    // Coalesced keys in older versions could omit any subset of an Undo action's
+    // entities. Keep its journal for recovery but bar replay across sync revisions.
+    let enrolled: bool = tx
+        .query_row(
+            "SELECT account IS NOT NULL FROM sync_state WHERE row=1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if enrolled {
+        block_legacy_undo(&tx)?;
+    }
+    tx.pragma_update(None, "user_version", 18).map_err(err)?;
+    tx.commit().map_err(err)
+}
+
+fn block_legacy_undo(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "INSERT INTO sync_undo_blocked SELECT DISTINCT event_id FROM undo_changes
+         WHERE sql LIKE '% tracks %' OR sql LIKE '% tracks(%'
+            OR sql LIKE '% playlists %' OR sql LIKE '% playlists(%'
+            OR sql LIKE '% playlist_tracks %' OR sql LIKE '% playlist_tracks(%'
+         ON CONFLICT DO NOTHING;",
+    )
+    .map_err(err)
 }
 
 fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
@@ -383,10 +425,9 @@ pub(super) fn enroll(catalogue: &Catalogue, account: &str) -> Result<()> {
             "INSERT INTO sync_incarnations SELECT 'track',youtube_id,lower(hex(randomblob(16))) FROM tracks WHERE in_library=1 AND removed=0;
              INSERT INTO sync_incarnations SELECT 'playlist',id,lower(hex(randomblob(16))) FROM playlists;
              INSERT INTO sync_dirty SELECT kind,entity,'' FROM sync_incarnations;
-             INSERT INTO sync_dirty SELECT 'member',playlist_id,youtube_id FROM playlist_tracks;
-             INSERT INTO sync_undo_blocked SELECT id FROM undo_events WHERE id IN (SELECT event_id FROM undo_changes
-               WHERE sql NOT LIKE '% recommendation_exclusions %' AND sql NOT LIKE '% assets %');",
+             INSERT INTO sync_dirty SELECT 'member',playlist_id,youtube_id FROM playlist_tracks;",
         ).map_err(err)?;
+        block_legacy_undo(&tx)?;
     }
     tx.commit().map_err(err)
 }
@@ -1060,6 +1101,68 @@ pub(super) mod tests {
             i64::from(CAPTURE_ENTITIES)
         );
         assert_eq!(state_on(&b.connect().unwrap()).unwrap().waiting, 0);
+    }
+
+    #[test]
+    fn remote_playlist_edit_blocks_undo_of_a_coalesced_local_delete() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        enroll(&a, "test-account").unwrap();
+        enroll(&b, "test-account").unwrap();
+        let id = "playlist";
+        a.playlist_mutate(id, "create", Some("Original".into()), None)
+            .unwrap();
+        receive(&b, &export(&a));
+
+        a.playlist_mutate(id, "rename", Some("Local".into()), None)
+            .unwrap();
+        a.playlist_mutate(id, "delete", None, None).unwrap();
+        let delete = a.undo_history().unwrap()[0].id.clone();
+        b.playlist_mutate(id, "rename", Some("Remote".into()), None)
+            .unwrap();
+        receive(&a, &export(&b));
+
+        assert!(a.undo_change(&delete).is_err());
+        assert!(a.playlist_catalogue().unwrap().is_empty());
+    }
+
+    #[test]
+    fn undo_upgrade_keeps_pending_sync_and_safeguards_legacy_inverse_commands() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        enroll(&cat, "test-account").unwrap();
+        cat.playlist_mutate("pending", "create", Some("Pending".into()), None)
+            .unwrap();
+        let legacy_undo = cat.undo_history().unwrap()[0].id.clone();
+        let pending = export(&cat);
+        cat.connect()
+            .unwrap()
+            .execute_batch("DELETE FROM sync_undo_entities; PRAGMA user_version=17;")
+            .unwrap();
+        drop(cat);
+
+        let cat = Catalogue::new(root.path()).unwrap();
+        assert_eq!(export(&cat), pending);
+        assert_eq!(cat.playlist_catalogue().unwrap().len(), 1);
+        assert!(cat.undo_change(&legacy_undo).is_err());
+        let backup = cat.local_backups().unwrap().pop().unwrap();
+        assert_eq!(backup.kind, "pre-migration");
+        let snapshot = Connection::open(backup.path).unwrap();
+        assert_eq!(
+            snapshot
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            17
+        );
+        assert!(
+            !snapshot
+                .query_row("SELECT EXISTS(SELECT 1 FROM sync_undo_blocked)", [], |r| {
+                    r.get::<_, bool>(0)
+                })
+                .unwrap()
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@
 pub(crate) mod document;
 mod metadata_migration;
 pub(crate) mod snapshot;
-pub(crate) use metadata_migration::{SCHEMA_VERSION, install as migrate_metadata};
+pub(crate) use metadata_migration::install as migrate_metadata;
 
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -12,6 +12,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 type Result<T> = std::result::Result<T, String>;
+pub(crate) const SCHEMA_VERSION: i64 = 18;
 
 #[derive(Clone)]
 pub(crate) struct Database {

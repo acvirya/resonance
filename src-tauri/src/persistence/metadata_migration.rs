@@ -3,7 +3,7 @@ use super::{Result, err};
 use crate::catalogue::metadata;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
-pub(crate) const SCHEMA_VERSION: i64 = 17;
+const METADATA_VERSION: i64 = 17;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let tx = db
@@ -12,10 +12,7 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > SCHEMA_VERSION {
-        return Err("This catalogue was created by a newer version of Resonance".into());
-    }
-    if version == SCHEMA_VERSION {
+    if version >= METADATA_VERSION {
         return Ok(());
     }
     if version < 10 {
@@ -75,7 +72,7 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
     }
     tx.execute_batch(crate::llm_metadata::ELIGIBILITY_TRIGGERS)
         .map_err(err)?;
-    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+    tx.pragma_update(None, "user_version", METADATA_VERSION)
         .map_err(err)?;
     tx.commit().map_err(err)
 }

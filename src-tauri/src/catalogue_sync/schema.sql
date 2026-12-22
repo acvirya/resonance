@@ -49,17 +49,14 @@ CREATE TABLE IF NOT EXISTS sync_undo_blocked (
   event_id TEXT PRIMARY KEY REFERENCES undo_events(id) ON DELETE CASCADE
 ) WITHOUT ROWID;
 
-CREATE TRIGGER IF NOT EXISTS sync_undo_capture AFTER INSERT ON sync_dirty
-WHEN (SELECT event_id FROM undo_context WHERE singleton=1) IS NOT NULL BEGIN
-  INSERT INTO sync_undo_entities
-    SELECT event_id,new.kind,new.entity,new.item FROM undo_context WHERE singleton=1
-    ON CONFLICT DO NOTHING;
-END;
 CREATE TRIGGER IF NOT EXISTS sync_track_insert AFTER INSERT ON tracks
 WHEN new.in_library=1 AND (SELECT account IS NOT NULL AND applying=0 FROM sync_state WHERE row=1) BEGIN
   INSERT INTO sync_incarnations VALUES('track',new.youtube_id,lower(hex(randomblob(16))))
     ON CONFLICT(kind,entity) DO UPDATE SET token=excluded.token;
   INSERT INTO sync_dirty VALUES('track',new.youtube_id,'') ON CONFLICT DO NOTHING;
+  INSERT INTO sync_undo_entities
+    SELECT event_id,'track',new.youtube_id,'' FROM undo_context WHERE singleton=1 AND event_id IS NOT NULL
+    ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER IF NOT EXISTS sync_track_update AFTER UPDATE OF json,in_library,removed,favorite,added ON tracks
 WHEN (old.in_library=1 OR new.in_library=1)
@@ -78,12 +75,18 @@ END;
 CREATE TRIGGER IF NOT EXISTS sync_track_delete AFTER DELETE ON tracks
 WHEN old.in_library=1 AND (SELECT account IS NOT NULL AND applying=0 FROM sync_state WHERE row=1) BEGIN
   INSERT INTO sync_dirty VALUES('track',old.youtube_id,'') ON CONFLICT DO NOTHING;
+  INSERT INTO sync_undo_entities
+    SELECT event_id,'track',old.youtube_id,'' FROM undo_context WHERE singleton=1 AND event_id IS NOT NULL
+    ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER IF NOT EXISTS sync_playlist_insert AFTER INSERT ON playlists
 WHEN (SELECT account IS NOT NULL AND applying=0 FROM sync_state WHERE row=1) BEGIN
   INSERT INTO sync_incarnations VALUES('playlist',new.id,lower(hex(randomblob(16))))
     ON CONFLICT(kind,entity) DO UPDATE SET token=excluded.token;
   INSERT INTO sync_dirty VALUES('playlist',new.id,'') ON CONFLICT DO NOTHING;
+  INSERT INTO sync_undo_entities
+    SELECT event_id,'playlist',new.id,'' FROM undo_context WHERE singleton=1 AND event_id IS NOT NULL
+    ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER IF NOT EXISTS sync_playlist_update AFTER UPDATE ON playlists
 WHEN (old.name IS NOT new.name OR old.pinned IS NOT new.pinned OR old.cover IS NOT new.cover)
@@ -96,6 +99,9 @@ END;
 CREATE TRIGGER IF NOT EXISTS sync_playlist_delete AFTER DELETE ON playlists
 WHEN (SELECT account IS NOT NULL AND applying=0 FROM sync_state WHERE row=1) BEGIN
   INSERT INTO sync_dirty VALUES('playlist',old.id,'') ON CONFLICT DO NOTHING;
+  INSERT INTO sync_undo_entities
+    SELECT event_id,'playlist',old.id,'' FROM undo_context WHERE singleton=1 AND event_id IS NOT NULL
+    ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER IF NOT EXISTS sync_member_insert AFTER INSERT ON playlist_tracks
 WHEN (SELECT account IS NOT NULL AND applying=0 FROM sync_state WHERE row=1) BEGIN

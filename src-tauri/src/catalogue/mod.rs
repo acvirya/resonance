@@ -218,7 +218,7 @@ impl Catalogue {
         crate::persistence::migrate_metadata(&mut db)?;
         crate::audio_features::install(&mut db)?;
         crate::event_log::install(&mut db)?;
-        crate::catalogue_sync::install(&db)?;
+        crate::catalogue_sync::install(&mut db)?;
         catalogue.storage.recover_on_startup()?;
         Ok(catalogue)
     }
