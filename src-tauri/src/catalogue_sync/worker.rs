@@ -148,8 +148,9 @@ async fn pull(
     catalogue: &Catalogue,
     remote: &impl Remote,
     mut cursor: String,
+    advance: bool,
     on_read: &mut impl FnMut(),
-) -> Result<()> {
+) -> Result<String> {
     loop {
         let changes = remote.changes(&cursor).await?;
         for change in changes.changes {
@@ -170,19 +171,23 @@ async fn pull(
         if has_next && next == cursor {
             return Err("Google Drive repeated a changes cursor.".into());
         }
-        cursor = next.clone();
-        catalogue
-            .run(move |cat| {
-                cat.connect()?
-                    .execute("UPDATE sync_state SET cursor=?1 WHERE row=1", [next])
-                    .map_err(err)?;
-                Ok(())
-            })
-            .await?;
+        cursor = next;
+        if advance {
+            let next = cursor.clone();
+            catalogue
+                .run(move |cat| save_cursor(&cat.connect()?, &next))
+                .await?;
+        }
         if !has_next {
-            return Ok(());
+            return Ok(cursor);
         }
     }
+}
+
+fn save_cursor(db: &rusqlite::Connection, cursor: &str) -> Result<()> {
+    db.execute("UPDATE sync_state SET cursor=?1 WHERE row=1", [cursor])
+        .map_err(err)?;
+    Ok(())
 }
 
 pub(super) async fn preview(
@@ -203,7 +208,7 @@ pub(super) async fn preview(
         .await
         .map_err(err)??;
     let cursor = initial(&catalogue, remote, &mut on_read).await?;
-    pull(&catalogue, remote, cursor, &mut on_read).await?;
+    pull(&catalogue, remote, cursor, false, &mut on_read).await?;
     report(PreviewProgress::Applying);
     catalogue
         .run(|cat| {
@@ -336,7 +341,7 @@ pub(super) async fn exchange(
         Some(cursor) => cursor,
         None => initial(catalogue, remote, &mut || {}).await?,
     };
-    pull(catalogue, remote, cursor, &mut || {}).await?;
+    let cursor = pull(catalogue, remote, cursor, !first, &mut || {}).await?;
     catalogue
         .run(move |cat| {
             let db = cat.connect()?;
@@ -349,6 +354,10 @@ pub(super) async fn exchange(
                 .map_err(err)?;
             if affected > 0 && (first || affected >= BACKUP_PATCHES) {
                 cat.automatic_backup("before-sync", true)?;
+            }
+            // Keep a first scan or recheck retryable until its backup is durable.
+            if first {
+                save_cursor(&db, &cursor)?;
             }
             store::apply_ready(&cat, &cancel, on_changed)
         })
@@ -705,6 +714,46 @@ mod tests {
             assert_eq!(ids(device), ["abcdefghij1"]);
             assert_eq!(counts(device).unwrap().favorites, 0);
         }
+    }
+
+    #[tokio::test]
+    async fn first_pull_retries_backup_before_applying_staged_changes() {
+        let drive = TestDrive::default();
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        store::tests::track(&a);
+        store::enroll(&a, "same-account").unwrap();
+        store::enroll(&b, "same-account").unwrap();
+        exchange(&a, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+
+        let unavailable = right.path().join("data/backups/publisher.lock");
+        std::fs::create_dir_all(&unavailable).unwrap();
+        assert!(
+            exchange(&b, &drive, CancellationToken::new(), || {})
+                .await
+                .is_err()
+        );
+        let state = store::state_on(&b.connect().unwrap()).unwrap();
+        assert!(state.cursor.is_none());
+        assert_eq!(state.waiting, 1);
+        assert_eq!(counts(&b).unwrap().tracks, 0);
+
+        drop(b);
+        std::fs::remove_dir(&unavailable).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        exchange(&b, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        assert_eq!(counts(&b).unwrap().tracks, 1);
+        let backup = b.local_backups().unwrap().pop().unwrap();
+        assert_eq!(backup.kind, "before-sync");
+        let contents: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(backup.path).unwrap()).unwrap();
+        assert_eq!(contents["tracks"], serde_json::json!([]));
     }
 
     #[tokio::test]
