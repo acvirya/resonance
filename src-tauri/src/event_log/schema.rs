@@ -5,6 +5,12 @@ use rusqlite::{Connection, TransactionBehavior};
 pub(super) const VERSION: i64 = 6;
 
 pub(super) fn migrate(db: &mut Connection) -> Result<()> {
+    let version: i64 = db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(err)?;
+    if !(0..=VERSION).contains(&version) {
+        return Err(format!("Unsupported Events Log database version {version}"));
+    }
     let pages: i64 = db
         .pragma_query_value(None, "page_count", |row| row.get(0))
         .map_err(err)?;

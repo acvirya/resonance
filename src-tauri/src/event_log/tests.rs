@@ -610,6 +610,7 @@ fn migrates_published_history_in_place_and_indexes_tracks() {
     }
     let db = Connection::open(path).unwrap();
     let future_version = schema::VERSION + 1;
+    db.pragma_update(None, "journal_mode", "DELETE").unwrap();
     db.pragma_update(None, "user_version", future_version)
         .unwrap();
     assert!(EventLog::new(root.path()).is_err());
@@ -617,6 +618,11 @@ fn migrates_published_history_in_place_and_indexes_tracks() {
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
         future_version
+    );
+    assert_eq!(
+        db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
+            .unwrap(),
+        "delete"
     );
 }
 
