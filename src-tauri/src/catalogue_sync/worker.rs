@@ -627,6 +627,11 @@ mod tests {
             assert_eq!(revision.peers[0].matches, Some(true));
         }
         assert_eq!(drive.files_named("batch-"), reserved);
+        a.playlist_mutate("pending", "create", Some("Pending".into()), None)
+            .unwrap();
+        let revision = store::status(&a).unwrap();
+        assert_eq!(revision.pending, 1);
+        assert_eq!(revision.peers[0].matches, None);
         drive.remove(&reserved[0]);
         assert_eq!(
             exchange(&a, &drive, CancellationToken::new(), || {})

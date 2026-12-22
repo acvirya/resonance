@@ -705,6 +705,12 @@ pub(super) struct State {
     pub peers: Vec<Peer>,
 }
 
+pub(super) fn status(catalogue: &Catalogue) -> Result<State> {
+    let mut db = catalogue.connect()?;
+    let snapshot = db.transaction().map_err(err)?;
+    state_on(&snapshot)
+}
+
 pub(super) fn state_on(db: &Connection) -> Result<State> {
     let (device, account, enabled, cursor, last_sync, blocked): (
         String,
@@ -757,7 +763,8 @@ pub(super) fn state_on(db: &Connection) -> Result<State> {
         let matches = ack
             .as_ref()
             .filter(|ack| ack.progress == peer_progress && ack.progress == progress)
-            .map(|ack| ack.digest == digest);
+            .map(|ack| ack.digest == digest)
+            .filter(|matches| !matches || pending == 0 && waiting == 0);
         peers.push(Peer {
             device: row.get(0).map_err(err)?,
             progress: peer_progress,

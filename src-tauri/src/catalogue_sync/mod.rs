@@ -149,9 +149,7 @@ pub(crate) async fn catalogue_sync_status(
 async fn status(catalogue: &Catalogue, sync: &Sync) -> Result<Status> {
     let busy = sync.gate.try_lock().is_err();
     let error = sync.error.lock().map_err(err)?.clone();
-    let catalogue = catalogue
-        .run(|cat| store::state_on(&cat.connect()?))
-        .await?;
+    let catalogue = catalogue.run(|cat| store::status(&cat)).await?;
     Ok(Status {
         catalogue,
         available: cfg!(any(desktop, target_os = "android")),
