@@ -28,6 +28,7 @@ pub(crate) struct Settings {
     pub prefer_gpu: bool,
     pub arousal_below: f64,
     pub arousal_above: f64,
+    pub minimum_similarity: f64,
     pub schedule: Schedule,
     pub concurrent_chunks: usize,
     pub cpu_threads: usize,
@@ -46,6 +47,7 @@ impl Default for Settings {
             prefer_gpu: true,
             arousal_below: 1.0,
             arousal_above: 1.0,
+            minimum_similarity: 0.80,
             schedule: Schedule::Hourly,
             concurrent_chunks: 1,
             cpu_threads: 4,
@@ -89,6 +91,7 @@ impl Settings {
             || ![self.arousal_below, self.arousal_above]
                 .iter()
                 .all(|n| (0.0..=8.0).contains(n))
+            || !(0.0..=1.0).contains(&self.minimum_similarity)
             || !(1..=4).contains(&self.concurrent_chunks)
             || !(1..=16).contains(&self.cpu_threads)
             || self.minimum_battery > 100
@@ -208,8 +211,36 @@ mod tests {
         let settings = Settings::read(&db).unwrap();
         assert!(settings.offline_enabled);
         assert_eq!(settings.arousal_below, 2.);
+        assert_eq!(
+            settings.minimum_similarity,
+            Settings::default().minimum_similarity
+        );
         settings.write(&db).unwrap();
         assert!(!get(&db, KEY).unwrap().unwrap().contains("rankingVersion"));
+    }
+
+    #[test]
+    fn validates_normalized_minimum_similarity() {
+        for minimum_similarity in [0.0, 0.85, 1.0] {
+            assert!(
+                Settings {
+                    minimum_similarity,
+                    ..Settings::default()
+                }
+                .validate()
+                .is_ok()
+            );
+        }
+        for minimum_similarity in [-0.1, 1.1, f64::NAN] {
+            assert!(
+                Settings {
+                    minimum_similarity,
+                    ..Settings::default()
+                }
+                .validate()
+                .is_err()
+            );
+        }
     }
 
     #[test]

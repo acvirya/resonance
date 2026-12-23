@@ -157,6 +157,7 @@
     />
     {@render numberInput('Arousal below current track', 'How far below the current track’s energy score the next recommendation batch can go.', current.arousalBelow, 0, 8, (value) => void save({ arousalBelow: value }), 0.1)}
     {@render numberInput('Arousal above current track', 'How far above the current track’s energy score the next recommendation batch can go.', current.arousalAbove, 0, 8, (value) => void save({ arousalAbove: value }), 0.1)}
+    {@render numberInput('Minimum similarity', 'Require this audio similarity score (0–1) when generating Home mixes and Offline Up Next batches.', current.minimumSimilarity, 0, 1, (value) => void save({ minimumSimilarity: value }), 0.01)}
   </SettingsSection>
 
   {#if preferences.desktopExtractor}

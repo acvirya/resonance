@@ -150,7 +150,7 @@ export class RadioQueue {
       else if (online) this.retry();
     });
     const unsubscribePrefs = recommendationPreferences.connect((settings) => {
-      this.configureOffline(settings.offlineEnabled, settings.arousalBelow, settings.arousalAbove);
+      this.configureOffline(settings.offlineEnabled, settings.arousalBelow, settings.arousalAbove, settings.minimumSimilarity);
     });
     void recommendationPreferences.load().catch(() => {});
     return () => {
@@ -160,8 +160,8 @@ export class RadioQueue {
     };
   }
 
-  configureOffline(enabled: boolean, below: number, above: number): void {
-    const range = `${below}:${above}`;
+  configureOffline(enabled: boolean, below: number, above: number, minimumSimilarity: number): void {
+    const range = `${below}:${above}:${minimumSimilarity}`;
     const changed = this.range !== range;
     this.range = range;
     this.offlineEnabled = enabled;

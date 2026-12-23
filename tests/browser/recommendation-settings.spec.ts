@@ -55,6 +55,13 @@ test('keeps the local recommendation toggle without a ranking version selector',
   await page.getByRole('link', { name: 'Recommendation System' }).click();
   await expect(page.getByRole('switch', { name: 'Enable Offline Recommendations' })).toBeVisible();
   await expect(page.getByLabel('Offline ranking', { exact: true })).toHaveCount(0);
+  const similarity = page.getByRole('spinbutton', { name: 'Minimum similarity' });
+  await expect(similarity).toHaveValue('0.8');
+  await similarity.fill('0.92');
+  await similarity.press('Tab');
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('fixture-minimum-similarity'))).toBe('0.92');
+  await page.reload();
+  await expect(similarity).toHaveValue('0.92');
 });
 
 test('GPU extraction is preferred by default and a CPU override survives reload', async ({ page }) => {

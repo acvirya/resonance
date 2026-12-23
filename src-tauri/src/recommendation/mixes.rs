@@ -13,7 +13,6 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
 // Pilot values. All similarity thresholds use the normalized [0, 1] scale.
-const MIN_SIMILARITY: f64 = 0.80;
 const GROUP_SIMILARITY: f64 = 0.90;
 const REDUNDANT_GROUP: f64 = 0.94;
 const DISCOVERY_BAND: f64 = 0.015;
@@ -101,8 +100,8 @@ fn groups<'a>(anchors: &'a [Anchor], config: &Settings) -> Vec<Vec<&'a Anchor>> 
             let mut sum = 0.0;
             for member in group {
                 let score = similarity(&anchor.audio, &member.audio);
-                redundant |= score >= REDUNDANT_GROUP;
-                compatible &= score >= GROUP_SIMILARITY
+                redundant |= score >= REDUNDANT_GROUP.max(config.minimum_similarity);
+                compatible &= score >= GROUP_SIMILARITY.max(config.minimum_similarity)
                     && fits(&anchor.audio, &member.audio, config)
                     && fits(&member.audio, &anchor.audio, config);
                 sum += score;
@@ -243,7 +242,7 @@ fn mix_embedding(group: &[&Anchor], candidate: &AudioProfile, config: &Settings)
         sum += score * anchor.weight;
         total += anchor.weight;
     }
-    (strongest >= MIN_SIMILARITY).then(|| 0.65 * strongest + 0.35 * sum / total)
+    (strongest >= config.minimum_similarity).then(|| 0.65 * strongest + 0.35 * sum / total)
 }
 
 fn shortlist(pool: &CandidatePool<'_>, group: &[&Anchor]) -> Result<Vec<MixCandidate>> {
@@ -650,6 +649,14 @@ mod tests {
         assert_eq!(mixes_online[0].tracks[0].id, candidate);
         assert_eq!(mixes_online[1].tracks[0].id, distant);
         assert_eq!(mixes_online[1].theme, None);
+        Settings {
+            offline_enabled: true,
+            minimum_similarity: 1.0,
+            ..Settings::default()
+        }
+        .write(&db)
+        .unwrap();
+        assert!(mixes(&cat, true, timestamp).unwrap().is_empty());
         assert!(mixes(&cat, false, timestamp).unwrap().is_empty());
         let ids = vec![distant.to_string(), candidate.to_string()];
         assert_eq!(

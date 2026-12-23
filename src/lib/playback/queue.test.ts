@@ -96,7 +96,7 @@ it('groups queue edits and transitions while keeping duplicate song occurrences 
 it('consumes local suggestions through the queue only at the end, with manual play still available', async () => {
   const fetchLocal = vi.fn().mockResolvedValue({ tracks: [tracks[2]], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline');
   const queue = new QueueStore(radio);
   queue.setQueue(tracks.slice(0, 2));
@@ -120,7 +120,7 @@ it('drops ineligible local suggestions before either manual selection or autopla
   const [seed, stale, eligible] = tracks;
   const fetchLocal = vi.fn().mockResolvedValue({ tracks: [stale, eligible], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline');
   const queue = new QueueStore(radio);
   await queue.playTrackSolo(seed);
@@ -144,7 +144,7 @@ it('drops ineligible local suggestions before either manual selection or autopla
 it('keeps a manually selected suggestion out of Playing Tracks when its audio is unavailable offline', async () => {
   const [seed, suggestion] = tracks;
   const radio = new RadioQueue(vi.fn(), vi.fn().mockResolvedValue({ tracks: [suggestion], reason: null }));
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline');
   const queue = new QueueStore(radio);
   await queue.playTrackSolo(seed);
@@ -164,7 +164,7 @@ it('keeps a manually selected suggestion out of Playing Tracks when its audio is
 it('seeds local suggestions and records listening only when a paused load starts playing', async () => {
   const fetchLocal = vi.fn().mockResolvedValue({ tracks: [tracks[2]], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   const sink = vi.fn().mockResolvedValue(undefined);
   const history = new EventHistory(sink);
   const queue = new QueueStore(radio, new PlaybackEvents(history));
@@ -677,7 +677,7 @@ it.each(['radio', 'offline'] as const)('only promotes %s suggestions with saved 
   const fetchPage = vi.fn().mockResolvedValue({ tracks: tracks.slice(1), continuation: null });
   const fetchLocal = vi.fn().mockResolvedValue({ tracks: tracks.slice(1), reason: null });
   const radio = new RadioQueue(fetchPage, fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode(mode);
   const queue = new QueueStore(radio);
   await queue.playTrackSolo(tracks[0]);
@@ -700,7 +700,7 @@ it.each([
     .mockResolvedValueOnce({ tracks: tracks.slice(1), reason: null })
     .mockResolvedValueOnce({ tracks: [nextBatch], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline');
   const queue = new QueueStore(radio);
   await queue.playTrackSolo(tracks[0]);
@@ -730,7 +730,7 @@ it('refills an online-ranked batch with cached candidates after disconnection', 
     .mockResolvedValueOnce({ tracks: tracks.slice(1), reason: null })
     .mockResolvedValueOnce({ tracks: [cached], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline');
   const queue = new QueueStore(radio);
   await queue.playTrackSolo(tracks[0]);
@@ -750,7 +750,7 @@ it('ends local autoplay when the offline refill finds no audio', async () => {
     .mockResolvedValueOnce({ tracks: tracks.slice(1), reason: null })
     .mockResolvedValueOnce({ tracks: [], reason: 'noOfflineAudio' });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline');
   const queue = new QueueStore(radio);
   await queue.playTrackSolo(tracks[0]);

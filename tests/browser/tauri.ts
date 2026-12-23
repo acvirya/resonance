@@ -283,6 +283,7 @@ export async function installTauriFixture(
         extractionEnabled: false,
         preferGpu: sessionStorage.getItem('fixture-extraction-gpu') !== 'false',
         arousalBelow: 1,
+        minimumSimilarity: Number(sessionStorage.getItem('fixture-minimum-similarity') ?? 0.8),
         arousalAbove: 1,
         schedule: { kind: 'hourly' },
         concurrentChunks: 1,
@@ -801,6 +802,7 @@ export async function installTauriFixture(
               case 'recommendation_set_settings':
                 recommendationSettings = { ...recommendationSettings, ...args.value as typeof recommendationSettings };
                 sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.preferGpu));
+                sessionStorage.setItem('fixture-minimum-similarity', String(recommendationSettings.minimumSimilarity));
                 return recommendationSettings;
               case 'recommendation_extraction_status': {
                 const state = sessionStorage.getItem('fixture-extraction-state');

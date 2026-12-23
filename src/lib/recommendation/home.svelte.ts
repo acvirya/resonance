@@ -49,7 +49,7 @@ export interface HomeMix {
 export function homeMixKey(day: string): string | null {
   const config = recommendationPreferences.value;
   return config?.offlineEnabled
-    ? `${day}:${config.arousalBelow}:${config.arousalAbove}:${connectivity.online}` : null;
+    ? `${day}:${config.arousalBelow}:${config.arousalAbove}:${config.minimumSimilarity}:${connectivity.online}` : null;
 }
 
 export function pickHomeTracks(items: HomeTrack[], seen: Set<string>): HomeTrack[] {

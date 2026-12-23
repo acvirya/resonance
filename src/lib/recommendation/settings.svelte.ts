@@ -12,6 +12,7 @@ export type RecommendationSettings = {
   preferGpu: boolean;
   arousalBelow: number;
   arousalAbove: number;
+  minimumSimilarity: number;
   schedule: ExtractionSchedule;
   concurrentChunks: number;
   cpuThreads: number;

@@ -68,7 +68,7 @@ it('restores local recommendations and refills them using the last played sugges
   const original = new RadioQueue(vi.fn(), vi.fn().mockResolvedValue({
     tracks: [song(1), song(2)], reason: null,
   }));
-  original.configureOffline(true, 1, 1);
+  original.configureOffline(true, 1, 1, 0.8);
   original.setMode('offline', seed);
   await original.waitForNext();
   original.take(song(1));
@@ -78,7 +78,7 @@ it('restores local recommendations and refills them using the last played sugges
   const saved = sanitizeRadioSnapshot(original.snapshot())!;
   expect(saved).toMatchObject({ mode: 'offline', batchOnline: true });
   const restored = new RadioQueue(vi.fn(), fetchLocal);
-  restored.configureOffline(true, 1, 1);
+  restored.configureOffline(true, 1, 1, 0.8);
   restored.updateQueue([seed, song(1)]);
   restored.restore(saved, song(1));
   expect(restored.mode).toBe('offline');
@@ -100,7 +100,7 @@ it('refills exactly once from the last recommendation played and publishes at qu
     .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null })
     .mockResolvedValueOnce({ tracks: [song(1), song(3)], reason: null });
   const radio = new RadioQueue(fetchRadio, fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline');
   radio.reset(song(0).youtubeId!);
   expect(fetchLocal).not.toHaveBeenCalled();
@@ -126,14 +126,14 @@ it('keeps the batch ID for retry and the published order across arousal changes'
     .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null })
     .mockResolvedValueOnce({ tracks: [song(3)], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline', song(0));
   await radio.waitForNext();
   expect(radio.phase).toBe('error');
   radio.retry();
   await radio.waitForNext();
   expect(fetchLocal.mock.calls[1][3]).toBe(fetchLocal.mock.calls[0][3]);
-  radio.configureOffline(true, 2, 2);
+  radio.configureOffline(true, 2, 2, 0.8);
   expect(radio.suggestions).toEqual([song(1), song(2)]);
   expect(fetchLocal).toHaveBeenCalledTimes(2);
   for (const track of [song(1), song(2)]) {
@@ -151,9 +151,9 @@ it('discards a stale local result when switching sources and clears results when
   const fetchLocal = vi.fn().mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
   const fetchRadio = vi.fn().mockResolvedValue({ tracks: [song(2)], continuation: null });
   const radio = new RadioQueue(fetchRadio, fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline', song(0));
-  radio.configureOffline(false, 1, 1);
+  radio.configureOffline(false, 1, 1, 0.8);
   complete({ tracks: [song(1)], reason: null });
   await radio.waitForNext();
   expect(radio.mode).toBe('radio');
@@ -169,7 +169,7 @@ it('keeps the offline batch in order when a queue entry or suggestion leaves Col
   const fetchLocal = vi.fn()
     .mockResolvedValue({ tracks: [song(1), song(2), song(3)], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.updateQueue([song(0), song(4)]);
   radio.setMode('offline', song(0));
   await radio.waitForNext();
@@ -190,7 +190,7 @@ it('refills only an emptied batch and filters removals made while the request is
     .mockResolvedValueOnce({ tracks: [song(1)], reason: null })
     .mockImplementationOnce(() => new Promise<Page>((resolve) => { finish = resolve; }));
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline', song(0));
   await radio.waitForNext();
 
@@ -208,7 +208,7 @@ it('prunes a removed candidate from the prefetched offline batch before publishi
     .mockResolvedValueOnce({ tracks: [song(1)], reason: null })
     .mockResolvedValueOnce({ tracks: [song(2), song(3)], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline', song(0));
   await radio.waitForNext();
   radio.take(song(1));
@@ -229,7 +229,7 @@ it('restarts an unpublished local request if connectivity changes while it is ru
     .mockImplementationOnce(() => new Promise<Page>((resolve) => { finish = resolve; }))
     .mockResolvedValueOnce({ tracks: [song(2)], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline', song(0));
   const ready = radio.waitForNext();
 
@@ -246,7 +246,7 @@ it('retries a failed local batch from the same seed without replacing suggestion
     .mockRejectedValueOnce(new Error('temporarily unavailable'))
     .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline', song(0));
   await radio.waitForNext();
   expect(radio.phase).toBe('error');
@@ -263,10 +263,10 @@ it('applies an arousal range change to the next local batch', async () => {
     .mockResolvedValueOnce({ tracks: [song(1), song(2)], reason: null })
     .mockResolvedValueOnce({ tracks: [song(3)], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline', song(0));
   await radio.waitForNext();
-  radio.configureOffline(true, 2, 2);
+  radio.configureOffline(true, 2, 2, 0.8);
 
   expect(radio.suggestions).toEqual([song(1), song(2)]);
   expect(fetchLocal).toHaveBeenCalledTimes(1);
@@ -286,7 +286,7 @@ it('releases the old wait and dispatches only the latest offline seed after a qu
     .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
     .mockResolvedValueOnce({ tracks: [song(6)], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
-  radio.configureOffline(true, 1, 1);
+  radio.configureOffline(true, 1, 1, 0.8);
   radio.setMode('offline', song(0));
   const oldWait = radio.waitForNext();
 

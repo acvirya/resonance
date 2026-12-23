@@ -271,13 +271,15 @@ fn rank_snapshot(
     let mut ranked = Vec::new();
     pool.nearby(&seed, &exclusion, CANDIDATE_LIMIT, |candidate| {
         let similarity = similarity(&seed, &candidate);
-        ranked.push(Candidate {
-            id: candidate.id,
-            similarity,
-            distance: (seed.arousal - candidate.arousal).abs(),
-            multiplied: similarity,
-            score: similarity,
-        });
+        if similarity >= config.minimum_similarity {
+            ranked.push(Candidate {
+                id: candidate.id,
+                similarity,
+                distance: (seed.arousal - candidate.arousal).abs(),
+                multiplied: similarity,
+                score: similarity,
+            });
+        }
         true
     })?;
     if !ranked.is_empty() {
@@ -490,6 +492,35 @@ mod tests {
         assert!((score(&a, &b) - 0.8).abs() < 1e-6);
         assert_eq!(score(&a, &b), score(&b, &a));
     }
+    #[test]
+    fn queue_filters_by_minimum_embedding_similarity() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let db = cat.connect().unwrap();
+        let seed = "seed0000000";
+        let close = "close000000";
+        let distant = "far00000000";
+        for (id, value) in [(seed, 1.), (close, 1.), (distant, -1.)] {
+            materialize(&db, id, 5., 2, value, PROFILE, None);
+        }
+        let mut settings = Settings {
+            offline_enabled: true,
+            ..Settings::default()
+        };
+        settings.write(&db).unwrap();
+        let with_minimum = rank(&cat, seed, vec![], true).unwrap();
+        assert_eq!(
+            with_minimum
+                .tracks
+                .iter()
+                .map(|track| track.id.as_str())
+                .collect::<Vec<_>>(),
+            [close]
+        );
+        settings.minimum_similarity = 0.0;
+        settings.write(&db).unwrap();
+        assert_eq!(rank(&cat, seed, vec![], true).unwrap().tracks.len(), 2);
+    }
     pub(super) fn materialize(
         db: &rusqlite::Connection,
         id: &str,
@@ -696,6 +727,7 @@ mod tests {
         let mut db = cat.connect().unwrap();
         Settings {
             offline_enabled: true,
+            minimum_similarity: 0.0,
             ..Settings::default()
         }
         .write(&db)
