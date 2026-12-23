@@ -12,20 +12,75 @@ pub(crate) fn day_key(timestamp: i64) -> NaiveDate {
 }
 
 pub(crate) fn discovery_seeds(db: &Connection, timestamp: i64) -> Result<Vec<String>> {
+    const LIMIT: usize = 10;
     let mut query = db
         .prepare(
             "SELECT youtube_id FROM events_db.events
              WHERE occurred_at>?1 AND occurred_at<=?2
                AND event_type='playback_start' AND youtube_id IS NOT NULL
+               AND youtube_id NOT IN (SELECT value FROM json_each(?3))
              GROUP BY youtube_id
-             ORDER BY count(*) DESC,max(occurred_at) DESC,youtube_id LIMIT 10",
+             ORDER BY count(*) DESC,max(occurred_at) DESC,youtube_id LIMIT ?4",
         )
         .map_err(err)?;
-    query
-        .query_map(params![timestamp - DAY_MS, timestamp], |r| r.get(0))
-        .map_err(err)?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(err)
+    let mut seeds = Vec::<String>::new();
+    // When the first window leaves room, every track that also played then is
+    // already selected. Only the preceding six days can contribute new seeds.
+    for (from, through) in [
+        (timestamp - DAY_MS, timestamp),
+        (timestamp - 7 * DAY_MS, timestamp - DAY_MS),
+    ] {
+        let rows = query
+            .query_map(
+                params![
+                    from,
+                    through,
+                    serde_json::json!(seeds).to_string(),
+                    (LIMIT - seeds.len()) as i64
+                ],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        for id in rows {
+            seeds.push(id.map_err(err)?);
+        }
+        if seeds.len() == LIMIT {
+            return Ok(seeds);
+        }
+    }
+
+    // Keep counts after raw history expires. Add starts the projector has not
+    // reached yet, using its cursor to count each play once.
+    let mut query = db
+        .prepare(
+            "WITH plays AS (
+                SELECT youtube_id,play_starts AS starts,last_played_at AS latest
+                FROM events_db.track_stats_lifetime WHERE play_starts>0
+                UNION ALL
+                SELECT youtube_id,1,occurred_at FROM events_db.events
+                WHERE sequence>(SELECT cursor FROM events_db.aggregation_state)
+                  AND occurred_at<=?1 AND event_type='playback_start' AND youtube_id IS NOT NULL
+             )
+             SELECT youtube_id FROM plays
+             WHERE youtube_id NOT IN (SELECT value FROM json_each(?2))
+             GROUP BY youtube_id
+             ORDER BY sum(starts) DESC,max(latest) DESC,youtube_id LIMIT ?3",
+        )
+        .map_err(err)?;
+    let rows = query
+        .query_map(
+            params![
+                timestamp,
+                serde_json::json!(seeds).to_string(),
+                (LIMIT - seeds.len()) as i64
+            ],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    for id in rows {
+        seeds.push(id.map_err(err)?);
+    }
+    Ok(seeds)
 }
 
 pub(crate) fn week_bounds(timestamp: i64) -> (NaiveDate, NaiveDate) {

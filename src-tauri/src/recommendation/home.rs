@@ -73,11 +73,12 @@ pub(crate) async fn home_discovery_seeds(
 }
 
 fn discovery_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Vec<String>> {
-    let db = cat.connect()?;
+    let mut db = cat.connect()?;
     if !crate::event_log::attach_projection(&db, cat.root())? {
         return Ok(Vec::new());
     }
-    history::discovery_seeds(&db, timestamp)
+    let snapshot = db.transaction().map_err(err)?;
+    history::discovery_seeds(&snapshot, timestamp)
 }
 
 fn listening_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeListening>> {
@@ -125,6 +126,15 @@ mod tests {
     use chrono::{Local, TimeZone};
     use rusqlite::params;
 
+    fn add_event(db: &Connection, id: &str, kind: &str, at: i64) {
+        db.execute(
+            "INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
+             VALUES(lower(hex(randomblob(16))),'test',?1,'user',?2,?3)",
+            params![kind, at, serde_json::json!({"youtubeId": id}).to_string()],
+        )
+        .unwrap();
+    }
+
     #[test]
     fn discovery_ranks_the_last_24_hours_even_without_a_verified_projection() {
         let root = tempfile::tempdir().unwrap();
@@ -133,31 +143,100 @@ mod tests {
         assert!(discovery_snapshot(&cat, timestamp).unwrap().is_empty());
         EventLog::new(root.path()).unwrap();
         let db = Connection::open(root.path().join("data/events.db")).unwrap();
-        let add = |id, kind, offset| {
-            db.execute(
-                "INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
-                 VALUES(lower(hex(randomblob(16))),'test',?1,'user',?2,?3)",
-                params![
-                    kind,
-                    timestamp + offset,
-                    serde_json::json!({"youtubeId": id}).to_string()
-                ],
-            )
-            .unwrap();
-        };
+        let add = |id: &str, kind, offset| add_event(&db, id, kind, timestamp + offset);
         for index in 0..11 {
-            add(format!("song{index:07}"), "playback_start", -index);
+            add(&format!("song{index:07}"), "playback_start", -index);
         }
-        add("song0000009".into(), "playback_start", -100);
+        add("song0000009", "playback_start", -100);
         for _ in 0..3 {
-            add("song0000011".into(), "playback_start", -86_400_000);
-            add("song0000012".into(), "playback_start", 1);
-            add("song0000013".into(), "playback_skip", -1);
+            add("song0000011", "playback_start", -86_400_000);
+            add("song0000012", "playback_start", 1);
+            add("song0000013", "playback_skip", -1);
         }
         let result = discovery_snapshot(&cat, timestamp).unwrap();
         assert_eq!(result.len(), 10);
         assert_eq!(&result[..2], ["song0000009", "song0000000"]);
         assert_eq!(result.last().unwrap(), "song0000008");
+    }
+
+    #[test]
+    fn discovery_fills_from_the_week_then_lifetime_without_counting_projected_plays_twice() {
+        const DAY: i64 = 86_400_000;
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        EventLog::new(root.path()).unwrap();
+        let db = Connection::open(root.path().join("data/events.db")).unwrap();
+        let timestamp = now();
+        let add = |id, kind, offset| {
+            add_event(&db, id, kind, timestamp + offset);
+        };
+        add("song0000001", "playback_start", -1);
+        add("song0000001", "playback_start", -2 * DAY);
+        add("song0000002", "playback_start", -6 * DAY);
+        add("song0000002", "playback_start", -4 * DAY);
+        add("song0000003", "playback_start", -DAY);
+        add("song0000004", "playback_start", -7 * DAY);
+        for _ in 0..3 {
+            add("song0000005", "playback_start", -40 * DAY);
+        }
+        let expected = ["song0000001", "song0000002", "song0000003"];
+        assert_eq!(
+            discovery_snapshot(&cat, timestamp).unwrap(),
+            [expected.as_slice(), &["song0000005", "song0000004"]].concat(),
+        );
+
+        // Represent the same starts after aggregation, plus older tracks
+        // whose raw events have already expired.
+        for (id, count, age) in [
+            (1, 2, 1),
+            (2, 2, 4 * DAY),
+            (3, 1, DAY),
+            (4, 1, 7 * DAY),
+            (5, 4, 40 * DAY),
+            (6, 4, 120 * DAY),
+            (7, 5, 150 * DAY),
+        ] {
+            db.execute(
+                "INSERT INTO track_stats_lifetime VALUES(?1,?2,0,0,0,0,0,0,?3)",
+                params![format!("song{id:07}"), count, timestamp - age],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "UPDATE aggregation_state SET cursor=(SELECT max(sequence) FROM events)",
+            [],
+        )
+        .unwrap();
+        add("song0000006", "playback_start", -10 * DAY);
+        add("song0000008", "playback_start", 1);
+        add("song0000009", "playback_skip", -10 * DAY);
+        assert_eq!(
+            discovery_snapshot(&cat, timestamp).unwrap(),
+            [
+                expected.as_slice(),
+                &["song0000006", "song0000007", "song0000005", "song0000004"]
+            ]
+            .concat(),
+        );
+
+        for index in 10..20 {
+            add_event(
+                &db,
+                &format!("song{index:07}"),
+                "playback_start",
+                timestamp - 2 * DAY - index,
+            );
+        }
+        assert_eq!(
+            discovery_snapshot(&cat, timestamp).unwrap(),
+            [
+                expected.map(String::from).as_slice(),
+                &(10..17)
+                    .map(|index| format!("song{index:07}"))
+                    .collect::<Vec<_>>()
+            ]
+            .concat(),
+        );
     }
 
     #[test]
