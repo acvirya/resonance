@@ -162,8 +162,11 @@ fn produce(
         }
         batch.push(
             bytes[..read]
-                .chunks_exact(4)
-                .map(|x| f32::from_le_bytes(x.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(f32::from_le_bytes)
                 .collect(),
         );
         if tail || batch.len() == batch_size {

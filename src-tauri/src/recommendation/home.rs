@@ -95,6 +95,14 @@ fn listening_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeList
     }))
 }
 
+fn load_tracks(cat: &Catalogue, db: &Connection, ids: Vec<String>) -> Result<Vec<Track>> {
+    let tracks = ids
+        .iter()
+        .map(|id| cat.get_on(db, id))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(tracks.into_iter().flatten().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,12 +158,4 @@ mod tests {
         assert_eq!(value["week"]["completedDays"]["listenedMs"], 300);
         assert_eq!(value["week"]["previous"]["listenedMs"], 10);
     }
-}
-
-fn load_tracks(cat: &Catalogue, db: &Connection, ids: Vec<String>) -> Result<Vec<Track>> {
-    let tracks = ids
-        .iter()
-        .map(|id| cat.get_on(db, id))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(tracks.into_iter().flatten().collect())
 }

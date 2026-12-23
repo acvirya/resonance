@@ -178,7 +178,9 @@ impl Model {
             return Err("Invalid MERT output tensor".into());
         }
         Ok(pooled
-            .chunks_exact(POOLED)
+            .as_chunks::<POOLED>()
+            .0
+            .iter()
             .map(|slice| Chunk {
                 samples: batch.samples,
                 pooled: slice.to_vec(),
@@ -1199,8 +1201,11 @@ fn load_progress(db: &Connection, job: &Job, sha: &str, backend: &str) -> Result
         chunks.push(Chunk {
             samples: samples as usize,
             pooled: blob
-                .chunks_exact(4)
-                .map(|n| f32::from_le_bytes(n.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(f32::from_le_bytes)
                 .collect(),
         });
     }

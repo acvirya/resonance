@@ -433,15 +433,15 @@ pub(super) fn enroll(catalogue: &Catalogue, account: &str) -> Result<()> {
 }
 
 fn sync_scope(db: &Connection, key: &Entity, records: &Registers) -> Result<()> {
-    if let Some(claim) = projected(records, "exists", &[]) {
-        if let Some(token) = claim.field.value.as_str() {
-            db.execute(
-                "INSERT INTO sync_incarnations VALUES(?1,?2,?3)
-                 ON CONFLICT(kind,entity) DO UPDATE SET token=excluded.token",
-                params![key.kind, key.entity, token],
-            )
-            .map_err(err)?;
-        }
+    if let Some(claim) = projected(records, "exists", &[])
+        && let Some(token) = claim.field.value.as_str()
+    {
+        db.execute(
+            "INSERT INTO sync_incarnations VALUES(?1,?2,?3)
+             ON CONFLICT(kind,entity) DO UPDATE SET token=excluded.token",
+            params![key.kind, key.entity, token],
+        )
+        .map_err(err)?;
     }
     Ok(())
 }

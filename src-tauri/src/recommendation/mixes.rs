@@ -70,10 +70,10 @@ fn playable_mix_tracks(
     let eligible = filter_candidates(&snapshot, ids, timestamp)?;
     let mut tracks = Vec::new();
     for id in eligible {
-        if let Some(track) = cat.get_on(&snapshot, &id)? {
-            if online || track.file_path.is_some() {
-                tracks.push(track);
-            }
+        if let Some(track) = cat.get_on(&snapshot, &id)?
+            && (online || track.file_path.is_some())
+        {
+            tracks.push(track);
         }
     }
     Ok(tracks)

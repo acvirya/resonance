@@ -195,18 +195,19 @@ impl CandidatePool<'_> {
             let blob = vectors
                 .query_row(params![PROFILE, sha], |r| r.get::<_, Vec<u8>>(0))
                 .map_err(err)?;
-            if let Ok(sections) = decode_sections(&blob) {
-                if visit(AudioProfile {
-                    id,
-                    sha,
-                    arousal: row.get(2).map_err(err)?,
-                    class: row.get(3).map_err(err)?,
-                    sections,
-                }) {
-                    accepted += 1;
-                    if accepted == limit {
-                        break;
-                    }
+            let Ok(sections) = decode_sections(&blob) else {
+                continue;
+            };
+            if visit(AudioProfile {
+                id,
+                sha,
+                arousal: row.get(2).map_err(err)?,
+                class: row.get(3).map_err(err)?,
+                sections,
+            }) {
+                accepted += 1;
+                if accepted == limit {
+                    break;
                 }
             }
         }
