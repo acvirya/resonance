@@ -157,6 +157,7 @@ pub fn run() {
             app_platform,
             subscriptions::subscription_status,
             subscriptions::subscription_set,
+            subscriptions::subscription_channels,
             subscriptions::subscription_news,
             subscriptions::subscription_filters,
             subscriptions::subscription_configure,

@@ -35,6 +35,14 @@ struct Pending {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct SubscribedChannel {
+    channel_id: String,
+    name: String,
+    subscribed_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct NewsItem {
     track: Track,
     channel_name: String,
@@ -61,11 +69,16 @@ fn now() -> i64 {
 
 impl Subscriptions {
     pub fn install(catalogue: &Catalogue) -> Result<(), String> {
-        catalogue.connect()?.execute_batch(
+        let mut db = catalogue.connect()?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(err)?;
+        tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS channel_subscriptions(
                 channel_id TEXT PRIMARY KEY, name TEXT NOT NULL, generation TEXT NOT NULL,
                 next_check INTEGER NOT NULL DEFAULT 0,
-                checked INTEGER NOT NULL DEFAULT 0, unavailable INTEGER NOT NULL DEFAULT 0);
+                checked INTEGER NOT NULL DEFAULT 0, unavailable INTEGER NOT NULL DEFAULT 0,
+                subscribed_at INTEGER);
              CREATE INDEX IF NOT EXISTS channel_subscription_due
                 ON channel_subscriptions(next_check,channel_id);
              CREATE TABLE IF NOT EXISTS subscription_uploads(
@@ -80,7 +93,20 @@ impl Subscriptions {
                 id INTEGER PRIMARY KEY CHECK(id=1), min_duration INTEGER NOT NULL DEFAULT 60,
                 max_duration INTEGER NOT NULL DEFAULT 0, next_request INTEGER NOT NULL DEFAULT 0);
              INSERT OR IGNORE INTO subscription_preferences(id) VALUES(1);"
-        ).map_err(err)
+        ).map_err(err)?;
+        let has_timestamp = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('channel_subscriptions') WHERE name='subscribed_at')",
+            [],
+            |row| row.get::<_, bool>(0),
+        ).map_err(err)?;
+        if !has_timestamp {
+            tx.execute(
+                "ALTER TABLE channel_subscriptions ADD COLUMN subscribed_at INTEGER",
+                [],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)
     }
 
     pub fn start(&self, app: AppHandle, catalogue: Catalogue, resolver: YoutubeResolver) {
@@ -134,8 +160,8 @@ fn set_subscription(db: &Connection, id: &str, name: &str, enabled: bool) -> Res
         let name: String = name.trim().chars().take(200).collect();
         let name = if name.is_empty() { id } else { &name };
         db.execute(
-            "INSERT OR IGNORE INTO channel_subscriptions(channel_id,name,generation) VALUES(?1,?2,?3)",
-            params![id, name, uuid::Uuid::new_v4().to_string()],
+            "INSERT OR IGNORE INTO channel_subscriptions(channel_id,name,generation,subscribed_at) VALUES(?1,?2,?3,?4)",
+            params![id, name, uuid::Uuid::new_v4().to_string(), now()],
         ).map_err(err)?;
     } else {
         db.execute(
@@ -145,6 +171,35 @@ fn set_subscription(db: &Connection, id: &str, name: &str, enabled: bool) -> Res
         .map_err(err)?;
     }
     Ok(())
+}
+
+fn channels(db: &Connection) -> Result<Vec<SubscribedChannel>, String> {
+    let mut query = db
+        .prepare(
+            "SELECT channel_id,name,subscribed_at FROM channel_subscriptions
+         ORDER BY subscribed_at DESC,rowid DESC",
+        )
+        .map_err(err)?;
+    query
+        .query_map([], |row| {
+            Ok(SubscribedChannel {
+                channel_id: row.get(0)?,
+                name: row.get(1)?,
+                subscribed_at: row.get(2)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn subscription_channels(
+    catalogue: State<'_, Catalogue>,
+) -> Result<Vec<SubscribedChannel>, String> {
+    catalogue
+        .run(|catalogue| channels(&catalogue.connect()?))
+        .await
 }
 
 fn filters(db: &Connection) -> Result<Filters, String> {
@@ -390,6 +445,37 @@ mod tests {
     const FIRST: &str = "UC1111111111111111111111";
     const SECOND: &str = "UC2222222222222222222222";
     const START: i64 = 90 * DAY;
+
+    #[test]
+    fn upgrades_legacy_subscriptions_and_preserves_the_original_subscription_date() {
+        let dir = tempdir().unwrap();
+        let cat = Catalogue::new(dir.path()).unwrap();
+        let db = cat.connect().unwrap();
+        db.execute_batch(
+            "CREATE TABLE channel_subscriptions(
+                channel_id TEXT PRIMARY KEY, name TEXT NOT NULL, generation TEXT NOT NULL,
+                next_check INTEGER NOT NULL DEFAULT 0,
+                checked INTEGER NOT NULL DEFAULT 0, unavailable INTEGER NOT NULL DEFAULT 0);",
+        )
+        .unwrap();
+        db.execute("INSERT INTO channel_subscriptions(channel_id,name,generation) VALUES(?1,'Legacy','old')", [FIRST]).unwrap();
+        Subscriptions::install(&cat).unwrap();
+        Subscriptions::install(&cat).unwrap();
+        set_subscription(&db, SECOND, "New", true).unwrap();
+        db.execute(
+            "UPDATE channel_subscriptions SET subscribed_at=123 WHERE channel_id=?1",
+            [SECOND],
+        )
+        .unwrap();
+        set_subscription(&db, SECOND, "New again", true).unwrap();
+        let list = channels(&db).unwrap();
+        assert_eq!(list[0].channel_id, SECOND);
+        assert_eq!(list[0].name, "New");
+        assert_eq!(list[0].subscribed_at, Some(123));
+        assert_eq!(list[1].subscribed_at, None);
+        set_subscription(&db, SECOND, "", false).unwrap();
+        assert_eq!(channels(&db).unwrap()[0].channel_id, FIRST);
+    }
 
     fn upload(id: &str, published_at: i64, duration: f64) -> ChannelUpload {
         ChannelUpload {

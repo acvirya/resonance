@@ -1176,10 +1176,21 @@ export async function installTauriFixture(
                 return Boolean(sessionStorage.getItem('subscription:' + String(args.channelId)));
               case 'subscription_set': {
                 const key = 'subscription:' + String(args.channelId);
-                if (args.enabled) sessionStorage.setItem(key, String(args.name));
-                else sessionStorage.removeItem(key);
+                if (args.enabled) {
+                  sessionStorage.setItem(key, String(args.name));
+                  sessionStorage.setItem('subscribed-at:' + String(args.channelId), String(Date.now()));
+                } else {
+                  sessionStorage.removeItem(key);
+                  sessionStorage.removeItem('subscribed-at:' + String(args.channelId));
+                }
                 return;
               }
+              case 'subscription_channels':
+                return Object.keys(sessionStorage).filter((key) => key.startsWith('subscribed-at:'))
+                  .map((key) => {
+                    const channelId = key.slice('subscribed-at:'.length);
+                    return { channelId, name: sessionStorage.getItem('subscription:' + channelId), subscribedAt: Number(sessionStorage.getItem(key)) };
+                  }).sort((a, b) => b.subscribedAt - a.subscribedAt);
               case 'subscription_news': {
                 const channelName = sessionStorage.getItem('subscription:UC1234567890123456789012');
                 const filters = JSON.parse(sessionStorage.getItem('subscription:filters') ?? '{"minDuration":60,"maxDuration":0}');

@@ -313,6 +313,11 @@ test('subscribes from an artist page and filters Subscription News from Settings
   await page.goto(artist);
   await page.getByRole('button', { name: 'Subscribe', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Unsubscribe' })).toBeEnabled();
+  await page.evaluate(() => {
+    const id = 'UC2222222222222222222222';
+    sessionStorage.setItem('subscription:' + id, 'ZZZ Second channel');
+    sessionStorage.setItem('subscribed-at:' + id, String(Date.now() + 5000));
+  });
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Subscription News' })).toContainText('New subscription upload');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -328,8 +333,17 @@ test('subscribes from an artist page and filters Subscription News from Settings
   await expect(page.getByRole('button', { name: 'Save filters' })).toBeDisabled();
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Subscription News' })).toContainText('No uploads match');
-  await page.goto(artist);
-  await page.getByRole('button', { name: 'Unsubscribe' }).click();
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Subscriptions', exact: true }).click();
+  const channels = page.getByRole('list', { name: 'Subscribed channels' }).getByRole('listitem');
+  await expect(channels.first()).toContainText('ZZZ Second channel');
+  await page.getByRole('button', { name: 'Sort subscribed channels' }).click();
+  await page.getByRole('option', { name: 'Name (A–Z)' }).click();
+  await expect(channels.last()).toContainText('ZZZ Second channel');
+  await channels.first().getByRole('button', { name: /Unsubscribe from/ }).click();
+  await expect(channels).toHaveCount(1);
+  await page.getByRole('button', { name: 'Unsubscribe from ZZZ Second channel' }).click();
+  await expect(page.getByText('You haven’t subscribed to any channels yet.')).toBeVisible();
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Subscription News' })).toHaveCount(0);
 });
