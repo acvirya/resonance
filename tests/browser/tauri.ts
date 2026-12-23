@@ -816,12 +816,13 @@ export async function installTauriFixture(
                   gpuPackageAvailable: extractionGpu?.packageAvailable ?? false,
                   counts: { ready: state ? 1 : 0, waiting: 0, running: Number(state === 'running'), failed: 0, extracted: 0, scanning: false },
                   worker: {
-                    phase: cooling ? 'Cooling down' : state === 'running' ? 'Analysing audio' : 'Waiting for schedule',
+                    phase: cooling ? 'Cooling down' : state === 'running' ? 'Analysing audio'
+                      : recommendationSettings.extractionEnabled ? 'Waiting for schedule' : 'Automatic extraction is off',
                     cooldownUntil: cooling ? Date.now() + 3600000 : null,
                     completedChunks: 0, thermalTelemetry: false,
                   },
                   controls: {
-                    canRun: state === 'ready' && recommendationSettings.extractionEnabled,
+                    canRun: state === 'ready',
                     canCancel: active,
                     canBenchmark: !active && !cooling,
                   },

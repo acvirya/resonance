@@ -114,9 +114,8 @@ test('an extraction can be cancelled during cooldown and manually restarted afte
   const cancel = page.getByRole('button', { name: 'Cancel current run' });
   const benchmark = page.getByRole('button', { name: 'Benchmark Concurrent Chunks' });
   const worker = page.getByRole('status', { name: 'Extraction worker' });
-  await expect(run).toBeDisabled();
-  await page.getByRole('switch', { name: 'Enable Audio Extraction' }).click();
-  await page.getByRole('button', { name: 'Enable extraction' }).click();
+  await expect(page.getByRole('switch', { name: 'Enable Audio Extraction' })).not.toBeChecked();
+  await expect(worker).toContainText('Automatic extraction is off');
   await expect(run).toBeEnabled();
   await run.click();
   await expect(cancel).toBeEnabled();

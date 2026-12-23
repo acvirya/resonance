@@ -426,6 +426,7 @@ struct RunControl {
     active: Option<Work>,
     requested: bool,
     draining: bool,
+    manual: bool,
     cancelling: bool,
     postpone: bool,
     resume_schedule_at: i64,
@@ -456,6 +457,7 @@ impl RunControl {
         self.postpone |= self.requested || self.draining || self.active == Some(Work::Extraction);
         self.requested = false;
         self.draining = false;
+        self.manual = false;
         self.cancelling = self.active.is_some();
     }
 
@@ -475,9 +477,10 @@ impl RunControl {
         if self.active.is_some() {
             return Poll::Busy;
         }
-        if !settings.extraction_enabled || !available {
+        if !available {
             self.requested = false;
             self.draining = false;
+            self.manual = false;
             return Poll::Paused;
         }
         if std::mem::take(&mut self.postpone) {
@@ -486,6 +489,11 @@ impl RunControl {
         if std::mem::take(&mut self.requested) {
             self.resume_schedule_at = 0;
             self.draining = true;
+            self.manual = true;
+        }
+        if !settings.extraction_enabled && !self.manual {
+            self.draining = false;
+            return Poll::Paused;
         }
         if time >= self.resume_schedule_at
             && settings.schedule.due(time, deadline, ready, self.draining)
@@ -496,6 +504,7 @@ impl RunControl {
         }
         if ready == 0 && (time >= deadline || self.draining) {
             self.draining = false;
+            self.manual = false;
             return Poll::NoAudio;
         }
         Poll::Waiting
@@ -596,11 +605,7 @@ impl Worker {
     ) -> Result<(Status, Controls, Option<i64>)> {
         let (cooldown, battery_low) = self.safety_limits(settings)?;
         let run = self.run.lock().map_err(err)?;
-        let controls = run.controls(
-            self.available(),
-            settings.extraction_enabled && ready,
-            cooldown.is_some() || battery_low,
-        );
+        let controls = run.controls(self.available(), ready, cooldown.is_some() || battery_low);
         let mut status = self.status();
         status.cooldown_until = cooldown.map(|remaining| now() + remaining.as_millis() as i64);
         let phase = if run.cancelling {
@@ -646,6 +651,14 @@ impl Worker {
         self.run.lock().map_or(true, |run| run.cancelling)
     }
 
+    fn extraction_allowed(&self, db: &Connection) -> Result<bool> {
+        let (cancelling, manual) = {
+            let run = self.run.lock().map_err(err)?;
+            (run.cancelling, run.manual)
+        };
+        Ok(!cancelling && (manual || Settings::read(db)?.extraction_enabled))
+    }
+
     fn display(&self, phase: &str, error: Option<String>) {
         if let Ok(mut status) = self.status.lock() {
             status.phase = phase.into();
@@ -660,8 +673,7 @@ impl Worker {
     pub(super) fn run_now(&self, settings: &Settings, ready: bool) -> Result<()> {
         self.ensure_safe(settings)?;
         let mut run = self.run.lock().map_err(err)?;
-        let eligible = settings.extraction_enabled && ready;
-        if !run.controls(self.available(), eligible, false).can_run {
+        if !run.controls(self.available(), ready, false).can_run {
             return Err(
                 "Run now requires an idle extractor and at least one eligible ready track".into(),
             );
@@ -712,7 +724,7 @@ impl Worker {
                                 let phase = if settings.extraction_enabled {
                                     "Model package unavailable"
                                 } else {
-                                    "Extraction paused"
+                                    "Automatic extraction is off"
                                 };
                                 self.display(phase, None);
                                 self.release_model();
@@ -735,7 +747,13 @@ impl Worker {
                             }
                             Poll::NoAudio => {
                                 let next = settings.schedule.next(time);
-                                if !matches!(settings.schedule, settings::Schedule::Ready { .. }) {
+                                if settings.extraction_enabled
+                                    && time >= deadline
+                                    && !matches!(
+                                        settings.schedule,
+                                        settings::Schedule::Ready { .. }
+                                    )
+                                {
                                     let _ = catalogue
                                         .run(move |cat| {
                                             settings::put(
@@ -1098,7 +1116,7 @@ impl Worker {
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => return Ok(true),
                 };
-                if self.cancelled() || !Settings::read(&db)?.extraction_enabled {
+                if !self.extraction_allowed(&db)? {
                     return Ok(false);
                 }
                 if self.check_budget(settings, thermal.temperature(model.cuda))? {
@@ -1119,7 +1137,7 @@ impl Worker {
                 }
             },
         )?;
-        if !completed || self.cancelled() || !Settings::read(&db)?.extraction_enabled {
+        if !completed || !self.extraction_allowed(&db)? {
             save_progress(cat, job, &sha, backend, checkpoint, &chunks[checkpoint..])?;
             return Ok(false);
         }
@@ -1412,6 +1430,29 @@ mod tests {
         db.execute("UPDATE feature_progress SET backend='cpu'", [])
             .unwrap();
         assert_eq!(load_progress(&db, &job, "audio", "cpu").unwrap().len(), 3);
+    }
+
+    #[test]
+    fn run_now_drains_ready_jobs_even_when_automatic_extraction_is_off() {
+        let settings = Settings {
+            schedule: settings::Schedule::Ready { count: 10 },
+            ..Settings::default()
+        };
+        let mut run = RunControl::default();
+        assert!(matches!(run.poll(true, &settings, 0, 500, 2), Poll::Paused));
+        assert!(run.controls(true, true, false).can_run);
+        run.requested = true;
+        assert!(matches!(run.poll(true, &settings, 1, 500, 2), Poll::Start));
+        assert!(run.manual && run.controls(true, true, false).can_cancel);
+        run.finish();
+        assert!(matches!(run.poll(true, &settings, 2, 500, 1), Poll::Start));
+        run.finish();
+        assert!(matches!(
+            run.poll(true, &settings, 3, 500, 0),
+            Poll::NoAudio
+        ));
+        assert!(!run.manual && !run.controls(true, false, false).can_run);
+        assert!(matches!(run.poll(true, &settings, 4, 500, 2), Poll::Paused));
     }
 
     #[test]

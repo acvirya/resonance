@@ -163,7 +163,7 @@
   {#if preferences.desktopExtractor}
     <SettingsSection title="Audio extraction">
       <SettingBoolean kind="switch" label="Enable Audio Extraction"
-        description="Analyse queued tracks in the background to create audio characteristics for offline recommendations."
+        description="Start audio analysis automatically according to the schedule. You can also start it manually with Run now."
         checked={current.extractionEnabled} disabled={saving || (!status?.available && !current.extractionEnabled)}
         onchange={(event) => {
           const enabled = event.currentTarget.checked;
@@ -240,7 +240,7 @@
         {#if status?.controls.running || status?.controls.canCancel || pendingAction === 'run' || pendingAction === 'cancel'}
           <button class="button-secondary" onclick={() => void action('cancel')} disabled={!status?.controls.canCancel || pendingAction !== null}>Cancel current run</button>
         {:else}
-          <button class="button-primary" onclick={() => void action('run')} disabled={!current.extractionEnabled || !status?.controls.canRun || benchmarking || pendingAction !== null}>Run now</button>
+          <button class="button-primary" onclick={() => void action('run')} disabled={!status?.controls.canRun || benchmarking || pendingAction !== null}>Run now</button>
         {/if}
       </div>
       {#if benchmark}
