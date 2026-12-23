@@ -322,17 +322,7 @@
   <Drawer label="Audio analysis requirements" heading="Audio analysis requirements" onclose={() => { confirmation = null; }} busy={saving}>
     <div class="space-y-4 overflow-y-auto px-5 pb-5 text-sm">
       <p class="text-zinc-300">Inference runs in the background using MERT. Offline Recommendations can also use existing characteristics independently of the extractor.</p>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs">
-          <thead class="text-zinc-400"><tr><th scope="col">Resource</th><th scope="col">Pilot minimum</th><th scope="col">Pilot recommended</th></tr></thead>
-          <tbody class="[&_td]:py-1.5">
-            <tr><th scope="row">CPU</th><td>x64 with compatible ONNX Runtime</td><td>Intel i7-13650HX or comparable</td></tr>
-            <tr><th scope="row">GPU</th><td>Optional with CPU inference</td><td>NVIDIA RTX 4050 Laptop GPU or comparable</td></tr>
-            <tr><th scope="row">RAM</th><td>8 GB system RAM</td><td>16 GB system RAM</td></tr>
-            <tr><th scope="row">VRAM</th><td>CPU inference uses system RAM</td><td>6 GB for CUDA FP16</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <p class="text-zinc-300"><strong class="text-zinc-100">A compatible NVIDIA GPU with at least 4 GB of VRAM is recommended.</strong> CPU analysis is available and can take considerably longer.</p>
       <div class="flex flex-wrap gap-2">
         <button class="button-secondary" onclick={() => { confirmation = null; }}>Cancel</button>
         <button class="button-primary" disabled={saving} onclick={() => confirmation && void save({ [confirmation]: true })}>

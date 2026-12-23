@@ -99,6 +99,10 @@ test('CPU extraction remains available without a detected GPU', async ({ page })
   await expect(page.getByRole('switch', { name: 'Enable Audio Extraction' })).toBeEnabled();
   await expect(page.getByRole('checkbox', { name: 'Use GPU for extraction' }))
     .toHaveAccessibleDescription(/Extraction uses the CPU on this device/);
+  await page.getByRole('switch', { name: 'Enable Audio Extraction' }).click();
+  const requirements = page.getByRole('dialog', { name: 'Audio analysis requirements' });
+  await expect(requirements).toContainText('4 GB of VRAM');
+  await expect(requirements.getByRole('table')).toHaveCount(0);
 });
 
 test('an extraction can be cancelled during cooldown and manually restarted after it expires', async ({ page }) => {
