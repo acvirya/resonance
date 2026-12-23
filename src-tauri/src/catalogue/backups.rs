@@ -31,9 +31,15 @@ pub struct LocalBackup {
 }
 
 fn backup_kind(name: &str) -> Option<&'static str> {
-    let kind = ["daily", "before-restore", "pre-migration", "before-update", "before-sync"]
-        .into_iter()
-        .find(|kind| name.starts_with(kind))?;
+    let kind = [
+        "daily",
+        "before-restore",
+        "pre-migration",
+        "before-update",
+        "before-sync",
+    ]
+    .into_iter()
+    .find(|kind| name.starts_with(kind))?;
     let suffix = name.strip_prefix(kind)?.strip_prefix('-')?;
     let (timestamp, rest) = suffix.split_once('-')?;
     timestamp.parse::<u64>().ok()?;

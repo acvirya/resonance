@@ -14,10 +14,10 @@ pub(crate) use codec::{Section, decode as decode_sections};
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use extractor::Worker;
 pub(crate) use settings::Settings;
-pub(crate) use tagging::{Tag, Tier, TrackTags, VERSION as TAG_VERSION};
 pub(crate) use store::install;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use store::interaction;
+pub(crate) use tagging::{Tag, Tier, TrackTags, VERSION as TAG_VERSION};
 
 use crate::{catalogue::Catalogue, persistence::now};
 use serde::{Deserialize, Serialize};

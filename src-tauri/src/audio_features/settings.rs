@@ -194,8 +194,17 @@ mod tests {
     #[test]
     fn ignores_legacy_ranking_selection_without_resetting_settings() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)", []).unwrap();
-        put(&db, KEY, r#"{"offlineEnabled":true,"rankingVersion":"v1","arousalBelow":2}"#).unwrap();
+        db.execute(
+            "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)",
+            [],
+        )
+        .unwrap();
+        put(
+            &db,
+            KEY,
+            r#"{"offlineEnabled":true,"rankingVersion":"v1","arousalBelow":2}"#,
+        )
+        .unwrap();
         let settings = Settings::read(&db).unwrap();
         assert!(settings.offline_enabled);
         assert_eq!(settings.arousal_below, 2.);
