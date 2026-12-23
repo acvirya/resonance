@@ -11,6 +11,23 @@ pub(crate) fn day_key(timestamp: i64) -> NaiveDate {
     report_day(timestamp)
 }
 
+pub(crate) fn discovery_seeds(db: &Connection, timestamp: i64) -> Result<Vec<String>> {
+    let mut query = db
+        .prepare(
+            "SELECT youtube_id FROM events_db.events
+             WHERE occurred_at>?1 AND occurred_at<=?2
+               AND event_type='playback_start' AND youtube_id IS NOT NULL
+             GROUP BY youtube_id
+             ORDER BY count(*) DESC,max(occurred_at) DESC,youtube_id LIMIT 10",
+        )
+        .map_err(err)?;
+    query
+        .query_map(params![timestamp - DAY_MS, timestamp], |r| r.get(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)
+}
+
 pub(crate) fn week_bounds(timestamp: i64) -> (NaiveDate, NaiveDate) {
     let today = report_day(timestamp);
     (

@@ -20,6 +20,7 @@
   import TrackDetails from '$lib/recommendation/TrackDetails.svelte';
   import { trackDetails } from '$lib/recommendation/track-details.svelte';
   import { homeMixes } from '$lib/recommendation/home.svelte';
+  import { homeDiscovery } from '$lib/recommendation/home-discovery.svelte';
   import { recommendationPreferences } from '$lib/recommendation/settings.svelte';
   import RemoveFromLibrary from '$lib/components/RemoveFromLibrary.svelte';
   import Toasts from '$lib/components/Toasts.svelte';
@@ -139,6 +140,7 @@
     void metadataListener?.catch((error) => recordError('Metadata catalogue refresh', error));
     const releaseCatalogueSync = catalogueSync.connect();
     const releaseConnectivity = connectivity.connect();
+    const releaseHomeDiscovery = isTauri() ? homeDiscovery.connect() : undefined;
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releaseMembership = library.subscribeMembership((tracks) => {
       void downloads.updateAutomaticMembership(tracks).catch((error) => toasts.show(error));
@@ -179,6 +181,7 @@
       releasePreparation();
       releaseAndroidMedia();
       releaseConnectivity();
+      releaseHomeDiscovery?.();
       releaseDownloadsConnectivity();
       releaseMembership();
       releaseHome();

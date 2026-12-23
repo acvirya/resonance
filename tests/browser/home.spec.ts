@@ -24,6 +24,49 @@ test('Home suggests saved tracks without changing playback until a track is chos
   await expect(page.getByRole('button', { name: /Resume playback/ })).toHaveCount(0);
 });
 
+test('Home appends unique radio discoveries and starts one fresh batch on relaunch', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  await installTauriFixture(page, { platform: 'android', trackCount: 0 });
+  await page.addInitScript(() => {
+    const track = (index: number, title: string, inLibrary = false) => {
+      const id = `song${String(index).padStart(7, '0')}`;
+      return { id, youtubeId: id, title, inLibrary, duration: 90, source: 'youtube' };
+    };
+    const pages = Array.from({ length: 10 }, (_, index) => [
+      track(index, '').id,
+      [track(10, 'Shared recommendation'), track(11, 'Saved track', true), track(20 + index, `Discovery ${index}`)],
+    ]);
+    sessionStorage.setItem('fixture-home-discovery', JSON.stringify(Object.fromEntries(pages)));
+  });
+  const requests = () => page.evaluate(() => (window as unknown as {
+    __calls: { command: string; args: { youtubeId: string; continuation: string | null } }[];
+  }).__calls.filter(({ command }) => command === 'online_radio').map(({ args }) => args));
+  await page.goto('/explore');
+  await expect.poll(requests).toHaveLength(1);
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  const shelf = page.getByRole('region', { name: 'You Might Like These' });
+  const more = shelf.getByRole('button', { name: 'Load More' });
+  await expect(shelf.getByRole('listitem')).toHaveCount(2);
+  for (let count = 3; count <= 11; count++) {
+    await more.click();
+    await expect(shelf.getByRole('listitem')).toHaveCount(count);
+  }
+  await expect(more).toHaveCount(0);
+  await expect(shelf.getByRole('button', { name: 'Play Saved track' })).toHaveCount(0);
+  await expect(shelf.getByRole('button', { name: 'Play Shared recommendation' })).toHaveCount(1);
+  const radioRequests = await requests();
+  expect(radioRequests).toHaveLength(10);
+  expect(new Set(radioRequests.map(({ youtubeId }) => youtubeId)).size).toBe(10);
+  expect(radioRequests.every(({ continuation }) => continuation === null)).toBe(true);
+  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await expect(shelf.getByRole('listitem')).toHaveCount(11);
+  expect(await requests()).toEqual(radioRequests);
+  await page.reload();
+  await expect(shelf.getByRole('listitem')).toHaveCount(2);
+  expect(await requests()).toHaveLength(1);
+});
+
 test('weekly listening shows multiple ranked genre tags and their coverage on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await installTauriFixture(page, { platform: 'android', trackCount: 0 });

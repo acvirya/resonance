@@ -8,8 +8,10 @@
   import SubscriptionNews from '$lib/subscriptions/SubscriptionNews.svelte';
   import HomeTracks from '$lib/recommendation/HomeTracks.svelte';
   import HomeMixes from '$lib/recommendation/HomeMixes.svelte';
+  import { homeDiscovery } from '$lib/recommendation/home-discovery.svelte';
   import { home, homeMixKey, homeMixes, listeningTime, pickHomeTracks, rediscoverReason, visibleHomeMixes } from '$lib/recommendation/home.svelte';
   import { library } from '$lib/stores/library.svelte';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
 
   let timestamp = $state(Date.now());
@@ -39,6 +41,9 @@
     return { recent, onRepeat, rediscover, added, mixes };
   });
   const week = $derived(home.listening?.week);
+  const discovery = $derived(homeDiscovery.tracks
+    .map((track) => ({ track: library.snapshot(track) }))
+    .filter(({ track }) => !track.inLibrary));
 
   function refresh() {
     timestamp = Date.now();
@@ -85,10 +90,33 @@
     <SubscriptionNews bind:subscribed />
     <HomeTracks title="Jump back in" items={shelves.recent} />
     <HomeTracks title="On Repeat" items={shelves.onRepeat} />
+    {#if discovery.length || homeDiscovery.hasMore || homeDiscovery.pending || homeDiscovery.error}
+      <HomeTracks title="You Might Like These" items={discovery}>
+        {#snippet footer()}
+          {#if homeDiscovery.pending}
+            <p role="status" class="text-sm text-zinc-400">Finding tracks on YouTube Music…</p>
+          {:else if homeDiscovery.error}
+            <p role="status" class="text-sm text-zinc-400">
+              {homeDiscovery.error === 'history' ? 'Could not load recent listening.' : 'Could not load this batch from YouTube Music.'}
+            </p>
+          {:else if homeDiscovery.hasMore && !connectivity.online}
+            <p role="status" class="text-sm text-zinc-400">Connect to the internet to load more tracks.</p>
+          {:else if !discovery.length && homeDiscovery.hasMore}
+            <p role="status" class="text-sm text-zinc-400">No new tracks in this batch.</p>
+          {/if}
+          {#if homeDiscovery.error === 'history'}
+            <button type="button" class="button-secondary" onclick={() => void homeDiscovery.start()}>Retry</button>
+          {:else if homeDiscovery.hasMore}
+            <button type="button" class="button-secondary" disabled={homeDiscovery.pending || !connectivity.online}
+              onclick={() => void homeDiscovery.loadMore()}>Load More</button>
+          {/if}
+        {/snippet}
+      </HomeTracks>
+    {/if}
     <HomeTracks title="Rediscover Your Collection" items={shelves.rediscover} />
     <HomeMixes key={mixKey} {timestamp} mixes={shelves.mixes} />
     <HomeTracks title="Recently Added" items={shelves.added} />
-    {#if loaded && !subscribed && !pinned.length && ![shelves.recent, shelves.onRepeat, shelves.rediscover, shelves.added, shelves.mixes].some((shelf) => shelf.length)}
+    {#if loaded && !subscribed && !pinned.length && ![shelves.recent, shelves.onRepeat, discovery, shelves.rediscover, shelves.added, shelves.mixes].some((shelf) => shelf.length)}
       <section aria-label="Find music" class="panel flex flex-col items-start gap-3">
         <p class="text-sm text-zinc-400">Find tracks and artists to start listening.</p>
         <a href="/explore" class="button-primary"><Compass class="size-4" />Explore music</a>

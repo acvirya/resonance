@@ -65,6 +65,21 @@ pub(crate) async fn home_listening(
     catalogue.run(|cat| listening_snapshot(&cat, now())).await
 }
 
+#[tauri::command]
+pub(crate) async fn home_discovery_seeds(
+    catalogue: tauri::State<'_, Catalogue>,
+) -> Result<Vec<String>> {
+    catalogue.run(|cat| discovery_snapshot(&cat, now())).await
+}
+
+fn discovery_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Vec<String>> {
+    let db = cat.connect()?;
+    if !crate::event_log::attach_projection(&db, cat.root())? {
+        return Ok(Vec::new());
+    }
+    history::discovery_seeds(&db, timestamp)
+}
+
 fn listening_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeListening>> {
     let mut db = cat.connect()?;
     if !crate::event_log::attach_projection(&db, cat.root())? {
@@ -109,6 +124,41 @@ mod tests {
     use crate::event_log::EventLog;
     use chrono::{Local, TimeZone};
     use rusqlite::params;
+
+    #[test]
+    fn discovery_ranks_the_last_24_hours_even_without_a_verified_projection() {
+        let root = tempfile::tempdir().unwrap();
+        let cat = Catalogue::new(root.path()).unwrap();
+        let timestamp = now();
+        assert!(discovery_snapshot(&cat, timestamp).unwrap().is_empty());
+        EventLog::new(root.path()).unwrap();
+        let db = Connection::open(root.path().join("data/events.db")).unwrap();
+        let add = |id, kind, offset| {
+            db.execute(
+                "INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
+                 VALUES(lower(hex(randomblob(16))),'test',?1,'user',?2,?3)",
+                params![
+                    kind,
+                    timestamp + offset,
+                    serde_json::json!({"youtubeId": id}).to_string()
+                ],
+            )
+            .unwrap();
+        };
+        for index in 0..11 {
+            add(format!("song{index:07}"), "playback_start", -index);
+        }
+        add("song0000009".into(), "playback_start", -100);
+        for _ in 0..3 {
+            add("song0000011".into(), "playback_start", -86_400_000);
+            add("song0000012".into(), "playback_start", 1);
+            add("song0000013".into(), "playback_skip", -1);
+        }
+        let result = discovery_snapshot(&cat, timestamp).unwrap();
+        assert_eq!(result.len(), 10);
+        assert_eq!(&result[..2], ["song0000009", "song0000000"]);
+        assert_eq!(result.last().unwrap(), "song0000008");
+    }
 
     #[test]
     fn home_reads_qualified_days_and_matching_weekdays_from_a_real_profile() {

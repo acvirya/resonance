@@ -175,6 +175,7 @@ pub fn run() {
             recommendation::recommendation_local,
             recommendation::home::home_catalogue,
             recommendation::home::home_listening,
+            recommendation::home::home_discovery_seeds,
             recommendation::mixes::home_mixes,
             recommendation::mixes::home_mix_tracks,
             recommendation::taste::home_taste,

@@ -763,6 +763,8 @@ export async function installTauriFixture(
                   recentlyAdded: all().filter((track) => track.inLibrary).slice(0, 12) };
               case 'home_listening':
                 return JSON.parse(sessionStorage.getItem('fixture-home-listening') ?? 'null');
+              case 'home_discovery_seeds':
+                return Object.keys(JSON.parse(sessionStorage.getItem('fixture-home-discovery') ?? '{}'));
               case 'home_taste':
                 return JSON.parse(sessionStorage.getItem('fixture-home-taste') ?? 'null');
               case 'home_mixes': {
@@ -1305,6 +1307,9 @@ export async function installTauriFixture(
                   provider: args.excludedProvider ? 'newpipe' : 'yt-dlp',
                 };
               case 'online_radio': {
+                const discovery = JSON.parse(sessionStorage.getItem('fixture-home-discovery') ?? '{}');
+                const discoveryPage = discovery[String(args.youtubeId)];
+                if (discoveryPage) return { tracks: discoveryPage, continuation: null };
                 const index = Number(args.continuation ?? 0);
                 return {
                   tracks: (radioPages[index] ?? []).map(
