@@ -45,11 +45,12 @@ fn main() {
     for i in 0..count.min(if recommendation { 6 } else { 3 }) {
         if recommendation {
             let frequency = 196. + i as f32 * 9.;
-            for (sample, bytes) in wav[44..].chunks_exact_mut(2).enumerate() {
+            let (samples, _) = wav[44..].as_chunks_mut::<2>();
+            for (sample, bytes) in samples.iter_mut().enumerate() {
                 let time = sample as f32 / 8000.;
                 let note = time * std::f32::consts::TAU * frequency;
                 let value = ((note.sin() + (note * 1.5).sin() * 0.5) * 4500.) as i16;
-                bytes.copy_from_slice(&value.to_le_bytes());
+                *bytes = value.to_le_bytes();
             }
         }
         if recommendation || i == 0 {
