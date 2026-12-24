@@ -122,8 +122,8 @@ for (const width of [375, 1024]) {
             id: `mix-${i}`,
             name: `Mix ${String(i).padStart(3, '0')}`,
             tracks: Array.from({ length: 20 }, (_, j) => ({
-              id: `youtube:${String(j).padStart(11, '0')}`,
-              youtubeId: String(j).padStart(11, '0'),
+              id: `youtube:playlist${String(j).padStart(3, '0')}`,
+              youtubeId: `playlist${String(j).padStart(3, '0')}`,
               source: 'youtube',
               title: `Playlist Song ${j}`,
               duration: 30,

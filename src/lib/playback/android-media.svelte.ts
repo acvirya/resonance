@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
+import { library } from '$lib/stores/library.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
 import { recordError } from '$lib/services/error-log';
 import { player } from './player.svelte';
@@ -23,7 +24,8 @@ export function connectAndroidMedia(): () => void {
       timeBucket;
       const current = queue.currentTrack;
       const loading = queue.loadingTrack;
-      const track = loading ?? current;
+      const occurrence = loading ?? current;
+      const track = occurrence && library.snapshot(occurrence);
       const title = track && preferences.displayTitle(track);
       const state = loading || player.isLoading || player.isBuffering ||
         (queue.isNavigating && player.isFinished && !player.error)
@@ -36,14 +38,15 @@ export function connectAndroidMedia(): () => void {
       }
       if (state === 'paused' && !published) return;
       published = true;
-      const sample = loading && loading.queueEntryId !== current?.queueEntryId
-        ? { duration: track.duration, position: 0 }
-        : untrack(() => player.playbackSample());
+      const startingNewTrack = loading && loading.queueEntryId !== current?.queueEntryId;
+      const duration = startingNewTrack || !player.isLoaded(current)
+        ? track.duration : player.duration || track.duration;
+      const position = startingNewTrack ? 0 : untrack(() => player.currentTime);
       bridge.postMessage(JSON.stringify({
         title,
         artist: track.artist?.trim() || 'Unknown Artist',
-        duration: Math.round((sample.duration || track.duration) * 1000),
-        position: Math.round(sample.position * 1000),
+        duration: Math.round(duration * 1000),
+        position: Math.round((duration > 0 ? Math.min(position, duration) : position) * 1000),
         state,
       }));
     });

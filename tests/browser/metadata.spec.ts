@@ -120,6 +120,34 @@ test('edits catalogue metadata without writing audio and controls YouTube playba
   );
 });
 
+test('keeps the active player and docked queue in sync after editing a track', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/collections');
+  const row = page.getByRole('row', { name: 'Play YouTube Fixture', exact: true });
+  await row.dblclick();
+  const footer = page.locator('footer');
+  await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+
+  const dock = page.getByRole('complementary', { name: 'Queue', exact: true });
+  const search = dock.getByRole('searchbox', { name: 'Search queue' });
+  await search.fill('Renamed Track');
+  await expect(dock.getByText('YouTube Fixture', { exact: true })).toHaveCount(0);
+  await page.getByRole('row', { name: 'Pause YouTube Fixture', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Track details' }).click();
+  await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit Metadata' });
+  await dialog.getByLabel('Title', { exact: true }).fill('Renamed Track');
+  await dialog.getByLabel('Artist', { exact: true }).fill('New Artist');
+  await dialog.getByRole('button', { name: 'Save metadata' }).click();
+
+  await expect(footer.getByRole('heading', { name: /Renamed Track/ })).toBeVisible();
+  await expect(footer.getByText('New Artist', { exact: true })).toBeVisible();
+  await expect(footer.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Pause Renamed Track', exact: true }).first()).toBeVisible();
+  await expect(dock.getByText('Renamed Track', { exact: true })).toBeVisible();
+});
+
 test('Music titles stay separate from protected source titles across edits and reloads', async ({
   page,
 }) => {

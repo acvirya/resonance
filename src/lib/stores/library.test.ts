@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { LibraryStore } from './library.svelte';
+import { library, LibraryStore } from './library.svelte';
+import { CollectionStore } from './collection.svelte';
 import { playlists } from './playlists.svelte';
 import { toasts } from './toasts.svelte';
 import { DownloadStore } from '$lib/downloads/downloads.svelte';
@@ -17,6 +18,19 @@ beforeEach(() => {
   playlists.items = [];
 });
 afterEach(() => toasts.clear());
+it('does not overwrite a catalogue mutation with a page that started before it', async () => {
+  const collection = new CollectionStore();
+  let finish!: (value: unknown) => void;
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  collection.configure({ scope: 'library' }, 0);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  const edited = { ...track, title: 'New title', inLibrary: true, downloaded: true };
+  library.applyTrack(edited);
+  finish({ tracks: [track], total: 1 });
+  await vi.waitFor(() => expect(collection.pending).toBe(false));
+  expect(library.snapshot(collection.get(0)!)).toEqual(edited);
+  collection.stop();
+});
 it('publishes every saved snapshot and updates recent tracks with a single revision', async () => {
   const store = new LibraryStore();
   const second = { ...track, id: 'youtube:other______', youtubeId: 'other______' };

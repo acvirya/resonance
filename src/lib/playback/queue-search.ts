@@ -25,6 +25,7 @@ export async function searchQueue(
   tracks: Track[],
   query: string,
   signal: AbortSignal,
+  getMetadata: (track: Track) => Track = (track) => track,
 ): Promise<QueueEntry[]> {
   const results: QueueEntry[] = [];
   const words = normalize(query)
@@ -35,10 +36,11 @@ export async function searchQueue(
     if (signal.aborted) return [];
     for (let index = start; index < Math.min(start + 500, tracks.length); index++) {
       const track = tracks[index];
-      const titles = localizedTrackTitles(track)
+      const metadata = getMetadata(track);
+      const titles = localizedTrackTitles(metadata)
         .map(({ name }) => name)
         .join(' ');
-      const text = normalize(`${track.title} ${titles} ${track.artist ?? ''} ${track.album ?? ''}`);
+      const text = normalize(`${metadata.title} ${titles} ${metadata.artist ?? ''} ${metadata.album ?? ''}`);
       if (words.every((word) => containsSubsequence(text, word))) results.push({ track, index });
     }
     await new Promise((resolve) => setTimeout(resolve, 0));

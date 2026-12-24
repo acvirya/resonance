@@ -23,7 +23,7 @@ export class RangeLoader<T, M = unknown> {
   constructor(
     private readonly size: number,
     private readonly maxPages = 8,
-    private readonly accept?: (items: T[]) => void,
+    private readonly accept?: (page: RangePage<T, M>) => void,
   ) {}
 
   private offset(index: number) {
@@ -151,7 +151,7 @@ export class RangeLoader<T, M = unknown> {
         if (this.generation !== generation) return undefined;
         this.total = total;
         this.metadata = metadata;
-        this.accept?.(items);
+        this.accept?.({ items, total, metadata });
         this.pages = this.trim(new Map(this.pages).set(offset, items));
         this.publishRefresh();
         return items;

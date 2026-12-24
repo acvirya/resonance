@@ -100,29 +100,39 @@
   let isScrubbing = $state(false);
   let scrubTime = $state(0);
   let scrubTrack: Track | null = null;
+  const displayTrack = $derived(queue.currentTrack ? library.snapshot(queue.currentTrack) : null);
+  const coverSourceId = $derived(displayTrack?.filePath ? displayTrack.youtubeId : undefined);
+  const coverPath = $derived(displayTrack?.filePath);
   let displayTime = $derived(isScrubbing ? scrubTime : player.currentTime);
   let duration = $derived.by(() => {
-    const seconds = queue.currentTrack?.duration;
+    const seconds = (player.isLoaded(queue.currentTrack) && player.duration) || displayTrack?.duration;
     return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   });
   let seekMax = $derived(duration || 1);
   let seekTime = $derived(Math.min(seekMax, Math.max(0, displayTime)));
   let seekProgress = $derived((seekTime / seekMax) * 100);
   let previousVolume = $state(80);
-  const artworkTrack = $derived(queue.currentTrack ? library.snapshot(queue.currentTrack) : null);
   let localCoverUrl = $state<string | null>(null);
 
   let canPlay = $derived(queue.canPlay);
+  const preparing = $derived(player.isLoading || !!queue.loadingTrack ||
+    (queue.isNavigating && player.isFinished && !player.error));
+  const playLabel = $derived(preparing ? 'Preparing audio' : player.isBuffering ? 'Buffering audio' :
+    player.isPlaying ? 'Pause' : 'Play');
 
   $effect(() => {
-    const track = artworkTrack;
+    queue.currentTrack?.queueEntryId;
+    cancelScrub();
+  });
+
+  $effect(() => {
+    const youtubeId = coverSourceId;
     let active = true;
     localCoverUrl = null;
-    cancelScrub();
 
-    if (track?.filePath && track.youtubeId) {
+    if (coverPath && youtubeId) {
       covers
-        .load(track.youtubeId)
+        .load(youtubeId)
         .then((url) => {
           if (active && url) localCoverUrl = url;
         })
@@ -166,10 +176,6 @@
     player.setVolume(value);
   }
 
-  function sameTrack(a: Track | null, b: Track | null): boolean {
-    return !!a && !!b && a.id === b.id && a.youtubeId === b.youtubeId;
-  }
-
   function updateScrub(seconds: number): void {
     if (!isScrubbing) scrubTrack = queue.currentTrack;
     scrubTime = seconds;
@@ -200,7 +206,7 @@
     if (!isScrubbing) return;
     const seconds = scrubTime;
     const expectedTrack = scrubTrack;
-    const canCommit = sameTrack(queue.currentTrack, expectedTrack);
+    const canCommit = expectedTrack && queue.currentTrack?.queueEntryId === expectedTrack.queueEntryId;
     cancelScrub();
     if (canCommit && Number.isFinite(seconds)) {
       void queue.seek(seconds, expectedTrack);
@@ -221,8 +227,8 @@
     class="player-art flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-linear-to-br from-emerald-700 to-zinc-900 text-emerald-200"
   >
     <ArtworkImage
-      sources={[localCoverUrl, artworkTrack?.coverUrl]}
-      youtubeId={artworkTrack?.youtubeId}
+      sources={[localCoverUrl, displayTrack?.coverUrl]}
+      youtubeId={displayTrack?.youtubeId}
       alt="Album art"
       loading="eager"><Music2 class="h-5 w-5" /></ArtworkImage
     >
@@ -232,15 +238,15 @@
   <div class="player-title min-w-0 flex-1">
     <h3 class="flex min-w-0 items-start gap-1 text-sm font-semibold">
       <span class="min-w-0 truncate"
-        >{queue.currentTrack
-          ? preferences.displayTitle(queue.currentTrack)
+        >{displayTrack
+          ? preferences.displayTitle(displayTrack)
           : 'No Track Selected'}</span
       >
       {#if queue.currentTrack}<TrackAvailability track={queue.currentTrack} />{/if}
     </h3>
     <p class="mt-1 truncate text-xs text-zinc-500">
-      {queue.currentTrack
-        ? queue.currentTrack.artist?.trim() || 'Unknown Artist'
+      {displayTrack
+        ? displayTrack.artist?.trim() || 'Unknown Artist'
         : 'Select a track to play'}
     </p>
   </div>
@@ -303,18 +309,12 @@
     <button
       onclick={() => void queue.togglePlay()}
       disabled={player.isLoading || queue.isNavigating || !canPlay}
-      aria-label={player.isLoading || queue.isNavigating
-        ? 'Preparing audio'
-        : player.isBuffering
-          ? 'Buffering audio'
-          : player.isPlaying
-            ? 'Pause'
-            : 'Play'}
-      aria-busy={player.isLoading || player.isBuffering || queue.isNavigating}
-      title={player.isPlaying ? 'Pause' : 'Play'}
+      aria-label={playLabel}
+      aria-busy={preparing || player.isBuffering}
+      title={playLabel}
       class="primary-play flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-zinc-950 hover:bg-emerald-300"
     >
-      {#if player.isLoading || player.isBuffering || queue.isNavigating}<LoaderCircle
+      {#if preparing || player.isBuffering}<LoaderCircle
           class="h-5 w-5 animate-spin"
         />{:else if player.isPlaying}<Pause class="h-5 w-5 fill-current" />{:else}<Play
           class="ml-0.5 h-5 w-5 fill-current"
@@ -347,7 +347,7 @@
 {#snippet seekbar()}
   <div class="player-progress flex min-w-0 items-center gap-2">
     <span class="w-8 shrink-0 text-right font-mono text-[10px] text-zinc-500"
-      >{formatTime(displayTime)}</span
+      >{formatTime(duration > 0 ? seekTime : displayTime)}</span
     >
     <input
       type="range"

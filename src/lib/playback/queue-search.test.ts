@@ -27,6 +27,24 @@ it('searches metadata while retaining order and the positions of repeated tracks
   ).toEqual([2]);
 });
 
+it('matches current catalogue metadata without substituting duplicate queue entries', async () => {
+  const original = track('repeated001', 'Original Title');
+  const first = { ...original, queueEntryId: 'first' };
+  const second = { ...original, queueEntryId: 'second' };
+  const results = await searchQueue(
+    [first, second],
+    'edited',
+    new AbortController().signal,
+    () => ({ ...original, title: 'Edited Title' }),
+  );
+  expect(results.map(({ index, track }) => [index, track.queueEntryId])).toEqual([
+    [0, 'first'],
+    [1, 'second'],
+  ]);
+  expect(results[0].track).toBe(first);
+  expect(results[1].track).toBe(second);
+});
+
 it.each([
   ['bync halo', true],
   ['beyonce', true],

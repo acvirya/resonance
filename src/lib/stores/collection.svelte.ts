@@ -10,15 +10,18 @@ import { library } from './library.svelte';
 export type CollectionScope = 'library' | 'favorites' | 'downloaded';
 export const trackRowHeight = 64;
 
-export class CollectionStore extends RangeLoader<Track> {
+export class CollectionStore extends RangeLoader<Track, number> {
   constructor() {
-    super(cataloguePageSize, 8, (tracks) => tracks.forEach((track) => library.remember(track)));
+    super(cataloguePageSize, 8, ({ items, metadata }) => {
+      if (metadata === library.revision) items.forEach((track) => library.remember(track));
+    });
   }
 
   configure(query: CatalogueQuery, initial?: number): void {
     this.reset(async (offset) => {
+      const revision = library.revision;
       const result = await queryCatalogue({ ...query, offset, limit: cataloguePageSize });
-      return { items: result.tracks, total: result.total };
+      return { items: result.tracks, total: result.total, metadata: revision };
     }, initial);
   }
 }

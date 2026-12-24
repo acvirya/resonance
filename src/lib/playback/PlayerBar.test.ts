@@ -195,8 +195,8 @@ it('uses Unknown Artist for absent and blank metadata and displays only the musi
 
 it('uses the same fractional position for the thumb and fill during playback and scrubbing', async () => {
   const track = {
-    id: 'youtube:abcdefghijk',
-    youtubeId: 'abcdefghijk',
+    id: 'youtube:progress123',
+    youtubeId: 'progress123',
     source: 'youtube' as const,
     title: 'Song',
     duration: 18.4,
@@ -225,4 +225,23 @@ it('uses the same fractional position for the thumb and fill during playback and
   } finally {
     player.currentTime = 0;
   }
+});
+
+it('keeps a seek in progress when displayed metadata and availability change', async () => {
+  const track = {
+    id: 'youtube:editsong123', youtubeId: 'editsong123', source: 'youtube' as const,
+    title: 'Old title', artist: 'Old artist', duration: 30,
+  };
+  queue.currentTrack = track;
+  const occurrence = queue.currentTrack;
+  const seek = vi.spyOn(queue, 'seek').mockResolvedValue(true);
+  render(PlayerBar);
+  const slider = screen.getByRole<HTMLInputElement>('slider', { name: 'Track progress' });
+  await fireEvent.input(slider, { target: { value: '8.5' } });
+  library.applyTrack({ ...track, title: 'New title', artist: 'New artist', downloaded: true });
+  await waitFor(() => expect(screen.getByRole('heading', { name: /New title/ })).toBeVisible());
+  expect(screen.getByText('New artist')).toBeVisible();
+  expect(slider.valueAsNumber).toBe(8.5);
+  await fireEvent.change(slider);
+  expect(seek).toHaveBeenCalledExactlyOnceWith(8.5, occurrence);
 });

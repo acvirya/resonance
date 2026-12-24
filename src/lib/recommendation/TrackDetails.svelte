@@ -5,7 +5,6 @@
   import { editor } from '$lib/stores/editor.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
-  import { onMount } from 'svelte';
   import Modal from '$lib/components/Modal.svelte';
   import type { Track } from '$lib/types/music';
 
@@ -14,14 +13,20 @@
   const vocalLabels = { present: 'Present', instrumental: 'Instrumental', unknown: 'Unknown' };
   type Details = { arousal: number; vocalPresence: keyof typeof vocalLabels; tags: Tags | null };
   let { track, onclose }: { track: Track; onclose: () => void } = $props();
+  const displayTrack = $derived(library.snapshot(track));
   let details = $state<Details | null>();
   let error = $state('');
 
-  onMount(() => {
-    if (!isTauri() || !track.youtubeId) { details = null; return; }
-    void invoke<Details | null>('recommendation_track_details', { youtubeId: track.youtubeId })
-      .then((saved) => { details = saved; })
-      .catch((failure) => { error = String(failure); });
+  $effect(() => {
+    const youtubeId = track.youtubeId;
+    error = '';
+    if (!isTauri() || !youtubeId) { details = null; return; }
+    details = undefined;
+    let active = true;
+    void invoke<Details | null>('recommendation_track_details', { youtubeId })
+      .then((saved) => { if (active) details = saved; })
+      .catch((failure) => { if (active) error = String(failure); });
+    return () => { active = false; };
   });
 </script>
 
@@ -67,9 +72,9 @@
   {/snippet}
   <div class="space-y-5">
     <div>
-      <p class="break-words font-semibold text-zinc-100">{preferences.displayTitle(track)}</p>
+      <p class="break-words font-semibold text-zinc-100">{preferences.displayTitle(displayTrack)}</p>
       <p class="break-words text-sm text-zinc-400">
-        {track.artist || 'Unknown Artist'}{track.album ? ' \u2022 ' + track.album : ''}
+        {displayTrack.artist?.trim() || 'Unknown Artist'}{displayTrack.album ? ' \u2022 ' + displayTrack.album : ''}
       </p>
     </div>
     {#if error}
@@ -104,7 +109,7 @@
     {#if isTauri() && track.youtubeId}
       <section class="space-y-2" aria-label="Playing statistics">
         <h3 class="font-medium">Playing statistics</h3>
-        <ListeningStats youtubeId={track.youtubeId} summary />
+        {#key track.youtubeId}<ListeningStats youtubeId={track.youtubeId} summary />{/key}
       </section>
     {/if}
   </div>

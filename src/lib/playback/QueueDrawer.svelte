@@ -4,6 +4,7 @@
   import SearchField from '$lib/components/SearchField.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
+  import { library } from '$lib/stores/library.svelte';
   import type { Track } from '$lib/types/music';
   import { queue } from './queue.svelte';
   import { searchQueue } from './queue-search';
@@ -24,8 +25,9 @@
   // Share the divider when the two sticky headers meet.
   const upNextInset = $derived(Math.max(0, topHeight - 1));
 
-  const playing = $derived(query ? result?.playing ?? [] : queue.queue);
-  const suggestions = $derived(query ? result?.upNext ?? [] : radio.suggestions);
+  const matching = $derived(result?.query === query ? result : null);
+  const playing = $derived(query ? matching?.playing ?? [] : queue.queue);
+  const suggestions = $derived(query ? matching?.upNext ?? [] : radio.suggestions);
   $effect(() => {
     const tracks = queue.queue;
     const recommendations = radio.suggestions;
@@ -34,12 +36,14 @@
       filtering = false;
       return;
     }
+    library.revision;
+    const metadata = (track: Track) => library.snapshot(track);
     const controller = new AbortController();
     filtering = true;
     const timer = setTimeout(async () => {
       const [main, upcoming] = await Promise.all([
-        searchQueue(tracks, term, controller.signal),
-        searchQueue(recommendations, term, controller.signal),
+        searchQueue(tracks, term, controller.signal, metadata),
+        searchQueue(recommendations, term, controller.signal, metadata),
       ]);
       if (controller.signal.aborted) return;
       result = { query: term, playing: main.map(({ track }) => track), upNext: upcoming.map(({ track }) => track) };

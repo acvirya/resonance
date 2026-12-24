@@ -190,7 +190,7 @@
     };
   });
   $effect(() => {
-    const track = queue.currentTrack;
+    const track = queue.currentTrack && library.snapshot(queue.currentTrack);
     if (track && isTauri() && !mobile)
       void invoke('notify_track', {
         title: preferences.displayTitle(track),

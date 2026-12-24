@@ -35,7 +35,7 @@
     playlistId?: string;
     resetKey?: string | number;
     tracks?: Track[];
-    source?: RangeLoader<Track>;
+    source?: Pick<RangeLoader<Track>, 'total' | 'revision' | 'pending' | 'error' | 'get' | 'request' | 'retry' | 'read'>;
     onRemove?: (track: Track) => void;
     onDownload?: (track: Track) => void;
     controls?: Snippet;
@@ -470,7 +470,8 @@
         {stickyHeader}
         onNavigate={desktop ? navigateSelection : undefined}
       >
-        {#snippet children(track, index)}
+        {#snippet children(row, index)}
+          {@const track = library.snapshot(row)}
           {@const current = isCurrentTrack(track)}
           {@const playing = current && player.isPlaying && player.isLoaded(track)}
           {@const playable = isPlayable(track)}
