@@ -893,8 +893,9 @@ export class DownloadStore {
         metadataSnapshot: track,
         undoGroupId: job.undoGroupId,
         automaticScope,
+      }).finally(() => {
+        this.nextTransferAt = Date.now() + TRANSFER_GAP_MS;
       });
-      this.nextTransferAt = Date.now() + TRANSFER_GAP_MS;
       library.applyTrack(downloaded);
       this.storageDelay = 5000;
       this.update(jobId, {

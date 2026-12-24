@@ -286,6 +286,35 @@ it('waits without spending retries while offline and cancels pending recovery', 
     vi.useRealTimers();
   }
 });
+it('waits five seconds from the end of a failed transfer before starting another', async () => {
+  vi.useFakeTimers();
+  try {
+    const next = { ...track, id: 'youtube:12345678901', youtubeId: '12345678901' };
+    library.remember({ ...next, downloaded: false });
+    connectivity.source = 'reachable';
+    vi.mocked(listen).mockResolvedValue(vi.fn());
+    const starts: number[] = [];
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command !== 'download_track') return [];
+      starts.push(Date.now());
+      if (starts.length === 1) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        throw 'Video unavailable';
+      }
+      return { ...next, downloaded: true };
+    });
+    const store = new DownloadStore();
+    void store.start(track, false);
+    void store.start(next, false);
+    await vi.advanceTimersByTimeAsync(6999);
+    expect(starts).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(starts[1] - starts[0]).toBe(7000);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('pauses the queue on HTTP 403, retries the same job three times, then advances', async () => {
   vi.useFakeTimers();
   try {
@@ -785,9 +814,15 @@ it('retries failed transfers and clears history without removing active jobs', a
   await store.start(track);
   expect(store.jobs[0].stage).toBe('failed');
   const jobId = store.jobs[0].jobId;
-  store.retry(jobId);
-  store.retry(jobId);
-  await vi.waitFor(() => expect(store.jobs.at(-1)?.stage).toBe('completed'));
+  vi.useFakeTimers();
+  try {
+    store.retry(jobId);
+    store.retry(jobId);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.jobs.at(-1)?.stage).toBe('completed');
+  } finally {
+    vi.useRealTimers();
+  }
   expect(store.jobs).toHaveLength(1);
   expect(store.jobs[0].jobId).toBe(jobId);
   expect(store.jobs[0].error).toBeUndefined();
