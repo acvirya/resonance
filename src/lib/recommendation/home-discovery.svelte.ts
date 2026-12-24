@@ -11,16 +11,16 @@ export class HomeDiscovery {
   pending = $state(false);
   error = $state<'history' | 'radio' | null>(null);
   private seeds = $state.raw<string[] | null>(null);
-  private requested = $state(0);
+  private completed = $state(0);
   private seen = new Set<string>();
 
   get hasMore(): boolean {
-    return this.requested < (this.seeds?.length ?? 0);
+    return this.completed < (this.seeds?.length ?? 0);
   }
 
   connect(): () => void {
     const resumeFirstBatch = () => {
-      if (this.requested === 0 && this.hasMore) void this.loadMore();
+      if (this.completed === 0 && this.hasMore) void this.loadMore();
     };
     void this.start();
     return connectivity.subscribe(resumeFirstBatch);
@@ -47,9 +47,10 @@ export class HomeDiscovery {
   }
 
   async loadMore(): Promise<void> {
-    const youtubeId = this.seeds?.[this.requested];
+    const seeds = this.seeds;
+    if (!seeds) return;
+    const youtubeId = seeds[this.completed];
     if (!youtubeId || this.pending || !connectivity.online) return;
-    this.requested++;
     this.pending = true;
     this.error = null;
     try {
@@ -61,7 +62,10 @@ export class HomeDiscovery {
         return true;
       });
       if (additions.length) this.tracks = [...this.tracks, ...additions];
+      this.completed++;
     } catch (error) {
+      // Give other seeds a turn, and keep this one available for another attempt.
+      this.seeds = [...seeds.toSpliced(this.completed, 1), youtubeId];
       this.error = 'radio';
       recordError('Home discovery radio', error, youtubeId);
     } finally {

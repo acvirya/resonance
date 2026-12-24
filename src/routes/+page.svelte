@@ -108,7 +108,7 @@
             <button type="button" class="button-secondary" onclick={() => void homeDiscovery.start()}>Retry</button>
           {:else if homeDiscovery.hasMore}
             <button type="button" class="button-secondary" disabled={homeDiscovery.pending || !connectivity.online}
-              onclick={() => void homeDiscovery.loadMore()}>Load More</button>
+              onclick={() => void homeDiscovery.loadMore()}>{homeDiscovery.error === 'radio' ? 'Try again' : 'Load More'}</button>
           {/if}
         {/snippet}
       </HomeTracks>
