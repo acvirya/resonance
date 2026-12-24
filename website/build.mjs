@@ -35,10 +35,14 @@ const [home, policy] = await Promise.all([
   readFile(source('../PRIVACY.md'), 'utf8'),
 ]);
 
-await mkdir(resolve(output, 'privacy'), { recursive: true });
+await Promise.all([
+  mkdir(resolve(output, 'privacy'), { recursive: true }),
+  mkdir(resolve(output, 'beta'), { recursive: true }),
+]);
 await Promise.all([
   writeFile(resolve(output, 'index.html'), page('Resonance', './', home)),
   writeFile(resolve(output, 'privacy/index.html'), page('Resonance Privacy Policy', '../', marked.parse(policy))),
   copyFile(source('style.css'), resolve(output, 'style.css')),
   copyFile(source('../static/favicon.png'), resolve(output, 'resonance.png')),
+  copyFile(source('beta/latest.json'), resolve(output, 'beta/latest.json')),
 ]);

@@ -34,4 +34,17 @@ test('the deployable website links to the published policy and includes its loca
       assert.ok((await readFile(join(output, file))).length, target);
     }
   }
+
+  const updaterJson = await readFile(join(output, 'beta/latest.json'), 'utf8');
+  assert.equal(updaterJson, await readFile(new URL('beta/latest.json', import.meta.url), 'utf8'));
+  const release = JSON.parse(updaterJson);
+  assert.match(release.version, /^\d+\.\d+\.\d+-beta\.[1-9]\d*$/);
+  const installer = release.platforms['windows-x86_64'];
+  const url = new URL(installer.url);
+  assert.equal(url.origin, 'https://github.com');
+  assert.equal(
+    url.pathname,
+    `/acvirya/resonance/releases/download/v${release.version}/Resonance_${release.version}_x64-setup.exe`,
+  );
+  assert.ok(installer.signature.length);
 });
