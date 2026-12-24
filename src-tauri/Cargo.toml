@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "0.1.2"
+version = "0.1.2-beta.1"
 description = "A Tauri App"
 authors = ["Resonance contributors"]
 license = "GPL-3.0-or-later"

@@ -7,7 +7,7 @@ Resonance adalah pemutar musik untuk YouTube dan YouTube Music. Cari lagu dan ar
 
 ## Unduh dan instal
 
-**Windows x64** adalah target rilis utama. Installer dan catatan versi akan tersedia di [GitHub Releases](https://github.com/acvirya/resonance/releases). **Android ARM64** masih dalam pengujian pada perangkat fisik. Lihat [status pilot Android](docs/ANDROID_PILOT.md) atau [panduan menjalankan dari kode sumber](docs/DEVELOPMENT.md#menjalankan-di-windows) untuk mencoba build pengembangan.
+Beta publik tersedia untuk **Windows x64** (`-setup.exe`) dan **Android ARM64** (`arm64.apk`). Windows dapat menampilkan peringatan penerbit karena installer memakai sertifikat self-signed. Di Android, izinkan instalasi dari browser atau pengelola berkas jika diminta. [Unduhan dan catatan beta di GitHub Releases](https://github.com/acvirya/resonance/releases)
 
 Pencarian dan streaming memerlukan internet. Anda bisa mulai mendengarkan tanpa akun YouTube atau API key.
 
