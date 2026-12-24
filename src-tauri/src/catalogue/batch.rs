@@ -89,7 +89,7 @@ impl Catalogue {
             .into_iter()
             .map(canonical)
             .collect::<Result<Vec<_>, _>>()?;
-        let _guard = self.storage().lock_assets()?;
+        let guard = self.storage().lock_assets()?;
         let mut db = self.connect()?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -195,7 +195,7 @@ impl Catalogue {
         history::finish(&tx)?;
         tx.commit().map_err(|e| e.to_string())?;
         if ["remove", "delete-download"].contains(&action) {
-            self.storage().retry_cleanup()?;
+            self.storage().retry_cleanup(&guard)?;
         }
         Ok(TrackBatchResult {
             change_id: event,

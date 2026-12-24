@@ -133,8 +133,8 @@ impl MediaStorage {
     }
 
     pub(crate) fn recover_on_startup(&self) -> Result<()> {
-        let _guard = self.lock_assets()?;
-        self.retry_cleanup()?;
+        let guard = self.lock_assets()?;
+        self.retry_cleanup(&guard)?;
         let root = self.root();
         let analysis = root.join("staging/analysis");
         if let Ok(entries) = fs::read_dir(analysis) {
@@ -160,9 +160,9 @@ impl MediaStorage {
     }
 
     pub(crate) fn maintain(&self) -> Result<()> {
-        let _guard = self.lock_assets()?;
+        let guard = self.lock_assets()?;
         self.prune_undo_files()?;
-        self.retry_cleanup()
+        self.retry_cleanup(&guard)
     }
 
     pub fn root(&self) -> &Path {
@@ -302,7 +302,7 @@ impl MediaStorage {
         )
     }
 
-    pub(crate) fn retry_cleanup(&self) -> Result<()> {
+    pub(crate) fn retry_cleanup(&self, _asset_guard: &MutexGuard<'_, ()>) -> Result<()> {
         self.recover_pending_undo()?;
         let db = self.connect()?;
         let paths = db
@@ -388,14 +388,14 @@ impl MediaStorage {
             return Err("The audio file is empty".into());
         }
         let digest = format!("{:x}", hash.finalize());
-        let _guard = self.lock_assets()?;
+        let guard = self.lock_assets()?;
         publication.check(&self.connect()?)?;
         if self.generation(id)? != Some(generation) {
             return Err("Download cancelled because the track was removed".into());
         }
         let db = self.connect()?;
         // A queued cleanup must finish before reusing a directory, or it could delete a new asset.
-        self.retry_cleanup()?;
+        self.retry_cleanup(&guard)?;
         let pending: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM cleanup WHERE path=?1)",

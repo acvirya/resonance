@@ -670,7 +670,8 @@ pub(super) fn apply_ready(
     result?;
     if changed {
         // The durable cleanup journal is retried by Catalogue maintenance as well.
-        catalogue.storage().retry_cleanup()?;
+        let guard = catalogue.storage().lock_assets()?;
+        catalogue.storage().retry_cleanup(&guard)?;
     }
     Ok(())
 }

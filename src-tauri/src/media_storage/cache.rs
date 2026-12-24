@@ -154,7 +154,7 @@ impl AudioCache {
         options: CacheOptions,
         retain_for_undo: bool,
     ) -> Result<(), String> {
-        let _guard = storage.lock_assets()?;
+        let guard = storage.lock_assets()?;
         let mut connection = storage.connect()?;
         let db = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -189,7 +189,7 @@ impl AudioCache {
             bytes = bytes.saturating_sub(size);
         }
         db.commit().map_err(|e| e.to_string())?;
-        storage.retry_cleanup()
+        storage.retry_cleanup(&guard)
     }
     pub async fn status(&self) -> CacheStatus {
         self.storage

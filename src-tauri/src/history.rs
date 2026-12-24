@@ -229,7 +229,7 @@ impl Catalogue {
             .map_err(err)
     }
     pub fn undo_change(&self, id: &str) -> Result<()> {
-        let _guard = self.storage().lock_assets()?;
+        let guard = self.storage().lock_assets()?;
         self.storage().recover_pending_undo()?;
         let mut db = self.connect()?;
         let result = (|| {
@@ -327,7 +327,7 @@ impl Catalogue {
             let _ = self.storage().recover_pending_undo();
             return Err(error);
         }
-        self.storage().retry_cleanup()
+        self.storage().retry_cleanup(&guard)
     }
 }
 #[tauri::command]
