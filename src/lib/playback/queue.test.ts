@@ -655,6 +655,29 @@ it.each(['track', 'playlist'] as const)('keeps the active queue when a replaceme
 });
 
 it.each([
+  [true, 'b'],
+  [false, 'a'],
+] as const)('applies queued additions to the active queue after a switch returns %s', async (loaded, active) => {
+  const queue = new QueueStore();
+  await queue.playTrackSolo(tracks[0]);
+  const source = Promise.withResolvers<boolean>();
+  vi.mocked(player.loadTrack).mockReturnValueOnce(source.promise);
+  const switching = queue.playTrackSolo(tracks[1]);
+  await vi.waitFor(() => expect(queue.loadingTrack?.id).toBe('b'));
+
+  queue.queueLast(tracks[1]);
+  queue.queueMany([tracks[0]], 'last');
+  queue.queueNext(tracks[2]);
+  expect(queue.queue.map(({ id }) => id)).toEqual(['a']);
+
+  source.resolve(loaded);
+  expect(await switching).toBe(loaded);
+  await vi.waitFor(() => expect(queue.isNavigating).toBe(false));
+  expect(queue.currentTrack?.id).toBe(active);
+  expect(queue.queue.map(({ id }) => id)).toEqual([active, 'c', 'b', 'a']);
+});
+
+it.each([
   [false, false], [false, true], [true, false], [true, true],
 ])('only promotes radio after the main queue finishes (shuffle %s, natural end %s)', async (shuffle, automatic) => {
   const recommended = { ...tracks[2], queueEntryId: undefined };

@@ -111,6 +111,7 @@ export class QueueStore {
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
   private generation = 0;
+  private replacingGeneration: number | null = null;
   private shuffleChanged = false;
   private repeatChanged = false;
   private loadingEntry = $state.raw<Track | null>(null);
@@ -346,23 +347,20 @@ export class QueueStore {
     this.isDrawerOpen = !this.isDrawerOpen;
   }
 
-  private serialize(action: () => Promise<boolean>): Promise<boolean> {
+  private serialize(action: () => Promise<boolean>, replacesQueue = false): Promise<boolean> {
     const generation = this.generation;
+    if (replacesQueue) this.replacingGeneration = generation;
     this.pendingActions += 1;
     this.isNavigating = true;
     const result = this.navigationTail.then(() =>
       generation === this.generation ? action() : false,
     );
-    this.navigationTail = result.then(
-      () => {
-        this.pendingActions -= 1;
-        this.isNavigating = this.pendingActions > 0;
-      },
-      () => {
-        this.pendingActions -= 1;
-        this.isNavigating = this.pendingActions > 0;
-      },
-    );
+    const done = () => {
+      if (replacesQueue && this.replacingGeneration === generation) this.replacingGeneration = null;
+      this.pendingActions -= 1;
+      this.isNavigating = this.pendingActions > 0;
+    };
+    this.navigationTail = result.then(done, done);
     return result;
   }
 
@@ -432,7 +430,17 @@ export class QueueStore {
           commit: () => commitQueue(first),
           retry: () => this.playAll(tracks, this.events.history.action('Retry playlist'), source),
         });
+    }, !!commitQueue);
+  }
+
+  private deferQueueInsertion(insert: () => void): boolean {
+    if (this.replacingGeneration !== this.generation) return false;
+    // Apply the requested insertion to the queue that survives the switch.
+    void this.serialize(async () => {
+      insert();
+      return true;
     });
+    return true;
   }
 
   private insertionAnchor(): Track | null {
@@ -441,6 +449,7 @@ export class QueueStore {
   }
 
   queueMany(tracks: Track[], position: 'next' | 'last', kind: 'playlist' | 'mix' = 'playlist'): void {
+    if (this.deferQueueInsertion(() => this.queueMany(tracks, position, kind))) return;
     const playable = tracks.filter(isPlayable).map(newEntry);
     if (!playable.length) return;
     rememberAnalysisInteraction(playable.map((track) => track.youtubeId));
@@ -470,12 +479,13 @@ export class QueueStore {
     return this.serialize(() => this.loadAndCommit(entry, action, 'direct_play', true, 0, 'direct_play', {
       commit: () => commitQueue(entry),
       retry: () => this.playTrackSolo(track, this.events.history.action('Retry playback'), source),
-    }));
+    }), true);
   }
 
   /** Menyisipkan lagu tepat setelah lagu yang sedang aktif diputar */
   queueNext(track: Track): void {
     if (!isPlayable(track)) return;
+    if (this.deferQueueInsertion(() => this.queueNext(track))) return;
     rememberAnalysisInteraction([track.youtubeId]);
     this.rememberChange('Queue next');
     const action = this.events.history.action('Queue next');
@@ -501,6 +511,7 @@ export class QueueStore {
   /** Menambahkan lagu ke paling belakang antrean */
   queueLast(track: Track): void {
     if (!isPlayable(track)) return;
+    if (this.deferQueueInsertion(() => this.queueLast(track))) return;
     rememberAnalysisInteraction([track.youtubeId]);
     this.rememberChange('Queue last');
     const action = this.events.history.action('Queue last');

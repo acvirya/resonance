@@ -37,6 +37,7 @@ test('switching from Jump back in updates the playing queue and seek bar with th
   await expect(player.getByRole('heading', { name: 'Song 00001' })).toBeVisible();
   await page.getByRole('row', { name: 'Play Song 00000', exact: true }).dblclick();
   await expect(player.getByRole('heading', { name: 'Song 00000' })).toBeVisible();
+  await player.getByRole('button', { name: 'Repeat off', exact: true }).click();
   const slider = player.getByRole('slider', { name: 'Track progress' });
   await slider.fill('16');
   await slider.blur();
@@ -58,13 +59,18 @@ test('switching from Jump back in updates the playing queue and seek bar with th
     expect(Number(await slider.inputValue())).toBeGreaterThan(16);
     await expect(queue.getByRole('button', { name: 'Play Song 00000', exact: true })).toHaveAttribute('data-current', 'true');
     await expect(queue.getByRole('button', { name: 'Play Song 00001', exact: true })).toHaveCount(0);
+    const saved = page.getByRole('region', { name: 'Recently Added' });
+    await saved.getByRole('button', { name: 'Actions for Song 00002', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
   } finally {
     releaseAudio();
   }
   await expect(player.getByRole('heading', { name: 'Song 00001' })).toBeVisible();
+  await expect(player.getByRole('button', { name: 'Repeat queue', exact: true })).toBeVisible();
   await expect(slider).toHaveAttribute('max', '40');
   await expect.poll(async () => Number(await slider.inputValue())).toBeLessThan(5);
   await expect(queue.getByRole('button', { name: 'Play Song 00001', exact: true })).toHaveAttribute('data-current', 'true');
+  await expect(queue.getByRole('button', { name: 'Play Song 00002', exact: true })).toBeVisible();
 });
 
 test('Home appends unique radio discoveries and starts one fresh batch on relaunch', async ({ page }) => {
