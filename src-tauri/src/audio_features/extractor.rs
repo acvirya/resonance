@@ -66,6 +66,14 @@ fn hash(path: &Path) -> Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
+#[cfg(windows)]
+fn verify_library(path: &Path, expected: &str) -> Result<()> {
+    if hash(path)? != expected {
+        return Err("ONNX Runtime integrity check failed".into());
+    }
+    Ok(())
+}
+
 fn open_mood(root: &Path) -> Result<Option<Mood>> {
     let bytes = match std::fs::read(root.join("mood-probe.json")) {
         Ok(bytes) => bytes,
@@ -103,6 +111,11 @@ impl Model {
         if !library.is_file() {
             return Err("The desktop ONNX Runtime package is missing".into());
         }
+        #[cfg(windows)]
+        verify_library(
+            &library,
+            "415ec6dc86464ba88cb2172a34d795c6c1040652e7a97d66802ba4f12ef62feb",
+        )?;
         ort::init_from(&library).map_err(err)?.commit();
         if config.cuda
             && let Ok(session) = Self::open_cuda(root, config.threads)
@@ -134,6 +147,17 @@ impl Model {
         let graph = root.join("mert-fp16.onnx");
         if hash(&graph)? != GRAPH_FP16_HASH {
             return Err("MERT GPU graph integrity check failed".into());
+        }
+        #[cfg(windows)]
+        {
+            verify_library(
+                &root.join("onnxruntime_providers_shared.dll"),
+                "4a2439106e19e70d7de6fae28f2d31c056c3f7f946c1f762b67d7f3ca61f78c1",
+            )?;
+            verify_library(
+                &root.join("onnxruntime_providers_cuda.dll"),
+                "65559264a0ac1a90ea8c734c0eef25ac039ced79550ad5ab2ee307a39df81b9a",
+            )?;
         }
         let provider = ep::CUDA::default()
             .with_tf32(false)
@@ -1284,6 +1308,13 @@ fn save_progress(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(windows)]
+    fn modified_runtime_is_rejected_before_loading() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert!(verify_library(file.path(), "invalid").is_err());
+    }
+
     #[test]
     fn mood_probe_can_be_absent_and_rejects_content_with_the_wrong_hash() {
         let root = tempfile::tempdir().unwrap();

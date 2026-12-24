@@ -118,10 +118,18 @@ pub fn run() {
                 youtube_resolver::Tools::bundled(&installed)
             };
             #[cfg(any(target_os = "windows", target_os = "linux"))]
-            let extraction = audio_features::Worker::new(
-                app.path().resource_dir()?.join("recommendation"),
-                tools.ffmpeg.clone(),
-            );
+            let models = app.path().resource_dir()?.join("recommendation");
+            #[cfg(windows)]
+            let models = {
+                let installed = audio_features::package::path(&root);
+                if installed.is_dir() {
+                    installed
+                } else {
+                    models
+                }
+            };
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let extraction = audio_features::Worker::new(models, tools.ffmpeg.clone());
             let resolver = youtube_resolver::YoutubeResolver::new(tools);
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
             app.manage(catalogue_sync::Sync::new().map_err(std::io::Error::other)?);
@@ -176,6 +184,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_platform,
+            #[cfg(windows)]
+            audio_features::package::install_mert,
             #[cfg(windows)]
             profile::location::storage_location,
             #[cfg(windows)]

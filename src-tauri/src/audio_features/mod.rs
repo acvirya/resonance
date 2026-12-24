@@ -4,6 +4,8 @@ mod analysis;
 mod codec;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod extractor;
+#[cfg(windows)]
+pub(crate) mod package;
 mod settings;
 mod store;
 mod tagging;

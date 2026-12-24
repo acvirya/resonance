@@ -162,3 +162,15 @@ test('shows expiry for retained extractions and deletes one or all with confirma
   await confirmation.getByRole('button', { name: 'Delete extractions' }).click();
   await expect(list.getByText('No saved extractions outside Collections.')).toBeVisible();
 });
+
+test('MERT installation survives leaving recommendation settings', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings');
+  await page.evaluate(() => sessionStorage.setItem('fixture-extraction-state', 'missing'));
+  await page.getByRole('link', { name: 'Recommendation System' }).click();
+  await page.getByRole('button', { name: 'Download MERT (864 MB)' }).click();
+  await expect(page.getByRole('button', { name: 'Downloading MERT?' })).toBeDisabled();
+  await page.goBack();
+  await page.goForward();
+  await expect(page.getByText('MERT is installed.')).toBeVisible();
+});

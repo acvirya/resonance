@@ -828,12 +828,15 @@ export async function installTauriFixture(
                 sessionStorage.setItem('fixture-extraction-gpu', String(recommendationSettings.preferGpu));
                 sessionStorage.setItem('fixture-minimum-similarity', String(recommendationSettings.minimumSimilarity));
                 return recommendationSettings;
+              case 'install_mert':
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+                return;
               case 'recommendation_extraction_status': {
                 const state = sessionStorage.getItem('fixture-extraction-state');
                 const cooling = state === 'cooldown' || state === 'cancelled';
                 const active = state === 'running' || state === 'cooldown';
                 return {
-                  available: true,
+                  available: state !== 'missing',
                   taggingAvailable: true,
                   taggingError: null,
                   gpuDevice: extractionGpu?.device ?? null,

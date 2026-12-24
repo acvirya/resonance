@@ -6,6 +6,8 @@
   let benchmark = $state.raw<Benchmark | null>(null);
   let benchmarking = $state(false);
   let pendingAction = $state<'run' | 'cancel' | null>(null);
+  let installing = $state(false);
+  let installed = $state(false);
   let saving = $state(false);
   let confirmation = $state<'offlineEnabled' | 'extractionEnabled' | null>(null);
 </script>
@@ -64,7 +66,23 @@
     })().catch((err) => { if (!status) toasts.show(err); }).finally(() => { poll = null; });
   }
 
+  let windows = $state(false);
+
+  async function installMert() {
+    if (installing) return;
+    installing = true;
+    try {
+      await invoke("install_mert");
+      installed = true;
+    } catch (error) {
+      toasts.show(error);
+    } finally {
+      installing = false;
+    }
+  }
+
   onMount(() => {
+    void invoke<string>("app_platform").then((platform) => { windows = platform === "windows"; }).catch((error) => toasts.show(error));
     mounted = true;
     void preferences.load().then(refresh).catch((error) => toasts.show(error));
     const timer = setInterval(() => void refresh(), 2500);
@@ -176,7 +194,18 @@
         }}
       />
       {#if status && !status.available}
+        {#if windows}
+          {#if installed}
+            <p role="status">MERT is installed. Quit and reopen Resonance to enable audio analysis.</p>
+          {:else}
+            <p class="text-sm text-zinc-400">Audio analysis needs the optional MERT package. Allow 2 GB of free space for installation. GPU inference requires a compatible NVIDIA CUDA runtime.</p>
+            <button class="button-secondary" disabled={installing} onclick={installMert}>
+              {installing ? "Downloading MERT?" : "Download MERT (864 MB)"}
+            </button>
+          {/if}
+        {:else}
         <p class="text-sm text-amber-300">This installation needs the desktop MERT model package to analyse audio.</p>
+        {/if}
       {/if}
       <SettingBoolean kind="checkbox" label="Use GPU for extraction" description={gpuDescription}
         checked={current.preferGpu} disabled={saving}
