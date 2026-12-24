@@ -17,6 +17,7 @@ interface Preferences {
   closeBehavior: 'tray' | 'quit';
   automaticDownload: AutomaticDownloadMode;
 }
+const preferencesKey = 'preferences-v2';
 const defaults: Preferences = {
   sortField: 'title',
   sortOrder: 'asc',
@@ -84,11 +85,10 @@ export class PreferencesStore {
   }
   value = $state.raw<Preferences>({ ...defaults });
   restore(): void {
-    const saved = readSaved<Partial<Preferences>>(
-      'preferences',
-      {},
-      (v): v is Partial<Preferences> => !!v && typeof v === 'object',
-    );
+    const isPreferences = (value: unknown): value is Partial<Preferences> =>
+      !!value && typeof value === 'object' && !Array.isArray(value);
+    const saved = readSaved<Partial<Preferences> | null>(preferencesKey, null, isPreferences)
+      ?? readSaved('preferences', {}, isPreferences);
     this.value = {
       ...defaults,
       ...(['title', 'artist', 'album', 'duration'].includes(saved.sortField ?? '')
@@ -121,7 +121,7 @@ export class PreferencesStore {
   }
   setAutomaticDownload(mode: AutomaticDownloadMode): void {
     const next = { ...this.value, automaticDownload: mode };
-    save('preferences', next);
+    save(preferencesKey, next);
     this.value = next;
   }
 
@@ -147,12 +147,12 @@ export class PreferencesStore {
     };
     if (JSON.stringify(next) === JSON.stringify(this.value)) return;
     const previous = this.value;
-    save('preferences', next);
+    save(preferencesKey, next);
     this.value = next;
     undo.record('Change settings', () => {
       // Bulk transfer consent only changes from the dedicated Settings control.
       const restored = { ...previous, automaticDownload: this.value.automaticDownload };
-      save('preferences', restored);
+      save(preferencesKey, restored);
       this.value = restored;
     });
   }

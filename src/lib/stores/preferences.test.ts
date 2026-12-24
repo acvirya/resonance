@@ -50,6 +50,24 @@ it('recovers invalid individual preferences without losing valid ones', () => {
   });
 });
 
+it('preserves the download folder in the legacy preferences across edits and Undo', async () => {
+  const key = 'resonance.v1.preferences';
+  const legacy = JSON.stringify({ downloadFolder: '/custom/downloads', closeBehavior: 'quit' });
+  localStorage.setItem(key, legacy);
+  const store = new PreferencesStore();
+  store.restore();
+  expect(store.value.closeBehavior).toBe('quit');
+
+  store.update({ closeBehavior: 'tray' });
+  store.setAutomaticDownload('favorites');
+  const restored = new PreferencesStore();
+  restored.restore();
+  expect(restored.value).toMatchObject({ closeBehavior: 'tray', automaticDownload: 'favorites' });
+  await undo.undo();
+  expect(store.value).toMatchObject({ closeBehavior: 'quit', automaticDownload: 'favorites' });
+  expect(localStorage.getItem(key)).toBe(legacy);
+});
+
 it('only records Undo after the settings were persisted', () => {
   const store = new PreferencesStore();
   const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
