@@ -109,6 +109,8 @@ export class QueueStore {
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
   private generation = 0;
+  private shuffleChanged = false;
+  private repeatChanged = false;
   private loadingEntry = $state.raw<Track | null>(null);
   private offlineSources = new Set<string>();
   private failedEntries = new Set<string>();
@@ -321,10 +323,10 @@ export class QueueStore {
       this.queue = [...this.queue, current];
     this.currentTrack = current;
     this.history = entries(saved.history);
-    this.isShuffled = saved.isShuffled;
-    this.repeatMode = saved.repeatMode;
+    if (!this.shuffleChanged) this.isShuffled = saved.isShuffled;
+    if (!this.repeatChanged) this.repeatMode = saved.repeatMode;
     if (this.queue.length && saved.radio) this.radio.restore(saved.radio, current);
-    player.setVolume(saved.volume);
+    player.restoreVolume(saved.volume);
     const duration = saved.currentTrack?.duration ?? 0;
     player.restorePosition(
       duration > 0 ? Math.min(saved.currentTime, duration) : saved.currentTime,
@@ -568,6 +570,7 @@ export class QueueStore {
 
   toggleShuffle(): void {
     const fromEnabled = this.isShuffled;
+    this.shuffleChanged = true;
     this.isShuffled = !this.isShuffled;
     this.events.history.action('Change shuffle').record('queue_shuffle_toggle',
       { queueId: this.queueId, fromEnabled, toEnabled: this.isShuffled });
@@ -578,6 +581,7 @@ export class QueueStore {
   cycleRepeat(): void {
     const mode = (value: RepeatMode) => value === 'queue' ? 'all' : value;
     const fromMode = mode(this.repeatMode);
+    this.repeatChanged = true;
     this.repeatMode =
       this.repeatMode === 'off' ? 'queue' : this.repeatMode === 'queue' ? 'one' : 'off';
     this.events.history.action('Change repeat').record('queue_repeat_toggle',

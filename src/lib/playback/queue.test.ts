@@ -14,7 +14,7 @@ vi.mock('./player.svelte', () => ({
     currentTime: 0,
     isLoaded: vi.fn().mockReturnValue(true),
     togglePlay: vi.fn(),
-    setVolume: vi.fn(),
+    restoreVolume: vi.fn(),
     restorePosition: vi.fn(),
   },
 }));
@@ -905,7 +905,7 @@ it('restores a paused session without playing and resumes from the saved positio
   expect(queue.isShuffled).toBe(true);
   expect(queue.repeatMode).toBe('one');
   expect(player.restorePosition).toHaveBeenCalledWith(2);
-  expect(player.setVolume).toHaveBeenCalledWith(35);
+  expect(player.restoreVolume).toHaveBeenCalledWith(35);
   vi.mocked(player.isLoaded).mockReturnValueOnce(false);
   Reflect.set(player, 'currentTime', 2);
   await queue.togglePlay();
@@ -927,6 +927,25 @@ it('does not overwrite a user action with a late session restoration', () => {
     }),
   ).toBe(false);
   expect(queue.queue).toEqual([]);
+});
+
+it('restores the queue without overwriting shuffle and repeat changed during startup', () => {
+  const queue = new QueueStore();
+  queue.toggleShuffle();
+  queue.cycleRepeat();
+
+  expect(queue.restoreSession(tracks, {
+    currentTrack: tracks[0],
+    currentTime: 0,
+    volume: 35,
+    isShuffled: false,
+    repeatMode: 'one',
+    history: [],
+    wasPlaying: false,
+  })).toBe(true);
+  expect(queue.currentTrack).toMatchObject(tracks[0]);
+  expect(queue.isShuffled).toBe(true);
+  expect(queue.repeatMode).toBe('queue');
 });
 
 it('allows seeking a restored paused track before requesting a stream', async () => {

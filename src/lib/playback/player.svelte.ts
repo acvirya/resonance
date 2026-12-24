@@ -22,6 +22,7 @@ export class PlayerStore {
   isBuffering = $state(false);
   currentTime = $state(0);
   volume = $state(80);
+  private volumeChanged = false;
   error = $state<string | null>(null);
   failure = $state.raw<SourceFailure | null>(null);
   failureTrackIdentity = $state<string | null>(null);
@@ -566,6 +567,15 @@ export class PlayerStore {
 
   setVolume(newVolume: number): void {
     if (!Number.isFinite(newVolume)) return;
+    this.volumeChanged = true;
+    this.applyVolume(newVolume);
+  }
+
+  restoreVolume(volume: number): void {
+    if (!this.volumeChanged && Number.isFinite(volume)) this.applyVolume(volume);
+  }
+
+  private applyVolume(newVolume: number): void {
     this.volume = Math.round(Math.max(0, Math.min(100, newVolume)));
     if (this.onlineAudio) this.onlineAudio.volume = this.volume / 100;
   }

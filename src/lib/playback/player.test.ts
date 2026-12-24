@@ -168,6 +168,16 @@ it('restores a position without requesting or playing audio', () => {
   store.dispose();
 });
 
+it('restores saved volume only when the user has not set it during startup', () => {
+  const store = new PlayerStore();
+  store.restoreVolume(40);
+  expect(store.volume).toBe(40);
+  store.setVolume(0);
+  store.restoreVolume(90);
+  expect(store.volume).toBe(0);
+  store.dispose();
+});
+
 it('re-resolves a stale prepared source without bypassing saved audio', async () => {
   const store = new PlayerStore();
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
