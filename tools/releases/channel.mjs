@@ -143,6 +143,12 @@ async function main() {
       ),
     );
     console.log(resolve(output));
+  } else if (action === 'android-manifest') {
+    if (!baseUrl || !/-beta\.[1-9]\d*$/.test(version(releaseVersion)))
+      throw new Error('android-manifest BETA_VERSION ARM64_APK OUTPUT');
+    if (basename(artifact) !== `Resonance_${releaseVersion}_arm64.apk` || !(await stat(artifact)).size)
+      throw new Error('Expected the matching ARM64 APK');
+    await publishJson(resolve(baseUrl), { version: releaseVersion });
   } else if (action === 'android-config') {
     await publishJson(resolve(baseUrl), androidReleaseConfig(releaseVersion, artifact));
   } else if (action === 'check-tag') {
@@ -160,7 +166,7 @@ async function main() {
     await writeFile(resolve(releaseVersion), await checksums(process.argv.slice(4)), {
       flag: 'wx',
     });
-  } else throw new Error('Use config, android-config, check-tag, manifest or checksums');
+  } else throw new Error('Use config, android-config, android-manifest, check-tag, manifest or checksums');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
   main().catch((error) => {

@@ -279,6 +279,10 @@ jobs:
               gh release download "$previous_tag" --pattern latest.json --output release-assets/previous.json
             fi
           fi
+          apk="release-assets/Resonance_${version}_arm64.apk"
+          if [[ "$version" == *-beta.* && -f "$apk" ]]; then
+            node tools/releases/channel.mjs android-manifest "$version" "$apk" release-assets/android.json
+          fi
           node tools/releases/channel.mjs checksums release-assets/SHA256SUMS.txt release-assets/*
           notes="docs/releases/${GITHUB_REF_NAME}.md"
           if [[ -f "$notes" ]]; then

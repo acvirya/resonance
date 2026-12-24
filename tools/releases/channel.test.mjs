@@ -144,3 +144,19 @@ test('the manifest CLI points staged installers at the configured HTTPS feed dir
     'https://downloads.example/staging/Resonance%20RC.exe',
   );
 });
+
+test('Android feed only advertises a matching beta APK', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'resonance-android-feed-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const apk = join(root, 'Resonance_1.2.3-beta.4_arm64.apk');
+  const output = join(root, 'android.json');
+  const cli = fileURLToPath(new URL('./channel.mjs', import.meta.url));
+  const publish = (version) =>
+    promisify(execFile)(process.execPath, [cli, 'android-manifest', version, apk, output]);
+  await assert.rejects(publish('1.2.3-beta.4'), /ENOENT/);
+  await writeFile(apk, 'test');
+  await assert.rejects(publish('1.2.3-beta.5'), /matching ARM64 APK/);
+  await assert.rejects(publish('1.2.3-rc.1'), /BETA_VERSION/);
+  await publish('1.2.3-beta.4');
+  assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), { version: '1.2.3-beta.4' });
+});

@@ -35,6 +35,10 @@ test('the deployable website links to the published policy and includes its loca
     }
   }
 
+  const android = JSON.parse(await readFile(join(output, 'beta/android.json'), 'utf8'));
+  assert.deepEqual(Object.keys(android), ['version']);
+  assert.match(android.version, /^\d+\.\d+\.\d+-beta\.[1-9]\d*$/);
+
   const updaterJson = await readFile(join(output, 'beta/latest.json'), 'utf8');
   assert.equal(updaterJson, await readFile(new URL('beta/latest.json', import.meta.url), 'utf8'));
   const release = JSON.parse(updaterJson);

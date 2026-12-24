@@ -44,5 +44,6 @@ await Promise.all([
   writeFile(resolve(output, 'privacy/index.html'), page('Resonance Privacy Policy', '../', marked.parse(policy))),
   copyFile(source('style.css'), resolve(output, 'style.css')),
   copyFile(source('../static/favicon.png'), resolve(output, 'resonance.png')),
+  copyFile(source('beta/android.json'), resolve(output, 'beta/android.json')),
   copyFile(source('beta/latest.json'), resolve(output, 'beta/latest.json')),
 ]);
