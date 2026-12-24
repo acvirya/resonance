@@ -318,6 +318,30 @@ test('queue search retains original indices for removal and playback in a large 
   await expect(dialog.getByRole('button', { name: 'Clear Queue' })).toBeDisabled();
 });
 
+test('removing the playing entry clears the player when its successor fails', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 850 });
+  const successor = '00000000001';
+  await installTauriFixture(page, { platform: 'windows', trackCount: 3,
+    playbackDurations: { [successor]: 45 } });
+  await page.route(`**/fixture-${successor}.wav`, (route) => route.abort());
+  await page.goto('/');
+  const saved = page.getByRole('region', { name: 'Recently Added' });
+  await saved.getByRole('button', { name: 'Play Song 00000', exact: true }).click();
+  const player = page.getByRole('contentinfo', { name: 'Music player' });
+  await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await saved.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
+  const list = page.getByRole('list', { name: 'Playing queue' });
+  await list.getByRole('button', { name: 'Play Song 00000', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Remove from Queue', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(player.getByRole('heading', { name: 'No Track Selected' })).toBeVisible();
+  await expect(player.getByRole('slider', { name: 'Track progress' })).toHaveValue('0');
+  await expect(list.locator('[data-current=true]')).toHaveCount(0);
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await expect(list.getByRole('button', { name: 'Play Song 00001', exact: true })).toBeVisible();
+});
+
 test('desktop dock keeps one scrollbar, jumps between sections and uses desktop selection and menus', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 800 });
   await installTauriFixture(page, { platform: 'windows', radioPages: [['Radio suggestion']] });

@@ -217,6 +217,21 @@ it('undoes duplicate removal, clear and reorder with stable IDs, while play/next
   expect(queue.currentTrack?.queueEntryId).toBe(entries[2].queueEntryId);
   expect(player.restorePosition).toHaveBeenCalled();
 });
+
+it('stops the removed current track even when the next source cannot start', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks.slice(0, 2));
+  await queue.playTrack(queue.queue[0]);
+  vi.mocked(player.stop).mockClear();
+  vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
+
+  queue.removeFromQueue(queue.queue[0].queueEntryId!);
+  expect(queue.currentTrack).toBeNull();
+  await vi.waitFor(() => expect(queue.isNavigating).toBe(false));
+  expect(player.stop).toHaveBeenCalledOnce();
+  expect(queue.currentTrack).toBeNull();
+  expect(queue.queue.map((track) => track.id)).toEqual(['b']);
+});
 it('keeps the first song and subsequent insertions while the first audio load is pending', async () => {
   const queue = new QueueStore();
   let finish!: (success: boolean) => void;
@@ -916,12 +931,32 @@ it('cancels a removed pending occurrence and advances to the following occurrenc
   );
   const pending = queue.playNext();
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  vi.mocked(player.cancelPendingLoad).mockClear();
   vi.mocked(player.stop).mockClear();
   queue.removeFromQueue(queue.queue[1].queueEntryId!);
-  expect(player.stop).toHaveBeenCalledOnce();
+  expect(player.cancelPendingLoad).toHaveBeenCalledOnce();
+  expect(player.stop).not.toHaveBeenCalled();
   finish(true);
   expect(await pending).toBe(false);
   await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('c'));
+});
+
+it('keeps playing the current track when the final pending entry is removed', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks.slice(0, 2));
+  await queue.playTrack(queue.queue[0]);
+  const load = Promise.withResolvers<boolean>();
+  vi.mocked(player.loadTrack).mockClear().mockReturnValueOnce(load.promise);
+  vi.mocked(player.stop).mockClear();
+  const pending = queue.playNext();
+  await vi.waitFor(() => expect(queue.loadingTrack?.id).toBe('b'));
+
+  queue.removeFromQueue(queue.queue[1].queueEntryId!);
+  load.resolve(false);
+  expect(await pending).toBe(false);
+  expect(player.stop).not.toHaveBeenCalled();
+  expect(player.loadTrack).toHaveBeenCalledOnce();
+  expect(queue.currentTrack?.id).toBe('a');
 });
 
 it('cancels a resolving Next when undo restores queue data without changing the active entry', async () => {

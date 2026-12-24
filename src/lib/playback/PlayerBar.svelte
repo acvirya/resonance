@@ -103,7 +103,7 @@
   const displayTrack = $derived(queue.currentTrack ? library.snapshot(queue.currentTrack) : null);
   const coverSourceId = $derived(displayTrack?.filePath ? displayTrack.youtubeId : undefined);
   const coverPath = $derived(displayTrack?.filePath);
-  let displayTime = $derived(isScrubbing ? scrubTime : player.currentTime);
+  let displayTime = $derived(!displayTrack ? 0 : isScrubbing ? scrubTime : player.currentTime);
   let duration = $derived.by(() => {
     const seconds = (player.isLoaded(queue.currentTrack) && player.duration) || displayTrack?.duration;
     return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
@@ -115,10 +115,11 @@
   let localCoverUrl = $state<string | null>(null);
 
   let canPlay = $derived(queue.canPlay);
+  const playing = $derived(!!displayTrack && player.isPlaying);
   const preparing = $derived(player.isLoading || !!queue.loadingTrack ||
     (queue.isNavigating && player.isFinished && !player.error));
   const playLabel = $derived(preparing ? 'Preparing audio' : player.isBuffering ? 'Buffering audio' :
-    player.isPlaying ? 'Pause' : 'Play');
+    playing ? 'Pause' : 'Play');
 
   $effect(() => {
     queue.currentTrack?.queueEntryId;
@@ -316,7 +317,7 @@
     >
       {#if preparing || player.isBuffering}<LoaderCircle
           class="h-5 w-5 animate-spin"
-        />{:else if player.isPlaying}<Pause class="h-5 w-5 fill-current" />{:else}<Play
+        />{:else if playing}<Pause class="h-5 w-5 fill-current" />{:else}<Play
           class="ml-0.5 h-5 w-5 fill-current"
         />{/if}
     </button>

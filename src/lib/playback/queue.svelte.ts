@@ -530,33 +530,32 @@ export class QueueStore {
     if (!items.some(removed)) return;
     this.rememberChange('Remove from queue');
     const action = this.events.history.action('Remove from queue');
-    const isCurrent = this.currentTrack && removed(this.currentTrack);
-    const isLoading = this.loadingEntry && removed(this.loadingEntry);
+    const current = this.currentTrack;
+    const loading = this.loadingEntry;
+    const isCurrent = current && removed(current);
+    const isLoading = loading && removed(loading);
     // Removing an unrelated occurrence must not invalidate an in-flight Next.
     if (isCurrent || isLoading) {
       this.generation += 1;
-      if (this.loadingEntry) void this.stopSession(action, isCurrent ? 'queue_removed' : undefined);
+      if (!isCurrent) player.cancelPendingLoad();
     }
 
     this.queue = items.filter((track) => !removed(track));
     items.forEach((track, previousIndex) => {
       if (removed(track)) action.record('queue_remove', { ...queueIds(this.queueId, track), previousIndex });
     });
+    if (isCurrent) {
+      void this.stopSession(action, 'queue_removed');
+      this.currentTrack = null;
+    }
     if (this.queue.length === 0) this.radio.reset(null);
     this.shufflePool = this.shufflePool.filter((track) => !removed(track));
 
-    // Jika lagu yang dihapus sedang diputar, otomatis pindah ke lagu berikutnya
     if (isCurrent || isLoading) {
-      const index = items.findIndex((track) =>
-        sameEntry(track, isLoading ? this.loadingEntry : this.currentTrack),
-      );
-      const successor = items.slice(index + 1).find((track) => !removed(track)) ?? this.queue.at(-1);
-      if (successor) {
-        void this.playTrack(successor, action, 'queue', 'queue_removed');
-      } else {
-        void this.stopSession(action, isCurrent ? 'queue_removed' : undefined);
-        this.currentTrack = null;
-      }
+      const index = items.findIndex((track) => sameEntry(track, isLoading ? loading : current));
+      const successor = items.slice(index + 1).find((track) => !removed(track)) ??
+        (isCurrent ? this.queue.at(-1) : undefined);
+      if (successor) void this.playTrack(successor, action, 'queue', 'queue_removed');
     }
   }
 
