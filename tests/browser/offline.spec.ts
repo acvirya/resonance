@@ -53,6 +53,32 @@ test('a previously enabled offline filter no longer hides streaming tracks in Li
   await expect(page.getByRole('list', { name: 'Track list' })).toHaveCount(0);
 });
 
+test('Recents includes older plays beyond the first hundred, newest first', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', trackCount: 152 });
+  await page.goto('/collections');
+  await page.getByRole('list', { name: 'Track list' }).waitFor();
+  await page.evaluate(() => {
+    const records = Object.fromEntries(Array.from({ length: 151 }, (_, index) => [
+      'youtube:' + String(index).padStart(11, '0'), {
+        id: 'youtube:' + String(index).padStart(11, '0'),
+        youtubeId: String(index).padStart(11, '0'),
+        title: 'Song ' + String(index).padStart(5, '0'),
+        duration: 30,
+        source: 'youtube',
+        inLibrary: true,
+        recent: index + 1,
+      },
+    ]));
+    localStorage.setItem('__native_fixture', JSON.stringify({ migrated: true, records, playlists: [] }));
+  });
+  await page.goto('/recent');
+  const list = page.getByRole('list', { name: 'Track list' });
+  await expect(list.getByRole('row').first()).toHaveAccessibleName('Play Song 00150');
+  await page.getByLabel('Search recents').fill('Song 00000');
+  await expect(list.getByRole('row')).toHaveCount(1);
+  await expect(list).toContainText('Song 00000');
+});
+
 test('Downloaded replaces the Collections offline filter and queue skips unavailable tracks', async ({
   page,
   context,
