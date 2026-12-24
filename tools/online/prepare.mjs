@@ -1,8 +1,16 @@
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, readdir, writeFile, access } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, writeFile, access } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const releaseFfmpegFiles = [
+  'bin/ffmpeg.exe',
+  'bin/ffprobe.exe',
+  'BUILD.txt',
+  'COPYING.GPLv2',
+  'COPYING.LGPLv2.1',
+];
 
 export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export function verify(bytes, expected) {
@@ -49,6 +57,19 @@ export async function fetchVerifiedAsset(cache, asset) {
   }
 }
 
+export async function readReleaseFfmpeg(directory) {
+  return Promise.all(
+    releaseFfmpegFiles.map(async (name) => {
+      const bytes = await readFile(join(directory, name));
+      if (!bytes.length) throw new Error(`Empty release FFmpeg file: ${name}`);
+      return {
+        path: name.startsWith('bin/') ? name.slice(4) : `ffmpeg-distribution/${name}`,
+        bytes,
+      };
+    }),
+  );
+}
+
 export async function prepare() {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw new Error('Bundled online tools currently target Windows x64.');
@@ -56,6 +77,8 @@ export async function prepare() {
   const lockBytes = await readFile(join(root, 'tools/online/artifacts.lock.json'));
   const source = join(root, 'tools/newpipe/ResonanceBridge.java');
   const extractor = join(root, 'tools/newpipe/shared/ResonanceExtractor.java');
+  const ffmpegDirectory = process.env.RESONANCE_RELEASE_FFMPEG_DIR;
+  const releaseFfmpeg = ffmpegDirectory ? await readReleaseFfmpeg(ffmpegDirectory) : null;
   const fingerprint = digest(
     Buffer.concat([
       lockBytes,
@@ -63,6 +86,7 @@ export async function prepare() {
       await readFile(extractor),
       await readFile(fileURLToPath(import.meta.url)),
       await readFile(join(root, 'tools/online/THIRD_PARTY.md')),
+      ...(releaseFfmpeg ?? []).map(({ bytes }) => Buffer.from(digest(bytes))),
     ]),
   );
   const output = join(root, 'src-tauri/resources/online');
@@ -89,6 +113,7 @@ export async function prepare() {
   await mkdir(join(cache, 'downloads'), { recursive: true });
   await mkdir(join(output, 'newpipe/lib'), { recursive: true });
   for (const asset of lock.assets) {
+    if (asset.name === 'ffmpeg.zip' && releaseFfmpeg) continue;
     const bytes = await fetchVerifiedAsset(join(cache, 'downloads'), asset);
     if (asset.name.endsWith('.jar')) {
       await writeFile(join(output, 'newpipe/lib', asset.name), bytes);
@@ -121,11 +146,21 @@ export async function prepare() {
         );
         for (const exe of ['ffmpeg.exe', 'ffprobe.exe'])
           await cp(join(folder, 'bin', exe), join(output, exe));
-        await cp(folder, join(output, 'ffmpeg-distribution'), {
+        const distribution = join(output, 'ffmpeg-distribution');
+        await rm(distribution, { recursive: true, force: true });
+        await cp(folder, distribution, {
           recursive: true,
           filter: (p) => !p.includes(`${join('bin', '')}`),
         });
       }
+    }
+  }
+  if (releaseFfmpeg) {
+    const distribution = join(output, 'ffmpeg-distribution');
+    await rm(distribution, { recursive: true, force: true });
+    await mkdir(distribution, { recursive: true });
+    for (const { path, bytes } of releaseFfmpeg) {
+      await writeFile(join(output, path), bytes);
     }
   }
   const jdk = process.env.JAVA_HOME;

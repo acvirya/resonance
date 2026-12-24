@@ -10,7 +10,7 @@ Exact download URLs and SHA-256 hashes are recorded in `artifacts.lock.json` bes
 - yt-dlp: https://github.com/yt-dlp/yt-dlp (Unlicense for the project source; inspect the notices
   for the exact executable. Standalone builds incorporate dependencies with their own licenses).
 - Deno: https://github.com/denoland/deno (MIT).
-- FFmpeg Gyan essentials: https://github.com/GyanD/codexffmpeg (GPL build; distribution licenses included).
+- FFmpeg: https://ffmpeg.org/ (GPL build; distribution licenses included).
 - Eclipse Temurin: https://adoptium.net/ (GPLv2 with Classpath Exception; runtime legal notices included).
 - NewPipeExtractor: https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1 (GPLv3 or later).
 - Bridge: GPLv3 or later. The repository contains the shared `tools/newpipe/shared/ResonanceExtractor.java`,
@@ -34,9 +34,11 @@ NewPipeExtractor is available at [v0.27.1](https://github.com/TeamNewPipe/NewPip
 The exact nanojson revision is [e9d656dd](https://github.com/TeamNewPipe/nanojson/tree/e9d656ddb49a412a5a0a5d5ef20ca7ef09549996).
 The Android JAR versions and download locations are recorded in `artifacts.lock.json`.
 
-For the Windows FFmpeg and ffprobe executables, the packaged `ffmpeg-distribution/README.txt`
-records [source revision 946fcce07b](https://github.com/FFmpeg/FFmpeg/commit/946fcce07b), the build
-configuration, and the libraries linked into [Gyan's essentials build](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2).
+Official Windows releases use FFmpeg compiled by `tools/releases/build-windows-ffmpeg.sh`.
+The exact upstream source archive is available alongside the installer. The installed
+`ffmpeg-distribution/BUILD.txt` records the source checksum, build configuration, and compiler.
+Local development uses [Gyan's essentials build](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2)
+by default. Its original build information and license are in `ffmpeg-distribution`.
 The [yt-dlp release](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.26),
 [Deno source](https://github.com/denoland/deno/tree/v2.9.8), and
 [Temurin release](https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.21%2B9)
