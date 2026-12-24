@@ -33,6 +33,7 @@ export interface MergePreview {
   local: Counts;
   remote: Counts;
   reconnect: boolean;
+  rebuild: boolean;
 }
 
 export interface Conflict {

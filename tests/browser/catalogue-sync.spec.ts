@@ -30,6 +30,21 @@ test('shows catalogue preview progress after Google sign-in', async ({ page }) =
   await expect(progress).toBeHidden();
 });
 
+test('requires a separate upload decision when the connected Drive project has no history', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', emptySyncProject: true });
+  await page.goto('/settings');
+  await page.getByRole('link', { name: 'Storage & Sync', exact: true }).click();
+  const connect = page.getByRole('button', { name: 'Connect Google Drive', exact: true });
+  await connect.click();
+  const preview = page.getByRole('dialog', { name: 'Reconnect Google Drive' });
+  await expect(preview.getByText(/start a new sync history/)).toBeVisible();
+  await expect(preview.getByRole('row', { name: 'Collections 1 0' })).toBeVisible();
+  await preview.getByRole('button', { name: 'Cancel' }).click();
+  await connect.click();
+  await preview.getByRole('button', { name: 'Upload this catalogue' }).click();
+  await expect(page.getByRole('button', { name: 'Sync now' })).toBeVisible();
+});
+
 test('previews both catalogues before enabling Google Drive sync and resolves metadata conflicts', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings');

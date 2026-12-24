@@ -44,6 +44,7 @@ export async function installTauriFixture(
     homeMixDelay?: number;
     extractionGpu?: { device: string; packageAvailable: boolean };
     holdSyncPreview?: boolean;
+    emptySyncProject?: boolean;
   } = {},
 ) {
   function silentAudio(seconds: number) {
@@ -127,6 +128,7 @@ export async function installTauriFixture(
       homeMixDelay,
       extractionGpu,
       holdSyncPreview,
+      emptySyncProject,
     }) => {
       let cancelAudit: (() => void) | undefined;
       let downloadErrors = downloadFailures;
@@ -362,6 +364,10 @@ export async function installTauriFixture(
                   }
                 }
                 mergePreview = true;
+                if (emptySyncProject) {
+                  return { local: { tracks: 1, favorites: 1, playlists: 0, edits: 0 },
+                    remote: { tracks: 0, favorites: 0, playlists: 0, edits: 0 }, reconnect: true, rebuild: true };
+                }
                 return { local: { tracks: 1, favorites: 1, playlists: 0, edits: 0 },
                   remote: { tracks: 2, favorites: 1, playlists: 1, edits: 1 }, reconnect: syncStatus.connected };
               case 'catalogue_sync_cancel_preview':
@@ -1473,6 +1479,7 @@ export async function installTauriFixture(
       homeMixDelay: options.homeMixDelay ?? 0,
       extractionGpu: options.extractionGpu ?? null,
       holdSyncPreview: options.holdSyncPreview ?? false,
+      emptySyncProject: options.emptySyncProject ?? false,
       platform: options.platform,
       trackCount: options.trackCount ?? 1,
       scanDelay: options.scanDelay ?? 0,

@@ -442,7 +442,12 @@ fn capture_on(db: &Connection) -> Result<bool> {
     Ok(keys.len() == CAPTURE_ENTITIES as usize)
 }
 
+#[cfg(test)]
 pub(super) fn enroll(catalogue: &Catalogue, account: &str) -> Result<()> {
+    connect(catalogue, account, false)
+}
+
+pub(super) fn connect(catalogue: &Catalogue, account: &str, rebuild: bool) -> Result<()> {
     let mut db = catalogue.connect()?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -454,8 +459,25 @@ pub(super) fn enroll(catalogue: &Catalogue, account: &str) -> Result<()> {
                 .into(),
         );
     }
+    if rebuild {
+        // Start a new history from the current catalogue, including edits made offline.
+        // New device and incarnation IDs prevent reuse of old sequence numbers.
+        tx.execute_batch(
+            "DELETE FROM sync_dirty;
+             DELETE FROM sync_incarnations;
+             DELETE FROM sync_registers;
+             DELETE FROM sync_progress;
+             DELETE FROM sync_outbox;
+             DELETE FROM sync_ack_upload;
+             DELETE FROM sync_inbox;
+             DELETE FROM sync_files;
+             DELETE FROM sync_peers;
+             UPDATE sync_state SET device=lower(hex(randomblob(16))),ack=NULL WHERE row=1;",
+        )
+        .map_err(err)?;
+    }
     tx.execute(
-        "UPDATE sync_state SET account=?1,enabled=1 WHERE row=1",
+        "UPDATE sync_state SET account=?1,enabled=1,cursor=NULL,blocked=NULL,last_sync=NULL WHERE row=1",
         [account],
     )
     .map_err(err)?;
@@ -464,7 +486,7 @@ pub(super) fn enroll(catalogue: &Catalogue, account: &str) -> Result<()> {
         [],
     )
     .map_err(err)?;
-    if bound.is_none() {
+    if bound.is_none() || rebuild {
         tx.execute_batch(
             "INSERT INTO sync_incarnations SELECT 'track',youtube_id,lower(hex(randomblob(16))) FROM tracks WHERE in_library=1 AND removed=0;
              INSERT INTO sync_incarnations SELECT 'playlist',id,lower(hex(randomblob(16))) FROM playlists;

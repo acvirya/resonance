@@ -216,7 +216,11 @@
 {#if preview}
   {@const data = preview}
   <Modal title={data.reconnect ? 'Reconnect Google Drive' : 'Review catalogue merge'} onclose={closePreview} {busy}>
-    <p class="text-sm text-zinc-400">Matching tracks and playlists are merged by ID. Resonance backs up your catalogue before the initial merge.</p>
+    {#if data.rebuild}
+      <p class="text-sm text-amber-200">Drive has no catalogue history for this app. Resonance will back up this device, start a new sync history and upload its current catalogue. Reconnect other devices after the upload finishes.</p>
+    {:else}
+      <p class="text-sm text-zinc-400">Matching tracks and playlists are merged by ID. Resonance backs up your catalogue before the initial merge.</p>
+    {/if}
     <table class="my-4 w-full text-left text-sm">
       <thead class="text-zinc-400"><tr><th scope="col" class="pb-2">Items</th><th scope="col" class="pb-2">This device</th><th scope="col" class="pb-2">Drive</th></tr></thead>
       <tbody>
@@ -232,7 +236,7 @@
     {#if error}<p class="mb-3 text-sm text-amber-200" role="alert">{error}</p>{/if}
     <div class="flex flex-wrap justify-end gap-2">
       <button type="button" class="button-secondary" disabled={busy} data-initial-focus onclick={closePreview}>Cancel</button>
-      <button type="button" class="button-primary" disabled={busy} onclick={confirm}>{data.reconnect ? 'Authorize and sync' : 'Merge and enable sync'}</button>
+      <button type="button" class="button-primary" disabled={busy} onclick={confirm}>{data.rebuild ? 'Upload this catalogue' : data.reconnect ? 'Authorize and sync' : 'Merge and enable sync'}</button>
     </div>
   </Modal>
 {/if}

@@ -34,12 +34,14 @@ fn err(error: impl std::fmt::Display) -> String {
 }
 
 struct PreviewSession {
+    rebuild: bool,
     account: String,
     auth: auth::Session,
     expires: Instant,
 }
 
 struct CachedToken {
+    verified: bool,
     access: Zeroizing<String>,
     expires: Instant,
 }
@@ -80,6 +82,7 @@ impl Sync {
         let grant = auth::authorize(app, &self.client, root.clone(), false).await?;
         let token = auth::persist(root, grant).await?;
         cache.replace(CachedToken {
+            verified: false,
             access: token.clone(),
             expires: Instant::now() + Duration::from_secs(20 * 60),
         });
@@ -106,6 +109,12 @@ impl Sync {
             self.access.lock().await.take();
             return Err(WRONG_ACCOUNT.into());
         }
+        let mut cache = self.access.lock().await;
+        if let Some(token) = cache.as_mut().filter(|token| !token.verified) {
+            worker::verify_anchor(catalogue, &remote).await?;
+            token.verified = true;
+        }
+        drop(cache);
         let app = app.clone();
         worker::exchange(catalogue, &remote, cancel, move || {
             let _ = app.emit("catalogue-sync-updated", ());
@@ -127,6 +136,7 @@ pub(crate) struct Status {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Preview {
+    rebuild: bool,
     local: worker::Counts,
     remote: worker::Counts,
     reconnect: bool,
@@ -191,12 +201,15 @@ pub(crate) async fn catalogue_sync_preview(
         let _ = progress.send(event);
     })
     .await?;
+    let rebuild = local.has_batches && !cloud.has_batches;
     sync.preview.lock().await.replace(PreviewSession {
+        rebuild,
         account,
         auth: grant,
         expires: Instant::now() + Duration::from_secs(300),
     });
     Ok(Preview {
+        rebuild,
         local,
         remote: cloud,
         reconnect: state.connected,
@@ -219,10 +232,24 @@ pub(crate) async fn catalogue_sync_confirm(
         .take()
         .filter(|preview| preview.expires > Instant::now())
         .ok_or("The Google Drive preview expired. Connect again to review the merge.")?;
-    let PreviewSession { account, auth, .. } = pending;
+    let PreviewSession {
+        account,
+        auth,
+        rebuild,
+        ..
+    } = pending;
+    if rebuild {
+        let remote = drive::Drive::new(sync.client.clone(), auth.access.clone());
+        if remote.account().await? != account {
+            return Err(WRONG_ACCOUNT.into());
+        }
+        if worker::preview(&remote, |_| {}).await?.has_batches {
+            return Err("The Drive catalogue changed. Connect again to review it.".into());
+        }
+    }
     let backup = catalogue
-        .run(|cat| {
-            if store::state_on(&cat.connect()?)?.account.is_none() {
+        .run(move |cat| {
+            if rebuild || store::state_on(&cat.connect()?)?.account.is_none() {
                 cat.automatic_backup("before-sync", true)?;
             }
             Ok(())
@@ -230,6 +257,7 @@ pub(crate) async fn catalogue_sync_confirm(
         .await;
     if let Err(error) = backup {
         sync.preview.lock().await.replace(PreviewSession {
+            rebuild,
             account,
             auth,
             expires: Instant::now() + Duration::from_secs(300),
@@ -238,9 +266,10 @@ pub(crate) async fn catalogue_sync_confirm(
     }
     let access = auth::persist(catalogue.root().to_owned(), auth).await?;
     catalogue
-        .run(move |cat| store::enroll(&cat, &account))
+        .run(move |cat| store::connect(&cat, &account, rebuild))
         .await?;
     sync.access.lock().await.replace(CachedToken {
+        verified: false,
         access,
         expires: Instant::now() + Duration::from_secs(20 * 60),
     });

@@ -16,6 +16,8 @@ const INITIAL_READ_CONCURRENCY: usize = 4;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Counts {
+    #[serde(skip)]
+    pub has_batches: bool,
     pub tracks: i64,
     pub favorites: i64,
     pub playlists: i64,
@@ -29,10 +31,12 @@ pub(super) fn counts(catalogue: &Catalogue) -> Result<Counts> {
             "SELECT (SELECT count(*) FROM tracks WHERE in_library=1),
           (SELECT count(*) FROM tracks WHERE in_library=1 AND favorite=1),
           (SELECT count(*) FROM playlists),
-          (SELECT count(*) FROM tracks WHERE in_library=1 AND edited=1)",
+          (SELECT count(*) FROM tracks WHERE in_library=1 AND edited=1),
+          EXISTS(SELECT 1 FROM sync_files WHERE name LIKE '%batch-%')",
             [],
             |r| {
                 Ok(Counts {
+                    has_batches: r.get(4)?,
                     tracks: r.get(0)?,
                     favorites: r.get(1)?,
                     playlists: r.get(2)?,
@@ -41,6 +45,31 @@ pub(super) fn counts(catalogue: &Catalogue) -> Result<Counts> {
             },
         )
         .map_err(err)
+}
+
+// A Drive account may have separate appDataFolders for different OAuth projects.
+// Before trusting an incremental cursor, verify a batch in this authorization.
+pub(super) async fn verify_anchor(catalogue: &Catalogue, remote: &impl Remote) -> Result<()> {
+    let anchor = catalogue
+        .run(|cat| {
+            cat.connect()?
+                .query_row(
+                    "SELECT id,digest FROM sync_files WHERE name LIKE '%batch-%'
+             AND (SELECT cursor FROM sync_state WHERE row=1) IS NOT NULL LIMIT 1",
+                    [],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(err)
+        })
+        .await?;
+    if let Some((id, digest)) = anchor {
+        let body = remote.read(&id).await?;
+        if store::hash(body.as_bytes()) != digest {
+            return Err(HISTORY_LOST.into());
+        }
+    }
+    Ok(())
 }
 
 fn sync_file(name: &str) -> Result<bool> {
@@ -589,6 +618,58 @@ mod tests {
             drive.peak_reads.load(Ordering::Relaxed),
             INITIAL_READ_CONCURRENCY
         );
+    }
+
+    #[tokio::test]
+    async fn reconnect_to_empty_project_requires_explicit_rebuild_and_restores_catalogue() {
+        let dir = tempfile::tempdir().unwrap();
+        let device = Catalogue::new(dir.path()).unwrap();
+        store::tests::track(&device);
+        store::enroll(&device, "same-account").unwrap();
+        let pilot = TestDrive::default();
+        exchange(&device, &pilot, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        assert!(counts(&device).unwrap().has_batches);
+        let production = TestDrive::default();
+        let other_dir = tempfile::tempdir().unwrap();
+        let other = Catalogue::new(other_dir.path()).unwrap();
+        store::enroll(&other, "same-account").unwrap();
+        exchange(&other, &production, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        assert_eq!(production.files_named("ack-").len(), 1);
+        assert!(!preview(&production, |_| {}).await.unwrap().has_batches);
+        assert_eq!(
+            verify_anchor(&device, &production).await.unwrap_err(),
+            HISTORY_LOST
+        );
+        store::enroll(&device, "same-account").unwrap();
+        assert_eq!(
+            exchange(&device, &production, CancellationToken::new(), || {})
+                .await
+                .unwrap_err(),
+            HISTORY_LOST
+        );
+        assert!(production.files_named("batch-").is_empty());
+        device
+            .connect()
+            .unwrap()
+            .execute("UPDATE tracks SET favorite=1", [])
+            .unwrap();
+        assert!(store::connect(&device, "wrong-account", true).is_err());
+        store::connect(&device, "same-account", true).unwrap();
+        exchange(&device, &production, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        verify_anchor(&device, &production).await.unwrap();
+        let cloud = preview(&production, |_| {}).await.unwrap();
+        assert!(cloud.has_batches);
+        assert_eq!((cloud.tracks, cloud.favorites), (1, 1));
+        exchange(&other, &production, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        assert_eq!(counts(&other).unwrap().favorites, 1);
     }
 
     #[tokio::test]
