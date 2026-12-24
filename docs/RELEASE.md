@@ -4,9 +4,9 @@ Rilis awal menargetkan installer NSIS Windows x64 dan APK beta Android ARM64. Gu
 
 ## Build dan tanda tangan
 
-1. Samakan versi di `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, dan `src-tauri/tauri.conf.json`. Gunakan tag berawalan `v` dengan versi tersebut. Jika APK disertakan, gunakan `versionCode` yang lebih tinggi dari setiap APK yang sudah dibagikan melalui jalur pemasangan yang sama.
+1. Ikuti [Semantic Versioning 2.0.0](https://semver.org/). Gunakan format `MAJOR.MINOR.PATCH-beta.N` untuk beta dan `MAJOR.MINOR.PATCH` untuk stabil. Contohnya, `0.1.2-beta.1` mendahului `0.1.2-beta.2` dan `0.1.2`. Samakan versi di `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, dan `src-tauri/tauri.conf.json`. Tambahkan awalan `v` pada tag GitHub dan tandai beta sebagai **Pre-release**. Jika APK disertakan, gunakan `versionCode` Android yang lebih tinggi dari semua APK yang sudah dibagikan melalui jalur pemasangan yang sama.
 2. Konfigurasikan GitHub Environment `release-staging-signing` untuk tag prerelease dan `release-signing` untuk tag stabil. Jalankan **Prepare Resonance release** dengan tag yang akan dibangun. Kosongkan `android_version_code` untuk rilis Windows saja. Workflow menyiapkan artefak. Opsi `create_draft` juga membuat draf GitHub Release setelah build berhasil.
-3. Cocokkan SHA-256 paket yang diuji dengan `SHA256SUMS.txt`. Pastikan draf berisi installer Windows, `.sig`, `latest.json`, sertifikat publik `.cer` bila self-signed, APK bila dipilih, kode sumber untuk tag yang sama, dan pemberitahuan lisensi dependensi. Untuk rilis stabil lanjutan, `previous.json` harus berisi manifest rilis stabil sebelumnya yang memang masih tersedia. Rilis pertama belum memiliki target rollback melalui updater.
+3. Cocokkan SHA-256 paket yang diuji dengan `SHA256SUMS.txt`. Pastikan draf berisi installer Windows, `.sig`, `latest.json`, sertifikat publik `.cer` bila self-signed, APK bila dipilih, kode sumber untuk tag yang sama, arsip sumber FFmpeg, dan pemberitahuan lisensi dependensi. Untuk rilis stabil lanjutan, `previous.json` harus berisi manifest rilis stabil sebelumnya yang memang masih tersedia. Rilis pertama belum memiliki target rollback melalui updater.
 
 | Pengaturan | Lokasi | Kegunaan |
 | --- | --- | --- |
