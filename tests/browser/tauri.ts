@@ -166,7 +166,7 @@ export async function installTauriFixture(
           rawTitle: `Song ${String(i).padStart(5, '0')}`,
           musicMetadata: true,
           album: 'Fixture Album',
-          coverUrl: '/cover.png',
+          coverUrl: '/favicon.png',
         }));
       type Song = typeof remote & {
         metadata?: TrackMetadata;
