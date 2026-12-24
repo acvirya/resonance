@@ -1,5 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { redactErrorText } from './error-text';
 
 export const ERROR_LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export const ERROR_LOG_PAGE_SIZE = 30;
@@ -42,28 +43,6 @@ function committed(transaction: IDBTransaction): Promise<void> {
     transaction.onabort = () =>
       reject(transaction.error ?? new Error('Error log transaction aborted'));
   });
-}
-
-export function redactErrorText(text: string): string {
-  return text
-    .replace(/https?:\/\/[^\s<>"'`\\]+/gi, (address) => {
-      try {
-        const url = new URL(address);
-        if (/\/stream\//.test(url.pathname)) return `${url.origin}/stream/[redacted]`;
-        return `${url.origin}${url.pathname}`;
-      } catch {
-        return '[redacted URL]';
-      }
-    })
-    .replace(/\b(?:authorization|cookie|set-cookie)["']?\s*:\s*[^\r\n]+/gi, '[redacted header]')
-    .replace(/\bBearer\s+[\w.+/-]+=*/gi, 'Bearer [redacted]')
-    .replace(/\b(sk-[a-z0-9_-]{6,})\b/gi, '[redacted key]')
-    .replace(
-      /\b(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)(["']?\s*[:=]\s*["']?)[^\s,;"'}]+/gi,
-      '$1$2[redacted]',
-    )
-    .trim()
-    .slice(0, 3000);
 }
 
 export function recordError(area: string, cause: unknown, context = ''): void {

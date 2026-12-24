@@ -1,3 +1,5 @@
+import { redactErrorText } from './error-text';
+
 export type SourceFailureCode =
   'deleted' | 'private' | 'restricted' | 'network' | 'tools' | 'unknown';
 export interface SourceFailure {
@@ -13,9 +15,10 @@ export function sourceFailure(error: unknown): SourceFailure {
     typeof error === 'object' &&
     'code' in error &&
     'message' in error &&
+    typeof error.message === 'string' &&
     'retryable' in error
   )
-    return error as SourceFailure;
+    return { ...(error as SourceFailure), message: displayMessage(error.message) };
   const message = error instanceof Error ? error.message : String(error ?? '');
   const value = message.toLowerCase();
   if (/private video|video is private|privatecontent/.test(value))
@@ -58,7 +61,10 @@ export function sourceFailure(error: unknown): SourceFailure {
     };
   return {
     code: 'unknown',
-    message: message.slice(0, 400) || 'Could not play the audio source.',
+    message: displayMessage(message),
     retryable: false,
   };
+}
+function displayMessage(message: string): string {
+  return redactErrorText(message).slice(0, 400) || 'Could not play the audio source.';
 }

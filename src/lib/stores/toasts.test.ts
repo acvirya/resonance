@@ -19,3 +19,13 @@ it('deduplicates and bounds notifications, supports dismissal, and expires messa
   expect(store.items).toEqual([]);
   vi.useRealTimers();
 });
+
+it('shows and deduplicates only redacted error messages', () => {
+  const store = new ToastStore();
+  store.show(new Error('Request failed: https://user:pass@example.test/lookup?token=first'));
+  store.show('Request failed: https://example.test/lookup?token=second');
+  expect(store.items.map(({ message }) => message)).toEqual([
+    'Request failed: https://example.test/lookup',
+  ]);
+  store.clear();
+});

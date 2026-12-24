@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { redactErrorText } from './error-log';
+import { redactErrorText } from './error-text';
 
 test('redacts stream tokens, remote credentials, and authorization headers', () => {
   expect(

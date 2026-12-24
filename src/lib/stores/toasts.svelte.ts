@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { recordError } from '$lib/services/error-log';
+import { redactErrorText } from '$lib/services/error-text';
 export interface Toast {
   id: number;
   message: string;
@@ -12,7 +13,8 @@ export class ToastStore {
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
   show(message: unknown, kind: Toast['kind'] = 'error', actions?: Toast['actions'], log = true): void {
     untrack(() => {
-      const text = message instanceof Error ? message.message : String(message ?? '');
+      const detail = message instanceof Error ? message.message : String(message ?? '');
+      const text = kind === 'error' ? redactErrorText(detail) : detail;
       if (!text.trim() || this.items.some((item) => item.message === text)) return;
       if (kind === 'error' && log) recordError('Application', message, globalThis.location?.pathname);
       const id = ++this.nextId;

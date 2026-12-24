@@ -17,3 +17,12 @@ it.each([
 ])('classifies %s conservatively', (message, code, retryable) => {
   expect(sourceFailure(new Error(message))).toMatchObject({ code, retryable });
 });
+
+it('redacts a source URL before truncating long messages', () => {
+  const message = `Unable to play ${'x'.repeat(370)} https://user:password@example.test/audio`;
+  for (const error of [new Error(message), { code: 'unknown', message, retryable: false }]) {
+    const failure = sourceFailure(error);
+    expect(failure.message.length).toBeLessThanOrEqual(400);
+    expect(failure.message).not.toContain('user');
+  }
+});

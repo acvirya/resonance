@@ -3,7 +3,7 @@ import type { Track } from '$lib/types/music';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sourceFailure, type SourceFailure } from '$lib/services/source-failure';
-import { recordError, redactErrorText } from '$lib/services/error-log';
+import { recordError } from '$lib/services/error-log';
 import type { PlaybackSample } from './playback-events';
 
 type Provider = 'yt-dlp' | 'newpipe';
@@ -171,11 +171,7 @@ export class PlayerStore {
   }
 
   private reportError(context: string, error: unknown, detail = error): void {
-    const failure = sourceFailure(error);
-    this.failure = {
-      ...failure,
-      message: redactErrorText(failure.message) || 'Could not play the audio source.',
-    };
+    this.failure = sourceFailure(error);
     this.error = `${context}: ${this.failure.message}`;
     recordError('Playback', detail, [context, this.failureTrackIdentity, this.failure.code].filter(Boolean).join(' · '));
     console.error(this.error);
