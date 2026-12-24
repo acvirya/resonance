@@ -999,6 +999,36 @@ fn legacy_playlist_migration_is_bounded_retryable_and_preserves_order() {
         .total,
         205
     );
+
+    db.playlist_mutate("legacy", "rename", Some("Renamed".into()), None)
+        .unwrap();
+    db.track_batch(batch(0, 1).tracks, "playlist-remove", Some("legacy"))
+        .unwrap();
+    db.track_batch(
+        vec![track("aaaaaaaaaaa", "New track")],
+        "playlist-add",
+        Some("legacy"),
+    )
+    .unwrap();
+    drop(db);
+    let db = Catalogue::new(root.path()).unwrap();
+    db.migrate_playlist(batch(0, 200), 0).unwrap();
+    let first = db
+        .query(Query {
+            playlist_id: Some("legacy".into()),
+            limit: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(first.total, 205);
+    assert_eq!(first.tracks[0].title, "Song 1");
+    let summaries = serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap();
+    assert_eq!(summaries[0]["name"], "Renamed");
+
+    db.playlist_mutate("legacy", "delete", None, None).unwrap();
+    db.migrate_playlist(batch(0, 200), 0).unwrap();
+    db.migrate_playlist(batch(400, 1), 400).unwrap();
+    assert!(db.playlist_catalogue().unwrap().is_empty());
 }
 #[test]
 fn repairs_truncated_assets_without_publishing_a_second_audio_file() {

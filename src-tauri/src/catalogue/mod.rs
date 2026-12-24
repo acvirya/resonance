@@ -294,35 +294,79 @@ impl Catalogue {
         if playlist.tracks.len() > 200 {
             return Err("The playlist batch is too large".into());
         }
+        let offset = i64::from(u32::try_from(offset).map_err(|_| "Invalid playlist offset")?);
+        let checkpoint = format!("migration-v2-playlist:{}:{offset}", playlist.id);
         let mut db = self.connect()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
+        let completed = |key: &str| {
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM settings WHERE key=?1)",
+                [key],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(err)
+        };
+        if completed(&checkpoint)? {
+            return Ok(());
+        }
         crate::event_log::begin(&tx, "Migrate playlist", "automatic")?;
         if offset == 0 {
             let cover = playlist
                 .cover
                 .filter(|value| backup::valid_cover(Some(value)));
-            tx.execute("INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,cover=excluded.cover",params![playlist.id,playlist.name,playlist.pinned.unwrap_or(false),cover.map(|v|v.to_string())]).map_err(err)?;
             tx.execute(
-                "DELETE FROM playlist_tracks WHERE playlist_id=?1",
-                [&playlist.id],
+                "INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO NOTHING",
+                params![
+                    playlist.id,
+                    playlist.name,
+                    playlist.pinned.unwrap_or(false),
+                    cover.map(|v| v.to_string())
+                ],
             )
             .map_err(err)?;
         }
-        for (index, track) in playlist.tracks.into_iter().enumerate() {
-            let Ok(track) = canonical(legacy_metadata(track)) else {
-                continue;
-            };
-            let track = Self::upsert(&tx, track, false)?;
-            Self::admit_to_collection(&tx, track.youtube_id.as_deref().unwrap())?;
-            tx.execute(
-                "INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,?3)",
-                params![playlist.id, track.youtube_id, (offset + index) as i64],
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM playlists WHERE id=?1)",
+                [&playlist.id],
+                |row| row.get(0),
             )
             .map_err(err)?;
+        if exists {
+            for (index, track) in playlist.tracks.into_iter().enumerate() {
+                let Ok(track) = canonical(legacy_metadata(track)) else {
+                    continue;
+                };
+                let id = track.youtube_id.as_deref().unwrap();
+                let removed: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tracks WHERE youtube_id=?1 AND removed=1)",
+                        [id],
+                        |row| row.get(0),
+                    )
+                    .map_err(err)?;
+                if removed {
+                    continue;
+                }
+                let track = Self::upsert(&tx, track, false)?;
+                Self::admit_to_collection(&tx, track.youtube_id.as_deref().unwrap())?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,?3)",
+                    params![playlist.id, track.youtube_id, offset + index as i64],
+                )
+                .map_err(err)?;
+            }
+        } else if !completed(&format!("migration-v2-playlist:{}:0", playlist.id))? {
+            return Err("The first legacy playlist batch is missing".into());
         }
         crate::event_log::finish(&tx)?;
+        tx.execute(
+            "INSERT INTO settings(key,value) VALUES(?1,'complete')",
+            [checkpoint],
+        )
+        .map_err(err)?;
         tx.commit().map_err(err)
     }
     pub(crate) fn database(&self) -> &Database {
