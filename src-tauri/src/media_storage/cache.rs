@@ -7,6 +7,7 @@ use std::{
     collections::HashSet,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::io::AsyncWriteExt;
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -221,11 +222,13 @@ impl AudioCache {
                 {
                     return Ok(None);
                 }
-                db.execute(
-                    "UPDATE assets SET accessed=?2 WHERE youtube_id=?1",
-                    params![id, now()],
-                )
-                .map_err(|e| e.to_string())?;
+                // A cache touch is optional. Downloads do not participate in LRU eviction.
+                if !asset.pinned && db.busy_timeout(Duration::ZERO).is_ok() {
+                    let _ = db.execute(
+                        "UPDATE assets SET accessed=?2 WHERE youtube_id=?1 AND pinned=0",
+                        params![id, now()],
+                    );
+                }
                 Ok(Some(CachedAudio {
                     path,
                     bytes: asset.bytes,
@@ -366,6 +369,26 @@ mod tests {
         let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();
+    }
+    #[tokio::test]
+    async fn saved_audio_remains_available_during_another_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Catalogue::new(dir.path()).unwrap().audio_cache();
+        add(&cache, "abcdefghijk").await;
+        add(&cache, "12345678901").await;
+        let writer = cache.storage.connect().unwrap();
+        writer
+            .execute("UPDATE assets SET pinned=1 WHERE youtube_id='abcdefghijk'", [])
+            .unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        for id in ["abcdefghijk", "12345678901"] {
+            let audio = tokio::time::timeout(Duration::from_secs(2), cache.lookup(id, None))
+                .await
+                .expect("lookup must not wait for the writer")
+                .expect("saved audio is available");
+            assert_eq!(std::fs::read(audio.path).unwrap(), b"data");
+        }
     }
     #[tokio::test]
     async fn clear_invalidates_inflight_writers_but_allows_new_cache_entries() {
