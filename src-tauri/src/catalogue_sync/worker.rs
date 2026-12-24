@@ -204,8 +204,12 @@ pub(super) async fn preview(
     catalogue
         .run(|cat| {
             store::apply_ready(&cat, &CancellationToken::new(), || {})?;
-            if store::history_incomplete(&cat.connect()?)? {
+            let db = cat.connect()?;
+            if store::history_incomplete(&db)? {
                 return Err(HISTORY_LOST.into());
+            }
+            if let Some(ack) = store::make_ack(&db)? {
+                store::verify_ack(&db, &ack)?;
             }
             counts(&cat)
         })
@@ -281,7 +285,12 @@ async fn upload(catalogue: &Catalogue, remote: &impl Remote, next: Pending) -> R
 
 fn prepare_ack(catalogue: &Catalogue) -> Result<Option<Pending>> {
     let mut db = catalogue.connect()?;
-    let existing = db
+    let tx = db.transaction().map_err(err)?;
+    let fresh = store::make_ack(&tx)?;
+    if let Some(ack) = &fresh {
+        store::verify_ack(&tx, ack)?;
+    }
+    let existing = tx
         .query_row(
             "SELECT body,drive_id FROM sync_ack_upload WHERE row=1",
             [],
@@ -289,23 +298,24 @@ fn prepare_ack(catalogue: &Catalogue) -> Result<Option<Pending>> {
         )
         .optional()
         .map_err(err)?;
-    let (body, id) = if let Some(existing) = existing {
-        existing
+    let (ack, body, id) = if let Some((body, id)) = existing {
+        let ack = serde_json::from_str::<store::Ack>(&body).map_err(err)?;
+        store::verify_ack(&tx, &ack)?;
+        tx.commit().map_err(err)?;
+        (ack, body, id)
     } else {
-        let tx = db.transaction().map_err(err)?;
-        let Some(ack) = store::make_ack(&tx)? else {
+        let Some(ack) = fresh else {
             return Ok(None);
         };
-        tx.commit().map_err(err)?;
         let body = serde_json::to_string(&ack).map_err(err)?;
+        tx.commit().map_err(err)?;
         db.execute(
             "INSERT INTO sync_ack_upload(row,body) VALUES(1,?1)",
             [&body],
         )
         .map_err(err)?;
-        (body, None)
+        (ack, body, None)
     };
-    let ack: store::Ack = serde_json::from_str(&body).map_err(err)?;
     Ok(Some(Pending {
         upload: Upload::Ack,
         name: store::ack_name(&ack.device, ack.revision),
@@ -339,6 +349,7 @@ pub(super) async fn exchange(
         let complete = catalogue
             .run(move |cat| {
                 let db = cat.connect()?;
+                store::verify_published_ack(&db)?;
                 let affected: i64 = db
                     .query_row(
                         "SELECT COALESCE(sum(json_array_length(body,'$.patches')),0) FROM sync_inbox",
@@ -377,6 +388,7 @@ pub(super) async fn exchange(
 }
 
 async fn push(catalogue: &Catalogue, remote: &impl Remote) -> Result<()> {
+    let ack = catalogue.run(|cat| prepare_ack(&cat)).await?;
     loop {
         let next = catalogue.run(|cat| {
             let db = cat.connect()?;
@@ -392,18 +404,12 @@ async fn push(catalogue: &Catalogue, remote: &impl Remote) -> Result<()> {
         let Some(next) = next else { break };
         upload(catalogue, remote, next).await?;
     }
-    if let Some(ack) = catalogue.run(|cat| prepare_ack(&cat)).await? {
+    if let Some(ack) = ack {
         upload(catalogue, remote, ack).await?;
     }
     catalogue
         .run(|cat| {
             let db = cat.connect()?;
-            let state = store::state_on(&db)?;
-            if state.peers.iter().any(|peer| peer.matches == Some(false)) {
-                return Err(
-                    "Catalogue checksum differs from another device at the same revision.".into(),
-                );
-            }
             db.execute(
                 "UPDATE sync_state SET last_sync=?1 WHERE row=1",
                 [crate::persistence::now()],
@@ -659,6 +665,57 @@ mod tests {
             HISTORY_LOST
         );
         assert_eq!(counts(&a).unwrap().tracks, 1);
+    }
+
+    #[tokio::test]
+    async fn checksum_disagreement_blocks_local_upload_and_preview() {
+        let drive = TestDrive::default();
+        let dir = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(dir.path()).unwrap();
+        store::tests::track(&catalogue);
+        store::enroll(&catalogue, "same-account").unwrap();
+        exchange(&catalogue, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+
+        let original = drive.files_named("ack-").pop().unwrap();
+        let mut ack: store::Ack =
+            serde_json::from_str(&drive.read(&original).await.unwrap()).unwrap();
+        ack.device = "1".repeat(32);
+        let different_digit = if ack.digest.starts_with('0') {
+            "1"
+        } else {
+            "0"
+        };
+        ack.digest.replace_range(..1, different_digit);
+        let id = drive.reserve().await.unwrap();
+        drive
+            .create(
+                &id,
+                &store::ack_name(&ack.device, ack.revision),
+                &serde_json::to_string(&ack).unwrap(),
+            )
+            .await
+            .unwrap();
+        let before = drive.state.lock().unwrap().files.len();
+
+        catalogue
+            .playlist_mutate("pending", "create", Some("Pending".into()), None)
+            .unwrap();
+        assert_eq!(
+            exchange(&catalogue, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap_err(),
+            super::super::CHECKSUM_MISMATCH,
+        );
+        assert_eq!(drive.state.lock().unwrap().files.len(), before);
+        assert_eq!(store::status(&catalogue).unwrap().pending, 1);
+
+        let preview_error = match preview(&drive, |_| {}).await {
+            Ok(_) => panic!("preview accepted inconsistent history"),
+            Err(error) => error,
+        };
+        assert_eq!(preview_error, super::super::CHECKSUM_MISMATCH);
     }
 
     #[tokio::test]

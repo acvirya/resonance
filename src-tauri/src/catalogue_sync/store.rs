@@ -1,4 +1,4 @@
-use super::{HISTORY_LOST, Result, err, protocol::*};
+use super::{CHECKSUM_MISMATCH, HISTORY_LOST, Result, err, protocol::*};
 use crate::{
     catalogue::{
         Catalogue,
@@ -850,6 +850,30 @@ pub(super) struct Ack {
     pub progress: Clock,
     pub digest: String,
     pub at: i64,
+}
+
+pub(super) fn verify_published_ack(db: &Connection) -> Result<()> {
+    let body: Option<String> = db
+        .query_row("SELECT ack FROM sync_state WHERE row=1", [], |r| r.get(0))
+        .map_err(err)?;
+    if let Some(body) = body {
+        verify_ack(db, &decode(&body)?)?;
+    }
+    Ok(())
+}
+
+pub(super) fn verify_ack(db: &Connection, ack: &Ack) -> Result<()> {
+    let mismatch: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_peers WHERE progress=?1 AND digest<>?2)",
+            params![json!(ack.progress).to_string(), ack.digest],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if mismatch {
+        return Err(CHECKSUM_MISMATCH.into());
+    }
+    Ok(())
 }
 
 pub(super) fn make_ack(db: &Connection) -> Result<Option<Ack>> {

@@ -24,6 +24,8 @@ use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, String>;
 
 const HISTORY_LOST: &str = "Google Drive sync history is missing or changed. The local catalogue and pending edits are safe.";
+const CHECKSUM_MISMATCH: &str =
+    "Catalogue checksum differs from another device at the same revision.";
 const WRONG_ACCOUNT: &str =
     "This catalogue is linked to a different Google account. Reconnect that account.";
 
@@ -348,7 +350,7 @@ pub(crate) async fn catalogue_sync_run(
                         .await?;
                 }
                 if error == HISTORY_LOST
-                    || error.starts_with("Catalogue checksum differs")
+                    || error == CHECKSUM_MISMATCH
                     || error.starts_with("Invalid catalogue sync")
                     || error.starts_with("Google Drive contains a catalogue sync format")
                 {
