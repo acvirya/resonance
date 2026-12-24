@@ -4,12 +4,20 @@ import { installTauriFixture } from './tauri';
 test('Error Log persists playback diagnostics and removes entries older than 30 days', async ({
   page,
 }) => {
+  const consoleErrors: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(message.text());
+  });
   await installTauriFixture(page, {
     playbackError: 'Fixture playback failure https://user:pass@example.test/audio?token=hidden',
   });
   await page.goto('/collections');
   await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(page.getByText(/Fixture playback failure/).first()).toContainText(
+    'https://example.test/audio',
+  );
+  expect(consoleErrors.some((message) => /user:pass|token=hidden/.test(message))).toBe(false);
 
   await page.goto('/settings/errors');
   const entries = page.getByRole('list', { name: 'Recorded errors' });
