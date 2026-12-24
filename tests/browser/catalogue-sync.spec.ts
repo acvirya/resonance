@@ -64,6 +64,14 @@ test('previews both catalogues before enabling Google Drive sync and resolves me
   await expect(page.getByRole('heading', { name: 'Song 00000' })).toBeVisible();
   await page.getByRole('button', { name: 'Keep Album B' }).click();
   await expect(page.getByText('No unresolved metadata conflicts.')).toBeVisible();
+  const remove = page.getByRole('button', { name: 'Remove device a0123456' });
+  await remove.click();
+  const dialog = page.getByRole('dialog', { name: 'Remove device?' });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await remove.click();
+  await dialog.getByRole('button', { name: 'Remove device' }).click();
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByText('No other devices have confirmed a sync.')).toBeVisible();
 });
 
 test('connected Android resumes automatic sync after reload and can disconnect', async ({ page }) => {

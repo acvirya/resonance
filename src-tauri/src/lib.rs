@@ -166,6 +166,7 @@ pub fn run() {
             catalogue_sync::catalogue_sync_confirm,
             catalogue_sync::catalogue_sync_cancel_preview,
             catalogue_sync::catalogue_sync_disconnect,
+            catalogue_sync::catalogue_sync_remove_device,
             catalogue_sync::catalogue_sync_recheck,
             catalogue_sync::catalogue_sync_run,
             catalogue_sync::catalogue_sync_conflicts,

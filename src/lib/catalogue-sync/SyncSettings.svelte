@@ -12,6 +12,7 @@
   let connection = $state<ConnectionProgress>();
   let error = $state('');
   let disconnect = $state(false);
+  let removing = $state<string>();
 
   type ConnectionProgress =
     | { phase: 'authorizing' | 'checkingAccount' | 'applying' }
@@ -114,6 +115,7 @@
     void action(async () => {
       await invoke(command, args);
       disconnect = false;
+      removing = undefined;
       await update();
       if (run) await sync.run(true);
     });
@@ -186,6 +188,8 @@
         <span>{peer.matches === false ? 'Checksum mismatch' : peer.matches === true ? 'Same catalogue' :
           (peer.progress[status.device] ?? 0) >= (status.progress[status.device] ?? 0)
             ? 'Different revision' : 'Waiting for this device’s edits'}</span>
+        <button type="button" class="button-secondary" disabled={locked}
+          aria-label={`Remove device ${peer.device.slice(0, 8)}`} onclick={() => removing = peer.device}>Remove</button>
       </div>
     {:else}
       <p class="text-sm text-zinc-400">No other devices have confirmed a sync.</p>
@@ -237,6 +241,18 @@
     <div class="flex flex-wrap justify-end gap-2">
       <button type="button" class="button-secondary" disabled={busy} data-initial-focus onclick={closePreview}>Cancel</button>
       <button type="button" class="button-primary" disabled={busy} onclick={confirm}>{data.rebuild ? 'Upload this catalogue' : data.reconnect ? 'Authorize and sync' : 'Merge and enable sync'}</button>
+    </div>
+  </Modal>
+{/if}
+
+{#if removing}
+  <Modal title="Remove device?" onclose={() => removing = undefined} {busy}>
+    <p class="text-sm text-zinc-300">Device {removing.slice(0, 8)} will disconnect from this Google account
+      on its next sync. It keeps its local catalogue. Update both devices before removing one.</p>
+    <div class="mt-4 flex justify-end gap-2">
+      <button type="button" class="button-secondary" disabled={busy} data-initial-focus onclick={() => removing = undefined}>Cancel</button>
+      <button type="button" class="button-secondary text-red-300" disabled={busy}
+        onclick={() => send('catalogue_sync_remove_device', { device: removing })}>Remove device</button>
     </div>
   </Modal>
 {/if}

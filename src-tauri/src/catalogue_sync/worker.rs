@@ -18,6 +18,8 @@ const INITIAL_READ_CONCURRENCY: usize = 4;
 pub(super) struct Counts {
     #[serde(skip)]
     pub has_batches: bool,
+    #[serde(skip)]
+    pub revoked: std::collections::BTreeSet<String>,
     pub tracks: i64,
     pub favorites: i64,
     pub playlists: i64,
@@ -25,26 +27,27 @@ pub(super) struct Counts {
 }
 
 pub(super) fn counts(catalogue: &Catalogue) -> Result<Counts> {
-    catalogue
-        .connect()?
-        .query_row(
-            "SELECT (SELECT count(*) FROM tracks WHERE in_library=1),
+    let db = catalogue.connect()?;
+    let revoked = store::revoked(&db)?;
+    db.query_row(
+        "SELECT (SELECT count(*) FROM tracks WHERE in_library=1),
           (SELECT count(*) FROM tracks WHERE in_library=1 AND favorite=1),
           (SELECT count(*) FROM playlists),
           (SELECT count(*) FROM tracks WHERE in_library=1 AND edited=1),
           EXISTS(SELECT 1 FROM sync_files WHERE name LIKE '%batch-%')",
-            [],
-            |r| {
-                Ok(Counts {
-                    has_batches: r.get(4)?,
-                    tracks: r.get(0)?,
-                    favorites: r.get(1)?,
-                    playlists: r.get(2)?,
-                    edits: r.get(3)?,
-                })
-            },
-        )
-        .map_err(err)
+        [],
+        |r| {
+            Ok(Counts {
+                has_batches: r.get(4)?,
+                revoked,
+                tracks: r.get(0)?,
+                favorites: r.get(1)?,
+                playlists: r.get(2)?,
+                edits: r.get(3)?,
+            })
+        },
+    )
+    .map_err(err)
 }
 
 // A Drive account may have separate appDataFolders for different OAuth projects.
@@ -73,7 +76,7 @@ pub(super) async fn verify_anchor(catalogue: &Catalogue, remote: &impl Remote) -
 }
 
 fn sync_file(name: &str) -> Result<bool> {
-    if name.starts_with(store::PREFIX) {
+    if name.starts_with(store::PREFIX) || name.starts_with(store::REVOCATION) {
         Ok(true)
     } else if name.starts_with("resonance-catalogue-") {
         Err("Google Drive contains a catalogue sync format that requires a newer Resonance version.".into())
@@ -351,6 +354,28 @@ fn prepare_ack(catalogue: &Catalogue) -> Result<Option<Pending>> {
         body,
         id,
     }))
+}
+
+pub(super) async fn remove_device(
+    catalogue: &Catalogue,
+    remote: &impl Remote,
+    device: &str,
+) -> Result<()> {
+    let state = catalogue
+        .run(|cat| store::state_on(&cat.connect()?))
+        .await?;
+    if !state.enabled
+        || state.device == device
+        || !state.peers.iter().any(|peer| peer.device == device)
+    {
+        return Err("Select another connected device.".into());
+    }
+    let (name, body) = store::revocation(device, &state.device);
+    let id = remote.reserve().await?;
+    remote.create(&id, &name, &body).await?;
+    catalogue
+        .run(move |cat| store::stage(&mut cat.connect()?, &id, &name, &body))
+        .await
 }
 
 pub(super) async fn exchange(
@@ -670,6 +695,44 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(counts(&other).unwrap().favorites, 1);
+    }
+
+    #[tokio::test]
+    async fn removed_offline_device_cannot_upload_or_reconnect() {
+        let drive = TestDrive::default();
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(left.path()).unwrap();
+        let b = Catalogue::new(right.path()).unwrap();
+        store::tests::track(&a);
+        for device in [&a, &b, &a] {
+            store::enroll(device, "same-account").unwrap();
+            exchange(device, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+        }
+        let id = store::state_on(&b.connect().unwrap()).unwrap().device;
+        remove_device(&a, &drive, &id).await.unwrap();
+        assert!(
+            store::state_on(&a.connect().unwrap())
+                .unwrap()
+                .peers
+                .is_empty()
+        );
+        assert!(preview(&drive, |_| {}).await.unwrap().revoked.contains(&id));
+        let before = drive.files_named("batch-");
+        b.connect()
+            .unwrap()
+            .execute("UPDATE tracks SET favorite=1", [])
+            .unwrap();
+        assert_eq!(
+            exchange(&b, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap_err(),
+            store::REVOKED
+        );
+        assert_eq!(drive.files_named("batch-"), before);
+        assert!(store::state_on(&b.connect().unwrap()).unwrap().pending > 0);
     }
 
     #[tokio::test]

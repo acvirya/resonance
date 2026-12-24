@@ -201,6 +201,10 @@ pub(crate) async fn catalogue_sync_preview(
         let _ = progress.send(event);
     })
     .await?;
+    if cloud.revoked.contains(&state.device) {
+        disconnect(&catalogue, &sync).await?;
+        return Err(store::REVOKED.into());
+    }
     let rebuild = local.has_batches && !cloud.has_batches;
     sync.preview.lock().await.replace(PreviewSession {
         rebuild,
@@ -292,6 +296,34 @@ pub(crate) async fn catalogue_sync_disconnect(
         running.cancel();
     }
     let _guard = sync.gate.lock().await;
+    disconnect(&catalogue, &sync).await
+}
+
+#[tauri::command]
+pub(crate) async fn catalogue_sync_remove_device(
+    app: AppHandle,
+    catalogue: State<'_, Catalogue>,
+    sync: State<'_, Sync>,
+    device: String,
+) -> Result<()> {
+    let _guard = sync
+        .gate
+        .try_lock()
+        .map_err(|_| "Catalogue sync is busy. Try again shortly.")?;
+    let state = catalogue
+        .run(|cat| store::state_on(&cat.connect()?))
+        .await?;
+    if !state.enabled || state.consent_required || state.blocked.is_some() {
+        return Err("Connect to Google Drive before removing a device.".into());
+    }
+    let remote = sync.active_drive(&app, &catalogue).await?;
+    if state.account.as_ref() != Some(&remote.account().await?) {
+        return Err(WRONG_ACCOUNT.into());
+    }
+    worker::remove_device(&catalogue, &remote, &device).await
+}
+
+async fn disconnect(catalogue: &Catalogue, sync: &Sync) -> Result<()> {
     catalogue
         .run(move |cat| {
             let mut db = cat.connect()?;
@@ -364,6 +396,9 @@ pub(crate) async fn catalogue_sync_run(
         sync.cancel.lock().map_err(err)?.take();
         if let Some(result) = result {
             if let Err(error) = result {
+                if error == store::REVOKED {
+                    disconnect(&catalogue, &sync).await?;
+                }
                 if error == drive::REAUTHORIZE {
                     sync.access.lock().await.take();
                     catalogue

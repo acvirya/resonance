@@ -829,7 +829,9 @@ pub(super) fn state_on(db: &Connection) -> Result<State> {
     let ack = ack.as_deref().map(decode::<Ack>).transpose()?;
     let mut peers = Vec::new();
     let mut stmt = db
-        .prepare("SELECT device,progress,digest,at FROM sync_peers ORDER BY at DESC")
+        .prepare("SELECT device,progress,digest,at FROM sync_peers
+          WHERE NOT EXISTS (SELECT 1 FROM sync_files WHERE name GLOB 'resonance-device-revoked-' || device || '-*.json')
+          ORDER BY at DESC")
         .map_err(err)?;
     let mut rows = stmt.query([]).map_err(err)?;
     while let Some(row) = rows.next().map_err(err)? {
@@ -1019,6 +1021,30 @@ pub(super) fn resolve(
         .map_err(err)?;
     tx.commit().map_err(err)
 }
+pub(super) const REVOCATION: &str = "resonance-device-revoked-";
+pub(super) const REVOKED: &str =
+    "This device was removed from Google Drive sync. Local changes are safe.";
+
+pub(super) fn revocation(device: &str, issuer: &str) -> (String, String) {
+    (
+        format!("{REVOCATION}{device}-{issuer}.json"),
+        json!({"device": device, "issuer": issuer}).to_string(),
+    )
+}
+
+pub(super) fn revoked(db: &Connection) -> Result<BTreeSet<String>> {
+    let mut stmt = db
+        .prepare("SELECT substr(name,?1,32) FROM sync_files WHERE name GLOB ?2")
+        .map_err(err)?;
+    stmt.query_map(
+        params![REVOCATION.len() as i64 + 1, format!("{REVOCATION}*")],
+        |row| row.get(0),
+    )
+    .map_err(err)?
+    .collect::<rusqlite::Result<_>>()
+    .map_err(err)
+}
+
 pub(super) const PREFIX: &str = "resonance-catalogue-v1-";
 
 pub(super) fn batch_name(device: &str, seq: i64) -> String {
@@ -1052,7 +1078,7 @@ pub(super) fn history_incomplete(db: &Connection) -> Result<bool> {
 }
 
 pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Result<()> {
-    if body.len() > MAX_BODY || !name.starts_with(PREFIX) {
+    if body.len() > MAX_BODY || !(name.starts_with(PREFIX) || name.starts_with(REVOCATION)) {
         return Err("Invalid catalogue sync file.".into());
     }
     let digest = hash(body.as_bytes());
@@ -1073,7 +1099,7 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
             |row| row.get(0),
         )
         .map_err(err)?;
-    if reused_name {
+    if reused_name && !name.starts_with(REVOCATION) {
         return Err(HISTORY_LOST.into());
     }
     let local_device: String = tx
@@ -1081,7 +1107,25 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
             r.get(0)
         })
         .map_err(err)?;
-    if name.starts_with(&format!("{PREFIX}batch-")) {
+    if let Some(rest) = name.strip_prefix(REVOCATION) {
+        let (device, issuer) = rest
+            .strip_suffix(".json")
+            .and_then(|s| s.split_once('-'))
+            .ok_or("Invalid catalogue sync device removal.")?;
+        if !device_id(device)
+            || !device_id(issuer)
+            || device == issuer
+            || revocation(device, issuer).1 != body
+        {
+            return Err("Invalid catalogue sync device removal.".into());
+        }
+        if device == local_device {
+            return Err(REVOKED.into());
+        }
+        if reused_name {
+            return Ok(());
+        }
+    } else if name.starts_with(&format!("{PREFIX}batch-")) {
         let packet: Packet = decode(body).map_err(|_| "Invalid catalogue sync batch JSON.")?;
         packet.validate()?;
         if name != batch_name(&packet.device, packet.seq) {

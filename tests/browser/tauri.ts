@@ -329,6 +329,10 @@ export async function installTauriFixture(
           async invoke(command: string, args: Record<string, unknown> = {}) {
             calls.push({ command, args });
             switch (command) {
+              case 'catalogue_sync_remove_device':
+                syncStatus.peers = syncStatus.peers.filter((peer: {device: string}) => peer.device !== args.device);
+                persistSync();
+                return null;
               case 'catalogue_sync_status':
                 return structuredClone(syncStatus);
               case 'catalogue_sync_run':

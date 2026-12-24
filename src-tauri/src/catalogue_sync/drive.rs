@@ -233,7 +233,7 @@ impl Remote for Drive {
             ("spaces", "appDataFolder"),
             (
                 "q",
-                "trashed = false and name contains 'resonance-catalogue-'",
+                "trashed = false and (name contains 'resonance-catalogue-' or name contains 'resonance-device-revoked-')",
             ),
             ("fields", "nextPageToken,files(id,name,trashed)"),
             ("pageSize", PAGE_SIZE),
