@@ -17,6 +17,8 @@ pub mod online;
 mod persistence;
 pub mod playback;
 mod profile;
+#[cfg(windows)]
+mod windows_privileges;
 mod recommendation;
 mod recovery_test;
 mod subscriptions;
@@ -31,6 +33,10 @@ fn app_platform() -> &'static str {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if !windows_privileges::allow_startup() {
+        return;
+    }
     let context = tauri::generate_context!();
     #[cfg(feature = "test-tools")]
     let context = {
