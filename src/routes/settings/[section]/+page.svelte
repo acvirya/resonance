@@ -1,10 +1,8 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { isTauri } from '@tauri-apps/api/core';
   import { ArrowLeft } from 'lucide-svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { isTauri, invoke } from '@tauri-apps/api/core';
-  import { detectAppVersion } from '$lib/platform';
   import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
   import GeneralSettings from '$lib/components/settings/GeneralSettings.svelte';
   import StorageSettings from '$lib/components/settings/StorageSettings.svelte';
@@ -15,7 +13,7 @@
   import EventsLog from '$lib/events/EventsLog.svelte';
   import ErrorLog from '$lib/components/settings/ErrorLog.svelte';
   import { settingsSections } from '$lib/components/settings/sections';
-  import { getUiPlatform } from '$lib/platform';
+  import { detectAppVersion, getUiPlatform } from '$lib/platform';
 
   const platform = getUiPlatform();
   const section = $derived(settingsSections.find((entry) =>
