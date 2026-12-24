@@ -6,6 +6,8 @@
   import HomeTracks from '$lib/recommendation/HomeTracks.svelte';
   import LoadMore from '$lib/components/LoadMore.svelte';
 
+  const PAGE_SIZE = 24;
+
   interface Upload { track: Track; channelName: string; publishedAt: number }
   interface News {
     uploads: Upload[];
@@ -20,22 +22,28 @@
   let loading = $state(false);
   let error = $state('');
   let version = 0;
+  let limit = PAGE_SIZE;
 
-  async function refresh(append = false) {
+  async function refresh() {
     const request = ++version;
-    const previous = append ? news?.uploads ?? [] : [];
     loading = true;
     error = '';
     try {
-      const next = await invoke<News>('subscription_news', { offset: previous.length });
+      // A single snapshot keeps the visible pages coherent when uploads or filters change.
+      const next = await invoke<News>('subscription_news', { offset: 0, limit });
       if (request !== version) return;
-      news = { ...next, uploads: [...previous, ...next.uploads] };
+      news = next;
       subscribed = next.subscribed;
     } catch (cause) {
       if (request === version) error = String(cause);
     } finally {
       if (request === version) loading = false;
     }
+  }
+
+  function loadMore() {
+    if (!error) limit += PAGE_SIZE;
+    void refresh();
   }
 
   onMount(() => {
@@ -74,7 +82,7 @@
     </section>
   {/if}
   {#if news?.hasMore}
-    <LoadMore {loading} {error} onclick={() => void refresh(true)} />
+    <LoadMore {loading} {error} onclick={loadMore} />
   {:else if error}
     <p role="status" class="text-sm text-amber-300">{error}</p>
     <button type="button" class="button-secondary" onclick={() => void refresh()}>Retry subscription news</button>

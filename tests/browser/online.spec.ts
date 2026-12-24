@@ -347,3 +347,30 @@ test('subscribes from an artist page and filters Subscription News from Settings
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Subscription News' })).toHaveCount(0);
 });
+
+test('refreshing subscription news keeps all loaded pages in the latest order', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('subscription:UC1234567890123456789012', 'Fixture channel');
+    sessionStorage.setItem('subscription:upload-indices', JSON.stringify(
+      Array.from({ length: 50 }, (_, index) => index + 1),
+    ));
+  });
+  await page.goto('/');
+  const items = page.getByRole('region', { name: 'Subscription News' }).getByRole('listitem');
+  await expect(items).toHaveCount(24);
+  await page.getByRole('button', { name: 'Load more', exact: true }).click();
+  await expect(items).toHaveCount(48);
+
+  await page.evaluate(() => {
+    const key = 'subscription:upload-indices';
+    const indices = JSON.parse(sessionStorage.getItem(key)!);
+    sessionStorage.setItem(key, JSON.stringify([0, ...indices]));
+    (window as Window & { __emitNative: (event: string, payload: null) => void })
+      .__emitNative('subscription-news-updated', null);
+  });
+
+  await expect(items.first()).toContainText('Subscription upload 0');
+  await expect(items).toHaveCount(48);
+  await expect(items.last()).toContainText('Subscription upload 47');
+});

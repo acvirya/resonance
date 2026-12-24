@@ -13,7 +13,7 @@ const DAY: i64 = 86_400_000;
 const WINDOW: i64 = 30 * DAY;
 const COOLDOWN: i64 = 5_000;
 const RETRY: i64 = 30 * 60_000;
-const PAGE_SIZE: usize = 24;
+const PAGE_SIZE: u32 = 24;
 const CHANGE_EVENT: &str = "subscription-news-updated";
 
 #[derive(Default)]
@@ -308,7 +308,12 @@ fn finish_check(
     Ok(changed)
 }
 
-fn news(catalogue: &Catalogue, offset: u32, timestamp: i64) -> Result<NewsPage, String> {
+fn news(
+    catalogue: &Catalogue,
+    offset: u32,
+    limit: u32,
+    timestamp: i64,
+) -> Result<NewsPage, String> {
     let mut db = catalogue.connect()?;
     let tx = db.transaction().map_err(err)?;
     let filters = filters(&tx)?;
@@ -336,7 +341,7 @@ fn news(catalogue: &Catalogue, offset: u32, timestamp: i64) -> Result<NewsPage, 
                 timestamp,
                 filters.min_duration,
                 filters.max_duration,
-                (PAGE_SIZE + 1) as i64,
+                i64::from(limit) + 1,
                 offset
             ],
             |r| {
@@ -351,10 +356,11 @@ fn news(catalogue: &Catalogue, offset: u32, timestamp: i64) -> Result<NewsPage, 
         .map_err(err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(err)?;
-    let has_more = rows.len() > PAGE_SIZE;
+    let limit = limit as usize;
+    let has_more = rows.len() > limit;
     let uploads = rows
         .into_iter()
-        .take(PAGE_SIZE)
+        .take(limit)
         .map(|(json, channel_name, published_at, id)| {
             let track = match catalogue.get_on(&tx, &id)? {
                 Some(track) => track,
@@ -409,9 +415,10 @@ pub(crate) async fn subscription_set(
 pub(crate) async fn subscription_news(
     catalogue: State<'_, Catalogue>,
     offset: u32,
+    limit: Option<u32>,
 ) -> Result<NewsPage, String> {
     catalogue
-        .run(move |catalogue| news(&catalogue, offset, now()))
+        .run(move |catalogue| news(&catalogue, offset, limit.unwrap_or(PAGE_SIZE).max(1), now()))
         .await
 }
 
@@ -524,11 +531,18 @@ mod tests {
         .unwrap();
         let reopened = Catalogue::new(dir.path()).unwrap();
         Subscriptions::install(&reopened).unwrap();
-        let result = news(&reopened, 0, START + COOLDOWN).unwrap();
+        let result = news(&reopened, 0, PAGE_SIZE, START + COOLDOWN).unwrap();
         assert!(result.subscribed && !result.checking && !result.has_more);
         assert_eq!(result.uploads.len(), 2);
         assert_eq!(result.uploads[0].track.title, "eeeeeeeeeee");
         assert_eq!(result.uploads[1].channel_name, "First");
+        let first_page = news(&reopened, 0, 1, START + COOLDOWN).unwrap();
+        assert!(first_page.has_more);
+        assert_eq!(first_page.uploads.len(), 1);
+        assert_eq!(
+            first_page.uploads[0].track.title,
+            result.uploads[0].track.title
+        );
         assert!(
             configure(
                 &db,
@@ -547,10 +561,15 @@ mod tests {
             },
         )
         .unwrap();
-        let filtered = news(&reopened, 0, START + COOLDOWN).unwrap();
+        let filtered = news(&reopened, 0, PAGE_SIZE, START + COOLDOWN).unwrap();
         assert_eq!(filtered.uploads.len(), 1);
         assert_eq!(filtered.uploads[0].track.title, "bbbbbbbbbbb");
-        assert!(news(&cat, 0, START + WINDOW).unwrap().uploads.is_empty());
+        assert!(
+            news(&cat, 0, PAGE_SIZE, START + WINDOW)
+                .unwrap()
+                .uploads
+                .is_empty()
+        );
         assert!(pending(&db, START + DAY - 1).unwrap().is_none());
         assert_eq!(pending(&db, START + DAY).unwrap().unwrap().id, FIRST);
     }
@@ -577,11 +596,16 @@ mod tests {
             .unwrap()
         );
         let timestamp = START + COOLDOWN;
-        assert!(news(&cat, 0, timestamp).unwrap().uploads.is_empty());
+        assert!(
+            news(&cat, 0, PAGE_SIZE, timestamp)
+                .unwrap()
+                .uploads
+                .is_empty()
+        );
         let new = pending(&db, timestamp).unwrap().unwrap();
         assert_ne!(old.generation, new.generation);
         finish_check(&mut db, &new, Err("YouTube HTTP 429".into()), timestamp).unwrap();
-        assert!(news(&cat, 0, timestamp).unwrap().unavailable);
+        assert!(news(&cat, 0, PAGE_SIZE, timestamp).unwrap().unavailable);
         assert!(pending(&db, timestamp + RETRY - 1).unwrap().is_none());
         assert_eq!(pending(&db, timestamp + RETRY).unwrap().unwrap().id, SECOND);
     }

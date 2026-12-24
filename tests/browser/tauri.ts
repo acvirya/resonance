@@ -1199,12 +1199,24 @@ export async function installTauriFixture(
               case 'subscription_news': {
                 const channelName = sessionStorage.getItem('subscription:UC1234567890123456789012');
                 const filters = JSON.parse(sessionStorage.getItem('subscription:filters') ?? '{"minDuration":60,"maxDuration":0}');
+                const indices = JSON.parse(sessionStorage.getItem('subscription:upload-indices') ?? '[]') as number[];
+                const uploads = channelName && filters.minDuration <= 150 && (!filters.maxDuration || filters.maxDuration >= 150)
+                  ? indices.length
+                    ? indices.map((index) => {
+                        const youtubeId = String(index).padStart(11, '0');
+                        return {
+                          track: { ...remote, id: 'youtube:' + youtubeId, youtubeId, title: `Subscription upload ${index}` },
+                          channelName, publishedAt: Date.now() - index,
+                        };
+                      })
+                    : [{ track: { ...remote, title: 'New subscription upload' }, channelName, publishedAt: Date.now() }]
+                  : [];
+                const offset = Number(args.offset ?? 0);
+                const end = offset + Number(args.limit ?? 24);
                 return {
                   subscribed: !!channelName,
-                  uploads: channelName && filters.minDuration <= 150 && (!filters.maxDuration || filters.maxDuration >= 150)
-                    ? [{ track: { ...remote, title: 'New subscription upload' }, channelName, publishedAt: Date.now() }]
-                    : [],
-                  hasMore: false, checking: false, unavailable: false,
+                  uploads: uploads.slice(offset, end),
+                  hasMore: uploads.length > end, checking: false, unavailable: false,
                 };
               }
               case 'subscription_filters':
