@@ -1,8 +1,8 @@
 //! Application update checks share a schedule and a single pending offer.
-#[cfg(desktop)]
-pub mod desktop;
 #[cfg(any(test, target_os = "android"))]
 pub mod android;
+#[cfg(desktop)]
+pub mod desktop;
 
 use serde::Serialize;
 use std::{
