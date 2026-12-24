@@ -9,6 +9,47 @@ fn track(id: &str, title: &str) -> Track {
     serde_json::from_value(serde_json::json!({"id":"legacy","source":"youtube","youtubeId":id,"title":title,"duration":120})).unwrap()
 }
 
+#[test]
+fn retrying_legacy_track_batches_preserves_user_changes_and_imports_unprocessed_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
+    let unfavorited = track("00000000001", "Unfavorited");
+    let removed = track("00000000002", "Removed");
+    let pending = track("00000000003", "Pending");
+    let tombstone = track("00000000004", "Removed before upgrade");
+    let entry = |track: &Track| ImportTrack {
+        track: track.clone(),
+        library: true,
+        favorite: true,
+        recent: None,
+    };
+    db.import_legacy_tracks(vec![entry(&unfavorited), entry(&removed)])
+        .unwrap();
+    db.remember(unfavorited.clone(), "favorite").unwrap();
+    db.remember(tombstone.clone(), "add").unwrap();
+    db.track_batch(vec![removed.clone(), tombstone.clone()], "remove", None)
+        .unwrap();
+
+    db.import_legacy_tracks(vec![
+        entry(&tombstone),
+        entry(&pending),
+        entry(&removed),
+        entry(&unfavorited),
+    ])
+    .unwrap();
+
+    let load = |track: &Track| {
+        db.get(track.youtube_id.as_deref().unwrap())
+            .unwrap()
+            .unwrap()
+    };
+    assert!(load(&unfavorited).in_library);
+    assert_eq!(load(&unfavorited).is_favorite, Some(false));
+    assert!(!load(&removed).in_library);
+    assert!(!load(&tombstone).in_library);
+    assert_eq!(load(&pending).is_favorite, Some(true));
+}
+
 #[tokio::test]
 async fn automatic_download_pins_cached_audio_after_adding_to_collections() {
     let dir = tempfile::tempdir().unwrap();

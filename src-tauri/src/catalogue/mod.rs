@@ -574,6 +574,14 @@ impl Catalogue {
         Ok(())
     }
     pub fn import(&self, tracks: Vec<ImportTrack>) -> Result<()> {
+        self.import_tracks(tracks, false)
+    }
+
+    pub fn import_legacy_tracks(&self, tracks: Vec<ImportTrack>) -> Result<()> {
+        self.import_tracks(tracks, true)
+    }
+
+    fn import_tracks(&self, tracks: Vec<ImportTrack>, legacy: bool) -> Result<()> {
         if tracks.len() > 250 {
             return Err("The migration batch is too large".into());
         }
@@ -581,16 +589,64 @@ impl Catalogue {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
+        if legacy && Self::legacy_migration_is_complete(&tx)? {
+            return Ok(());
+        }
         crate::event_log::begin(&tx, "Migrate Collections and Favorites", "automatic")?;
         for item in tracks {
             let Ok(track) = canonical(legacy_metadata(item.track)) else {
                 continue;
             };
+            if legacy {
+                let id = track.youtube_id.as_deref().unwrap();
+                let recorded = tx
+                    .execute(
+                        "INSERT OR IGNORE INTO settings(key,value) VALUES(?1,'complete')",
+                        [format!("migration-v2-track:{id}")],
+                    )
+                    .map_err(err)?;
+                if recorded == 0
+                    || tx
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM tracks WHERE youtube_id=?1 AND removed=1)",
+                            [id],
+                            |row| row.get::<_, bool>(0),
+                        )
+                        .map_err(err)?
+                {
+                    continue;
+                }
+            }
             let track = Self::upsert(&tx, track, false)?;
             tx.execute("UPDATE tracks SET in_library=MAX(in_library,?2),favorite=MAX(favorite,?3),recent=MAX(recent,?4),added=CASE WHEN added=0 THEN ?5 ELSE added END WHERE youtube_id=?1",
               params![track.youtube_id,item.library || item.favorite,item.favorite,item.recent.unwrap_or(0),now()]).map_err(err)?;
         }
         crate::event_log::finish(&tx)?;
+        tx.commit().map_err(err)
+    }
+
+    fn legacy_migration_is_complete(db: &Connection) -> Result<bool> {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE key='migration-v2')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)
+    }
+
+    fn complete_legacy_migration(&self) -> Result<()> {
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(err)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO settings(key,value) VALUES('migration-v2','complete')",
+            [],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "DELETE FROM settings WHERE key GLOB 'migration-v2-track:*'",
+            [],
+        )
+        .map_err(err)?;
         tx.commit().map_err(err)
     }
     pub fn get(&self, id: &str) -> Result<Option<Track>> {

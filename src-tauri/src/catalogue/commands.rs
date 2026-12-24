@@ -53,7 +53,7 @@ pub async fn library_import(
     state: tauri::State<'_, Catalogue>,
     tracks: Vec<ImportTrack>,
 ) -> Result<()> {
-    state.run(move |db| db.import(tracks)).await
+    state.run(move |db| db.import_legacy_tracks(tracks)).await
 }
 #[tauri::command]
 pub async fn library_tracks(
@@ -154,20 +154,11 @@ pub async fn library_migration(
             if complete.is_none() {
                 db.migrate_legacy_cache(&old_cache)?;
             }
-            let db = db.connect()?;
             if complete == Some(true) {
-                db.execute(
-                    "INSERT OR IGNORE INTO settings(key,value) VALUES('migration-v2','complete')",
-                    [],
-                )
-                .map_err(err)?;
+                db.complete_legacy_migration()?;
+                return Ok(true);
             }
-            db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM settings WHERE key='migration-v2')",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(err)
+            Catalogue::legacy_migration_is_complete(&db.connect()?)
         })
         .await
 }
