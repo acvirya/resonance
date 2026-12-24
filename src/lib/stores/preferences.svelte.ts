@@ -147,14 +147,14 @@ export class PreferencesStore {
     };
     if (JSON.stringify(next) === JSON.stringify(this.value)) return;
     const previous = this.value;
+    save('preferences', next);
+    this.value = next;
     undo.record('Change settings', () => {
       // Bulk transfer consent only changes from the dedicated Settings control.
       const restored = { ...previous, automaticDownload: this.value.automaticDownload };
       save('preferences', restored);
       this.value = restored;
     });
-    save('preferences', next);
-    this.value = next;
   }
 }
 function savedLanguage(value: unknown, fallback: string): string {

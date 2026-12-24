@@ -1,8 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { PreferencesStore } from './preferences.svelte';
 import { invoke } from '@tauri-apps/api/core';
+import { undo } from './undo.svelte';
 vi.mock('@tauri-apps/api/path', () => ({ downloadDir: vi.fn(async () => '/os/downloads') }));
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  undo.entries = [];
+});
 it('persists sorting, close behavior and optional bounded cache', async () => {
   const store = new PreferencesStore();
   store.restore();
@@ -44,6 +48,22 @@ it('recovers invalid individual preferences without losing valid ones', () => {
     closeBehavior: 'tray',
     automaticDownload: 'off',
   });
+});
+
+it('only records Undo after the settings were persisted', () => {
+  const store = new PreferencesStore();
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError');
+  });
+  try {
+    expect(() => store.update({ closeBehavior: 'quit' })).toThrow('Storage full');
+    expect(store.value.closeBehavior).toBe('tray');
+    expect(undo.entries).toHaveLength(0);
+    store.update({ closeBehavior: 'quit' });
+    expect(undo.latest?.label).toBe('Change settings');
+  } finally {
+    write.mockRestore();
+  }
 });
 it('persists consent only from the dedicated automatic-download setting', () => {
   const store = new PreferencesStore();
