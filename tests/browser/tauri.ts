@@ -1004,6 +1004,10 @@ export async function installTauriFixture(
                   ]),
                 );
               case 'playlist_mutate': {
+                if (sessionStorage.getItem('fixture:reject-playlist-mutation') === args.action) {
+                  sessionStorage.removeItem('fixture:reject-playlist-mutation');
+                  throw new Error('Fixture playlist write failed');
+                }
                 const p = db.playlists.find((p: any) => p.id === args.id);
                 switch (args.action) {
                   case 'create':

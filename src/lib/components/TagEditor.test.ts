@@ -22,7 +22,7 @@ it('saves a typed edit over IPC and closes only after success', async () => {
   };
   editor.track = track;
   playlists.items = [];
-  const playlistId = playlists.create('Tags');
+  const playlistId = await playlists.create('Tags');
   await playlists.changeTracks([track], 'playlist-add', playlistId);
   library.recordPlay(track);
   vi.mocked(invoke).mockResolvedValue({ ...track, title: 'New' });

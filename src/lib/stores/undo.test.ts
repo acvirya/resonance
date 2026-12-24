@@ -58,8 +58,8 @@ it('restores persisted preferences and playlist data, without recording playback
   restored.restore();
   expect(restored.value.cacheGB).toBe(5);
   const playlists = new PlaylistStore();
-  const id = playlists.create('Original');
-  playlists.rename(id, 'New');
+  const id = await playlists.create('Original');
+  await playlists.rename(id, 'New');
   playlists.remove(id);
   await undo.undo();
   expect(playlists.items[0].name).toBe('New');

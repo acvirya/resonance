@@ -6,11 +6,11 @@ const track = { id: '1', title: 'One', source: 'local' as const, duration: 5 };
 beforeEach(() => localStorage.clear());
 it('persists playlist edits and prevents duplicate tracks', async () => {
   const store = new PlaylistStore();
-  expect(() => store.create(' ')).toThrow();
-  const id = store.create(' Road ');
+  await expect(store.create(' ')).rejects.toThrow();
+  const id = await store.create(' Road ');
   await store.changeTracks([track], 'playlist-add', id);
   await store.changeTracks([track], 'playlist-add', id);
-  store.rename(id, 'Travel');
+  await store.rename(id, 'Travel');
   const restored = new PlaylistStore();
   restored.restore();
   expect(restored.items[0]).toMatchObject({ name: 'Travel', tracks: [track] });
@@ -38,8 +38,8 @@ it('keeps the playlist and Undo history intact when the local write fails', asyn
 
 it('persists pins and cover overrides, and toggles exact membership independently', async () => {
   const store = new PlaylistStore();
-  const a = store.create('A'),
-    b = store.create('B');
+  const a = await store.create('A');
+  const b = await store.create('B');
   await store.changeTracks([track], 'playlist-add', a);
   await store.changeTracks([track], 'playlist-add', b);
   await store.changeTracks([track], 'playlist-remove', a);

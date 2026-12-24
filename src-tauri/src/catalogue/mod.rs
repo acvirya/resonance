@@ -877,7 +877,10 @@ pub struct PlaylistSummary {
 }
 impl Catalogue {
     pub fn playlist_catalogue(&self) -> Result<Vec<PlaylistSummary>> {
-        let db = self.connect()?;
+        Self::playlist_catalogue_on(&self.connect()?)
+    }
+
+    fn playlist_catalogue_on(db: &Connection) -> Result<Vec<PlaylistSummary>> {
         let mut statement=db.prepare("SELECT p.id,p.name,p.pinned,p.cover,count(t.youtube_id),COALESCE(sum(t.duration),0),
           (SELECT t2.json FROM playlist_tracks r2 JOIN tracks t2 USING(youtube_id) WHERE r2.playlist_id=p.id AND json_extract(t2.json,'$.coverUrl') IS NOT NULL ORDER BY r2.position LIMIT 1)
           FROM playlists p LEFT JOIN playlist_tracks r ON r.playlist_id=p.id LEFT JOIN tracks t USING(youtube_id) GROUP BY p.id ORDER BY p.rowid").map_err(err)?;
@@ -916,7 +919,7 @@ impl Catalogue {
         action: &str,
         name: Option<String>,
         cover: Option<serde_json::Value>,
-    ) -> Result<()> {
+    ) -> Result<Vec<PlaylistSummary>> {
         let mut db = self.connect()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -977,7 +980,9 @@ impl Catalogue {
             _ => return Err("Invalid playlist action".into()),
         }
         crate::history::finish(&tx)?;
-        tx.commit().map_err(err)
+        let summary = Self::playlist_catalogue_on(&tx)?;
+        tx.commit().map_err(err)?;
+        Ok(summary)
     }
 }
 #[derive(Clone, Serialize, Deserialize)]

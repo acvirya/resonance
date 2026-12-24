@@ -21,10 +21,7 @@ pub async fn playlist_mutate(
     cover: Option<serde_json::Value>,
 ) -> Result<Vec<PlaylistSummary>> {
     state
-        .run(move |db| {
-            db.playlist_mutate(&id, &action, name, cover)?;
-            db.playlist_catalogue()
-        })
+        .run(move |db| db.playlist_mutate(&id, &action, name, cover))
         .await
 }
 #[tauri::command]

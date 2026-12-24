@@ -29,12 +29,13 @@ it('finishes a pending summary read before publishing a newer playlist mutation'
     return [];
   });
   const initial = store.hydrate();
-  store.rename('mix', 'Renamed');
+  const rename = store.rename('mix', 'Renamed');
   const membership = store.containingPlaylists([song]);
   await vi.waitFor(() => expect(finish).toBeDefined());
   expect(invoke).toHaveBeenCalledTimes(1);
   finish([{ ...updated, name: 'Old' }]);
   await initial;
+  await rename;
   expect(await membership).toEqual(new Set(['mix']));
   expect(store.items).toEqual([updated]);
 });

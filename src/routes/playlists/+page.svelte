@@ -11,17 +11,22 @@
   const view = pageMemory.get('/playlists');
   $effect(() => pageMemory.save(view));
   let name = $state('');
+  let creating = $state(false);
   const filtered = $derived(
     playlists.items.filter((p) =>
       p.name.toLocaleLowerCase().includes(view.search.trim().toLocaleLowerCase()),
     ),
   );
-  function create() {
+  async function create() {
+    if (creating) return;
+    creating = true;
     try {
-      playlists.create(name);
+      await playlists.create(name);
       name = '';
     } catch (error) {
       toasts.show(error);
+    } finally {
+      creating = false;
     }
   }
 </script>
@@ -38,7 +43,7 @@
     class="flex flex-col gap-3 sm:flex-row"
     onsubmit={(e) => {
       e.preventDefault();
-      create();
+      void create();
     }}
   >
     <input
@@ -47,9 +52,10 @@
       placeholder="New playlist name"
       bind:value={name}
       required
+      disabled={creating}
       maxlength="200"
     />
-    <button class="button-primary"><Plus class="h-4 w-4" />New Playlist</button>
+    <button class="button-primary" disabled={creating}><Plus class="h-4 w-4" />New Playlist</button>
   </form>
   <div class="space-y-2" aria-label="Playlist collection">
     {#each filtered as playlist (playlist.id)}

@@ -130,12 +130,14 @@
         aria-label="Rename playlist"
         value={playlist.name}
         maxlength="200"
-        onchange={(e) => {
+        onchange={async (e) => {
+          const input = e.currentTarget;
+          const name = input.value;
           try {
-            playlists.rename(playlist.id, e.currentTarget.value);
+            await playlists.rename(playlist.id, name);
           } catch (error) {
             toasts.show(error);
-            e.currentTarget.value = playlist.name;
+            if (input.value === name) input.value = playlist.name;
           }
         }}
       /></label

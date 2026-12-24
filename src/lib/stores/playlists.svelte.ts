@@ -83,18 +83,12 @@ export class PlaylistStore {
     this.items = items;
     this.revision++;
   }
-  private mutate(id: string, action: string, args: Record<string, unknown> = {}): void {
-    void this.serialize(async () => {
-      try {
-        this.items = await invoke<Playlist[]>('playlist_mutate', { id, action, ...args });
-        this.revision++;
-      } catch (error) {
-        toasts.show(error);
-        await this.readSummaries();
-        return;
-      }
+  private mutate(id: string, action: string, args: Record<string, unknown> = {}): Promise<void> {
+    return this.serialize(async () => {
+      this.items = await invoke<Playlist[]>('playlist_mutate', { id, action, ...args });
+      this.revision++;
       await undo.refresh();
-    }).catch((error) => toasts.show(error));
+    });
   }
   async refreshAfterRemoval(track: Track): Promise<void> {
     if (isTauri()) await this.hydrate();
@@ -168,32 +162,29 @@ export class PlaylistStore {
       toasts.show(error);
     }
   }
-  create(name: string): string {
-    if (!name.trim()) throw new Error('Enter a playlist name.');
+  async create(name: string): Promise<string> {
+    name = name.trim();
+    if (!name) throw new Error('Enter a playlist name.');
     const id = crypto.randomUUID();
-    if (isTauri()) {
-      this.items = [
-        ...this.items,
-        { id, name: name.trim(), tracks: [], trackCount: 0, totalDuration: 0 },
-      ];
-      this.mutate(id, 'create', { name: name.trim() });
-    } else this.commit([...this.items, { id, name: name.trim(), tracks: [] }], 'Create playlist');
+    if (isTauri()) await this.mutate(id, 'create', { name });
+    else this.commit([...this.items, { id, name, tracks: [] }], 'Create playlist');
     return id;
   }
-  rename(id: string, name: string): void {
-    if (!name.trim()) throw new Error('Enter a playlist name.');
+  async rename(id: string, name: string): Promise<void> {
+    name = name.trim();
+    if (!name) throw new Error('Enter a playlist name.');
     if (isTauri()) {
-      this.mutate(id, 'rename', { name: name.trim() });
+      await this.mutate(id, 'rename', { name });
       return;
     }
     this.commit(
-      this.items.map((p) => (p.id === id ? { ...p, name: name.trim() } : p)),
+      this.items.map((p) => (p.id === id ? { ...p, name } : p)),
       'Rename playlist',
     );
   }
   remove(id: string): void {
     if (isTauri()) {
-      this.mutate(id, 'delete');
+      void this.mutate(id, 'delete').catch((error) => toasts.show(error));
       return;
     }
     this.commit(
@@ -203,7 +194,7 @@ export class PlaylistStore {
   }
   pin(id: string): void {
     if (isTauri()) {
-      this.mutate(id, 'pin');
+      void this.mutate(id, 'pin').catch((error) => toasts.show(error));
       return;
     }
     this.commit(
@@ -219,7 +210,7 @@ export class PlaylistStore {
     )
       throw new Error('Invalid playlist artwork.');
     if (isTauri()) {
-      this.mutate(id, 'cover', { cover });
+      void this.mutate(id, 'cover', { cover }).catch((error) => toasts.show(error));
       return;
     }
     this.commit(

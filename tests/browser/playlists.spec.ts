@@ -1,5 +1,31 @@
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
+
+test('keeps the creation draft and restores the saved name when playlist writes fail', async ({
+  page,
+}) => {
+  await installTauriFixture(page);
+  await page.goto('/playlists');
+  await page.evaluate(() => sessionStorage.setItem('fixture:reject-playlist-mutation', 'create'));
+  const draft = page.getByRole('textbox', { name: 'Playlist name', exact: true });
+  const create = page.getByRole('button', { name: 'New Playlist', exact: true });
+  const playlist = page.getByRole('link', { name: 'Open Retained draft', exact: true });
+  await draft.fill('Retained draft');
+  await create.click();
+  await expect(page.getByText('Fixture playlist write failed', { exact: true })).toBeVisible();
+  await expect(draft).toHaveValue('Retained draft');
+  await expect(playlist).toHaveCount(0);
+  await create.click();
+  await expect(draft).toHaveValue('');
+  await playlist.click();
+
+  await page.evaluate(() => sessionStorage.setItem('fixture:reject-playlist-mutation', 'rename'));
+  const rename = page.getByRole('textbox', { name: 'Rename playlist', exact: true });
+  await rename.fill('Rejected name');
+  await rename.blur();
+  await expect(rename).toHaveValue('Retained draft');
+});
+
 for (const width of [320, 375, 768, 1024, 1920]) {
   test(`nested playlist picker handles 100 playlists within ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
