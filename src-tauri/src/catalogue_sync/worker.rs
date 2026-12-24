@@ -19,7 +19,7 @@ pub(super) struct Counts {
     #[serde(skip)]
     pub has_batches: bool,
     #[serde(skip)]
-    pub revoked: std::collections::BTreeSet<String>,
+    pub removals: std::collections::BTreeMap<String, Vec<String>>,
     pub tracks: i64,
     pub favorites: i64,
     pub playlists: i64,
@@ -28,7 +28,7 @@ pub(super) struct Counts {
 
 pub(super) fn counts(catalogue: &Catalogue) -> Result<Counts> {
     let db = catalogue.connect()?;
-    let revoked = store::revoked(&db)?;
+    let removals = store::pending_removals(&db)?;
     db.query_row(
         "SELECT (SELECT count(*) FROM tracks WHERE in_library=1),
           (SELECT count(*) FROM tracks WHERE in_library=1 AND favorite=1),
@@ -39,7 +39,7 @@ pub(super) fn counts(catalogue: &Catalogue) -> Result<Counts> {
         |r| {
             Ok(Counts {
                 has_batches: r.get(4)?,
-                revoked,
+                removals,
                 tracks: r.get(0)?,
                 favorites: r.get(1)?,
                 playlists: r.get(2)?,
@@ -76,7 +76,10 @@ pub(super) async fn verify_anchor(catalogue: &Catalogue, remote: &impl Remote) -
 }
 
 fn sync_file(name: &str) -> Result<bool> {
-    if name.starts_with(store::PREFIX) || name.starts_with(store::REVOCATION) {
+    if name.starts_with(store::PREFIX)
+        || name.starts_with(store::REVOCATION)
+        || name.starts_with(store::RECONNECTED)
+    {
         Ok(true)
     } else if name.starts_with("resonance-catalogue-") {
         Err("Google Drive contains a catalogue sync format that requires a newer Resonance version.".into())
@@ -378,6 +381,15 @@ pub(super) async fn remove_device(
         .await
 }
 
+pub(super) async fn confirm_reconnection(remote: &impl Remote, requests: &[String]) -> Result<()> {
+    for request in requests {
+        let (name, body) = store::reconnect_receipt(request)?;
+        let id = remote.reserve().await?;
+        remote.create(&id, &name, &body).await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn exchange(
     catalogue: &Catalogue,
     remote: &impl Remote,
@@ -403,6 +415,11 @@ pub(super) async fn exchange(
         let complete = catalogue
             .run(move |cat| {
                 let db = cat.connect()?;
+                // Check after the entire pull: the receipt can arrive before or after its request.
+                let device: String = db.query_row("SELECT device FROM sync_state WHERE row=1", [], |row| row.get(0)).map_err(err)?;
+                if store::pending_removals(&db)?.contains_key(&device) {
+                    return Err(store::REVOKED.into());
+                }
                 store::verify_published_ack(&db)?;
                 let affected: i64 = db
                     .query_row(
@@ -698,7 +715,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn removed_offline_device_cannot_upload_or_reconnect() {
+    async fn removed_offline_device_must_confirm_reconnection_before_uploading() {
         let drive = TestDrive::default();
         let left = tempfile::tempdir().unwrap();
         let right = tempfile::tempdir().unwrap();
@@ -719,7 +736,8 @@ mod tests {
                 .peers
                 .is_empty()
         );
-        assert!(preview(&drive, |_| {}).await.unwrap().revoked.contains(&id));
+        let cloud = preview(&drive, |_| {}).await.unwrap();
+        assert_eq!(cloud.removals[&id].len(), 1);
         let before = drive.files_named("batch-");
         b.connect()
             .unwrap()
@@ -733,6 +751,37 @@ mod tests {
         );
         assert_eq!(drive.files_named("batch-"), before);
         assert!(store::state_on(&b.connect().unwrap()).unwrap().pending > 0);
+
+        confirm_reconnection(&drive, &cloud.removals[&id])
+            .await
+            .unwrap();
+        store::connect(&b, "same-account", false).unwrap();
+        for device in [&b, &a, &b] {
+            exchange(device, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+        }
+        let state = store::state_on(&a.connect().unwrap()).unwrap();
+        assert_eq!(state.peers[0].device, id);
+        assert_eq!(counts(&a).unwrap().favorites, 1);
+        assert!(
+            !preview(&drive, |_| {})
+                .await
+                .unwrap()
+                .removals
+                .contains_key(&id)
+        );
+
+        remove_device(&a, &drive, &id).await.unwrap();
+        assert_eq!(
+            exchange(&b, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap_err(),
+            store::REVOKED
+        );
+        let second = preview(&drive, |_| {}).await.unwrap();
+        assert_eq!(second.removals[&id].len(), 1);
+        assert_ne!(second.removals[&id], cloud.removals[&id]);
     }
 
     #[tokio::test]

@@ -31,6 +31,10 @@ Build desktop debug membaca konfigurasi pilot tadi. Build desktop juga menerima 
 3. Hubungkan perangkat kedua dengan akun yang sama. Setelah keduanya mengirim konfirmasi pada revisi yang sama, panel **Devices** menampilkan **Same catalogue**. Pembaruan tanpa intervensi berlangsung ketika Resonance aktif, termasuk saat aplikasi kembali ke latar depan atau perangkat tersambung kembali. **Sync now** menjalankan pertukaran segera.
 4. Buka **Metadata conflicts** untuk memilih nilai ketika dua edit manual menyentuh field yang sama. Jika panel melaporkan masalah riwayat, **Recheck Drive history** memindai ulang folder tanpa menghapus katalog atau perubahan lokal.
 
+**Remove device** memutus sinkronisasi perangkat tujuan satu kali, saat perangkat itu melakukan sinkronisasi berikutnya. Perangkat menyimpan katalog dan edit lokalnya. Untuk menyambung kembali, pengguna masuk dengan akun Google yang sama dan mengonfirmasi penggabungan. Perbarui kedua perangkat agar keduanya mengenali konfirmasi ini.
+
+Setiap permintaan pemutusan memiliki ID tersendiri. Konfirmasi sambung ulang mencatat permintaan yang ada saat pratinjau. Perintah baru yang datang setelah pratinjau tetap berlaku. Perangkat lain membaca kedua jenis catatan dari Drive dan menampilkan kembali perangkat setelah semua permintaan untuknya sudah dikonfirmasi.
+
 ## Alur data
 
 1. Trigger Catalogue mencatat entitas yang berubah di `sync_dirty` dalam transaksi domain yang sama. Worker membaca penanda itu, membuat nomor urut per instalasi dan batch `sync_outbox`, lalu menyimpan hasil dalam satu transaksi. Outbox berdiri sendiri dari Events History. Penerapan dari Drive tidak menghasilkan event interaksi atau upload balik.

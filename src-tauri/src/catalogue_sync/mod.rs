@@ -34,6 +34,7 @@ fn err(error: impl std::fmt::Display) -> String {
 }
 
 struct PreviewSession {
+    removals: Vec<String>,
     rebuild: bool,
     account: String,
     auth: auth::Session,
@@ -201,12 +202,14 @@ pub(crate) async fn catalogue_sync_preview(
         let _ = progress.send(event);
     })
     .await?;
-    if cloud.revoked.contains(&state.device) {
-        disconnect(&catalogue, &sync).await?;
-        return Err(store::REVOKED.into());
-    }
+    let removals = cloud
+        .removals
+        .get(&state.device)
+        .cloned()
+        .unwrap_or_default();
     let rebuild = local.has_batches && !cloud.has_batches;
     sync.preview.lock().await.replace(PreviewSession {
+        removals,
         rebuild,
         account,
         auth: grant,
@@ -237,6 +240,7 @@ pub(crate) async fn catalogue_sync_confirm(
         .filter(|preview| preview.expires > Instant::now())
         .ok_or("The Google Drive preview expired. Connect again to review the merge.")?;
     let PreviewSession {
+        removals,
         account,
         auth,
         rebuild,
@@ -261,12 +265,17 @@ pub(crate) async fn catalogue_sync_confirm(
         .await;
     if let Err(error) = backup {
         sync.preview.lock().await.replace(PreviewSession {
+            removals,
             rebuild,
             account,
             auth,
             expires: Instant::now() + Duration::from_secs(300),
         });
         return Err(error);
+    }
+    if !removals.is_empty() {
+        let remote = drive::Drive::new(sync.client.clone(), auth.access.clone());
+        worker::confirm_reconnection(&remote, &removals).await?;
     }
     let access = auth::persist(catalogue.root().to_owned(), auth).await?;
     catalogue

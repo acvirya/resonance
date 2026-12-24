@@ -828,13 +828,19 @@ pub(super) fn state_on(db: &Connection) -> Result<State> {
         .map_err(err)?;
     let ack = ack.as_deref().map(decode::<Ack>).transpose()?;
     let mut peers = Vec::new();
+    let removals = pending_removals(db)?;
     let mut stmt = db
-        .prepare("SELECT device,progress,digest,at FROM sync_peers
-          WHERE NOT EXISTS (SELECT 1 FROM sync_files WHERE name GLOB 'resonance-device-revoked-' || device || '-*.json')
-          ORDER BY at DESC")
+        .prepare(
+            "SELECT device,progress,digest,at FROM sync_peers
+          ORDER BY at DESC",
+        )
         .map_err(err)?;
     let mut rows = stmt.query([]).map_err(err)?;
     while let Some(row) = rows.next().map_err(err)? {
+        let peer: String = row.get(0).map_err(err)?;
+        if removals.contains_key(&peer) {
+            continue;
+        }
         let peer_progress = decode(&row.get::<_, String>(1).map_err(err)?)?;
         let digest = row.get::<_, String>(2).map_err(err)?;
         let matches = ack
@@ -843,7 +849,7 @@ pub(super) fn state_on(db: &Connection) -> Result<State> {
             .map(|ack| ack.digest == digest)
             .filter(|matches| !matches || pending == 0 && waiting == 0);
         peers.push(Peer {
-            device: row.get(0).map_err(err)?,
+            device: peer,
             progress: peer_progress,
             matches,
             at: row.get(3).map_err(err)?,
@@ -1025,24 +1031,69 @@ pub(super) const REVOCATION: &str = "resonance-device-revoked-";
 pub(super) const REVOKED: &str =
     "This device was removed from Google Drive sync. Local changes are safe.";
 
+pub(super) const RECONNECTED: &str = "resonance-device-reconnected-";
+
 pub(super) fn revocation(device: &str, issuer: &str) -> (String, String) {
-    (
-        format!("{REVOCATION}{device}-{issuer}.json"),
-        json!({"device": device, "issuer": issuer}).to_string(),
-    )
+    let request = uuid::Uuid::new_v4().simple();
+    let key = format!("{device}-{issuer}-{request}.json");
+    (format!("{REVOCATION}{key}"), device_message(device, issuer))
 }
 
-pub(super) fn revoked(db: &Connection) -> Result<BTreeSet<String>> {
+fn device_message(device: &str, issuer: &str) -> String {
+    json!({"device": device, "issuer": issuer}).to_string()
+}
+
+// Match immutable requests with explicit reconnect receipts independently of Drive listing order.
+// The original device-issuer filename remains a valid request key for older installations.
+pub(super) fn pending_removals(db: &Connection) -> Result<BTreeMap<String, Vec<String>>> {
     let mut stmt = db
-        .prepare("SELECT substr(name,?1,32) FROM sync_files WHERE name GLOB ?2")
+        .prepare("SELECT name FROM sync_files WHERE name GLOB 'resonance-device-*'")
         .map_err(err)?;
-    stmt.query_map(
-        params![REVOCATION.len() as i64 + 1, format!("{REVOCATION}*")],
-        |row| row.get(0),
-    )
-    .map_err(err)?
-    .collect::<rusqlite::Result<_>>()
-    .map_err(err)
+    let names: BTreeSet<String> = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)?;
+    let mut pending = BTreeMap::<String, Vec<String>>::new();
+    for name in &names {
+        if let Some(key) = name.strip_prefix(REVOCATION)
+            && !names.contains(&format!("{RECONNECTED}{key}"))
+        {
+            let (device, _) = key
+                .split_once('-')
+                .ok_or("Invalid catalogue sync device removal.")?;
+            pending
+                .entry(device.to_owned())
+                .or_default()
+                .push(key.to_owned());
+        }
+    }
+    Ok(pending)
+}
+
+pub(super) fn reconnect_receipt(key: &str) -> Result<(String, String)> {
+    let (device, issuer) = removal_ids(key)?;
+    Ok((
+        format!("{RECONNECTED}{key}"),
+        device_message(device, issuer),
+    ))
+}
+
+fn removal_ids(key: &str) -> Result<(&str, &str)> {
+    let invalid = "Invalid catalogue sync device removal.";
+    let (device, rest) = key
+        .strip_suffix(".json")
+        .and_then(|s| s.split_once('-'))
+        .ok_or(invalid)?;
+    let (issuer, request) = rest.split_once('-').unwrap_or((rest, ""));
+    if !device_id(device)
+        || !device_id(issuer)
+        || device == issuer
+        || (rest != issuer && !device_id(request))
+    {
+        return Err(invalid.into());
+    }
+    Ok((device, issuer))
 }
 
 pub(super) const PREFIX: &str = "resonance-catalogue-v1-";
@@ -1078,7 +1129,10 @@ pub(super) fn history_incomplete(db: &Connection) -> Result<bool> {
 }
 
 pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Result<()> {
-    if body.len() > MAX_BODY || !(name.starts_with(PREFIX) || name.starts_with(REVOCATION)) {
+    let device_key = name
+        .strip_prefix(REVOCATION)
+        .or_else(|| name.strip_prefix(RECONNECTED));
+    if body.len() > MAX_BODY || !(name.starts_with(PREFIX) || device_key.is_some()) {
         return Err("Invalid catalogue sync file.".into());
     }
     let digest = hash(body.as_bytes());
@@ -1099,7 +1153,7 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
             |row| row.get(0),
         )
         .map_err(err)?;
-    if reused_name && !name.starts_with(REVOCATION) {
+    if reused_name && device_key.is_none() {
         return Err(HISTORY_LOST.into());
     }
     let local_device: String = tx
@@ -1107,20 +1161,10 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
             r.get(0)
         })
         .map_err(err)?;
-    if let Some(rest) = name.strip_prefix(REVOCATION) {
-        let (device, issuer) = rest
-            .strip_suffix(".json")
-            .and_then(|s| s.split_once('-'))
-            .ok_or("Invalid catalogue sync device removal.")?;
-        if !device_id(device)
-            || !device_id(issuer)
-            || device == issuer
-            || revocation(device, issuer).1 != body
-        {
+    if let Some(key) = device_key {
+        let (device, issuer) = removal_ids(key)?;
+        if device_message(device, issuer) != body {
             return Err("Invalid catalogue sync device removal.".into());
-        }
-        if device == local_device {
-            return Err(REVOKED.into());
         }
         if reused_name {
             return Ok(());
@@ -1215,6 +1259,28 @@ pub(super) mod tests {
         let root = std::env::temp_dir().join(format!("resonance-sync-{}", uuid::Uuid::new_v4()));
         let catalogue = Catalogue::new(&root).unwrap();
         (root, catalogue)
+    }
+
+    #[test]
+    fn legacy_removal_is_consumed_once_even_when_receipt_arrives_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(dir.path()).unwrap();
+        let mut db = catalogue.connect().unwrap();
+        let device = state_on(&db).unwrap().device;
+        let issuer = "a".repeat(32);
+        let key = format!("{device}-{issuer}.json");
+        let (receipt, body) = reconnect_receipt(&key).unwrap();
+        let name = format!("{REVOCATION}{key}");
+        stage(&mut db, "receipt", &receipt, &body).unwrap();
+        stage(&mut db, "request", &name, &body).unwrap();
+        stage(&mut db, "duplicate", &name, &body).unwrap();
+        assert!(pending_removals(&db).unwrap().is_empty());
+
+        let (new_name, new_body) = revocation(&device, &issuer);
+        stage(&mut db, "another", &new_name, &new_body).unwrap();
+        assert_eq!(pending_removals(&db).unwrap()[&device].len(), 1);
+        assert!(stage(&mut db, "wrong", &receipt, "{}").is_err());
+        assert!(reconnect_receipt(&format!("{device}-{issuer}-bad.json")).is_err());
     }
 
     fn export(catalogue: &Catalogue) -> Vec<(String, String, String)> {

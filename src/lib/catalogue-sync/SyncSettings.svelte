@@ -248,7 +248,7 @@
 {#if removing}
   <Modal title="Remove device?" onclose={() => removing = undefined} {busy}>
     <p class="text-sm text-zinc-300">Device {removing.slice(0, 8)} will disconnect from this Google account
-      on its next sync. It keeps its local catalogue. Update both devices before removing one.</p>
+      on its next sync. It keeps its local catalogue and can reconnect to the same account. Update both devices first.</p>
     <div class="mt-4 flex justify-end gap-2">
       <button type="button" class="button-secondary" disabled={busy} data-initial-focus onclick={() => removing = undefined}>Cancel</button>
       <button type="button" class="button-secondary text-red-300" disabled={busy}

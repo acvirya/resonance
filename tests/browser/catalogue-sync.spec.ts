@@ -67,6 +67,7 @@ test('previews both catalogues before enabling Google Drive sync and resolves me
   const remove = page.getByRole('button', { name: 'Remove device a0123456' });
   await remove.click();
   const dialog = page.getByRole('dialog', { name: 'Remove device?' });
+  await expect(dialog).toContainText('can reconnect to the same account');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await remove.click();
   await dialog.getByRole('button', { name: 'Remove device' }).click();
