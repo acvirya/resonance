@@ -9,7 +9,11 @@
   import { preferences } from '$lib/stores/preferences.svelte';
   import type { HomeTrack } from './home.svelte';
 
-  let { title, items, footer }: { title: string; items: HomeTrack[]; footer?: Snippet } = $props();
+  import { getUiPlatform } from '$lib/platform';
+  import { formatTime } from '$lib/format-duration';
+
+  const desktop = getUiPlatform() === 'desktop';
+  let { title, items, footer, subscription = false }: { subscription?: boolean; title: string; items: HomeTrack[]; footer?: Snippet } = $props();
   const id = $props.id();
 </script>
 
@@ -35,8 +39,13 @@
                 <span class="block truncate text-xs text-zinc-400">{reason ?? (current.artist || 'Unknown Artist')}</span>
               </span>
             </button>
+            {#if subscription}
+              <span class="shrink-0 pr-2 text-xs tabular-nums text-zinc-400">{formatTime(current.duration)}</span>
+            {/if}
+            {#if !subscription || !desktop}
             <button type="button" class="icon-button mr-1 shrink-0" aria-label={`Actions for ${title}`}
               onclick={(event) => trackMenu(event, current)}><Ellipsis class="size-4" /></button>
+            {/if}
           </li>
         {/each}
       </ul>

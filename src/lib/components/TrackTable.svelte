@@ -20,6 +20,7 @@
   import { player } from '$lib/playback/player.svelte';
   import { queue } from '$lib/playback/queue.svelte';
   import type { SortField, SortOrder } from '$lib/services/catalogue-query';
+  import { formatTime } from '$lib/format-duration';
   import { getUiPlatform } from '$lib/platform';
 
   let {
@@ -340,14 +341,6 @@
     }
   }
 
-  function formatTime(seconds: number): string {
-    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-
-    const total = Math.floor(seconds);
-    const minutes = Math.floor(total / 60);
-    const remainingSeconds = total % 60;
-    return `${minutes}:${String(remainingSeconds).padStart(2, '0')}`;
-  }
 
   function handleContextMenu(event: MouseEvent, track: Track, index: number): void {
     trackMenu(event, track, {

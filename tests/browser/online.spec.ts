@@ -306,6 +306,18 @@ test('audio preparation uses the play button spinner without inserting a page ba
   ).toBeVisible();
 });
 
+test('desktop Subscription News shows duration and opens actions by right click', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/explore/artist/UC1234567890123456789012?source=music');
+  await page.getByRole('button', { name: 'Subscribe', exact: true }).click();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  const news = page.getByRole('region', { name: 'Subscription News' });
+  await expect(news).toContainText('0:30');
+  await expect(news.getByRole('button', { name: /Actions for/ })).toHaveCount(0);
+  await news.getByRole('button', { name: 'Play New subscription upload' }).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: /Open in YouTube/i })).toBeVisible();
+});
+
 test('subscribes from an artist page and filters Subscription News from Settings', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await installTauriFixture(page, { platform: 'android' });

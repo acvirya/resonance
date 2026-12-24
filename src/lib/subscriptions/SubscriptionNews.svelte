@@ -68,7 +68,7 @@
 
 {#if news?.subscribed || error}
   {#if items.length}
-    <HomeTracks title="Subscription News" {items} />
+    <HomeTracks title="Subscription News" {items} subscription />
   {:else}
     <section aria-label="Subscription News" class="space-y-1.5">
       <h3 class="text-lg font-semibold">Subscription News</h3>
