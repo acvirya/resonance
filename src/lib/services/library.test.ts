@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
+import { downloadDir } from '@tauri-apps/api/path';
 import { migrateTrack, migrateLibrary } from './library';
 import { playlists } from '$lib/stores/playlists.svelte';
 vi.mock('./library-snapshots', () => ({ readFolderSnapshots: vi.fn(async () => new Map()) }));
@@ -15,6 +16,7 @@ beforeEach(() => {
   localStorage.clear();
   playlists.items = [];
   vi.mocked(invoke).mockReset();
+  vi.mocked(downloadDir).mockReset().mockResolvedValue('/downloads');
 });
 it('imports exact downloader filenames only from known old download folders', () => {
   expect(migrateTrack(track)).toBeNull();
@@ -83,6 +85,30 @@ it('preserves an online favorite whose legacy track only stores its ID in the pr
         favorite: true,
       }),
     ],
+  });
+});
+
+it('imports online tracks when the system download directory is unavailable', async () => {
+  const remote = { id: 'youtube:abcdefghijk', title: 'Song', source: 'youtube', duration: 1 };
+  localStorage.setItem('resonance.v1.online-favorites', JSON.stringify([remote]));
+  vi.mocked(downloadDir).mockRejectedValue(new Error('Downloads unavailable'));
+  vi.mocked(invoke).mockResolvedValue(false);
+
+  await migrateLibrary();
+
+  expect(downloadDir).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledWith('library_migration', { complete: true });
+});
+
+it('uses the system download directory when the legacy preference is malformed', async () => {
+  localStorage.setItem('resonance.v1.preferences', JSON.stringify({ downloadFolder: 1 }));
+  localStorage.setItem('resonance.v1.recent', JSON.stringify([track]));
+  vi.mocked(invoke).mockResolvedValue(false);
+
+  await migrateLibrary();
+
+  expect(invoke).toHaveBeenCalledWith('library_migrate_asset', {
+    track: expect.objectContaining({ youtubeId: 'abcdefghijk', filePath: track.filePath }),
   });
 });
 

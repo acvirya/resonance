@@ -8,28 +8,28 @@ import { library } from '$lib/stores/library.svelte';
 import { playlists, readStoredPlaylists } from '$lib/stores/playlists.svelte';
 import { isTrack } from './tracks';
 
+function legacyFileId(track: Track): string | undefined {
+  if (track.source !== 'local' || track.youtubeId || typeof track.filePath !== 'string') return;
+  return /(?:^|[\\/])([\w-]{11})\.(?:mp3|m4a|flac|wav|opus|webm|ogg)$/i.exec(track.filePath)?.[1];
+}
+
 /** Only an explicit source ID or the exact old downloader filename identifies a legacy download. */
 export function migrateTrack(value: Track, downloadRoots: string[] = []): Track | null {
   let id = value.youtubeId;
   if (!id && value.source === 'youtube') id = value.id.replace(/^youtube:/, '');
-  const parent = value.filePath
-    ?.replace(/[\\/][^\\/]+$/, '')
-    .replace(/\\/g, '/')
-    .toLowerCase();
-  if (
-    !id &&
-    value.source === 'local' &&
-    value.filePath &&
-    downloadRoots.some(
-      (root) => root.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase() === parent,
-    )
-  )
-    id = /(?:^|[\\/])([\w-]{11})\.(?:mp3|m4a|flac|wav|opus|webm|ogg)$/i.exec(value.filePath)?.[1];
-  if (!id || !/^[\w-]{11}$/.test(id)) return null;
+  const filePath = typeof value.filePath === 'string' ? value.filePath : undefined;
+  if (!id && filePath && downloadRoots.length) {
+    const parent = filePath.replace(/[\\/][^\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+    if (downloadRoots.some((root) => root.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase() === parent)) {
+      id = legacyFileId(value);
+    }
+  }
+  if (typeof id !== 'string' || !/^[\w-]{11}$/.test(id)) return null;
   return {
     ...value,
     id: `youtube:${id}`,
     youtubeId: id,
+    filePath,
     source: 'youtube',
     hasEmbeddedCover: false,
   };
@@ -38,18 +38,24 @@ const tracks = (key: string) =>
   readStored<Track[]>(key, [], (v): v is Track[] => Array.isArray(v) && v.every(isTrack));
 export async function migrateLibrary(): Promise<void> {
   if (await invoke<boolean>('library_migration')) return;
-  const oldPreferences = readStored<{ downloadFolder?: string }>(
-    'preferences',
-    {},
-    (v): v is { downloadFolder?: string } => !!v && typeof v === 'object',
-  );
-  const roots = [oldPreferences.downloadFolder || (await downloadDir())];
   const favoriteIds = new Set(readStored('favorites', [], isStringList));
   const online = tracks('online-favorites');
   for (const track of online) favoriteIds.add(track.id);
   const recent = tracks('recent');
   const oldPlaylists = readStoredPlaylists(readStored);
   const snapshots = await readFolderSnapshots(readStored('folders', [], isStringList));
+  const sources = [...snapshots.values(), online, recent, ...oldPlaylists.map(({ tracks }) => tracks)];
+  let roots: string[] = [];
+  if (sources.some((items) => items.some(legacyFileId))) {
+    const { downloadFolder } = readStored<{ downloadFolder?: unknown }>(
+      'preferences',
+      {},
+      (value): value is { downloadFolder?: unknown } => !!value && typeof value === 'object',
+    );
+    roots = [
+      typeof downloadFolder === 'string' && downloadFolder.trim() ? downloadFolder : await downloadDir(),
+    ];
+  }
   type Entry = { track: Track; library: boolean; favorite: boolean; recent: number | null };
   const batch = new Map<string, Entry>();
   const assets = new Map<string, Track>();
@@ -63,7 +69,7 @@ export async function migrateLibrary(): Promise<void> {
       favorite: favoriteIds.has(old.id) || previous?.favorite || false,
       recent: Math.max(played ?? 0, previous?.recent ?? 0) || null,
     });
-    if (old.filePath) assets.set(track.id, track);
+    if (track.filePath) assets.set(track.id, track);
   }
   const yieldUi = () => new Promise((resolve) => setTimeout(resolve, 0));
   async function collect(items: Track[], member: boolean, history = false) {
