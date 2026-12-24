@@ -366,7 +366,7 @@ test('refreshing subscription news keeps all loaded pages in the latest order', 
     const key = 'subscription:upload-indices';
     const indices = JSON.parse(sessionStorage.getItem(key)!);
     sessionStorage.setItem(key, JSON.stringify([0, ...indices]));
-    (window as Window & { __emitNative: (event: string, payload: null) => void })
+    (window as unknown as { __emitNative(event: string, payload: unknown): void })
       .__emitNative('subscription-news-updated', null);
   });
 
