@@ -1,6 +1,52 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+for (const repeat of ['queue', 'one'] as const) {
+  test(`automatically continues downloaded playback offline with repeat ${repeat}`, async ({ page }) => {
+    const ids = ['00000000000', '00000000001'];
+    await installTauriFixture(page, {
+      trackCount: ids.length,
+      downloadedTrackIds: ids,
+    });
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'onLine', { get: () => false });
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        Object.assign(window, { testAudio: this });
+        return play.call(this);
+      };
+    });
+    await page.goto('/collections');
+    const footer = page.locator('footer');
+    const pause = footer.getByRole('button', { name: 'Pause', exact: true });
+    await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
+    await expect(pause).toBeVisible();
+    await page.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
+    await footer.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(footer.getByRole('heading', { name: /Song 00001/ })).toBeVisible();
+    await footer.getByRole('button', { name: 'Repeat off', exact: true }).click();
+    if (repeat === 'one') await footer.getByRole('button', { name: 'Repeat queue', exact: true }).click();
+
+    const resolved = () => page.evaluate(() => {
+      const { __calls } = window as unknown as { __calls: { command: string; args: unknown }[] };
+      return __calls.filter(({ command }) => command === 'resolve_stream').map(({ args }) => args);
+    });
+    const before = (await resolved()).length;
+    await page.evaluate(() => {
+      const { testAudio } = window as unknown as { testAudio: HTMLMediaElement };
+      testAudio.currentTime = testAudio.duration - 0.2;
+    });
+    const nextIndex = repeat === 'one' ? 1 : 0;
+    await expect.poll(async () => (await resolved()).slice(before)).toEqual([
+      { youtubeId: ids[nextIndex], offlineOnly: true },
+    ]);
+    await expect(footer.getByRole('heading', { name: new RegExp(`Song 0000${nextIndex}`) })).toBeVisible();
+    await expect(pause).toBeVisible();
+    await expect.poll(async () => Number(await footer.getByLabel('Track progress').inputValue())).toBeLessThan(5);
+  });
+}
+
 async function queueSaved(page: Page, count: number) {
   await expect
     .poll(() =>

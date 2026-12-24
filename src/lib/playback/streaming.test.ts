@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { PlayerStore, player } from './player.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
 class AudioFixture {
   static instances: AudioFixture[] = [];
   currentTime = 0;
+  duration = 60;
   volume = 1;
   paused = true;
   preload = '';
   onended: (() => void) | null = null;
   ontimeupdate: (() => void) | null = null;
+  ondurationchange: (() => void) | null = null;
   onerror: (() => void) | null = null;
   onpause: (() => void) | null = null;
   onplaying: (() => void) | null = null;
@@ -37,6 +40,7 @@ const track = {
   duration: 60,
 };
 beforeEach(() => {
+  connectivity.online = true;
   vi.stubGlobal('Audio', AudioFixture);
   AudioFixture.instances = [];
   vi.mocked(invoke).mockReset();
@@ -57,9 +61,59 @@ it('retries a transient resolver failure once and never automatically retries pr
   store.dispose();
 });
 afterEach(() => {
+  connectivity.online = true;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   player.dispose();
+});
+
+it('reports completion once when a terminal pause arrives before the ended event', async () => {
+  const store = new PlayerStore();
+  const ended = vi.fn();
+  store.setOnTrackEnd(ended);
+  vi.mocked(invoke).mockResolvedValue({ url: 'http://127.0.0.1/audio', provider: null });
+  await store.loadTrack(track);
+  const audio = AudioFixture.instances[0];
+  audio.duration = 18.75;
+  audio.ondurationchange?.();
+  audio.currentTime = audio.duration;
+  audio.paused = true;
+  audio.onpause?.();
+  expect(store.duration).toBe(18.75);
+  expect(store.currentTime).toBe(18.75);
+  expect(store.isFinished).toBe(true);
+  audio.onended?.();
+  expect(ended).toHaveBeenCalledExactlyOnceWith(track.id);
+  store.dispose();
+});
+
+it('does not interpret an explicit pause at the final position as completion', async () => {
+  const store = new PlayerStore();
+  const ended = vi.fn();
+  store.setOnTrackEnd(ended);
+  vi.mocked(invoke).mockResolvedValue({ url: 'http://127.0.0.1/audio', provider: null });
+  await store.loadTrack(track);
+  const audio = AudioFixture.instances[0];
+  audio.currentTime = audio.duration;
+  await store.pause();
+  audio.onpause?.();
+  expect(ended).not.toHaveBeenCalled();
+  expect(store.isFinished).toBe(false);
+  store.dispose();
+});
+
+it.each(['offline', 'downloaded'])('prefers saved audio to a speculative stream when %s', async (condition) => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'prepare_stream') return { url: 'http://127.0.0.1/remote', provider: 'yt-dlp' };
+    if (command === 'resolve_stream') return { url: 'http://127.0.0.1/saved', provider: null };
+  });
+  store.prepareNext(track);
+  connectivity.online = condition !== 'offline';
+  expect(await store.loadTrack({ ...track, downloaded: condition === 'downloaded' })).toBe(true);
+  expect(AudioFixture.instances[0].src).toBe('http://127.0.0.1/saved');
+  expect(invoke).not.toHaveBeenCalledWith('consume_prepared_stream', expect.anything());
+  store.dispose();
 });
 it('distinguishes buffering from loading and pausing preserves the playback position', async () => {
   vi.useFakeTimers();

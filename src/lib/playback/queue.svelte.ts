@@ -262,11 +262,14 @@ export class QueueStore {
   private async refreshOffline(extra: (Track | null)[] = []): Promise<boolean> {
     if (connectivity.online) return true;
     const generation = this.generation;
-    const ids = [...this.queue, ...extra].filter(isPlayable).map((track) => track.youtubeId!);
-    const available = await readOfflineSources(ids);
-    if (generation !== this.generation || !available) return false;
-    this.offlineSources = available;
-    return true;
+    const candidates = [...this.queue, ...extra].filter(isPlayable);
+    const available = await readOfflineSources(candidates.map((track) => track.youtubeId!));
+    if (generation !== this.generation) return false;
+    // The player will still verify the file when resolving the selected source.
+    this.offlineSources = available ?? new Set(candidates
+      .filter((track) => library.snapshot(track).downloaded)
+      .map((track) => track.youtubeId!));
+    return available !== null || this.offlineSources.size > 0;
   }
 
   private async revalidateSuggestions(): Promise<boolean> {
@@ -600,7 +603,7 @@ export class QueueStore {
   peekNext(): Track | null {
     return (
       this.repeatTarget(this.currentTrack) ??
-      this.chooseNext(this.currentTrack, true, false) ??
+      this.chooseNext(this.currentTrack, false) ??
       this.nextRadioTrack() ??
       null
     );
@@ -623,7 +626,7 @@ export class QueueStore {
     if (this.repeatMode === 'off')
       return this.firstAllowed(this.radio.suggestions, action);
   }
-  private chooseNext(current: Track | null, automatic: boolean, consume = true, action?: Action): Track | null {
+  private chooseNext(current: Track | null, consume = true, action?: Action): Track | null {
     const ordered = this.queue.filter(isPlayable);
     if (!current) return this.firstAllowed(ordered, action) ?? null;
 
@@ -660,7 +663,7 @@ export class QueueStore {
     const next = this.firstAllowed(ordered.slice(index + 1), action);
     if (next) return next;
 
-    return this.repeatMode === 'queue' || (this.repeatMode === 'one' && !automatic)
+    return this.repeatMode !== 'off'
       ? this.firstAllowed(ordered.slice(0, index + 1), action) ?? null
       : null;
   }
@@ -671,7 +674,8 @@ export class QueueStore {
   ): Promise<boolean> {
     if (!isPlayable(track)) return false;
     const generation = this.generation;
-    if (!connectivity.online) {
+    const downloaded = library.snapshot(track).downloaded;
+    if (!connectivity.online && !downloaded) {
       const snapshot = this.queue;
       const available = await readOfflineSources([track.youtubeId!]);
       if (
@@ -692,6 +696,7 @@ export class QueueStore {
       this.radio.reset((this.queue.find(isPlayable) ?? track).youtubeId!);
     const previous = this.currentTrack;
     const requestedEntry = this.items.find((item) => sameEntry(item, track)) ?? track;
+    const source = downloaded === track.downloaded ? track : { ...track, downloaded };
     // A catalogue edit replaces the entry object even when the occurrence ID stays the same.
     const metadata =
       track.source === 'youtube' && connectivity.online
@@ -713,14 +718,16 @@ export class QueueStore {
     let loaded: boolean;
     try {
       loaded = this.events.sessionId
-        ? await player.loadTrack(track, startAt, finishPrevious)
-        : await player.loadTrack(track, startAt);
+        ? await player.loadTrack(source, startAt, finishPrevious)
+        : await player.loadTrack(source, startAt);
     } finally {
       this.loadingEntry = null;
     }
     if (!loaded && generation === this.generation && player.error)
       this.reportFailure(track, player.failure ?? player.error);
     if (!loaded || generation !== this.generation) return false;
+    // Temporary failures only exclude entries until playback successfully moves on.
+    this.failedEntries.clear();
     if (!switched) finishPrevious(previousSample);
 
     if (recordHistory && previous && !sameEntry(previous, track)) {
@@ -798,7 +805,7 @@ export class QueueStore {
   private async advance(current: Track | null, automatic: boolean, action: Action, retries = 25): Promise<boolean> {
     const initialGeneration = this.generation;
     const repeated = automatic ? this.repeatTarget(current) : null;
-    const next = repeated ?? this.chooseNext(current, automatic, true, action);
+    const next = repeated ?? this.chooseNext(current, true, action);
     const skipReason = automatic ? undefined : 'manual_next';
     if (next) {
       const loaded = await this.loadAndCommit(next, action, repeated ? 'repeat' : 'next', !repeated, 0, skipReason);
@@ -832,7 +839,7 @@ export class QueueStore {
       if (!(await this.refreshOffline(this.radio.suggestions))) return false;
       const repeated = automatic ? this.repeatTarget(current) : null;
       if (repeated) return this.loadAndCommit(repeated, action, 'repeat', false);
-      const upcoming = this.chooseNext(current, automatic, true, action);
+      const upcoming = this.chooseNext(current, true, action);
       if (upcoming) return this.loadAndCommit(upcoming, action, 'next', true, 0, automatic ? undefined : 'manual_next');
       if (!(await this.revalidateSuggestions())) return false;
       const refreshed = this.nextRadioTrack(action);
@@ -862,7 +869,7 @@ export class QueueStore {
         return false;
       }
       if (this.isShuffled && !this.shuffleCycleStarted && this.currentTrack)
-        this.chooseNext(this.currentTrack, true, false);
+        this.chooseNext(this.currentTrack, false);
       return this.promoteRadioTrack(track, action, 'suggestion', 'direct_play');
     });
   }

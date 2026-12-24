@@ -25,6 +25,7 @@ export async function installTauriFixture(
     metadataBatch?: boolean;
     remoteCoverUrl?: string;
     catalogueCovers?: Record<string, { remote?: string; local?: string }>;
+    downloadedTrackIds?: string[];
     playbackError?: string;
     playbackDelay?: number;
     remoteCount?: number;
@@ -99,6 +100,7 @@ export async function installTauriFixture(
       metadataBatch,
       remoteCoverUrl,
       catalogueCovers,
+      downloadedTrackIds,
       playbackError,
       playbackDelay,
       remoteCount,
@@ -198,10 +200,11 @@ export async function installTauriFixture(
         source: 'youtube',
         inLibrary: true,
       }));
+      const downloaded = new Set(downloadedTrackIds);
       for (const track of base) {
         const cover = catalogueCovers[track.youtubeId];
         if (cover?.remote) track.coverUrl = cover.remote;
-        if (cover?.local) {
+        if (cover?.local || downloaded.has(track.youtubeId)) {
           track.downloaded = true;
           track.filePath = `/private/music-library/downloads/youtube/${track.youtubeId}/hash.opus`;
         }
@@ -1314,14 +1317,19 @@ export async function installTauriFixture(
               case 'consume_prepared_stream':
                 return;
               case 'prepare_stream':
-              case 'resolve_stream':
+              case 'resolve_stream': {
                 if (playbackDelay)
                   await new Promise((resolve) => setTimeout(resolve, playbackDelay));
                 if (playbackError) throw new Error(playbackError);
+                const id = `youtube:${args.youtubeId}`;
+                const track = db.records[id] ?? baseById.get(id);
+                if (command === 'resolve_stream' && track?.downloaded && track.filePath)
+                  return { url: `${location.origin}/fixture.wav`, provider: null };
                 return {
                   url: `${location.origin}/${failPrimaryStream && !args.excludedProvider ? 'broken-audio' : 'fixture.wav'}`,
                   provider: args.excludedProvider ? 'newpipe' : 'yt-dlp',
                 };
+              }
               case 'online_radio': {
                 const discovery = JSON.parse(sessionStorage.getItem('fixture-home-discovery') ?? '{}');
                 const discoveryPage = discovery[String(args.youtubeId)];
@@ -1468,6 +1476,7 @@ export async function installTauriFixture(
       metadataBatch: options.metadataBatch ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
       catalogueCovers: options.catalogueCovers ?? {},
+      downloadedTrackIds: options.downloadedTrackIds ?? [],
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,
       remoteCount: options.remoteCount ?? 1,

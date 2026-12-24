@@ -692,6 +692,23 @@ it.each(['radio', 'offline'] as const)('only promotes %s suggestions with saved 
   expect(mode === 'radio' ? fetchPage : fetchLocal).toHaveBeenCalledTimes(1);
 });
 
+it('wraps to a downloaded entry when the offline availability lookup fails', async () => {
+  const queue = new QueueStore(new RadioQueue(vi.fn().mockResolvedValue({ tracks: [], continuation: null })));
+  const saved = { ...tracks[0], id: 'saved', youtubeId: 'saved000000', downloaded: true };
+  queue.setQueue([saved, tracks[1], tracks[2]]);
+  await queue.playTrack(queue.queue[2]);
+  queue.cycleRepeat();
+  connectivity.online = false;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'available_audio_ids') throw new Error('Database temporarily unavailable');
+  });
+  Reflect.set(player, 'isFinished', true);
+
+  expect(await queue.playNext(true, `youtube:${tracks[2].youtubeId}`)).toBe(true);
+  expect(queue.currentTrack?.queueEntryId).toBe(queue.queue[0].queueEntryId);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining({ youtubeId: saved.youtubeId }), 0);
+});
+
 it.each([
   'unavailable offline', 'unplayable online', 'interrupted by disconnect',
 ])('continues a local batch when the last suggestion is %s', async (failure) => {
@@ -787,6 +804,18 @@ it.each(['off', 'one', 'queue'] as const)('advances past a failed automatic sour
   vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
   expect(await queue.playNext(true, 'youtube:aaaaaaaaaaa')).toBe(true);
   expect(queue.currentTrack?.id).toBe(repeat === 'one' ? 'b' : 'c');
+});
+
+it('wraps to a saved track when the last occurrence cannot be replayed in repeat one', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(queue.queue[2]);
+  connectivity.online = false;
+  mockRecommendationAvailability([tracks[0].youtubeId]);
+  queue.repeatMode = 'one';
+  Reflect.set(player, 'isFinished', true);
+  expect(await queue.playNext(true, `youtube:${tracks[2].youtubeId}`)).toBe(true);
+  expect(queue.currentTrack?.queueEntryId).toBe(queue.queue[0].queueEntryId);
 });
 it('does not replay tracks after a complete shuffle cycle', async () => {
   const queue = new QueueStore();
