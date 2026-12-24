@@ -112,6 +112,27 @@ test('a new app document restores paused', async ({ page, context }) => {
   ).toBeVisible();
 });
 
+test('retries an aborted queue save without requiring another queue edit', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (this.transaction.db.name === 'resonance-playback' && key === 'queue' && value.chunks) {
+        IDBObjectStore.prototype.put = put;
+        sessionStorage.setItem('queue-save-aborted', 'yes');
+        this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+
+  await queueSaved(page, 1);
+  expect(await page.evaluate(() => sessionStorage.getItem('queue-save-aborted'))).toBe('yes');
+});
+
 for (const offline of [false, true]) {
   test(`reopening keeps the remaining ${offline ? 'offline' : 'radio'} Up Next in order`, async ({ page, context }) => {
     const data = {

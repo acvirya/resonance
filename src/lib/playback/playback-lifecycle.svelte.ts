@@ -19,22 +19,26 @@ import {
 import type { Track } from '$lib/types/music';
 import { initializeEventHistory } from '$lib/events/history';
 
+const QUEUE_WRITE_RETRY_MS = 1000;
+
 /** Connect once per app shell; route changes leave the playback session untouched. */
 export function connectPlaybackSession(): () => void {
   initializeEventHistory();
   let ready = $state(false);
   let disposed = false;
   let reported = false;
-  let pending: { tracks: Track[]; state: PlaybackCheckpoint } | null = null;
+  let pending: { tracks: Track[]; state: PlaybackCheckpoint; retrying: boolean } | null = null;
   let published: SavedQueue | null = null;
   let skipInitialWrite: Track[] | null = null;
   let writing = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   function report(error: unknown) {
     if (!reported) toasts.show(`Could not save or restore the playback session: ${String(error)}`);
     reported = true;
   }
-  async function writeQueue(tracks: Track[]) {
-    pending = { tracks, state: capture() };
+  async function writeQueue(tracks: Track[], retrying = false) {
+    clearTimeout(retryTimer);
+    pending = { tracks, state: capture(), retrying };
     if (writing) return;
     writing = true;
     try {
@@ -49,7 +53,14 @@ export function connectPlaybackSession(): () => void {
           );
           checkpoint();
         } catch (error) {
-          report(error);
+          if (disposed || pending || next.tracks !== queue.queue) continue;
+          if (next.retrying) {
+            report(error);
+          } else {
+            retryTimer = setTimeout(() => {
+              if (!disposed && next.tracks === queue.queue) void writeQueue(next.tracks, true);
+            }, QUEUE_WRITE_RETRY_MS);
+          }
         }
       }
     } finally {
@@ -174,6 +185,7 @@ export function connectPlaybackSession(): () => void {
   return () => {
     checkpoint();
     disposed = true;
+    clearTimeout(retryTimer);
     release();
     window.removeEventListener('pagehide', flush);
     window.removeEventListener('beforeunload', flush);
