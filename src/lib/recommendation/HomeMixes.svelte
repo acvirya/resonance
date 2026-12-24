@@ -43,7 +43,7 @@
     }
   }
 
-  async function act(mix: HomeMix, position?: 'next' | 'last') {
+  async function act(mix: HomeMix) {
     if (busy || !key) return;
     const requestKey = key;
     busy = true;
@@ -56,8 +56,7 @@
         toasts.show('No tracks from this mix are currently available.', 'info');
         return;
       }
-      if (position) queue.queueMany(tracks, position, 'mix');
-      else queue.playAll(tracks, eventHistory.action('Play mix'));
+      queue.playAll(tracks, eventHistory.action('Play mix'));
       chosen = undefined;
     } catch (error) {
       toasts.show(error);
@@ -97,8 +96,6 @@
       <button type="button" class="button-primary" data-initial-focus disabled={busy} onclick={() => act(current!)}>
         <Play class="size-4" />Play Mix
       </button>
-      <button type="button" class="button-secondary" disabled={busy} onclick={() => act(current!, 'next')}>Queue Next</button>
-      <button type="button" class="button-secondary" disabled={busy} onclick={() => act(current!, 'last')}>Queue Last</button>
     </div>
     <ol aria-label="Mix tracks" class="divide-y divide-zinc-800">
       {#each current.tracks as track (track.id)}
