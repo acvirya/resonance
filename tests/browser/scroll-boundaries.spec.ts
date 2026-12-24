@@ -105,7 +105,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
         element.scrollTop = element.scrollHeight;
       });
       const last = page.getByRole('row', {
-        name: route === '/recent' ? 'Play Song 00099' : 'Play Song 01424',
+        name: 'Play Song 01424',
         exact: true,
       });
       await expect(last).toBeInViewport({ ratio: 1 });
