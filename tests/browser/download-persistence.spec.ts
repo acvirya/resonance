@@ -87,6 +87,8 @@ test('upgrades the published IndexedDB v1 snapshot atomically and persists only 
 test('incomplete v1 migration aborts without losing the old database and can be retried', async ({
   page,
 }) => {
+  const uncaught: Error[] = [];
+  page.on('pageerror', (error) => uncaught.push(error));
   await installTauriFixture(page);
   await page.goto('/');
   const result = await page.evaluate(async () => {
@@ -170,4 +172,5 @@ test('incomplete v1 migration aborts without losing the old database and can be 
     };
   });
   expect(result).toEqual({ rejected: true, version: 1, count: 0, aborted: true, after: 0 });
+  expect(uncaught).toEqual([]);
 });
