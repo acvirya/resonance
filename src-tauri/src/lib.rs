@@ -17,13 +17,13 @@ pub mod online;
 mod persistence;
 pub mod playback;
 mod profile;
-#[cfg(windows)]
-mod windows_privileges;
 mod recommendation;
 mod recovery_test;
 mod subscriptions;
 #[cfg(any(desktop, target_os = "android"))]
 pub mod updates;
+#[cfg(windows)]
+mod windows_privileges;
 pub mod youtube_resolver;
 
 #[tauri::command]
@@ -97,6 +97,20 @@ pub fn run() {
                 return Ok(());
             };
             app.manage(lease);
+            #[cfg(windows)]
+            let root = match profile::location::ProfileLocation::startup(&root) {
+                Ok((root, location)) => {
+                    app.manage(location);
+                    root
+                }
+                Err(error) => {
+                    windows_privileges::show_error(&format!(
+                        "Could not open the Resonance library. {error}"
+                    ));
+                    app.handle().exit(1);
+                    return Ok(());
+                }
+            };
             let installed = app.path().resource_dir()?.join("online");
             let tools = if cfg!(debug_assertions) && !installed.join("ready").is_file() {
                 youtube_resolver::Tools::default()
@@ -162,6 +176,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_platform,
+            #[cfg(windows)]
+            profile::location::storage_location,
+            #[cfg(windows)]
+            profile::location::schedule_storage_move,
             subscriptions::subscription_status,
             subscriptions::subscription_set,
             subscriptions::subscription_channels,

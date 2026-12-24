@@ -946,6 +946,12 @@ export async function installTauriFixture(
                 (window as any).__installedOffer = args.offerId;
                 if (updateInstallFailure) throw new Error('Signature verification failed');
                 return;
+              case 'plugin:dialog|open':
+                return 'D:/Music';
+              case 'storage_location':
+                return { current: 'C:/Resonance', pending: null, warning: null };
+              case 'schedule_storage_move':
+                return { current: 'C:/Resonance', pending: args.parent, warning: null };
               case 'plugin:dialog|save':
                 if (String((args.options as { defaultPath?: string })?.defaultPath).endsWith('.sqlite')) {
                   return `/backup/${(args.options as { defaultPath: string }).defaultPath}`;

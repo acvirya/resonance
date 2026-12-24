@@ -37,6 +37,7 @@
   import { open, save } from '@tauri-apps/plugin-dialog';
   import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
   import { onMount } from 'svelte';
+  import DataLocation from './DataLocation.svelte';
   import SyncSettings from '$lib/catalogue-sync/SyncSettings.svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -192,6 +193,7 @@
 {#if isTauri()}<SyncSettings />{/if}
   <SettingsSection title="Music storage" label="Managed music storage"
     description="Resonance keeps downloaded tracks in managed storage for offline playback. Clearing the cache preserves these downloads.">
+    {#if isTauri()}<DataLocation />{/if}
     <p class="text-xs text-zinc-500">
       Favoriting, adding to a playlist, or downloading a track also adds it to Collections. Removing
       a track from Collections removes it from Favorites and playlists and clears its downloads,

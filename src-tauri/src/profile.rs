@@ -1,3 +1,6 @@
+#[cfg(windows)]
+pub(crate) mod location;
+
 use std::{fs, io, path::Path};
 
 /// The file handle keeps the operating-system lock alive until the app exits.

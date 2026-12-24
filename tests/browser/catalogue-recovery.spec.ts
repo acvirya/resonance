@@ -84,3 +84,18 @@ test('audit exposes progress and cancellation while the settings page remains us
   await expect(storage.getByText('Storage check cancelled', { exact: false })).toBeVisible();
   await expect(storage.getByRole('button', { name: 'Check storage', exact: true })).toBeEnabled();
 });
+
+test('Windows library moves require confirmation and can be cancelled across navigation', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings');
+  await page.getByRole('link', { name: 'Storage & Sync', exact: true }).click();
+  await page.getByRole('button', { name: 'Move library data' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Move library data?' });
+  await expect(dialog).toContainText('D:/Music');
+  await dialog.getByRole('button', { name: 'Move on next launch' }).click();
+  await expect(page.getByText(/Move scheduled to D:\/Music/)).toBeVisible();
+  await page.goBack();
+  await page.goForward();
+  await page.getByRole('button', { name: 'Cancel move' }).click();
+  await expect(page.getByRole('button', { name: 'Move library data' })).toBeEnabled();
+});

@@ -38,6 +38,11 @@ pub(crate) fn allow_startup() -> bool {
     let Some(message) = rejection(elevated()) else {
         return true;
     };
+    show_error(message);
+    false
+}
+
+pub(crate) fn show_error(message: &str) {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
     unsafe {
         MessageBoxW(
@@ -47,7 +52,6 @@ pub(crate) fn allow_startup() -> bool {
             MB_ICONERROR,
         );
     }
-    false
 }
 
 #[test]
