@@ -370,8 +370,9 @@ pub(super) fn capture(catalogue: &Catalogue) -> Result<()> {
 }
 
 fn capture_on(db: &Connection) -> Result<bool> {
+    // A reverse primary-key scan visits tracks and playlists before members.
     let mut stmt = db.prepare(
-        "SELECT kind,entity,item FROM sync_dirty ORDER BY kind='member',kind,entity,item LIMIT ?1",
+        "SELECT kind,entity,item FROM sync_dirty ORDER BY kind DESC,entity DESC,item DESC LIMIT ?1",
     ).map_err(err)?;
     let keys = stmt
         .query_map([CAPTURE_ENTITIES], |r| {
