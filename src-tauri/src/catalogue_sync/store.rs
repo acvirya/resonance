@@ -1054,20 +1054,23 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
     if reused_name {
         return Err(HISTORY_LOST.into());
     }
+    let local_device: String = tx
+        .query_row("SELECT device FROM sync_state WHERE row=1", [], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
     if name.starts_with(&format!("{PREFIX}batch-")) {
         let packet: Packet = decode(body).map_err(|_| "Invalid catalogue sync batch JSON.")?;
         packet.validate()?;
         if name != batch_name(&packet.device, packet.seq) {
             return Err("Invalid catalogue sync batch filename.".into());
         }
-        let progress = clock(&tx)?;
-        if packet.seq <= progress.get(&packet.device).copied().unwrap_or(0) {
-            // The only unstaged repeat can be this device's upload after a lost acknowledgement.
+        if packet.device == local_device {
+            // A file created by this installation must already be staged or be in its outbox.
             let exists: bool = tx
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE seq=?1 AND body=?2)
-                 AND (SELECT device FROM sync_state WHERE row=1)=?3",
-                    params![packet.seq, body, packet.device],
+                    "SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE seq=?1 AND body=?2 AND drive_id=?3)",
+                    params![packet.seq, body, id],
                     |r| r.get(0),
                 )
                 .map_err(err)?;
@@ -1075,13 +1078,21 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
                 return Err(HISTORY_LOST.into());
             }
         } else {
-            if tx
-                .execute(
-                    "INSERT OR IGNORE INTO sync_inbox VALUES(?1,?2,?3)",
-                    params![packet.device, packet.seq, body],
+            let applied: i64 = tx
+                .query_row(
+                    "SELECT COALESCE((SELECT seq FROM sync_progress WHERE device=?1),0)",
+                    [&packet.device],
+                    |r| r.get(0),
                 )
-                .map_err(err)?
-                == 0
+                .map_err(err)?;
+            if packet.seq <= applied
+                || tx
+                    .execute(
+                        "INSERT OR IGNORE INTO sync_inbox VALUES(?1,?2,?3)",
+                        params![packet.device, packet.seq, body],
+                    )
+                    .map_err(err)?
+                    == 0
             {
                 return Err(HISTORY_LOST.into());
             }
@@ -1099,12 +1110,25 @@ pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Re
         {
             return Err("Invalid catalogue sync acknowledgement.".into());
         }
-        tx.execute(
-            "INSERT INTO sync_peers SELECT ?1,?2,?3,?4,?5 WHERE ?1<>(SELECT device FROM sync_state WHERE row=1)
+        if ack.device == local_device {
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sync_ack_upload WHERE row=1 AND body=?1 AND drive_id=?2)",
+                    params![body, id],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            if !exists {
+                return Err(HISTORY_LOST.into());
+            }
+        } else {
+            tx.execute(
+                "INSERT INTO sync_peers VALUES(?1,?2,?3,?4,?5)
              ON CONFLICT(device) DO UPDATE SET revision=excluded.revision,progress=excluded.progress,
                  digest=excluded.digest,at=excluded.at WHERE excluded.revision>sync_peers.revision",
-            params![ack.device,ack.revision,json!(ack.progress).to_string(),ack.digest,ack.at],
-        ).map_err(err)?;
+                params![ack.device,ack.revision,json!(ack.progress).to_string(),ack.digest,ack.at],
+            ).map_err(err)?;
+        }
     } else {
         return Err("Invalid catalogue sync file name.".into());
     }

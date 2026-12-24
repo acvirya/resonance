@@ -719,6 +719,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn restored_snapshot_cannot_publish_over_its_newer_drive_history() {
+        for publish_batch in [false, true] {
+            let drive = TestDrive::default();
+            let original = tempfile::tempdir().unwrap();
+            let restored = tempfile::tempdir().unwrap();
+            let catalogue = Catalogue::new(original.path()).unwrap();
+            store::tests::track(&catalogue);
+            store::enroll(&catalogue, "same-account").unwrap();
+            exchange(&catalogue, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+
+            let data = restored.path().join("data");
+            std::fs::create_dir(&data).unwrap();
+            catalogue
+                .connect()
+                .unwrap()
+                .execute("VACUUM INTO ?1", [data.join("local.db").to_str().unwrap()])
+                .unwrap();
+
+            if publish_batch {
+                catalogue
+                    .playlist_mutate("newer", "create", Some("Newer".into()), None)
+                    .unwrap();
+            } else {
+                let peer = tempfile::tempdir().unwrap();
+                let peer = Catalogue::new(peer.path()).unwrap();
+                store::enroll(&peer, "same-account").unwrap();
+                peer.playlist_mutate("newer", "create", Some("Newer".into()), None)
+                    .unwrap();
+                exchange(&peer, &drive, CancellationToken::new(), || {})
+                    .await
+                    .unwrap();
+                drive.lose_response.store(true, Ordering::SeqCst);
+                assert_eq!(
+                    exchange(&catalogue, &drive, CancellationToken::new(), || {})
+                        .await
+                        .unwrap_err(),
+                    "connection lost after upload",
+                );
+            }
+            exchange(&catalogue, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+            let before = drive.state.lock().unwrap().files.len();
+            drop(catalogue);
+
+            let restored = Catalogue::new(restored.path()).unwrap();
+            restored
+                .playlist_mutate("pending", "create", Some("Pending".into()), None)
+                .unwrap();
+            assert_eq!(
+                exchange(&restored, &drive, CancellationToken::new(), || {})
+                    .await
+                    .unwrap_err(),
+                HISTORY_LOST
+            );
+            assert_eq!(drive.state.lock().unwrap().files.len(), before);
+            assert_eq!(store::status(&restored).unwrap().pending, 1);
+        }
+    }
+
+    #[tokio::test]
     async fn concurrent_playlist_and_favorite_changes_merge_through_catalogue_operations() {
         let drive = TestDrive::default();
         let left = tempfile::tempdir().unwrap();
