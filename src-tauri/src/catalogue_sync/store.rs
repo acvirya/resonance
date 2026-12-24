@@ -24,33 +24,76 @@ pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let version: i64 = tx
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(err)?;
-    if version >= 18 {
+    if version >= 19 {
         return Ok(());
     }
-    tx.execute_batch(
-        "DROP TRIGGER IF EXISTS sync_undo_capture;
+    if version < 18 {
+        tx.execute_batch(
+            "DROP TRIGGER IF EXISTS sync_undo_capture;
          DROP TRIGGER IF EXISTS sync_track_insert;
          DROP TRIGGER IF EXISTS sync_track_delete;
          DROP TRIGGER IF EXISTS sync_playlist_insert;
          DROP TRIGGER IF EXISTS sync_playlist_delete;",
-    )
-    .map_err(err)?;
-    tx.execute_batch(include_str!("schema.sql").trim_start_matches('\u{feff}'))
-        .map_err(err)?;
-    // Coalesced keys in older versions could omit any subset of an Undo action's
-    // entities. Keep its journal for recovery but bar replay across sync revisions.
-    let enrolled: bool = tx
-        .query_row(
-            "SELECT account IS NOT NULL FROM sync_state WHERE row=1",
-            [],
-            |row| row.get(0),
         )
         .map_err(err)?;
-    if enrolled {
-        block_legacy_undo(&tx)?;
+        tx.execute_batch(include_str!("schema.sql").trim_start_matches('\u{feff}'))
+            .map_err(err)?;
+        // Older triggers could omit some of an Undo action's entities.
+        let enrolled: bool = tx
+            .query_row(
+                "SELECT account IS NOT NULL FROM sync_state WHERE row=1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(err)?;
+        if enrolled {
+            block_legacy_undo(&tx)?;
+        }
     }
-    tx.pragma_update(None, "user_version", 18).map_err(err)?;
+    repair_missing_members(&tx)?;
+    tx.pragma_update(None, "user_version", 19).map_err(err)?;
     tx.commit().map_err(err)
+}
+
+fn repair_missing_members(db: &Connection) -> Result<()> {
+    let missing = db
+        .prepare(
+            "SELECT r.entity,r.item FROM sync_registers r
+             JOIN playlists p ON p.id=r.entity
+             JOIN tracks t ON t.youtube_id=r.item AND t.in_library=1 AND t.removed=0
+             WHERE r.kind='member' AND r.field='position'
+               AND NOT EXISTS(SELECT 1 FROM playlist_tracks m
+                              WHERE m.playlist_id=r.entity AND m.youtube_id=r.item)
+               AND NOT EXISTS(SELECT 1 FROM sync_dirty d
+                              WHERE d.kind='member' AND d.entity=r.entity AND d.item=r.item)",
+        )
+        .map_err(err)?
+        .query_map([], member_key)
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    if !missing.is_empty() {
+        db.execute("UPDATE sync_state SET applying=1 WHERE row=1", [])
+            .map_err(err)?;
+        for key in missing {
+            // A local re-add may already have a new token queued for capture.
+            if published_incarnation(db, "playlist", &key.entity)?
+                && published_incarnation(db, "track", &key.item)?
+                && project_member(db, &key)?
+            {
+                block_member_undo(db, &key)?;
+            }
+        }
+        db.execute("UPDATE sync_state SET applying=0 WHERE row=1", [])
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
+fn published_incarnation(db: &Connection, kind: &str, id: &str) -> Result<bool> {
+    let records = registers(db, &Entity::new(kind, id, ""))?;
+    let published = projected(&records, "exists", &[]).and_then(|claim| claim.field.value.as_str());
+    Ok(published.is_some() && published == incarnation(db, kind, id)?.as_deref())
 }
 
 fn block_legacy_undo(db: &Connection) -> Result<()> {
@@ -520,25 +563,43 @@ fn project_playlist(db: &Connection, key: &Entity) -> Result<()> {
     Ok(())
 }
 
-fn project_member(db: &Connection, key: &Entity) -> Result<()> {
+fn member_key(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entity> {
+    Ok(Entity {
+        kind: "member".into(),
+        entity: row.get(0)?,
+        item: row.get(1)?,
+    })
+}
+
+fn project_member(db: &Connection, key: &Entity) -> Result<bool> {
     let playlist = live_scopes(&registers(db, &Entity::new("playlist", &key.entity, ""))?);
     let track = live_scopes(&registers(db, &Entity::new("track", &key.item, ""))?);
     let position = projected(&registers(db, key)?, "position", &[&playlist, &track])
         .and_then(|c| c.field.value.as_i64());
-    if let Some(position) = position {
+    let changed = if let Some(position) = position {
         db.execute(
             "INSERT INTO playlist_tracks VALUES(?1,?2,?3) ON CONFLICT(playlist_id,youtube_id)
             DO UPDATE SET position=excluded.position",
             params![key.entity, key.item, position],
         )
-        .map_err(err)?;
+        .map_err(err)?
     } else {
         db.execute(
             "DELETE FROM playlist_tracks WHERE playlist_id=?1 AND youtube_id=?2",
             params![key.entity, key.item],
         )
-        .map_err(err)?;
-    }
+        .map_err(err)?
+    };
+    Ok(changed > 0)
+}
+
+fn block_member_undo(db: &Connection, key: &Entity) -> Result<()> {
+    db.execute(
+        "INSERT INTO sync_undo_blocked SELECT event_id FROM sync_undo_entities
+         WHERE kind='member' AND entity=?1 AND item=?2 ON CONFLICT DO NOTHING",
+        params![key.entity, key.item],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
@@ -551,20 +612,15 @@ fn project_packet(catalogue: &Catalogue, db: &Connection, packet: &Packet) -> Re
         } else {
             parents.insert(&patch.key);
             if patch.field == "exists" {
+                // An existence change can make a previously hidden membership visible again.
                 let sql = if patch.key.kind == "track" {
-                    "SELECT playlist_id,youtube_id FROM playlist_tracks WHERE youtube_id=?1"
+                    "SELECT entity,item FROM sync_registers WHERE kind='member' AND item=?1 AND field='position'"
                 } else {
-                    "SELECT playlist_id,youtube_id FROM playlist_tracks WHERE playlist_id=?1"
+                    "SELECT entity,item FROM sync_registers WHERE kind='member' AND entity=?1 AND field='position'"
                 };
                 let mut statement = db.prepare_cached(sql).map_err(err)?;
                 let entries = statement
-                    .query_map([&patch.key.entity], |row| {
-                        Ok(Entity {
-                            kind: "member".into(),
-                            entity: row.get(0)?,
-                            item: row.get(1)?,
-                        })
-                    })
+                    .query_map([&patch.key.entity], member_key)
                     .map_err(err)?;
                 for entry in entries {
                     members.insert(entry.map_err(err)?);
@@ -594,12 +650,7 @@ fn project_packet(catalogue: &Catalogue, db: &Connection, packet: &Packet) -> Re
     }
     for key in members {
         project_member(db, &key)?;
-        db.execute(
-            "INSERT INTO sync_undo_blocked SELECT event_id FROM sync_undo_entities
-             WHERE kind='member' AND entity=?1 AND item=?2 ON CONFLICT DO NOTHING",
-            params![key.entity, key.item],
-        )
-        .map_err(err)?;
+        block_member_undo(db, &key)?;
     }
     db.execute("UPDATE sync_state SET applying=0 WHERE row=1", [])
         .map_err(err)?;
@@ -1306,6 +1357,84 @@ pub(super) mod tests {
         drop((a, b));
         fs::remove_dir_all(root_a).unwrap();
         fs::remove_dir_all(root_b).unwrap();
+    }
+
+    #[test]
+    fn a_parent_readd_reprojects_hidden_members_and_upgrade_repairs_old_replicas() {
+        let root_a = tempfile::tempdir().unwrap();
+        let root_b = tempfile::tempdir().unwrap();
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = Catalogue::new(root_a.path()).unwrap();
+        let b = Catalogue::new(root_b.path()).unwrap();
+        let x = Catalogue::new(left.path()).unwrap();
+        let y = Catalogue::new(right.path()).unwrap();
+        for device in [&a, &b, &x, &y] {
+            enroll(device, "account").unwrap();
+        }
+
+        track(&a);
+        let first = export(&a);
+        track(&b);
+        b.playlist_mutate("offline", "create", Some("Offline".into()), None)
+            .unwrap();
+        b.connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO playlist_tracks VALUES('offline','abcdefghijk',0)",
+                [],
+            )
+            .unwrap();
+        let concurrent = export(&b);
+
+        let db = a.connect().unwrap();
+        db.execute("UPDATE tracks SET in_library=0,removed=1", [])
+            .unwrap();
+        let removed = export(&a);
+        db.execute("UPDATE tracks SET in_library=1,removed=0", [])
+            .unwrap();
+        let added = export(&a);
+        let member_count = |cat: &Catalogue| {
+            cat.connect()
+                .unwrap()
+                .query_row("SELECT count(*) FROM playlist_tracks", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+
+        receive(&x, &first);
+        receive(&x, &concurrent);
+        assert_eq!(member_count(&x), 1);
+        receive(&x, &removed[1..]);
+        assert_eq!(member_count(&x), 0);
+        receive(&x, &added[2..]);
+        receive(&y, &added);
+        receive(&y, &concurrent);
+        assert_eq!(member_count(&x), 1);
+        assert_eq!(member_count(&y), 1);
+
+        // Emulate an old replica that materialized the same registers without the member.
+        x.connect()
+            .unwrap()
+            .execute_batch(
+                "UPDATE sync_state SET applying=1; DELETE FROM playlist_tracks;
+                            UPDATE sync_state SET applying=0; PRAGMA user_version=18;",
+            )
+            .unwrap();
+        // The same missing row on the other replica represents an unsent local deletion.
+        y.connect()
+            .unwrap()
+            .execute_batch("DELETE FROM playlist_tracks; PRAGMA user_version=18;")
+            .unwrap();
+        drop((x, y));
+
+        let x = Catalogue::new(left.path()).unwrap();
+        let y = Catalogue::new(right.path()).unwrap();
+        assert_eq!(member_count(&x), 1);
+        assert_eq!(member_count(&y), 0);
+        assert!(export(&x).is_empty());
+        assert!(!export(&y).is_empty());
     }
 
     #[test]
