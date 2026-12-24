@@ -7,7 +7,7 @@ use crate::catalogue::Catalogue;
 use futures_util::{StreamExt, stream};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 const BACKUP_PATCHES: i64 = 200;
@@ -204,7 +204,9 @@ pub(super) async fn preview(
     catalogue
         .run(|cat| {
             store::apply_ready(&cat, &CancellationToken::new(), || {})?;
-            store::verify_complete_history(&cat.connect()?)?;
+            if store::history_incomplete(&cat.connect()?)? {
+                return Err(HISTORY_LOST.into());
+            }
             counts(&cat)
         })
         .await
@@ -316,43 +318,62 @@ pub(super) async fn exchange(
     catalogue: &Catalogue,
     remote: &impl Remote,
     cancel: CancellationToken,
-    on_changed: impl FnOnce() + Send + 'static,
+    on_changed: impl Fn() + Send + Sync + 'static,
 ) -> Result<()> {
-    let state = catalogue
+    let mut cursor = catalogue
         .run(|cat| {
             store::capture(&cat)?;
-            store::state_on(&cat.connect()?)
+            Ok(store::state_on(&cat.connect()?)?.cursor)
         })
         .await?;
-    let first = state.cursor.is_none();
-    let cursor = match state.cursor {
-        Some(cursor) => cursor,
-        None => initial(catalogue, remote, &mut || {}).await?,
-    };
-    let cursor = pull(catalogue, remote, cursor, !first, &mut || {}).await?;
-    catalogue
-        .run(move |cat| {
-            let db = cat.connect()?;
-            let affected: i64 = db
-                .query_row(
-                    "SELECT COALESCE(sum(json_array_length(body,'$.patches')),0) FROM sync_inbox",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(err)?;
-            if affected > 0 && (first || affected >= BACKUP_PATCHES) {
-                cat.automatic_backup("before-sync", true)?;
-            }
-            store::apply_ready(&cat, &cancel, on_changed)?;
-            if first && !cancel.is_cancelled() {
-                // A restart must repeat any full scan that failed verification.
-                store::verify_complete_history(&db)?;
-                save_cursor(&db, &cursor)?;
-            }
-            Ok(())
-        })
-        .await?;
-    push(catalogue, remote).await
+    let on_changed = Arc::new(on_changed);
+    while !cancel.is_cancelled() {
+        let full_scan = cursor.is_none();
+        let start = match cursor {
+            Some(cursor) => cursor,
+            None => initial(catalogue, remote, &mut || {}).await?,
+        };
+        let next = pull(catalogue, remote, start, !full_scan, &mut || {}).await?;
+        let cancel_apply = cancel.clone();
+        let on_changed = on_changed.clone();
+        let complete = catalogue
+            .run(move |cat| {
+                let db = cat.connect()?;
+                let affected: i64 = db
+                    .query_row(
+                        "SELECT COALESCE(sum(json_array_length(body,'$.patches')),0) FROM sync_inbox",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(err)?;
+                if affected > 0 && (full_scan || affected >= BACKUP_PATCHES) {
+                    cat.automatic_backup("before-sync", true)?;
+                }
+                store::apply_ready(&cat, &cancel_apply, || on_changed())?;
+                if cancel_apply.is_cancelled() {
+                    return Ok(false);
+                }
+                if store::history_incomplete(&db)? {
+                    if full_scan {
+                        return Err(HISTORY_LOST.into());
+                    }
+                    // Retry with a full listing, including after a restart during recovery.
+                    db.execute("UPDATE sync_state SET cursor=NULL WHERE row=1", [])
+                        .map_err(err)?;
+                    return Ok(false);
+                }
+                if full_scan {
+                    save_cursor(&db, &next)?;
+                }
+                Ok(true)
+            })
+            .await?;
+        if complete {
+            return push(catalogue, remote).await;
+        }
+        cursor = None;
+    }
+    Ok(())
 }
 
 async fn push(catalogue: &Catalogue, remote: &impl Remote) -> Result<()> {
@@ -749,6 +770,57 @@ mod tests {
         assert_eq!(state.pending, 1);
         assert_eq!(counts(&b).unwrap().playlists, 1);
         assert!(drive.files_named("batch-").is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_incremental_gap_requires_a_full_scan_before_uploading() {
+        for batch_available in [true, false] {
+            let drive = TestDrive::default();
+            let left = tempfile::tempdir().unwrap();
+            let right = tempfile::tempdir().unwrap();
+            let a = Catalogue::new(left.path()).unwrap();
+            let b = Catalogue::new(right.path()).unwrap();
+            for device in [&a, &b] {
+                store::enroll(device, "same-account").unwrap();
+            }
+            exchange(&b, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+            assert!(store::status(&b).unwrap().cursor.is_some());
+
+            store::tests::track(&a);
+            exchange(&a, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+            let batch = drive.files_named("batch-").pop().unwrap();
+            {
+                // The incremental feed delivers the acknowledgement without its batch.
+                let mut cloud = drive.state.lock().unwrap();
+                cloud
+                    .changes
+                    .retain(|change| change.file_id.as_deref() != Some(&batch));
+                if !batch_available {
+                    cloud.files.remove(&batch);
+                }
+            }
+            b.playlist_mutate("pending", "create", Some("Pending".into()), None)
+                .unwrap();
+            let result = exchange(&b, &drive, CancellationToken::new(), || {}).await;
+            let state = store::status(&b).unwrap();
+            if batch_available {
+                result.unwrap();
+                assert_eq!(counts(&b).unwrap().tracks, 1);
+                assert_eq!(state.pending, 0);
+                assert!(state.cursor.is_some());
+                assert_eq!(drive.files_named("batch-").len(), 2);
+            } else {
+                assert_eq!(result.unwrap_err(), HISTORY_LOST);
+                assert_eq!(counts(&b).unwrap().playlists, 1);
+                assert_eq!(state.pending, 1);
+                assert!(state.cursor.is_none());
+                assert!(drive.files_named("batch-").is_empty());
+            }
+        }
     }
 
     #[tokio::test]

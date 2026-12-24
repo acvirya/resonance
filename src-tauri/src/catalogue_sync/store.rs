@@ -991,21 +991,16 @@ pub(super) fn known_file(db: &Connection, id: &str) -> Result<Option<(String, St
     .map_err(err)
 }
 
-pub(super) fn verify_complete_history(db: &Connection) -> Result<()> {
-    let incomplete: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sync_inbox)
+pub(super) fn history_incomplete(db: &Connection) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sync_inbox)
                  OR EXISTS(SELECT 1 FROM sync_peers AS peer, json_each(peer.progress) AS revision
                     LEFT JOIN sync_progress AS applied ON applied.device=revision.key
                     WHERE revision.value>COALESCE(applied.seq,0))",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(err)?;
-    if incomplete {
-        return Err(HISTORY_LOST.into());
-    }
-    Ok(())
+        [],
+        |row| row.get(0),
+    )
+    .map_err(err)
 }
 
 pub(super) fn stage(db: &mut Connection, id: &str, name: &str, body: &str) -> Result<()> {
