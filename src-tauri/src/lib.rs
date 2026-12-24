@@ -20,7 +20,7 @@ mod profile;
 mod recommendation;
 mod recovery_test;
 mod subscriptions;
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 pub mod updates;
 pub mod youtube_resolver;
 
@@ -56,6 +56,8 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         );
+    #[cfg(any(desktop, target_os = "android"))]
+    let builder = builder.manage(updates::Updates::default());
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(catalogue_sync::android_plugin())
@@ -63,7 +65,6 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .manage(desktop::DesktopState::default())
-        .manage(updates::Updates::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| {
             use tauri::Manager;
@@ -149,7 +150,7 @@ pub fn run() {
                 .find(|window| window.label == "main")
                 .ok_or_else(|| std::io::Error::other("Missing main window configuration"))?;
             tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.build()?;
-            #[cfg(desktop)]
+            #[cfg(any(desktop, target_os = "android"))]
             updates::start_checks(app.handle().clone());
             Ok(())
         })
@@ -217,12 +218,14 @@ pub fn run() {
             llm_metadata::metadata_reset,
             llm_metadata::metadata_usage,
             online::diagnostics_export,
-            #[cfg(desktop)]
+            #[cfg(any(desktop, target_os = "android"))]
             updates::update_status,
-            #[cfg(desktop)]
+            #[cfg(any(desktop, target_os = "android"))]
             updates::update_check,
+            #[cfg(target_os = "android")]
+            updates::android::open_android_release,
             #[cfg(desktop)]
-            updates::update_install,
+            updates::desktop::update_install,
             catalogue_actions::track_batch,
             catalogue::batch::playlist_memberships_many,
             catalogue::backup::catalogue_export,

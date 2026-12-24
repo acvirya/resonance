@@ -4703,6 +4703,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls-platform-verifier",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
