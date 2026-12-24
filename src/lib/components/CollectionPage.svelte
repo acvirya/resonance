@@ -25,7 +25,7 @@
   const order = $derived(scope === 'favorites' ? preferences.value.favoriteSortOrder : preferences.value.sortOrder);
   let resultKey = $state('');
   const title = $derived(
-    scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
+    scope === 'recent' ? 'Recents' : scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
   );
   $effect(() => pageMemory.save(view));
   $effect(() => {
@@ -70,6 +70,7 @@
     bind:value={view.search}
     label={scope === 'downloaded'
       ? 'Search downloaded tracks'
+      : scope === 'recent' ? 'Search recents'
       : scope === 'favorites'
         ? 'Search favorites'
         : 'Search tracks'}
@@ -100,11 +101,13 @@
         ? 'No matching tracks'
         : scope === 'downloaded'
           ? 'No tracks available offline'
+          : scope === 'recent' ? 'No playback history yet'
           : scope === 'favorites'
             ? 'No favorites yet'
             : 'Your collection is empty'}
       description={scope === 'downloaded'
         ? 'Download tracks from their ⋯ menus to listen offline. Clearing download history keeps your saved audio.'
+        : scope === 'recent' ? 'Play a track from Collections or Explore to start your listening history.'
         : scope === 'favorites'
           ? 'Tap the heart on a track to add it to Favorites.'
           : 'Find music in Explore and choose Add to collections. Download tracks to listen offline.'}
