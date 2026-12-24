@@ -1,11 +1,11 @@
 {
-  "version": "0.1.2-beta.1",
-  "notes": "",
-  "pub_date": "2026-12-24T08:04:47.978Z",
+  "version": "0.1.2-beta.2",
+  "notes": "# Resonance 0.1.2 Beta 2\n\n## What's new\n\n- **About Resonance** in Settings shows the installed version and platform for bug reports.\n- Favorites has its own saved sort order. Recents now shows your full listening history, newest first.\n- Subscription News shows track durations. Right-click a track on desktop or tap its menu on mobile. Made for You mixes offer Play Mix directly.\n- Download History filters queued and active transfers, completed downloads and errors. Transfers wait at least five seconds after each attempt, including failed attempts.\n- Storage & Sync lets you remove a device. Update all devices first. A removed device disconnects on its next sync and keeps its local catalogue. If your Drive history is empty, you can choose to upload your local catalogue.\n\n## Install\n\n- **Windows x64** — Run the `-setup.exe` installer. This beta uses a self-signed certificate, so Windows may warn about the publisher. Check the installer against `SHA256SUMS.txt`.\n- **Android ARM64** — Install the `arm64.apk` over the previous public beta. If you have a test build signed with a different key, export your catalogue from Settings → Storage & Sync before uninstalling it.\n\n## Known limitations\n\nYouTube may return HTTP 403 for some tracks even after retries. Playback may stay paused after Windows wakes from sleep. Reopen Resonance and press Play to resume.\n\nFor [bug reports](https://github.com/acvirya/resonance/issues), include your version from Settings → About Resonance, your operating system and steps to reproduce. Remove personal details from any logs.\n\n[Privacy notice](https://resonance.heartbell.my.id/privacy/)\n",
+  "pub_date": "2026-12-24T09:50:51.170Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/acvirya/resonance/releases/download/v0.1.2-beta.1/Resonance_0.1.2-beta.1_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNW80OWhhNFg2cGZiYW5XZ2NiaEFxN3puaVBVY0RNcjU2NlVIVUkyQXkyaVJjUVVGL25UZnlHT0VDMFZGM1JiQURKS2ZnRlNhSno3OEx2ZWxLYkZTTHh0UENYYVFhRUFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDk5NDg3CWZpbGU6UmVzb25hbmNlXzAuMS4yLWJldGEuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjItYmV0YS4xClR5QkxkWTFYY1BMZlVueXlNR0ozYVFNV0pxRlh3RUkwYk15Mm1iajJMWGhzZWFpZTJLNUg0UzUwY1k4d2lMTURpQVlqZUZyams4UTN6U3VQKzRRVURBPT0K"
+      "url": "https://github.com/acvirya/resonance/releases/download/v0.1.2-beta.2/Resonance_0.1.2-beta.2_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNW80OWhhNFg2cGFHbzYrYVBWRkNoV0FJMVhxWEYrbjRVZTd3U0RhaVliUUJJQW51bG1qMExwcU9UWlU1QkRSOTRSQmt0Z0JzVElkdkN0RGZFd2RyRmJXRFR3dWVkMXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTA1ODQ3CWZpbGU6UmVzb25hbmNlXzAuMS4yLWJldGEuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjItYmV0YS4yCjZkekdHcFN3K1RxQlh6UFcyTFVxYnRYU0cyRit3ZWNhU2pyMjlmL0dWckVkQkg1c0h4MUpMTFVmeXUxNFJZMXd5aWlRdngyYUd2RHdZK0Uvbkc3Y0JnPT0K"
     }
   }
 }
