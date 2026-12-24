@@ -28,6 +28,7 @@ export async function installTauriFixture(
     downloadedTrackIds?: string[];
     playbackError?: string;
     playbackDelay?: number;
+    playbackDurations?: Record<string, number>;
     remoteCount?: number;
     cacheTracks?: number;
     cacheClearFailures?: number;
@@ -45,20 +46,27 @@ export async function installTauriFixture(
     holdSyncPreview?: boolean;
   } = {},
 ) {
-  const audio = Buffer.alloc(44 + 8000 * 2 * 30);
-  audio.write('RIFF');
-  audio.writeUInt32LE(audio.length - 8, 4);
-  audio.write('WAVEfmt ', 8);
-  audio.writeUInt32LE(16, 16);
-  audio.writeUInt16LE(1, 20);
-  audio.writeUInt16LE(1, 22);
-  audio.writeUInt32LE(8000, 24);
-  audio.writeUInt32LE(16000, 28);
-  audio.writeUInt16LE(2, 32);
-  audio.writeUInt16LE(16, 34);
-  audio.write('data', 36);
-  audio.writeUInt32LE(audio.length - 44, 40);
-  await page.route('**/fixture.wav', (route) => {
+  function silentAudio(seconds: number) {
+    const audio = Buffer.alloc(44 + 8000 * 2 * seconds);
+    audio.write('RIFF');
+    audio.writeUInt32LE(audio.length - 8, 4);
+    audio.write('WAVEfmt ', 8);
+    audio.writeUInt32LE(16, 16);
+    audio.writeUInt16LE(1, 20);
+    audio.writeUInt16LE(1, 22);
+    audio.writeUInt32LE(8000, 24);
+    audio.writeUInt32LE(16000, 28);
+    audio.writeUInt16LE(2, 32);
+    audio.writeUInt16LE(16, 34);
+    audio.write('data', 36);
+    audio.writeUInt32LE(audio.length - 44, 40);
+    return audio;
+  }
+  const defaultAudio = silentAudio(30);
+  const audioByPath = new Map(Object.entries(options.playbackDurations ?? {})
+    .map(([id, duration]) => [`/fixture-${id}.wav`, silentAudio(duration)]));
+  await page.route(/\/fixture(?:-[\w-]{11})?\.wav$/, (route) => {
+    const audio = audioByPath.get(new URL(route.request().url()).pathname) ?? defaultAudio;
     const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
     if (!range)
       return route.fulfill({
@@ -101,6 +109,7 @@ export async function installTauriFixture(
       remoteCoverUrl,
       catalogueCovers,
       downloadedTrackIds,
+      playbackDurations,
       playbackError,
       playbackDelay,
       remoteCount,
@@ -1323,10 +1332,12 @@ export async function installTauriFixture(
                 if (playbackError) throw new Error(playbackError);
                 const id = `youtube:${args.youtubeId}`;
                 const track = db.records[id] ?? baseById.get(id);
+                const audio = playbackDurations[String(args.youtubeId)]
+                  ? `fixture-${args.youtubeId}.wav` : 'fixture.wav';
                 if (command === 'resolve_stream' && track?.downloaded && track.filePath)
-                  return { url: `${location.origin}/fixture.wav`, provider: null };
+                  return { url: `${location.origin}/${audio}`, provider: null };
                 return {
-                  url: `${location.origin}/${failPrimaryStream && !args.excludedProvider ? 'broken-audio' : 'fixture.wav'}`,
+                  url: `${location.origin}/${failPrimaryStream && !args.excludedProvider ? 'broken-audio' : audio}`,
                   provider: args.excludedProvider ? 'newpipe' : 'yt-dlp',
                 };
               }
@@ -1477,6 +1488,7 @@ export async function installTauriFixture(
       remoteCoverUrl: options.remoteCoverUrl,
       catalogueCovers: options.catalogueCovers ?? {},
       downloadedTrackIds: options.downloadedTrackIds ?? [],
+      playbackDurations: options.playbackDurations ?? {},
       playbackError: options.playbackError,
       playbackDelay: options.playbackDelay ?? 0,
       remoteCount: options.remoteCount ?? 1,

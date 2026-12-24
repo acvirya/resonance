@@ -24,7 +24,7 @@ export function connectAndroidMedia(): () => void {
       timeBucket;
       const current = queue.currentTrack;
       const loading = queue.loadingTrack;
-      const occurrence = loading ?? current;
+      const occurrence = current ?? loading;
       const track = occurrence && library.snapshot(occurrence);
       const title = track && preferences.displayTitle(track);
       const state = loading || player.isLoading || player.isBuffering ||
@@ -38,10 +38,9 @@ export function connectAndroidMedia(): () => void {
       }
       if (state === 'paused' && !published) return;
       published = true;
-      const startingNewTrack = loading && loading.queueEntryId !== current?.queueEntryId;
-      const duration = startingNewTrack || !player.isLoaded(current)
+      const duration = !player.isLoaded(current)
         ? track.duration : player.duration || track.duration;
-      const position = startingNewTrack ? 0 : untrack(() => player.currentTime);
+      const position = current ? untrack(() => player.currentTime) : 0;
       bridge.postMessage(JSON.stringify({
         title,
         artist: track.artist?.trim() || 'Unknown Artist',

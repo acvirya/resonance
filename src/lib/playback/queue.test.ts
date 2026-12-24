@@ -6,6 +6,7 @@ vi.mock('./player.svelte', () => ({
     playbackSample: vi.fn(),
     loadTrack: vi.fn().mockResolvedValue(true),
     stop: vi.fn(),
+    cancelPendingLoad: vi.fn(),
     pause: vi.fn(),
     seek: vi.fn().mockResolvedValue(true),
     isFinished: false,
@@ -475,13 +476,14 @@ it('starts an offline playlist from an available track and does not loop when no
   vi.mocked(invoke).mockResolvedValue([tracks[2].youtubeId]);
   queue.playAll(tracks);
   await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('c'));
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[2]), 0);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[2]), 0, expect.any(Function));
   expect(queue.queue).toMatchObject(tracks);
   vi.mocked(invoke).mockResolvedValue([]);
   vi.mocked(player.loadTrack).mockClear();
   vi.mocked(player.pause).mockClear();
-  queue.playAll(tracks);
-  await vi.waitFor(() => expect(player.pause).toHaveBeenCalledOnce());
+  expect(await queue.playAll(tracks)).toBe(false);
+  expect(player.pause).not.toHaveBeenCalled();
+  expect(queue.currentTrack?.id).toBe('c');
   expect(player.loadTrack).not.toHaveBeenCalled();
 });
 it('retries an errored source at its last position but restarts a naturally finished track', async () => {
@@ -608,6 +610,35 @@ it('commits navigation only after a successful load and supports history', async
   expect(queue.currentTrack?.id).toBe('a');
 });
 
+it.each(['track', 'playlist'] as const)('keeps the active queue when a replacement %s fails', async (kind) => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks.slice(0, 2));
+  await queue.playTrack(queue.queue[0]);
+  const original = queue.queue;
+  const queueId = queue.queueId;
+  let finish!: (value: boolean) => void;
+  vi.mocked(player.loadTrack).mockImplementationOnce(
+    () => new Promise((resolve) => { finish = resolve; }),
+  );
+  const pending = kind === 'track' ? queue.playTrackSolo(tracks[2]) : queue.playAll([tracks[2]]);
+  await vi.waitFor(() => expect(queue.loadingTrack?.id).toBe('c'));
+  expect(queue.queue).toBe(original);
+  expect(queue.currentTrack).toBe(original[0]);
+  Reflect.set(player, 'error', 'Private video');
+  finish(false);
+  expect(await pending).toBe(false);
+  expect(queue.queue).toBe(original);
+  expect(queue.queueId).toBe(queueId);
+  expect(queue.currentTrack).toBe(original[0]);
+  expect(player.stop).not.toHaveBeenCalled();
+  const retry = toasts.items.at(-1)?.actions?.find(({ label }) => label === 'Retry');
+  expect(retry).toBeDefined();
+  await retry?.run();
+  expect(queue.queue.map(({ id }) => id)).toEqual(['c']);
+  expect(queue.currentTrack).toBe(queue.queue[0]);
+  expect(queue.queueId).not.toBe(queueId);
+});
+
 it.each([
   [false, false], [false, true], [true, false], [true, true],
 ])('only promotes radio after the main queue finishes (shuffle %s, natural end %s)', async (shuffle, automatic) => {
@@ -706,7 +737,7 @@ it('wraps to a downloaded entry when the offline availability lookup fails', asy
 
   expect(await queue.playNext(true, `youtube:${tracks[2].youtubeId}`)).toBe(true);
   expect(queue.currentTrack?.queueEntryId).toBe(queue.queue[0].queueEntryId);
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining({ youtubeId: saved.youtubeId }), 0);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining({ youtubeId: saved.youtubeId }), 0, expect.any(Function));
 });
 
 it.each([
@@ -938,7 +969,7 @@ it('restores a paused session without playing and resumes from the saved positio
   vi.mocked(player.isLoaded).mockReturnValueOnce(false);
   Reflect.set(player, 'currentTime', 2);
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[1]), 2);
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[1]), 2, expect.any(Function));
 });
 
 it('does not overwrite a user action with a late session restoration', () => {

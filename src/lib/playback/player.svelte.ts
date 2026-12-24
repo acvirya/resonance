@@ -41,7 +41,7 @@ export class PlayerStore {
   }
   private loadRevision = Symbol();
   private activeRevision: symbol | null = null;
-  private pendingLoads = 0;
+  private cancelLoad: (() => void) | null = null;
   private commandTail: Promise<void> = Promise.resolve();
   private onTrackEnd: ((filePath: string) => void) | null = null;
   private onTrackFailure: ((filePath: string) => void) | null = null;
@@ -123,6 +123,7 @@ export class PlayerStore {
   }
 
   dispose(): void {
+    this.cancelPendingLoad();
     this.cancelPreparation();
     if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
     this.loadRevision = Symbol();
@@ -192,6 +193,14 @@ export class PlayerStore {
     return result;
   }
 
+  cancelPendingLoad(): void {
+    if (!this.cancelLoad) return;
+    this.loadRevision = this.activeRevision ?? Symbol();
+    this.cancelLoad();
+    this.cancelLoad = null;
+    this.isLoading = false;
+  }
+
   /** Commit only after the chosen audio engine successfully prepares this source. */
   loadTrack(track: Track, startAt = 0, beforeSwitch?: (sample: PlaybackSample) => void): Promise<boolean> {
     if (!isPlayable(track)) {
@@ -199,18 +208,26 @@ export class PlayerStore {
       return Promise.resolve(false);
     }
 
+    this.cancelPendingLoad();
     const request = (this.loadRevision = Symbol());
+    const controller = new AbortController();
+    const cancellation = new Promise<null>((resolve) =>
+      controller.signal.addEventListener('abort', () => resolve(null), { once: true }),
+    );
+    const cancel = () => controller.abort();
+    this.cancelLoad = cancel;
     this.failureTrackIdentity = trackIdentity(track);
     if (!connectivity.online || track.downloaded) this.cancelPreparation();
     const prepared = this.claimPreparation(track);
     this.wantsPlayback = true;
     this.error = null;
     this.failure = null;
-    this.pendingLoads += 1;
     this.isLoading = true;
     return this.enqueue(async () => {
       try {
-        const resolved = prepared ? await this.takePreparedSource(prepared) : null;
+        const resolved = prepared
+          ? await Promise.race([this.takePreparedSource(prepared), cancellation])
+          : null;
         if (request !== this.loadRevision) {
           if (prepared) void this.releasePreparation(prepared.id);
           return false;
@@ -224,6 +241,7 @@ export class PlayerStore {
           false,
           connectivity.online ? resolved : null,
           beforeSwitch,
+          cancellation,
         );
       } catch (error) {
         if (request === this.loadRevision) {
@@ -237,8 +255,10 @@ export class PlayerStore {
         return false;
       } finally {
         if (this.claimedPreparation === prepared) this.claimedPreparation = null;
-        this.pendingLoads -= 1;
-        this.isLoading = this.pendingLoads > 0;
+        if (this.cancelLoad === cancel) {
+          this.cancelLoad = null;
+          this.isLoading = false;
+        }
       }
     });
   }
@@ -275,6 +295,7 @@ export class PlayerStore {
     recoveryAttempted = false,
     prepared: ResolvedStream | null = null,
     beforeSwitch?: (sample: PlaybackSample) => void,
+    cancelled?: Promise<null>,
   ): Promise<boolean> {
     let next!: HTMLAudioElement;
     let provider!: Provider | null;
@@ -283,19 +304,17 @@ export class PlayerStore {
     // A speculative URL can expire or be released. Re-resolve with local audio
     // still eligible before falling back to another provider or bypassing cache.
     for (let attempt = prepared ? -1 : 0; attempt < 2; attempt++) {
-      const resolved =
-        attempt === -1 && prepared
-          ? prepared
-          : await this.resolveStream(
-              {
-                youtubeId: track.youtubeId,
-                ...(!connectivity.online ? { offlineOnly: true } : {}),
-                ...(excluded ? { excludedProvider: excluded } : {}),
-                ...(bypassCache ? { bypassCache: true } : {}),
-              },
-              request,
-            );
-      if (request !== this.loadRevision) return false;
+      let resolved = prepared;
+      if (attempt >= 0) {
+        const source = this.resolveStream({
+          youtubeId: track.youtubeId,
+          ...(!connectivity.online ? { offlineOnly: true } : {}),
+          ...(excluded ? { excludedProvider: excluded } : {}),
+          ...(bypassCache ? { bypassCache: true } : {}),
+        }, request);
+        resolved = cancelled ? await Promise.race([source, cancelled]) : await source;
+      }
+      if (!resolved || request !== this.loadRevision) return false;
       provider = resolved.provider;
       next = new Audio(resolved.url);
       next.preload = 'none';
@@ -306,6 +325,7 @@ export class PlayerStore {
         if (resumeAt > 0) next.currentTime = resumeAt;
         await Promise.race([
           next.play(),
+          ...(cancelled ? [cancelled] : []),
           new Promise<never>((_, reject) => {
             deadline = setTimeout(
               () => reject(new Error('The audio stream did not respond within 30 seconds')),
@@ -571,6 +591,7 @@ export class PlayerStore {
   }
 
   stop(): Promise<void> {
+    this.cancelPendingLoad();
     this.cancelPreparation();
     if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
     this.loadRevision = Symbol();

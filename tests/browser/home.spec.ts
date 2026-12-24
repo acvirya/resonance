@@ -24,6 +24,49 @@ test('Home suggests saved tracks without changing playback until a track is chos
   await expect(page.getByRole('button', { name: /Resume playback/ })).toHaveCount(0);
 });
 
+test('switching from Jump back in updates the playing queue and seek bar with the new audio', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const first = '00000000000';
+  const second = '00000000001';
+  await installTauriFixture(page, { platform: 'windows', trackCount: 3, downloadedTrackIds: [first, second],
+    playbackDurations: { [first]: 60, [second]: 40 } });
+  // Visit two tracks so the switch exercises the Jump back in shelf.
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play Song 00001', exact: true }).dblclick();
+  const player = page.getByRole('contentinfo', { name: 'Music player' });
+  await expect(player.getByRole('heading', { name: 'Song 00001' })).toBeVisible();
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).dblclick();
+  await expect(player.getByRole('heading', { name: 'Song 00000' })).toBeVisible();
+  const slider = player.getByRole('slider', { name: 'Track progress' });
+  await slider.fill('16');
+  await slider.blur();
+  await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(16);
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  const recent = page.getByRole('region', { name: 'Jump back in' });
+  const queue = page.getByRole('list', { name: 'Playing queue' });
+  let releaseAudio!: () => void;
+  const audioGate = new Promise<void>((resolve) => { releaseAudio = resolve; });
+  await page.route(`**/fixture-${second}.wav`, async (route) => {
+    await audioGate;
+    await route.fallback();
+  });
+  try {
+    await recent.getByRole('button', { name: 'Play Song 00001', exact: true }).click();
+    await expect(player.getByRole('button', { name: 'Preparing audio' })).toBeVisible();
+    await expect(player.getByRole('heading', { name: 'Song 00000' })).toBeVisible();
+    await expect(slider).toHaveAttribute('max', '60');
+    expect(Number(await slider.inputValue())).toBeGreaterThan(16);
+    await expect(queue.getByRole('button', { name: 'Play Song 00000', exact: true })).toHaveAttribute('data-current', 'true');
+    await expect(queue.getByRole('button', { name: 'Play Song 00001', exact: true })).toHaveCount(0);
+  } finally {
+    releaseAudio();
+  }
+  await expect(player.getByRole('heading', { name: 'Song 00001' })).toBeVisible();
+  await expect(slider).toHaveAttribute('max', '40');
+  await expect.poll(async () => Number(await slider.inputValue())).toBeLessThan(5);
+  await expect(queue.getByRole('button', { name: 'Play Song 00001', exact: true })).toHaveAttribute('data-current', 'true');
+});
+
 test('Home appends unique radio discoveries and starts one fresh batch on relaunch', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 720 });
   await installTauriFixture(page, { platform: 'android', trackCount: 0 });

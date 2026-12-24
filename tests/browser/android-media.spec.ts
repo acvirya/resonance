@@ -59,6 +59,44 @@ test('Android controls publish queue state and use the existing playback command
   await expect.poll(mediaState).toMatchObject({ title: 'Song 00000', state: 'playing' });
 });
 
+test('Android keeps the current title and position when a Home switch fails', async ({ page }) => {
+  const second = '00000000001';
+  await installTauriFixture(page, { platform: 'android', trackCount: 3,
+    playbackDurations: { [second]: 45 } });
+  await page.route(`**/fixture-${second}.wav`, (route) => route.abort());
+  await page.addInitScript(() => {
+    const target = window as Window & { mediaStates?: object[]; resonanceMedia?: object };
+    const states: object[] = [];
+    target.mediaStates = states;
+    target.resonanceMedia = { postMessage: (json: string) => { states.push(JSON.parse(json)); } };
+  });
+  await page.goto('/');
+  const saved = page.getByRole('region', { name: 'Recently Added' });
+  const mediaStates = () => page.evaluate(() =>
+    (window as Window & { mediaStates?: object[] }).mediaStates ?? [],
+  );
+  await saved.getByRole('button', { name: 'Play Song 00000', exact: true }).click();
+  await expect.poll(async () => (await mediaStates()).at(-1)).toMatchObject({
+    title: 'Song 00000', state: 'playing', duration: 30_000,
+  });
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('resonance:media-control', {
+      detail: { action: 'seek', position: 15_000 },
+    }));
+  });
+  const activePosition = async () => ((await mediaStates()).at(-1) as { position?: number } | undefined)?.position ?? 0;
+  await expect.poll(activePosition).toBeGreaterThanOrEqual(15_000);
+  await saved.getByRole('button', { name: 'Play Song 00001', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect.poll(async () => (await mediaStates()).at(-1)).toMatchObject({
+    title: 'Song 00000', state: 'playing', duration: 30_000,
+  });
+  expect(await activePosition()).toBeGreaterThanOrEqual(15_000);
+  expect(await mediaStates()).not.toContainEqual(expect.objectContaining({ title: 'Song 00001' }));
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+});
+
 test('natural queue advance starts audible audio while the Android WebView is in the background', async ({ page }) => {
   await installTauriFixture(page, { platform: 'android', trackCount: 3 });
   await page.addInitScript(() => {

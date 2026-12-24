@@ -122,6 +122,34 @@ it('ignores a late resolver failure after stop without retrying or reporting an 
     store.dispose();
   }
 });
+
+it('can switch to a newer selection before the superseded resolver returns', async () => {
+  const store = new PlayerStore();
+  const latest = { ...song, id: 'youtube:other______', youtubeId: 'other______' };
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  const delayed = Promise.withResolvers<{ url: string; provider: null }>();
+  vi.mocked(invoke).mockReset().mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce({ url: '/latest', provider: null });
+  try {
+    const first = store.loadTrack(song);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    const second = store.loadTrack(latest);
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    delayed.resolve({ url: '/stale', provider: null });
+    await Promise.resolve();
+    expect(play).toHaveBeenCalledOnce();
+    expect(store.isLoaded(latest)).toBe(true);
+    expect(store.error).toBeNull();
+  } finally {
+    store.dispose();
+    play.mockRestore();
+    pause.mockRestore();
+    load.mockRestore();
+  }
+});
 it('rejects arbitrary external audio and uses source identity even when a managed path exists', async () => {
   const store = new PlayerStore();
   vi.mocked(invoke).mockReset();
