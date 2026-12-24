@@ -935,10 +935,13 @@ export async function installTauriFixture(
               case 'update_check':
                 return {
                   id: 'reviewed-release',
-                  version: args.rollback ? '0.0.9' : '0.2.0',
+                  version: platform === 'android' ? '0.1.3-beta.1' : args.rollback ? '0.0.9' : '0.2.0',
                   notes: 'Release notes',
                   rollback: args.rollback,
                 };
+              case 'open_android_release':
+                (window as any).__openedRelease = args.offerId;
+                return;
               case 'update_install':
                 (window as any).__installedOffer = args.offerId;
                 if (updateInstallFailure) throw new Error('Signature verification failed');

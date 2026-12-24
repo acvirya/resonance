@@ -67,12 +67,13 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
     await expect(player.getByText('YouTube Fixture', { exact: true })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Window preferences' })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1100);
-    const desktopCalls = await page.evaluate(() =>
-      (window as unknown as { __calls: { command: string }[] }).__calls.filter(({ command }) =>
-        ['desktop_status', 'notify_track', 'set_close_behavior', 'update_status'].includes(command),
-      ),
+    const commands = await page.evaluate(() =>
+      (window as unknown as { __calls: { command: string }[] }).__calls.map(({ command }) => command),
     );
-    expect(desktopCalls).toHaveLength(0);
+    for (const command of ['desktop_status', 'notify_track', 'set_close_behavior']) {
+      expect(commands).not.toContain(command);
+    }
+    expect(commands.includes('update_status')).toBe(platform === 'android');
 
     await swipe(page, player, 0, -100);
     await expect(fullPlayer).toBeVisible();

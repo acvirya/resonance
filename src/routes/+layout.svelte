@@ -23,6 +23,7 @@
   import { homeDiscovery } from '$lib/recommendation/home-discovery.svelte';
   import { recommendationPreferences } from '$lib/recommendation/settings.svelte';
   import RemoveFromLibrary from '$lib/components/RemoveFromLibrary.svelte';
+  import UpdateReview from '$lib/components/UpdateReview.svelte';
   import Toasts from '$lib/components/Toasts.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { online } from '$lib/stores/online.svelte';
@@ -257,6 +258,7 @@
     <div class="contents" inert={queueOverlay}><BottomNavigation /></div>
   {/if}
 
+  <UpdateReview />
   <Toasts />
   {#if library.pendingRemoval}{#key library.pendingRemoval.id}<RemoveFromLibrary />{/key}{/if}
   {#if listeningStats.track}
