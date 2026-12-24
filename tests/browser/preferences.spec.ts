@@ -70,6 +70,19 @@ test('Collections sorting cycles in the table and persists across reloads', asyn
   await expect(page.getByRole('button', { name: 'Duration, sorted by Duration ascending' })).toBeVisible();
 });
 
+test('Favorites sorting persists independently of Collections', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', trackCount: 3 });
+  await page.goto('/collections');
+  await page.getByRole('button', { name: 'Add Song 00001 to favorites' }).click();
+  await expect(page.getByRole('button', { name: 'Remove Song 00001 from favorites' })).toBeVisible();
+  await page.goto('/favorites');
+  await page.getByRole('button', { name: 'Sort by Duration' }).click();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Duration, sorted by Duration ascending' })).toBeVisible();
+  await page.goto('/collections');
+  await expect(page.getByRole('button', { name: 'Title & Artists, sorted by Title ascending' })).toBeVisible();
+});
+
 test('managed cache preferences persist and stay out of Explore', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await installTauriFixture(page);
