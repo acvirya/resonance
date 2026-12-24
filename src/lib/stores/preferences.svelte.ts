@@ -7,6 +7,8 @@ import type { AutomaticDownloadMode } from '$lib/downloads/automatic-download';
 import { undo } from './undo.svelte';
 
 interface Preferences {
+  favoriteSortField: SortField;
+  favoriteSortOrder: SortOrder;
   sortField: SortField;
   sortOrder: SortOrder;
   titleLanguage: string;
@@ -19,6 +21,8 @@ interface Preferences {
 }
 const preferencesKey = 'preferences-v2';
 const defaults: Preferences = {
+  favoriteSortField: 'title',
+  favoriteSortOrder: 'asc',
   sortField: 'title',
   sortOrder: 'asc',
   titleLanguage: 'original',
@@ -91,6 +95,10 @@ export class PreferencesStore {
       ?? readSaved('preferences', {}, isPreferences);
     this.value = {
       ...defaults,
+      ...(['title', 'artist', 'album', 'duration'].includes(saved.favoriteSortField ?? '')
+        ? { favoriteSortField: saved.favoriteSortField! }
+        : {}),
+      ...(saved.favoriteSortOrder === 'desc' ? { favoriteSortOrder: 'desc' as const } : {}),
       ...(['title', 'artist', 'album', 'duration'].includes(saved.sortField ?? '')
         ? { sortField: saved.sortField! }
         : {}),

@@ -20,6 +20,9 @@
     $props();
   const collection = new CollectionStore();
   const view = pageMemory.get(untrack(() => `collection:${scope}`));
+  const sortable = $derived(scope === 'library' || scope === 'favorites');
+  const field = $derived(scope === 'favorites' ? preferences.value.favoriteSortField : preferences.value.sortField);
+  const order = $derived(scope === 'favorites' ? preferences.value.favoriteSortOrder : preferences.value.sortOrder);
   let resultKey = $state('');
   const title = $derived(
     scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
@@ -30,8 +33,8 @@
     library.revision;
     const search = view.search;
     const value = preferences.value;
-    const sort = scope === 'library' ? value.sortField : 'title';
-    const sortOrder = scope === 'library' ? value.sortOrder : 'asc';
+    const sort = sortable ? field : 'title';
+    const sortOrder = sortable ? order : 'asc';
     const localized = { titleLanguage: value.titleLanguage, titleFallbackLanguage: value.titleFallbackLanguage };
     const sortKey = JSON.stringify([sort, sortOrder, sort === 'title' ? localized : null]);
     const key = JSON.stringify([scope, search, sortKey]);
@@ -77,9 +80,14 @@
 <div class={embedded ? 'min-w-0 space-y-4' : 'page-content'}>
   {#if !embedded}<PageHeader {title}>{@render search()}</PageHeader>{/if}
   <TrackTable source={collection} resetKey={resultKey} controls={embedded ? search : undefined}
-    sorting={scope === 'library' ? {
-      field: preferences.value.sortField, order: preferences.value.sortOrder,
-      change: (column) => preferences.update(nextCollectionSort(preferences.value.sortField, preferences.value.sortOrder, column)),
+    sorting={sortable ? {
+      field, order,
+      change: (column) => {
+        const next = nextCollectionSort(field, order, column);
+        preferences.update(scope === 'favorites'
+          ? { favoriteSortField: next.sortField, favoriteSortOrder: next.sortOrder }
+          : next);
+      },
     } : undefined}
   />
   {#if !collection.error && (!library.ready || collection.total === null)}
