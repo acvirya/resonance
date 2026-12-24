@@ -378,7 +378,10 @@ mod tests {
         add(&cache, "12345678901").await;
         let writer = cache.storage.connect().unwrap();
         writer
-            .execute("UPDATE assets SET pinned=1 WHERE youtube_id='abcdefghijk'", [])
+            .execute(
+                "UPDATE assets SET pinned=1 WHERE youtube_id='abcdefghijk'",
+                [],
+            )
             .unwrap();
         writer.execute_batch("BEGIN IMMEDIATE").unwrap();
 
