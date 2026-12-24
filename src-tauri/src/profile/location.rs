@@ -359,6 +359,10 @@ mod tests {
 
     #[test]
     fn protected_system_directory_is_rejected_for_standard_users() {
+        // Never attempt the write probe in System32 on an elevated CI runner.
+        if crate::windows_privileges::elevated() != Some(false) {
+            return;
+        }
         let (temp, home, _lease, state) = profile();
         let protected = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
         assert!(state.schedule(Some(protected)).is_err());

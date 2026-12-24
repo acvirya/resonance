@@ -5,7 +5,7 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
 };
 
-fn elevated() -> Option<bool> {
+pub(crate) fn elevated() -> Option<bool> {
     let mut token: HANDLE = std::ptr::null_mut();
     let mut elevation = TOKEN_ELEVATION::default();
     let mut bytes = 0;
@@ -59,5 +59,6 @@ fn only_a_verified_standard_token_can_start() {
     assert!(rejection(Some(false)).is_none());
     assert!(rejection(Some(true)).is_some());
     assert!(rejection(None).is_some());
-    assert_eq!(elevated(), Some(false));
+    let actual = elevated().expect("Windows token query must succeed");
+    assert_eq!(rejection(Some(actual)).is_some(), actual);
 }
