@@ -242,7 +242,7 @@ fn mix_embedding(group: &[&Anchor], candidate: &AudioProfile, config: &Settings)
         sum += score * anchor.weight;
         total += anchor.weight;
     }
-    (strongest >= config.minimum_similarity).then(|| 0.65 * strongest + 0.35 * sum / total)
+    (strongest >= config.minimum_similarity).then_some(0.65 * strongest + 0.35 * sum / total)
 }
 
 fn shortlist(pool: &CandidatePool<'_>, group: &[&Anchor]) -> Result<Vec<MixCandidate>> {

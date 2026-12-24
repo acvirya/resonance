@@ -34,33 +34,6 @@ impl Service {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round_trips_distinct_namespaces_and_defaults_old_configuration() {
-        for (service, slug, id) in [
-            (
-                Service::OpenRouter,
-                "openai/gpt-oss-20b",
-                "openrouter/openai/gpt-oss-20b",
-            ),
-            (Service::OpenAi, "gpt-6.2-sol", "openai/openai/gpt-6.2-sol"),
-        ] {
-            assert_eq!(service.model_id(slug), id);
-            assert_eq!(Service::parse_model(id).unwrap(), (service, slug));
-        }
-        assert!(Service::parse_model("openai/gpt-oss-20b").is_err());
-        assert!(Service::parse_model("openrouter/").is_err());
-        let old: crate::llm_metadata::Configuration = serde_json::from_value(serde_json::json!({
-            "autoExtract": false, "model":"openai/gpt-oss-20b", "provider":"akashml", "reasoning":"low"
-        })).unwrap();
-        assert_eq!(old.service, Service::OpenRouter);
-        assert_eq!(old.open_ai_auth, OpenAiAuth::ApiKey);
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OpenAiAuth {
@@ -105,4 +78,31 @@ pub struct Route {
     pub(super) prices: Prices,
     pub(super) max_completion_tokens: Option<u64>,
     pub(super) reasoning: ReasoningOptions,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_distinct_namespaces_and_defaults_old_configuration() {
+        for (service, slug, id) in [
+            (
+                Service::OpenRouter,
+                "openai/gpt-oss-20b",
+                "openrouter/openai/gpt-oss-20b",
+            ),
+            (Service::OpenAi, "gpt-6.2-sol", "openai/openai/gpt-6.2-sol"),
+        ] {
+            assert_eq!(service.model_id(slug), id);
+            assert_eq!(Service::parse_model(id).unwrap(), (service, slug));
+        }
+        assert!(Service::parse_model("openai/gpt-oss-20b").is_err());
+        assert!(Service::parse_model("openrouter/").is_err());
+        let old: crate::llm_metadata::Configuration = serde_json::from_value(serde_json::json!({
+            "autoExtract": false, "model":"openai/gpt-oss-20b", "provider":"akashml", "reasoning":"low"
+        })).unwrap();
+        assert_eq!(old.service, Service::OpenRouter);
+        assert_eq!(old.open_ai_auth, OpenAiAuth::ApiKey);
+    }
 }
