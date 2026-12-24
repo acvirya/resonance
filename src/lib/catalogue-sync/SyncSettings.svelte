@@ -1,11 +1,8 @@
-﻿<script lang="ts">
-  import { Channel, invoke } from '@tauri-apps/api/core';
-  import { onMount } from 'svelte';
-  import { LoaderCircle, RefreshCw } from 'lucide-svelte';
-  import Modal from '$lib/components/Modal.svelte';
-  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
-  import { catalogueSync as sync, type Conflict, type MergePreview } from './sync.svelte';
-
+<script module lang="ts">
+  import type { Conflict, MergePreview } from './sync.svelte';
+  type ConnectionProgress =
+    | { phase: 'authorizing' | 'checkingAccount' | 'applying' }
+    | { phase: 'reading'; files: number };
   let preview = $state<MergePreview>();
   let conflicts = $state<Conflict[]>([]);
   let busy = $state(false);
@@ -13,10 +10,15 @@
   let error = $state('');
   let disconnect = $state(false);
   let removing = $state<string>();
+</script>
 
-  type ConnectionProgress =
-    | { phase: 'authorizing' | 'checkingAccount' | 'applying' }
-    | { phase: 'reading'; files: number };
+<script lang="ts">
+  import { Channel, invoke } from '@tauri-apps/api/core';
+  import { onMount } from 'svelte';
+  import { LoaderCircle, RefreshCw } from 'lucide-svelte';
+  import Modal from '$lib/components/Modal.svelte';
+  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
+  import { catalogueSync as sync } from './sync.svelte';
 
   const categories = [
     { key: 'tracks', label: 'Collections' },
@@ -61,7 +63,7 @@
     }
   }
 
-  onMount(() => { void action(update); });
+  onMount(() => { if (!busy && !sync.running) void action(update); });
 
   $effect(() => {
     const status = sync.status;
@@ -122,7 +124,7 @@
   }
 
   let status = $derived(sync.status);
-  let locked = $derived(busy || sync.running);
+  let locked = $derived(busy || sync.running || !!sync.status?.busy);
   let message = $derived(error || status?.blocked || (!connection && status?.error));
 </script>
 
@@ -139,7 +141,7 @@
     </button>
   {:else}
     <dl class="grid grid-cols-2 gap-3 rounded-xl border border-zinc-800 p-4 text-sm sm:grid-cols-4">
-      <div><dt class="text-zinc-400">Status</dt><dd>{status.consentRequired ? 'Google authorization required' : status.blocked ? 'Needs attention' : sync.running ? 'Syncing' : 'Connected'}</dd></div>
+      <div><dt class="text-zinc-400">Status</dt><dd>{status.consentRequired ? 'Google authorization required' : status.blocked ? 'Needs attention' : locked ? 'Syncing' : 'Connected'}</dd></div>
       <div><dt class="text-zinc-400">Pending upload</dt><dd>{status.pending}</dd></div>
       <div><dt class="text-zinc-400">Waiting for batches</dt><dd>{status.waiting}</dd></div>
       <div><dt class="text-zinc-400">Last sync</dt><dd>{status.lastSync ? date.format(status.lastSync) : 'Not synced yet'}</dd></div>
@@ -148,7 +150,7 @@
       <button type="button" class="button-primary" disabled={locked} onclick={syncNow}>
         <RefreshCw class="size-4" aria-hidden="true" />Sync now
       </button>
-      <button type="button" class="button-secondary" disabled={busy} onclick={() => disconnect = true}>Disconnect</button>
+      <button type="button" class="button-secondary" disabled={locked} onclick={() => disconnect = true}>Disconnect</button>
     </div>
   {/if}
 

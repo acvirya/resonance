@@ -1,3 +1,11 @@
+<script module lang="ts">
+  import type { MetadataConfiguration } from '$lib/types/metadata-ai';
+  let draft = $state<MetadataConfiguration>();
+  let saving = $state(false);
+  let saveError = $state('');
+  let saveRequest = 0;
+</script>
+
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import {
@@ -9,7 +17,6 @@
     reasoningOptions,
   } from '$lib/services/metadata-ai';
   import type {
-    MetadataConfiguration,
     MetadataModel,
     MetadataRoute,
     MetadataService,
@@ -24,7 +31,6 @@
     configuration: MetadataConfiguration;
     onsaved: () => void;
   } = $props();
-  let draft = $state<MetadataConfiguration>();
   const services = [
     { id: 'openrouter', name: 'OpenRouter' },
     { id: 'openai', name: 'OpenAI' },
@@ -40,9 +46,6 @@
   let routesLoading = $state(false);
   let refreshRoutes = $state(0);
   let appliedRefresh = 0;
-  let saving = $state(false);
-  let saveError = $state('');
-  let saveRequest = 0;
   let choosing = $state(false);
   let modelSearch = $state('');
   let visibleModels = $state(20);
@@ -184,7 +187,10 @@
     } catch (error) {
       if (request === saveRequest) saveError = String(error);
     } finally {
-      if (request === saveRequest) saving = false;
+      if (request === saveRequest) {
+        saving = false;
+        draft = undefined;
+      }
     }
   }
 </script>

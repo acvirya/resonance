@@ -1,3 +1,11 @@
+<script module lang="ts">
+  import type { MetadataJob } from '$lib/types/metadata-ai';
+  let mutation = $state('');
+  let revision = $state(0);
+  let bulkAction = $state<'clear' | 'confirm' | null>(null);
+  let reviewJob = $state.raw<MetadataJob>();
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
@@ -23,7 +31,6 @@
   import type {
     MetadataCategory,
     MetadataEdits,
-    MetadataJob,
     MetadataSettings,
   } from '$lib/types/metadata-ai';
   import MetadataModelSettings from './MetadataModelSettings.svelte';
@@ -59,10 +66,6 @@
   const rowHeight = 112;
   const jobs = new RangeLoader<MetadataJob, number>(metadataPageSize);
   let query = $state.raw<{ group: MetadataCategory; search: string }>();
-  let mutation = $state('');
-  let bulkAction = $state<'clear' | 'confirm' | null>(null);
-  let reviewJob = $state.raw<MetadataJob>();
-  let revision = $state(0);
   let clock = $state(Date.now());
   let retryAt = $derived(settings?.retryAt && settings.retryAt > clock ? settings.retryAt : null);
   let settingsRequest = 0;

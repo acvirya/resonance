@@ -1,3 +1,38 @@
+<script module lang="ts">
+  type RestorePreview = {
+    tracks: number;
+    playlists: number;
+    favorites: number;
+    metadataEdits: number;
+    added: number;
+    updated: number;
+    digest: string;
+  };
+  let restore = $state<{ path: string; preview: RestorePreview } | null>(null);
+  let auditId = $state<string | null>(null);
+  let auditProgress = $state<{
+    checked: number;
+    total: number;
+    bytes: number;
+    phase: string;
+  } | null>(null);
+  let cancellingAudit = $state(false);
+  let catalogueBusy = $state(false);
+  let exportingSnapshot = $state(false);
+  let audit = $state<{
+    checked: number;
+    missing: number;
+    corrupt: number;
+    manifests: number;
+    covers: number;
+    recovered: number;
+    incomplete: number;
+    repaired: boolean;
+    cancelled?: boolean;
+    skipped?: number;
+  } | null>(null);
+</script>
+
 <script lang="ts">
   import { open, save } from '@tauri-apps/plugin-dialog';
   import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
@@ -20,16 +55,6 @@
   import Drawer from '$lib/components/Drawer.svelte';
   import { eventHistory } from '$lib/events/history';
 
-  type RestorePreview = {
-    tracks: number;
-    playlists: number;
-    favorites: number;
-    metadataEdits: number;
-    added: number;
-    updated: number;
-    digest: string;
-  };
-  let restore = $state<{ path: string; preview: RestorePreview } | null>(null);
   let localBackups = $state<
     { name: string; path: string; created: number; bytes: number; kind: string }[]
   >([]);
@@ -76,28 +101,6 @@
       catalogueBusy = false;
     }
   }
-  let auditId = $state<string | null>(null);
-  let auditProgress = $state<{
-    checked: number;
-    total: number;
-    bytes: number;
-    phase: string;
-  } | null>(null);
-  let cancellingAudit = $state(false);
-  let catalogueBusy = $state(false);
-  let exportingSnapshot = $state(false);
-  let audit = $state<{
-    checked: number;
-    missing: number;
-    corrupt: number;
-    manifests: number;
-    covers: number;
-    recovered: number;
-    incomplete: number;
-    repaired: boolean;
-    cancelled?: boolean;
-    skipped?: number;
-  } | null>(null);
   async function backup(action: 'export' | 'import') {
     if (catalogueBusy) return;
     catalogueBusy = true;

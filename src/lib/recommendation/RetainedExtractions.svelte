@@ -1,3 +1,13 @@
+<script module lang="ts">
+  type Extraction = { id: string; title: string; artist: string; expires: number | null };
+  let items = $state.raw<Extraction[]>([]);
+  let nextCursor = $state<string | null>(null);
+  let loading = $state(false);
+  let loaded = $state(false);
+  let deleting = $state(false);
+  let confirmation = $state<Extraction | 'all' | null>(null);
+</script>
+
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
@@ -5,19 +15,12 @@
   import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
 
-  type Extraction = { id: string; title: string; artist: string; expires: number | null };
   type Page = { items: Extraction[]; nextCursor: string | null };
 
-  let items = $state.raw<Extraction[]>([]);
-  let nextCursor = $state<string | null>(null);
-  let loading = $state(false);
-  let loaded = $state(false);
-  let deleting = $state(false);
-  let confirmation = $state<Extraction | 'all' | null>(null);
   const descriptionId = $props.id();
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-  onMount(() => { void load(); });
+  onMount(() => { if (!deleting) void load(); });
 
   async function load(after: string | null = null) {
     if (loading) return;

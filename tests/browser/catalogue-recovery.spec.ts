@@ -71,12 +71,15 @@ test('audit exposes progress and cancellation while the settings page remains us
   page,
 }) => {
   await installTauriFixture(page, { auditDelay: 60_000 });
-  await page.goto('/settings/storage');
+  await page.goto('/settings');
+  await page.getByRole('link', { name: 'Storage & Sync', exact: true }).click();
   const storage = page.getByRole('region', { name: 'Storage consistency' });
   await storage.getByRole('button', { name: 'Check storage', exact: true }).click();
   await expect(storage.getByRole('status', { name: 'Storage audit progress' })).toContainText(
     '3 / 100',
   );
+  await page.goBack();
+  await page.goForward();
   await storage.getByRole('button', { name: 'Cancel storage audit' }).click();
   await expect(storage.getByText('Storage check cancelled', { exact: false })).toBeVisible();
   await expect(storage.getByRole('button', { name: 'Check storage', exact: true })).toBeEnabled();

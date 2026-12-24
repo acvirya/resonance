@@ -1,3 +1,10 @@
+<script module lang="ts">
+  type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
+  let tools = $state<{ ytDlp?: Version; ffmpeg?: Version; newpipe: Version } | null>(null);
+  let checking = $state(false);
+  let exportingDiagnostics = $state(false);
+</script>
+
 <script lang="ts">
   import { save } from '@tauri-apps/plugin-dialog';
   import { toasts } from '$lib/stores/toasts.svelte';
@@ -13,12 +20,7 @@
   import AppUpdates from '$lib/components/AppUpdates.svelte';
   import { getUiPlatform } from '$lib/platform';
 
-
   const mobile = getUiPlatform() === 'mobile';
-  type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
-  let tools = $state<{ ytDlp?: Version; ffmpeg?: Version; newpipe: Version } | null>(null);
-  let checking = $state(false);
-  let exportingDiagnostics = $state(false);
   async function exportDiagnostics() {
     exportingDiagnostics = true;
     try {

@@ -22,6 +22,8 @@ test('shows catalogue preview progress after Google sign-in', async ({ page }) =
     const fixture = window as unknown as { reportSyncPreview: (event: { phase: string }) => void };
     fixture.reportSyncPreview({ phase: 'applying' });
   });
+  await page.goBack();
+  await page.goForward();
   await expect(progress).toHaveText('Preparing the catalogue merge preview…');
   await page.evaluate(() => {
     (window as unknown as { finishSyncPreview: () => void }).finishSyncPreview();

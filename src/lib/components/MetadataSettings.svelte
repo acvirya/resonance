@@ -1,22 +1,26 @@
+<script module lang="ts">
+  import type { MetadataSettings } from '$lib/types/metadata-ai';
+  type ScanSetting = 'autoExtract' | 'overrideYoutubeMusic';
+  let settings = $state<MetadataSettings>();
+  let busy = $state(false);
+  let connecting = $state(false);
+  let planWelcome = $state(false);
+  let pendingScan = $state<ScanSetting>();
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import { metadataAi, openChatGptUsage } from '$lib/services/metadata-ai';
   import { toasts } from '$lib/stores/toasts.svelte';
-  import type { MetadataKey, MetadataSettings, OpenAiAuth } from '$lib/types/metadata-ai';
+  import type { MetadataKey, OpenAiAuth } from '$lib/types/metadata-ai';
   import Modal from './Modal.svelte';
   import SelectField from './SelectField.svelte';
   import SettingBoolean from './settings/SettingBoolean.svelte';
   import SettingField from './settings/SettingField.svelte';
   import SettingsSection from './settings/SettingsSection.svelte';
 
-  type ScanSetting = 'autoExtract' | 'overrideYoutubeMusic';
-  let settings = $state<MetadataSettings>();
-  let busy = $state(false);
   let error = $state('');
-  let pendingScan = $state<ScanSetting>();
-  let connecting = $state(false);
-  let planWelcome = $state(false);
   const id = $props.id();
   const welcomeDescriptionId = `${id}-welcome`;
   const scanDescriptionId = `${id}-scan`;
@@ -27,7 +31,7 @@
   }
 
   onMount(() => {
-    if (native) void load().catch((failure) => (error = String(failure)));
+    if (native && !busy) void load().catch((failure) => (error = String(failure)));
   });
 
   async function change(write: () => Promise<void>) {

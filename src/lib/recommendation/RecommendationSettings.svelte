@@ -1,3 +1,15 @@
+<script module lang="ts">
+  type Benchmark = {
+    backend: string; recommended: number; stopped: string | null;
+    samples: { chunks: number; chunksPerSecond: number; p95ChunkCompletionMs: number; peakWorkerRamBytes: number | null; peakDeviceVramBytes: number | null }[];
+  };
+  let benchmark = $state.raw<Benchmark | null>(null);
+  let benchmarking = $state(false);
+  let pendingAction = $state<'run' | 'cancel' | null>(null);
+  let saving = $state(false);
+  let confirmation = $state<'offlineEnabled' | 'extractionEnabled' | null>(null);
+</script>
+
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
@@ -24,17 +36,8 @@
     jobs: Job[];
     nextRun: number | null;
   };
-  type Benchmark = {
-    backend: string; recommended: number; stopped: string | null;
-    samples: { chunks: number; chunksPerSecond: number; p95ChunkCompletionMs: number; peakWorkerRamBytes: number | null; peakDeviceVramBytes: number | null }[];
-  };
   let status = $state.raw<Status | null>(null);
-  let benchmark = $state.raw<Benchmark | null>(null);
-  let benchmarking = $state(false);
-  let pendingAction = $state<'run' | 'cancel' | null>(null);
   let offset = $state(0);
-  let saving = $state(false);
-  let confirmation = $state<'offlineEnabled' | 'extractionEnabled' | null>(null);
   let current = $derived(preferences.value);
   let gpuDescription = $derived(
     status?.gpuDevice

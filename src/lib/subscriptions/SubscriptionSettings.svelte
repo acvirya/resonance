@@ -1,3 +1,14 @@
+<script module lang="ts">
+  interface Filters { minDuration: number; maxDuration: number }
+  interface Channel { channelId: string; name: string; subscribedAt: number | null }
+  let minimum = $state<number>();
+  let maximum = $state<number>();
+  let saved = $state<Filters>();
+  let saving = $state(false);
+  let channels = $state.raw<Channel[]>();
+  let removing = $state<string>();
+</script>
+
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { Trash2 } from 'lucide-svelte';
@@ -7,18 +18,9 @@
   import SelectField from '$lib/components/SelectField.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
 
-  interface Filters { minDuration: number; maxDuration: number }
-  interface Channel { channelId: string; name: string; subscribedAt: number | null }
-
-  let minimum = $state<number>();
-  let maximum = $state<number>();
-  let saved = $state<Filters>();
-  let saving = $state(false);
   let error = $state('');
-  let channels = $state.raw<Channel[]>();
   let channelError = $state('');
   let sort = $state('newest');
-  let removing = $state<string>();
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   const orderedChannels = $derived(sort === 'name'
     ? [...(channels ?? [])].sort((a, b) => collator.compare(a.name, b.name))
@@ -75,7 +77,7 @@
     }
   }
 
-  onMount(() => { void load(); void loadChannels(); });
+  onMount(() => { if (!saving) void load(); if (!removing) void loadChannels(); });
 </script>
 
 <SettingsSection title="Subscription News filters"
