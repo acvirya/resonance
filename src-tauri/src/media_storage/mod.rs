@@ -60,6 +60,7 @@ pub(crate) fn write_manifest(directory: &Path, asset: &Asset) -> Result<()> {
 pub enum Publication {
     Manual,
     Automatic,
+    Legacy,
     Grouped(String),
 }
 impl Publication {
@@ -394,6 +395,13 @@ impl MediaStorage {
             return Err("Download cancelled because the track was removed".into());
         }
         let db = self.connect()?;
+        if matches!(publication, Publication::Legacy)
+            && let Some((asset, _)) = self
+                .available_on(&db, id)?
+                .filter(|(asset, _)| asset.pinned)
+        {
+            return Ok(asset);
+        }
         // A queued cleanup must finish before reusing a directory, or it could delete a new asset.
         self.retry_cleanup(&guard)?;
         let pending: bool = db
@@ -491,6 +499,11 @@ impl MediaStorage {
         let tx = writer
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
+        if matches!(publication, Publication::Legacy) {
+            crate::event_log::begin(&tx, "Migrate legacy download", "automatic")?;
+            crate::catalogue::Catalogue::admit_to_collection(&tx, id)?;
+            crate::event_log::finish(&tx)?;
+        }
         if pinned && existing.as_ref().is_none_or(|a| !a.pinned) {
             if let Publication::Grouped(group) = publication {
                 publication.check(&tx)?;

@@ -566,7 +566,7 @@ impl Catalogue {
         tx.commit().map_err(err)?;
         self.get(id)?.ok_or("Track not found".into())
     }
-    fn admit_to_collection(db: &Connection, id: &str) -> Result<()> {
+    pub(crate) fn admit_to_collection(db: &Connection, id: &str) -> Result<()> {
         db.execute(
             "UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END
              WHERE youtube_id=?1 AND (in_library=0 OR removed=1)", params![id,now()],
