@@ -1,4 +1,4 @@
-import { AudioLines, Bell, CircleAlert, Database, History, Settings, Sparkles } from 'lucide-svelte';
+import { AudioLines, Bell, CircleAlert, Info, Database, History, Settings, Sparkles } from 'lucide-svelte';
 
 export const settingsSections = [
   { id: 'general', name: 'General', icon: Settings },
@@ -8,4 +8,5 @@ export const settingsSections = [
   { id: 'metadata', name: 'Metadata Manager', icon: Sparkles, desktop: true },
   { id: 'events', name: 'Events Log', icon: History, native: true },
   { id: 'errors', name: 'Error Log', icon: CircleAlert, native: true },
+  { id: 'about', name: 'About Resonance', icon: Info },
 ] as const;

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { save } from '@tauri-apps/plugin-dialog';
-  import { onMount } from 'svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import SelectField from '$lib/components/SelectField.svelte';
   import SettingField from '$lib/components/settings/SettingField.svelte';
@@ -11,12 +10,10 @@
   import { player } from '$lib/playback/player.svelte';
   import { undo } from '$lib/stores/undo.svelte';
   import AppUpdates from '$lib/components/AppUpdates.svelte';
-  import { detectAppVersion, getUiPlatform } from '$lib/platform';
+  import { getUiPlatform } from '$lib/platform';
 
 
   const mobile = getUiPlatform() === 'mobile';
-  let appVersion = $state<string>();
-  onMount(() => { void detectAppVersion().then((version) => (appVersion = version)).catch(() => {}); });
   type Version = { Ok: string; Err?: never } | { Err: string; Ok?: never };
   let tools = $state<{ ytDlp?: Version; ffmpeg?: Version; newpipe: Version } | null>(null);
   let checking = $state(false);
@@ -170,10 +167,7 @@
   </SettingsSection>
 
   {#if !mobile}<AppUpdates />{/if}
-  <SettingsSection
-    title="About Resonance"
-    description={appVersion ? `Resonance Music Player v${appVersion}` : 'Resonance Music Player'}
-  />
+
 <style>
   .settings-volume {
     appearance: none;
