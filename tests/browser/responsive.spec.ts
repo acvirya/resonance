@@ -215,9 +215,10 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await page.getByRole('button', { name: 'Check online tools' }).click();
     await expect(page.getByText('FFmpeg missing', { exact: false })).toBeVisible();
     await fitsViewport(page);
-    await page.getByRole('heading', { name: 'About Resonance' }).scrollIntoViewIfNeeded();
+    await page.getByRole('link', { name: 'Back to Settings' }).click();
+    await page.getByRole('link', { name: 'About Resonance' }).click();
     await expect(page.getByRole('heading', { name: 'About Resonance' })).toBeInViewport();
-    await expect(page.getByText('Resonance Music Player v0.1.2-rc.3')).toBeVisible();
+    await expect(page.getByText('0.1.2-rc.3')).toBeVisible();
     await testInfo.attach(`settings-${width}`, {
       body: await page.screenshot({ path: testInfo.outputPath(`settings-${width}.png`) }),
       contentType: 'image/png',
