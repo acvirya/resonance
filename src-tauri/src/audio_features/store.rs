@@ -1,11 +1,15 @@
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use super::RETENTION_MS;
 use super::tagging::{TrackTags, VERSION as TAG_VERSION};
-use super::{PROFILE, RETENTION_MS, Result};
-use crate::{
-    catalogue::Catalogue,
-    persistence::{err, now},
-};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use super::{PROFILE, Result};
+use crate::persistence::err;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::{catalogue::Catalogue, persistence::now};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use rusqlite::TransactionBehavior;
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::path::PathBuf;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -88,6 +92,7 @@ fn recover_disk_failures(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Counts {
@@ -99,6 +104,7 @@ pub(super) struct Counts {
     scanning: bool,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn counts(db: &Connection, timestamp: i64, tagging: bool) -> Result<Counts> {
     db.query_row(
         "SELECT
@@ -491,6 +497,7 @@ fn reconcile(
     Ok(())
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 fn membership(db: &Connection, id: &str) -> Result<Option<(bool, bool)>> {
     db.query_row(
         "SELECT in_library,removed FROM tracks WHERE youtube_id=?1",
@@ -574,6 +581,7 @@ fn link_payload(db: &Connection, id: &str, sha: &str, expires: Option<i64>) -> R
         params![id,PROFILE,sha,expires]).map_err(err)? != 0)
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Job {
@@ -687,6 +695,7 @@ pub(super) fn stop_job(db: &Connection, job: &Job, error: Option<&str>) -> Resul
     Ok(())
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct QueueRow {
@@ -698,6 +707,7 @@ pub(super) struct QueueRow {
     tag_only: bool,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn queue(db: &Connection, offset: u32, tagging: bool) -> Result<Vec<QueueRow>> {
     db.prepare_cached("SELECT j.youtube_id,t.title,j.state,j.temporary,j.error,j.tag_only FROM feature_jobs j JOIN tracks t USING(youtube_id)
       WHERE j.profile=?1 AND (?3 OR j.tag_only=0) ORDER BY CASE j.state WHEN 'running' THEN 0 WHEN 'ready' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END,
@@ -706,6 +716,7 @@ pub(super) fn queue(db: &Connection, offset: u32, tagging: bool) -> Result<Vec<Q
       .map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) struct Output {
     pub arousal: f32,
     pub vocal_class: u8,

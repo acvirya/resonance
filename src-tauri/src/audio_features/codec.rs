@@ -13,6 +13,7 @@ impl Section {
     }
 }
 
+#[cfg(any(test, target_os = "windows", target_os = "linux"))]
 #[derive(Clone, Copy)]
 pub(crate) enum Precision {
     F16,
@@ -30,6 +31,7 @@ fn validate_spans(spans: &[(u64, u64)]) -> bool {
         && spans.windows(2).all(|pair| pair[0].1 <= pair[1].0)
 }
 
+#[cfg(any(test, target_os = "windows", target_os = "linux"))]
 pub(crate) fn encode(sections: &[Section], precision: Precision) -> Result<Vec<u8>> {
     if sections.is_empty() || sections.len() > MAX_SECTIONS {
         return Err("Invalid section count".into());

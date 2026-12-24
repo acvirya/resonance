@@ -20,12 +20,17 @@ pub(crate) use store::interaction;
 pub(crate) use tagging::{Tag, Tier, TrackTags, VERSION as TAG_VERSION};
 
 use crate::{catalogue::Catalogue, persistence::now};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Runtime, State};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use tauri::Manager;
+use tauri::{AppHandle, Runtime, State};
 pub(crate) const PROFILE: &str = "mert95m-a7cf91bf-sections-v1";
 pub(crate) const WIDTH: usize = 768;
 pub(crate) const SECTION_WIDTH: usize = WIDTH * 3;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) const CHUNK_SAMPLES: usize = 120_000;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) const RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 type Result<T> = std::result::Result<T, String>;
 

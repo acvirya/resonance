@@ -61,6 +61,7 @@ impl Default for Settings {
 }
 
 const KEY: &str = "recommendation.settings.v1";
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) const NEXT_RUN: &str = "recommendation.nextRun.v1";
 
 impl Settings {
