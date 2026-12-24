@@ -17,6 +17,19 @@
     { id: 'history', label: 'Download History' },
   ] as const;
   let tab = $derived(page.url.searchParams.get('tab') === 'history' ? 'history' : 'downloaded');
+  let filter = $state('all');
+  const visible = $derived.by(() => {
+    if (filter === 'all') return downloads.jobIds;
+    return downloads.jobIds.filter((id) => {
+      const job = downloads.getJob(id);
+      if (job.stage === 'cancelled') return false;
+      if (job.stage === 'completed') return filter === 'completed';
+      if (job.stage === 'failed' || (job.stage === 'interrupted' && !job.storageBlocked)) {
+        return filter === 'error';
+      }
+      return filter === 'queue';
+    });
+  });
   function selectTab(id: string) {
     const url = new URL(page.url);
     if (id === 'history') url.searchParams.set('tab', 'history');
@@ -106,9 +119,16 @@
           onclick={() => downloads.clearHistory()}>Clear download history</button
         >
       </div>
-      {#if downloads.jobIds.length}
+      <select aria-label="Filter download history" bind:value={filter}
+        class="min-h-11 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-sm">
+        <option value="all">All downloads</option>
+        <option value="queue">Queue</option>
+        <option value="completed">Completed</option>
+        <option value="error">Error</option>
+      </select>
+      {#if visible.length}
         <VirtualList
-          items={downloads.jobIds}
+          items={visible}
           rowHeight={120}
           getKey={(id) => id}
           label="Download jobs"
@@ -168,6 +188,8 @@
             </article>
           {/snippet}
         </VirtualList>
+      {:else if downloads.jobIds.length}
+        <p class="text-sm text-zinc-400">No downloads match this filter.</p>
       {:else}
         <div class="panel space-y-3 text-sm text-zinc-400">
           <p>

@@ -20,6 +20,7 @@ test('automatic downloads recover from a full disk without reloading or creating
   await page.getByRole('tab', { name: 'Download History' }).click();
   const jobs = page.getByRole('list', { name: 'Download jobs' });
   await expect(jobs).toContainText('Waiting for disk space');
+  await page.getByLabel('Filter download history').selectOption('queue');
   const calls = (command: string) =>
     page.evaluate((name) => {
       const scope = window as Window & {
@@ -34,7 +35,9 @@ test('automatic downloads recover from a full disk without reloading or creating
   await page.evaluate(() => {
     (window as Window & { __diskReady?: boolean }).__diskReady = true;
   });
-  await expect(jobs).toContainText('completed', { timeout: 15_000 });
+  await expect(jobs).toHaveCount(0, { timeout: 15_000 });
+  await page.getByLabel('Filter download history').selectOption('completed');
+  await expect(jobs).toContainText('completed');
   const transfers = await calls('download_track');
   expect(transfers).toHaveLength(2);
   expect(transfers[0].jobId).toBe(transfers[1].jobId);
@@ -228,6 +231,13 @@ test('removing one waiting track cancels its download plan without stopping othe
   await expect(page.getByLabel('Cancel download Song 00000')).toBeVisible();
   await expect(page.getByLabel('Cancel download Song 00001')).toBeVisible();
   await expect(page.getByLabel('Retry download Song 00004')).toBeVisible();
+  const filter = page.getByLabel('Filter download history');
+  await filter.selectOption('queue');
+  await expect(jobs.getByRole('listitem')).toHaveCount(4);
+  await filter.selectOption('completed');
+  await expect(jobs).toHaveCount(0);
+  await filter.selectOption('all');
+  await expect(jobs.getByRole('listitem')).toHaveCount(5);
   const calls = await page.evaluate(() => (window as any).__calls);
   expect(calls.filter((c: any) => c.command === 'download_track')).toHaveLength(1);
   const removal = calls.filter(
@@ -289,7 +299,9 @@ test('playlist downloads share a bounded queue with cancellation, retry, and off
     .click();
   await page.getByRole('link', { name: 'Downloads', exact: true }).click();
   await page.getByRole('tab', { name: 'Download History', exact: true }).click();
+  await page.getByLabel('Filter download history').selectOption('error');
   await expect(page.getByLabel('Retry download Song 0')).toBeVisible();
+  await page.getByLabel('Filter download history').selectOption('all');
   await expect(page.getByLabel('Cancel download Song 4')).toBeVisible();
   await page.getByLabel('Cancel download Song 4').click();
   await expect(page.getByLabel('Retry download Song 4')).toBeVisible();
