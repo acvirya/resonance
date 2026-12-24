@@ -1014,11 +1014,12 @@ export class QueueStore {
   }
 }
 
-export const queue = new QueueStore();
+// The shell and newly loaded routes must keep the same queue during development.
+export const queue: QueueStore = import.meta.hot?.data.queue ?? new QueueStore();
 
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    player.setOnTrackEnd(null);
-    player.setOnTrackFailure(null);
+  import.meta.hot.data.queue = queue;
+  import.meta.hot.accept((updated) => {
+    if (updated) window.location.reload();
   });
 }

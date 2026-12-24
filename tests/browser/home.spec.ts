@@ -73,6 +73,72 @@ test('switching from Jump back in updates the playing queue and seek bar with th
   await expect(queue.getByRole('button', { name: 'Play Song 00002', exact: true })).toBeVisible();
 });
 
+test('Home and the mounted player share one playback session across Vite module versions', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const first = '00000000000';
+  const second = '00000000001';
+  await installTauriFixture(page, { platform: 'windows', trackCount: 2, downloadedTrackIds: [first, second],
+    playbackDurations: { [first]: 60, [second]: 40 } });
+  await page.addInitScript(() => {
+    const elements = new Set<HTMLMediaElement>();
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      elements.add(this);
+      return play.call(this);
+    };
+    Object.assign(window, {
+      activeSources: () => [...elements].filter((audio) => !audio.paused && audio.currentSrc)
+        .map((audio) => new URL(audio.currentSrc).pathname),
+    });
+  });
+  const activeSources = () => page.evaluate(() => (window as unknown as { activeSources(): string[] }).activeSources());
+  // A route requested after a hot update can receive timestamped imports while the shell
+  // still uses the originally imported module URLs.
+  const revision = Date.now();
+  const withRevision = (code: string, module: 'queue' | 'player') => code.replace(
+    new RegExp(`(from "/src/lib/playback/${module}\\.svelte\\.ts)(?:\\?[^"\\n]*)?"`),
+    `$1?t=${revision}"`,
+  );
+  await page.route('**/src/lib/recommendation/HomeTracks.svelte', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: withRevision(await response.text(), 'queue') });
+  });
+  let servedRevisedQueue = false;
+  await page.route(`**/src/lib/playback/queue.svelte.ts?t=${revision}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: withRevision(await response.text(), 'player') });
+    servedRevisedQueue = true;
+  });
+
+  const player = page.getByRole('contentinfo', { name: 'Music player' });
+  const queue = page.getByRole('list', { name: 'Playing queue' });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play Song 00001', exact: true }).dblclick();
+  await expect(player.getByRole('heading', { name: 'Song 00001' })).toBeVisible();
+  await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeEnabled();
+  await expect.poll(activeSources).toEqual([`/fixture-${second}.wav`]);
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).dblclick();
+  await expect.poll(activeSources).toEqual([`/fixture-${first}.wav`]);
+  await expect(player.getByRole('heading', { name: 'Song 00000' })).toBeVisible();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.getByRole('region', { name: 'Jump back in' })
+    .getByRole('button', { name: 'Play Song 00001', exact: true }).click();
+  expect(servedRevisedQueue).toBe(true);
+  await expect.poll(activeSources, { timeout: 5_000 }).toEqual([`/fixture-${second}.wav`]);
+  await expect(player.getByRole('heading', { name: 'Song 00001' })).toBeVisible();
+  await expect(player.getByRole('slider', { name: 'Track progress' })).toHaveAttribute('max', '40');
+  await expect(queue.getByRole('button', { name: 'Play Song 00001', exact: true }))
+    .toHaveAttribute('data-current', 'true');
+  await expect(queue.getByRole('button', { name: 'Play Song 00000', exact: true })).toHaveCount(0);
+  const sharedPlayer = await page.evaluate(async (timestamp) => {
+    const path = '/src/lib/playback/player.svelte.ts';
+    const original = await import(path);
+    const revised = await import(`${path}?t=${timestamp}`);
+    return original.player === revised.player;
+  }, revision);
+  expect(sharedPlayer).toBe(true);
+});
+
 test('Home appends unique radio discoveries and starts one fresh batch on relaunch', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 720 });
   await installTauriFixture(page, { platform: 'android', trackCount: 0 });

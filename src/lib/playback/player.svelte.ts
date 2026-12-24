@@ -658,8 +658,13 @@ export class PlayerStore {
   }
 }
 
-export const player = new PlayerStore();
+// A lazy route can import a timestamped copy of this module while the shell is mounted.
+export const player: PlayerStore = import.meta.hot?.data.player ?? new PlayerStore();
 
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => player.dispose());
+  import.meta.hot.data.player = player;
+  // Load updated playback code only after all its consumers can start together.
+  import.meta.hot.accept((updated) => {
+    if (updated) window.location.reload();
+  });
 }
