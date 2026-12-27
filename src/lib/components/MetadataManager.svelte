@@ -96,13 +96,22 @@
 
   onMount(() => {
     if (!native) return;
-    void loadSettings();
-    const subscription = listen(metadataChanged, () => {
+    let disposed = false;
+    const refresh = () => {
+      if (disposed) return;
       revision++;
       void loadSettings();
+    };
+    const subscription = listen(metadataChanged, refresh);
+    void subscription.then(refresh, (failure) => {
+      if (!disposed) toasts.show(failure);
+      refresh();
     });
-    void subscription.catch(() => {});
-    return () => void subscription.then((unlisten) => unlisten()).catch(() => {});
+    return () => {
+      disposed = true;
+      settingsRequest++;
+      void subscription.then((unlisten) => unlisten(), () => {});
+    };
   });
 
   $effect(() => pageMemory.save(view));
