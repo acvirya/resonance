@@ -16,14 +16,16 @@ export class PageMemory {
   private restored = false;
   private timer?: ReturnType<typeof setTimeout>;
   get(key: string): PageView {
-    if (!this.restored && typeof sessionStorage !== 'undefined') {
+    if (!this.restored && typeof window !== 'undefined') {
       this.restored = true;
       try {
         const saved: unknown = JSON.parse(
           sessionStorage.getItem('resonance.navigation.v1') ?? '[]',
         );
         if (Array.isArray(saved))
-          for (const [key, value] of saved.slice(-100)) {
+          for (const entry of saved.slice(-100)) {
+            if (!Array.isArray(entry)) continue;
+            const [key, value] = entry;
             if (typeof key !== 'string' || key.length > 1000 || !value || typeof value !== 'object')
               continue;
             const view = new PageView();

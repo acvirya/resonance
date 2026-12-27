@@ -24,6 +24,11 @@ it('restores independent bounded view state without retaining catalogue rows', (
   expect(JSON.parse(sessionStorage.getItem('resonance.navigation.v1')!)).toHaveLength(100);
   expect(restored.get('/collections').search).toBe('');
 });
+it('restores valid pages after a corrupt entry', () => {
+  sessionStorage.setItem('resonance.navigation.v1', JSON.stringify([null, ['/explore', { scroll: 50 }]]));
+  expect(new PageMemory().get('/explore').scroll).toBe(50);
+});
+
 it('ignores corrupt state and keeps in-memory navigation usable when storage fails', () => {
   sessionStorage.setItem('resonance.navigation.v1', '{broken');
   const memory = new PageMemory();
