@@ -334,7 +334,8 @@ test('removing the playing entry clears the player when its successor fails', as
   const list = page.getByRole('list', { name: 'Playing queue' });
   await list.getByRole('button', { name: 'Play Song 00000', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Remove from Queue', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(page.getByText(/Skipped Song 00001:/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
   await expect(player.getByRole('heading', { name: 'No Track Selected' })).toBeVisible();
   await expect(player.getByRole('slider', { name: 'Track progress' })).toHaveValue('0');
   await expect(list.locator('[data-current=true]')).toHaveCount(0);

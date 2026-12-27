@@ -89,7 +89,7 @@ test('Android keeps the current title and position when a Home switch fails', as
   await saved.getByRole('button', { name: 'Play Song 00001', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
   await expect.poll(async () => (await mediaStates()).at(-1)).toMatchObject({
-    title: 'Song 00000', state: 'playing', duration: 30_000,
+    title: 'Song 00000', state: 'paused', duration: 30_000,
   });
   expect(await activePosition()).toBeGreaterThanOrEqual(15_000);
   expect(await mediaStates()).not.toContainEqual(expect.objectContaining({ title: 'Song 00001' }));
