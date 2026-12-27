@@ -128,7 +128,7 @@
 </script>
 
 <SettingsSection title="Google Drive sync"
-  description="Keep Collections, favorites, playlists, and track metadata in sync between your devices. Audio and listening history stay on each device.">
+  description="Keep Collections, favorites, playlists, and track metadata in sync between your devices. Automatic sync runs once every 24 hours. Use Sync now for an immediate update. Audio stays on each device.">
   {#if !status && busy}
     <p class="text-sm text-zinc-400" role="status">Loading sync settings…</p>
   {:else if status && !status.available}

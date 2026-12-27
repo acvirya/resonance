@@ -61,12 +61,12 @@ class CatalogueSync {
     if (this.#run) return this.#run;
     if (!manual && (!navigator.onLine
       || (this.status && !this.status.busy && (!this.status.enabled || this.status.consentRequired || this.status.blocked))
-      || Date.now() - this.#lastRun < 10_000)) return Promise.resolve();
+      || Date.now() - Math.max(this.#lastRun, this.status?.lastSync ?? 0) < 86_400_000)) return Promise.resolve();
 
     this.#lastRun = Date.now();
     this.#statusRequest++;
     this.running = true;
-    this.#run = invoke<SyncStatus>('catalogue_sync_run')
+    this.#run = invoke<SyncStatus>('catalogue_sync_run', { automatic: !manual })
       .then((status) => { this.status = status; })
       .finally(() => {
         this.#run = undefined;
@@ -101,10 +101,9 @@ class CatalogueSync {
       wake();
     }, report);
     const online = () => {
-      this.#lastRun = 0;
       wake();
     };
-    const timer = window.setInterval(wake, 45_000);
+    const timer = window.setInterval(wake, 900_000);
     window.addEventListener('online', online);
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);

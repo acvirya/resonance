@@ -381,6 +381,7 @@ pub(crate) async fn catalogue_sync_recheck(
 
 #[tauri::command]
 pub(crate) async fn catalogue_sync_run(
+    automatic: Option<bool>,
     app: AppHandle,
     catalogue: State<'_, Catalogue>,
     sync: State<'_, Sync>,
@@ -395,6 +396,21 @@ pub(crate) async fn catalogue_sync_run(
         .account
         .filter(|_| state.enabled && !state.consent_required && state.blocked.is_none())
     {
+        let key = account.clone();
+        let due = catalogue
+            .run(move |cat| {
+                store::schedule(
+                    &cat.connect()?,
+                    &key,
+                    crate::persistence::now(),
+                    automatic.unwrap_or(false),
+                )
+            })
+            .await?;
+        if !due {
+            drop(guard);
+            return status(&catalogue, &sync).await;
+        }
         let token = CancellationToken::new();
         sync.cancel.lock().map_err(err)?.replace(token.clone());
         let result = tokio::select! {

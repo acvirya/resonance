@@ -19,7 +19,7 @@ it('waits for the catalogue listener before starting automatic sync', async () =
     expect(invoke).not.toHaveBeenCalled();
     registration.resolve(vi.fn<() => void>());
     await registration.promise;
-    expect(invoke).toHaveBeenCalledWith('catalogue_sync_run');
+    expect(invoke).toHaveBeenCalledWith('catalogue_sync_run', { automatic: true });
     await catalogueSync.run();
   } finally {
     disconnect();
