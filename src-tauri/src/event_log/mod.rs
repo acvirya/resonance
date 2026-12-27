@@ -12,6 +12,7 @@ mod ranking_signals;
 mod retention;
 mod schema;
 pub(crate) mod statistics;
+pub(crate) mod transfer;
 
 pub(crate) use ranking_signals::{MembershipScope, RankingHistory, ranking_history};
 
@@ -123,7 +124,7 @@ pub(crate) struct EventAction {
     event_count: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Event {
     sequence: i64,

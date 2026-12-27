@@ -1,5 +1,6 @@
 mod auth;
 mod drive;
+mod events;
 mod protocol;
 mod store;
 mod worker;

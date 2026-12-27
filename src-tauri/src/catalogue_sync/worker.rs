@@ -453,7 +453,8 @@ pub(super) async fn exchange(
             })
             .await?;
         if complete {
-            return push(catalogue, remote).await;
+            push(catalogue, remote).await?;
+            return super::events::exchange(catalogue, remote, &cancel).await;
         }
         cursor = None;
     }
@@ -480,6 +481,10 @@ async fn push(catalogue: &Catalogue, remote: &impl Remote) -> Result<()> {
     if let Some(ack) = ack {
         upload(catalogue, remote, ack).await?;
     }
+    Ok(())
+}
+
+pub(super) async fn mark_synced(catalogue: &Catalogue) -> Result<()> {
     catalogue
         .run(|cat| {
             let db = cat.connect()?;
@@ -569,6 +574,15 @@ mod tests {
             })
         }
 
+        async fn event_files(&self, next: Option<&str>) -> Result<Files> {
+            self.list(next).await
+        }
+
+        async fn delete_event_file(&self, id: &str) -> Result<()> {
+            self.remove(id);
+            Ok(())
+        }
+
         async fn changes(&self, cursor: &str) -> Result<Changes> {
             let state = self.state.lock().unwrap();
             let offset = cursor.parse::<usize>().unwrap();
@@ -628,6 +642,58 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn two_devices_exchange_events_once_and_expire_cloud_history() {
+        let drive = TestDrive::default();
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let first = Catalogue::new(a.path()).unwrap();
+        let second = Catalogue::new(b.path()).unwrap();
+        let at = crate::persistence::now();
+        for (cat, device) in [(&first, "A"), (&second, "B")] {
+            store::enroll(cat, "account").unwrap();
+            crate::event_log::EventLog::new(cat.root()).unwrap();
+            let db = rusqlite::Connection::open(cat.root().join("data/events.db")).unwrap();
+            db.execute(
+                "INSERT INTO actions VALUES(?1,'Play','user',?2,1,1)",
+                params![device, at],
+            )
+            .unwrap();
+            let payload = serde_json::json!({"youtubeId":"abcdefghijk","queueEntryId":device,"queueId":device,"playbackSessionId":device,"startPositionMs":0,"durationMs":1000,"trigger":"direct_play"});
+            db.execute("INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload) VALUES(?1,?1,'playback_start','user',?2,?3)",params![device,at,payload.to_string()]).unwrap();
+        }
+        for cat in [&first, &second, &first, &second] {
+            exchange(cat, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+        }
+        assert_eq!(drive.files_named("resonance-events").len(), 2);
+        for cat in [&first, &second] {
+            let db = rusqlite::Connection::open(cat.root().join("data/events.db")).unwrap();
+            for sql in [
+                "SELECT count(*) FROM events",
+                "SELECT play_starts FROM track_stats_lifetime",
+            ] {
+                assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+            }
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM active_playback", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+            db.execute(
+                "UPDATE aggregation_state SET raw_pruned_before=?1",
+                [at + 1],
+            )
+            .unwrap();
+        }
+        exchange(&first, &drive, CancellationToken::new(), || {})
+            .await
+            .unwrap();
+        assert!(drive.files_named("resonance-events").is_empty());
     }
 
     #[tokio::test]

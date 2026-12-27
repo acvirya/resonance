@@ -1,0 +1,235 @@
+use super::*;
+use rusqlite::OptionalExtension;
+use sha2::{Digest, Sha256};
+
+const PREFIX: &str = "resonance-events-v1-";
+const LIMIT: usize = 4 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    event: Event,
+    label: String,
+    action_origin: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Batch {
+    device: Uuid,
+    records: Vec<Record>,
+}
+
+pub(crate) struct Upload {
+    pub name: String,
+    pub body: String,
+    pub through: i64,
+}
+
+fn encode(batch: &Batch) -> Result<Upload> {
+    let first = batch.records.first().ok_or("Empty event batch")?;
+    let through = batch.records.last().unwrap().event.sequence;
+    let latest = batch
+        .records
+        .iter()
+        .map(|r| r.event.occurred_at)
+        .max()
+        .unwrap();
+    let body = serde_json::to_string(batch).map_err(err)?;
+    if body.len() > LIMIT {
+        return Err("Event batch exceeds the Drive limit".into());
+    }
+    let digest = Sha256::digest(body.as_bytes());
+    let name = format!(
+        "{PREFIX}{}-{:020}-{through:020}-{latest:013}-{digest:x}",
+        batch.device.simple(),
+        first.event.sequence
+    );
+    Ok(Upload {
+        name,
+        body,
+        through,
+    })
+}
+
+pub(crate) fn expired(name: &str, cutoff: i64) -> Option<bool> {
+    let mut fields = name.strip_prefix(PREFIX)?.split('-');
+    Uuid::parse_str(fields.next()?).ok()?;
+    let first = fields.next()?.parse::<i64>().ok()?;
+    let last = fields.next()?.parse::<i64>().ok()?;
+    let latest = fields.next()?.parse::<i64>().ok()?;
+    let digest = fields.next()?;
+    if first <= 0
+        || first > last
+        || latest <= 0
+        || digest.len() != 64
+        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+        || fields.next().is_some()
+    {
+        return None;
+    }
+    Some(latest < cutoff)
+}
+
+fn valid_event(event: &Event) -> bool {
+    let data = &event.payload;
+    match event.event_type.as_str() {
+        "collection_add" | "collection_remove" | "favorite_add" | "favorite_remove"
+        | "playlist_add" | "playlist_remove" => {
+            let playlist = event.event_type.starts_with("playlist_");
+            data.as_object()
+                .is_some_and(|fields| fields.len() == 1 + usize::from(playlist))
+                && data["youtubeId"].as_str().is_some_and(|id| !id.is_empty())
+                && (!playlist || data["playlistId"].as_str().is_some_and(|id| !id.is_empty()))
+        }
+        _ => payload::valid(&event.event_type, data),
+    }
+}
+
+fn identity(db: &Connection) -> Result<Uuid> {
+    let id: String = db
+        .query_row("SELECT history_id FROM aggregation_state", [], |row| {
+            row.get(0)
+        })
+        .map_err(err)?;
+    Uuid::parse_str(&id).map_err(err)
+}
+
+impl EventLog {
+    pub(crate) fn prepare_transfer(&self, account: &str) -> Result<(i64, i64)> {
+        self.publish_pending()?;
+        let db = self.connect()?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS event_sources(
+            event_id TEXT PRIMARY KEY, device TEXT NOT NULL, source_sequence INTEGER NOT NULL,
+            UNIQUE(device,source_sequence));
+          CREATE TRIGGER IF NOT EXISTS event_source_cleanup AFTER DELETE ON events BEGIN
+            DELETE FROM event_sources WHERE event_id=old.event_id;
+          END;
+          CREATE TABLE IF NOT EXISTS event_uploads(account TEXT PRIMARY KEY, through INTEGER NOT NULL);
+          CREATE TABLE IF NOT EXISTS event_receipts(account TEXT, name TEXT, expires INTEGER NOT NULL, PRIMARY KEY(account,name));").map_err(err)?;
+        let cutoff = retention::raw_cutoff(&db)?.max(now() - retention::RAW_AGE);
+        db.execute("DELETE FROM event_receipts WHERE expires<?1", [cutoff])
+            .map_err(err)?;
+        let through = db
+            .query_row(
+                "SELECT through FROM event_uploads WHERE account=?1",
+                [account],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?
+            .unwrap_or_default();
+        Ok((cutoff, through))
+    }
+
+    pub(crate) fn pending_events(&self, after: i64, cutoff: i64) -> Result<Option<Upload>> {
+        let db = self.connect()?;
+        let mut batch = Batch {
+            device: identity(&db)?,
+            records: Vec::new(),
+        };
+        let mut query = db.prepare("SELECT e.sequence,e.event_id,e.action_id,e.event_type,e.origin,e.occurred_at,e.payload,e.schema_version,a.label,a.origin
+            FROM events e JOIN actions a ON a.action_id=e.action_id
+            WHERE e.sequence>?1 AND e.occurred_at>=?2 AND NOT EXISTS(SELECT 1 FROM event_sources s WHERE s.event_id=e.event_id)
+            ORDER BY e.sequence LIMIT 512").map_err(err)?;
+        let mut rows = query.query(params![after, cutoff]).map_err(err)?;
+        let mut bytes = 128;
+        while let Some(row) = rows.next().map_err(err)? {
+            let record = Record {
+                event: read_event(row).map_err(err)?,
+                label: row.get(8).map_err(err)?,
+                action_origin: row.get(9).map_err(err)?,
+            };
+            // Keep batches within a UTC day so old history can expire independently.
+            if batch.records.first().is_some_and(|first| {
+                first.event.occurred_at / 86400000 != record.event.occurred_at / 86400000
+            }) {
+                break;
+            }
+            bytes += serde_json::to_vec(&record).map_err(err)?.len() + 1;
+            if bytes > LIMIT && !batch.records.is_empty() {
+                break;
+            }
+            batch.records.push(record);
+        }
+        if batch.records.is_empty() {
+            return Ok(None);
+        }
+        encode(&batch).map(Some)
+    }
+
+    pub(crate) fn mark_uploaded(&self, account: &str, through: i64) -> Result<()> {
+        self.connect()?.execute("INSERT INTO event_uploads VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET through=max(through,excluded.through)",params![account,through]).map_err(err)?;
+        Ok(())
+    }
+
+    pub(crate) fn received_events(
+        &self,
+        account: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        let db = self.connect()?;
+        let mut query = db
+            .prepare("SELECT name FROM event_receipts WHERE account=?1")
+            .map_err(err)?;
+        query
+            .query_map([account], |r| r.get(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
+    }
+
+    pub(crate) fn import_events(
+        &self,
+        account: &str,
+        name: &str,
+        body: &str,
+        cutoff: i64,
+    ) -> Result<()> {
+        let batch: Batch = serde_json::from_str(body).map_err(err)?;
+        if encode(&batch)?.name != name || batch.records.len() > 512 {
+            return Err("Invalid listening history checksum or size".into());
+        }
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let own = identity(&tx)? == batch.device;
+        let mut last = 0;
+        let mut latest = 0;
+        for record in batch.records {
+            let e = record.event;
+            if e.sequence <= last || e.schema_version != 1 || e.occurred_at <= 0 || !valid_event(&e)
+            {
+                return Err("Invalid listening history event".into());
+            }
+            last = e.sequence;
+            latest = latest.max(e.occurred_at);
+            if e.occurred_at < cutoff {
+                continue;
+            }
+            if tx.execute("INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload,schema_version)
+                VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(event_id) DO NOTHING",
+                params![e.event_id,e.action_id,e.event_type,e.origin,e.occurred_at,e.payload.to_string(),e.schema_version]).map_err(err)?==0 {continue;}
+            let sequence = tx.last_insert_rowid();
+            // Imported playback belongs to another session. Never update active_playback.
+            if !own {
+                tx.execute(
+                    "INSERT INTO event_sources VALUES(?1,?2,?3)",
+                    params![e.event_id, batch.device.to_string(), e.sequence],
+                )
+                .map_err(err)?;
+            }
+            tx.execute("INSERT INTO actions VALUES(?1,?2,?3,?4,?5,1)
+                ON CONFLICT(action_id) DO UPDATE SET last_sequence=excluded.last_sequence,event_count=event_count+1",
+                params![e.action_id,record.label,record.action_origin,e.occurred_at,sequence]).map_err(err)?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO event_receipts VALUES(?1,?2,?3)",
+            params![account, name, latest],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)
+    }
+
+    pub(crate) fn project_imports(&self) -> Result<()> {
+        aggregation::aggregate_pending(&mut self.connect()?)
+    }
+}

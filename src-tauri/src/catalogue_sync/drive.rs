@@ -112,6 +112,8 @@ pub(super) struct Changes {
 pub(super) trait Remote: Sync {
     async fn start(&self) -> Result<String>;
     async fn list(&self, next: Option<&str>) -> Result<Files>;
+    async fn event_files(&self, next: Option<&str>) -> Result<Files>;
+    async fn delete_event_file(&self, id: &str) -> Result<()>;
     async fn changes(&self, cursor: &str) -> Result<Changes>;
     async fn read(&self, id: &str) -> Result<String>;
     async fn reserve(&self) -> Result<String>;
@@ -243,6 +245,38 @@ impl Remote for Drive {
         }
         self.json(Self::url("files", &params)).await
     }
+    async fn event_files(&self, next: Option<&str>) -> Result<Files> {
+        let mut params = vec![
+            ("spaces", "appDataFolder"),
+            (
+                "q",
+                "trashed = false and name contains 'resonance-events-v1-'",
+            ),
+            ("fields", "nextPageToken,files(id,name,trashed)"),
+            ("pageSize", PAGE_SIZE),
+        ];
+        if let Some(next) = next {
+            params.push(("pageToken", next));
+        }
+        self.json(Self::url("files", &params)).await
+    }
+
+    async fn delete_event_file(&self, id: &str) -> Result<()> {
+        if !valid_id(id) {
+            return Err("Invalid event file ID".into());
+        }
+        let response = send(
+            self.client
+                .delete(Self::url(&format!("files/{id}"), &[]))
+                .bearer_auth(self.token.as_str()),
+        )
+        .await?;
+        if response.status() != reqwest::StatusCode::NOT_FOUND {
+            Self::check(response).await?;
+        }
+        Ok(())
+    }
+
     async fn changes(&self, cursor: &str) -> Result<Changes> {
         self.json(Self::url(
             "changes",
