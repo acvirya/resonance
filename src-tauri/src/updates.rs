@@ -79,8 +79,17 @@ pub fn update_status(app: tauri::AppHandle, state: tauri::State<'_, Updates>) ->
             .map(|pending| pending.offer.clone()),
     })
 }
-async fn check(app: &tauri::AppHandle, state: &Updates, rollback: bool) -> Result<Option<Offer>> {
+enum Check {
+    Manual { rollback: bool },
+    Scheduled,
+}
+
+async fn check(app: &tauri::AppHandle, state: &Updates, mode: Check) -> Result<Option<Offer>> {
     let _busy = Busy::acquire(&state.busy)?;
+    if matches!(mode, Check::Scheduled) && state.pending.lock().map_err(err)?.is_some() {
+        return Ok(None);
+    }
+    let rollback = matches!(mode, Check::Manual { rollback: true });
     if !configured(app) {
         return Err("Updates are unavailable for this build".into());
     }
@@ -90,6 +99,11 @@ async fn check(app: &tauri::AppHandle, state: &Updates, rollback: bool) -> Resul
     let pending = android::fetch(app, rollback).await?;
     let offer = pending.as_ref().map(|pending| pending.offer.clone());
     *state.pending.lock().map_err(err)? = pending;
+    if matches!(mode, Check::Scheduled)
+        && let Some(offer) = &offer
+    {
+        let _ = app.emit("update-available", offer);
+    }
     Ok(offer)
 }
 
@@ -106,7 +120,7 @@ pub async fn update_check(
         } else {
             "check-update"
         },
-        check(&app, &state, rollback),
+        check(&app, &state, Check::Manual { rollback }),
     )
     .await
 }
@@ -117,21 +131,12 @@ pub fn start_checks(app: tauri::AppHandle) {
             tokio::time::sleep(Duration::from_secs(30)).await;
             loop {
                 let state = app.state::<Updates>();
-                let has_offer = state
-                    .pending
-                    .lock()
-                    .map(|pending| pending.is_some())
-                    .unwrap_or(true);
-                if !has_offer
-                    && let Ok(Some(offer)) = crate::diagnostics::measured(
-                        "release",
-                        "scheduled-check",
-                        check(&app, &state, false),
-                    )
-                    .await
-                {
-                    let _ = app.emit("update-available", offer);
-                }
+                let _ = crate::diagnostics::measured(
+                    "release",
+                    "scheduled-check",
+                    check(&app, &state, Check::Scheduled),
+                )
+                .await;
                 tokio::time::sleep(Duration::from_secs(86_400)).await;
             }
         });
