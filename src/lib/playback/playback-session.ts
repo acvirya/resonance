@@ -264,10 +264,11 @@ export async function readPlaybackSnapshot(): Promise<PlaybackSnapshot | null> {
       }
     };
     await complete(transaction);
-    if (!revision || result.length !== chunkCount) return null;
+    if (request.result === undefined) return null;
+    if (!revision || result.length !== chunkCount) throw new Error('Invalid playback snapshot');
     const tracks: Track[] = [];
     for (const chunk of result) {
-      if (!chunk) return null;
+      if (!chunk) throw new Error('Missing playback queue chunk');
       for (const value of chunk) {
         const track = persistedTrack(value);
         if (track) tracks.push(track);
