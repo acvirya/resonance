@@ -62,6 +62,9 @@ pub(crate) fn portable(track: Track) -> Result<Track> {
     track.cover_url = track.cover_url.filter(|url| {
         reqwest::Url::parse(url).is_ok_and(|u| {
             u.scheme() == "https"
+                && u.port_or_known_default() == Some(443)
+                && u.username().is_empty()
+                && u.password().is_none()
                 && u.host_str().is_some_and(|host| {
                     ["ytimg.com", "googleusercontent.com", "ggpht.com"]
                         .iter()
