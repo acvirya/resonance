@@ -22,6 +22,7 @@ pub(crate) struct Upload {
     pub name: String,
     pub body: String,
     pub through: i64,
+    latest: i64,
 }
 
 fn encode(batch: &Batch) -> Result<Upload> {
@@ -47,6 +48,7 @@ fn encode(batch: &Batch) -> Result<Upload> {
         name,
         body,
         through,
+        latest,
     })
 }
 
@@ -93,11 +95,8 @@ fn identity(db: &Connection) -> Result<Uuid> {
     Uuid::parse_str(&id).map_err(err)
 }
 
-impl EventLog {
-    pub(crate) fn prepare_transfer(&self, account: &str) -> Result<(i64, i64)> {
-        self.publish_pending()?;
-        let db = self.connect()?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS event_sources(
+pub(super) fn ensure_tables(db: &Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS event_sources(
             event_id TEXT PRIMARY KEY, device TEXT NOT NULL, source_sequence INTEGER NOT NULL,
             UNIQUE(device,source_sequence));
           CREATE TRIGGER IF NOT EXISTS event_source_cleanup AFTER DELETE ON events BEGIN
@@ -105,6 +104,13 @@ impl EventLog {
           END;
           CREATE TABLE IF NOT EXISTS event_uploads(account TEXT PRIMARY KEY, through INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS event_receipts(account TEXT, name TEXT, expires INTEGER NOT NULL, PRIMARY KEY(account,name));").map_err(err)?;
+    Ok(())
+}
+
+impl EventLog {
+    pub(crate) fn prepare_transfer(&self, account: &str) -> Result<(i64, i64)> {
+        self.publish_pending()?;
+        let db = self.connect()?;
         let cutoff = retention::raw_cutoff(&db)?.max(now() - retention::RAW_AGE);
         db.execute("DELETE FROM event_receipts WHERE expires<?1", [cutoff])
             .map_err(err)?;
@@ -156,9 +162,18 @@ impl EventLog {
         encode(&batch).map(Some)
     }
 
-    pub(crate) fn mark_uploaded(&self, account: &str, through: i64) -> Result<()> {
-        self.connect()?.execute("INSERT INTO event_uploads VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET through=max(through,excluded.through)",params![account,through]).map_err(err)?;
-        Ok(())
+    pub(crate) fn mark_uploaded(&self, account: &str, batch: &Upload) -> Result<()> {
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        tx.execute("INSERT INTO event_uploads VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET through=max(through,excluded.through)",params![account,batch.through]).map_err(err)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO event_receipts VALUES(?1,?2,?3)",
+            params![account, batch.name, batch.latest],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)
     }
 
     pub(crate) fn received_events(

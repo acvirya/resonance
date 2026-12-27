@@ -29,6 +29,8 @@ export interface EventAction {
 
 export interface HistoryEvent {
   sequence: number;
+  sourceDevice?: string;
+  sourceSequence?: number;
   eventId: string;
   actionId: string;
   eventType: EventKind | 'playback_seek';

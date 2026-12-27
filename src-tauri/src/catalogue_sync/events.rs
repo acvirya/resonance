@@ -83,7 +83,7 @@ pub(super) async fn exchange(
         let log = log.clone();
         let account = account.clone();
         catalogue
-            .run(move |_| log.mark_uploaded(&account, through))
+            .run(move |_| log.mark_uploaded(&account, &batch))
             .await?;
     }
     Ok(())

@@ -673,10 +673,16 @@ mod tests {
         for cat in [&first, &second] {
             let db = rusqlite::Connection::open(cat.root().join("data/events.db")).unwrap();
             for sql in [
+                "SELECT count(*) FROM event_sources",
+                "SELECT count(*) FROM event_receipts",
                 "SELECT count(*) FROM events",
                 "SELECT play_starts FROM track_stats_lifetime",
             ] {
-                assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+                let expected = if sql.contains("event_sources") { 1 } else { 2 };
+                assert_eq!(
+                    db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(),
+                    expected
+                );
             }
             assert_eq!(
                 db.query_row("SELECT count(*) FROM active_playback", [], |r| r

@@ -135,6 +135,10 @@ pub(crate) struct Event {
     occurred_at: i64,
     schema_version: i64,
     payload: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_device: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_sequence: Option<i64>,
 }
 
 fn read_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
@@ -151,6 +155,8 @@ fn read_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
         occurred_at: row.get(5)?,
         payload,
         schema_version: row.get(7)?,
+        source_device: None,
+        source_sequence: None,
     })
 }
 
@@ -160,7 +166,9 @@ impl EventLog {
             catalogue: Database::new(root),
             publisher: std::sync::Mutex::new(()),
         };
-        schema::migrate(&mut store.connect()?)?;
+        let mut db = store.connect()?;
+        schema::migrate(&mut db)?;
+        transfer::ensure_tables(&db)?;
         Ok(store)
     }
 
@@ -367,13 +375,20 @@ impl EventLog {
         self.publish_pending()?;
         let db = self.connect()?;
         let mut sql = db.prepare(
-            "SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
-             FROM events WHERE action_id=?1 AND sequence>?2 ORDER BY sequence LIMIT 100",
+            "SELECT e.sequence,e.event_id,e.action_id,e.event_type,e.origin,e.occurred_at,e.payload,e.schema_version,
+                 s.device,s.source_sequence
+             FROM events e LEFT JOIN event_sources s ON s.event_id=e.event_id
+             WHERE e.action_id=?1 AND e.sequence>?2 ORDER BY e.sequence LIMIT 100",
         ).map_err(err)?;
-        sql.query_map(params![action_id, after.unwrap_or(0)], read_event)
-            .map_err(err)?
-            .collect::<rusqlite::Result<_>>()
-            .map_err(err)
+        sql.query_map(params![action_id, after.unwrap_or(0)], |row| {
+            let mut event = read_event(row)?;
+            event.source_device = row.get(8)?;
+            event.source_sequence = row.get(9)?;
+            Ok(event)
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)
     }
 
     fn checkpoint(&self, session: &str, position: i64, played: i64) -> Result<()> {

@@ -141,7 +141,7 @@
               {#each events as event (event.eventId)}
                 <li class="min-w-0 rounded-lg bg-zinc-900 p-3">
                   <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-                    <span class="text-xs text-zinc-400">#{event.sequence}</span>
+                    <span class="text-xs text-zinc-400">{event.sourceDevice ? `Device ${event.sourceDevice.slice(0, 8)} ? #${event.sourceSequence}` : `This device ? #${event.sequence}`}</span>
                     <span class="font-medium wrap-anywhere">{event.eventType}</span>
                     <time
                       class="text-xs text-zinc-400"
