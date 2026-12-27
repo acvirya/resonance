@@ -39,6 +39,7 @@ export function persistedTrack(value: unknown): Track | null {
       const url = new URL(track.coverUrl);
       if (
         url.protocol === 'https:' &&
+        !url.port &&
         !url.username &&
         !url.password &&
         /(^|\.)(ytimg\.com|googleusercontent\.com|ggpht\.com)$/.test(url.hostname)
