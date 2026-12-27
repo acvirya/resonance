@@ -150,10 +150,11 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
             : track,
         title: track.title,
         ...(job.cancelledByChange &&
+        typeof job.cancelledByChange.id === 'string' &&
         /^[a-f0-9-]{36}$/i.test(job.cancelledByChange.id) &&
         Number.isFinite(job.cancelledByChange.at) &&
         job.cancelledByChange.at > Date.now() - 86_400_000
-          ? { cancelledByChange: job.cancelledByChange }
+          ? { cancelledByChange: { id: job.cancelledByChange.id, at: job.cancelledByChange.at } }
           : {}),
         stage: interrupted ? 'interrupted' : stage,
         percent: null,

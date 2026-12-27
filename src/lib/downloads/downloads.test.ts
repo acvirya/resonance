@@ -18,6 +18,16 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('rejects coerced undo identifiers during download recovery', () => {
+  const [job] = recoverJobs([{
+    jobId: 'cancelled',
+    track,
+    stage: 'cancelled',
+    cancelledByChange: { id: [crypto.randomUUID()], at: Date.now() },
+  }]);
+  expect(job.cancelledByChange).toBeUndefined();
+});
+
 it('rescans automatic downloads after a remote membership change only when enabled', async () => {
   const store = new DownloadStore({ read: async () => [], apply: vi.fn() });
   vi.mocked(invoke).mockResolvedValue([]);
