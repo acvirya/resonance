@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 import { connectivity } from '$lib/stores/connectivity.svelte';
+import { coalescedRefresh } from '$lib/services/coalesced-refresh';
 import { recommendationPreferences } from './settings.svelte';
 
 interface HomeCatalogue {
@@ -88,16 +89,16 @@ class HomeData {
   catalogue = $state.raw<HomeCatalogue>();
   listening = $state.raw<HomeListening | null>();
   taste = $state.raw<HomeTaste | null>();
-  private cataloguePending: Promise<void> | undefined;
+  private catalogueReader = coalescedRefresh(
+    () => invoke<HomeCatalogue>('home_catalogue'),
+    (data) => { this.catalogue = data; },
+  );
   private listeningPending: Promise<void> | undefined;
   private tastePending: Promise<void> | undefined;
   private tasteCheckedAt = 0;
 
   refreshCatalogue(): Promise<void> {
-    return this.cataloguePending ??= invoke<HomeCatalogue>('home_catalogue')
-      .then((data) => { this.catalogue = data; })
-      .catch(() => {})
-      .finally(() => { this.cataloguePending = undefined; });
+    return this.catalogueReader.refresh().catch(() => {});
   }
 
   refreshListening(): Promise<void> {

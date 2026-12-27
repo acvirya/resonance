@@ -1,9 +1,20 @@
 import { invoke } from '@tauri-apps/api/core';
 import { expect, it, vi } from 'vitest';
 import type { Track } from '$lib/types/music';
-import { homeMixes, listeningTime, pickHomeTracks, visibleHomeMixes, type HomeMix } from './home.svelte';
+import { home, homeMixes, listeningTime, pickHomeTracks, visibleHomeMixes, type HomeMix } from './home.svelte';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+
+it('refreshes the catalogue again when membership changes during a read', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  const fresh = { recent: [], recentlyAdded: [{ id: 'new' }] };
+  vi.mocked(invoke).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(fresh);
+  void home.refreshCatalogue();
+  const updated = home.refreshCatalogue();
+  pending.resolve({ recent: [], recentlyAdded: [] });
+  await updated;
+  expect(home.catalogue).toEqual(fresh);
+});
 
 it('caps each shelf and reserves distinct tracks for higher priority shelves', () => {
   const tracks = Array.from({ length: 12 }, (_, index) => ({ track: { id: String(index) } as Track }));
