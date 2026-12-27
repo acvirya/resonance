@@ -86,25 +86,26 @@ export class EventHistory {
 
   flush(): Promise<void> {
     if (this.writing) return this.writing;
-    this.writing = this.drain().finally(() => {
-      this.writing = undefined;
-      if (this.pending.length) this.schedule();
-    });
+    if (!this.pending.length) return Promise.resolve();
+    this.writing = Promise.resolve().then(() => this.drain());
     return this.writing;
   }
 
   private async drain() {
-    while (this.pending.length && this.write) {
-      const batch = this.pending.slice(0, 512);
-      try {
+    try {
+      while (this.pending.length && this.write) {
+        const batch = this.pending.slice(0, 512);
         await this.write(batch);
         this.pending.splice(0, batch.length);
         this.delay = 0;
-      } catch (error) {
-        this.delay = Math.min(this.delay ? this.delay * 2 : 1_000, 30_000);
-        throw error;
+        if (this.pending.length) await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      if (this.pending.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    } catch (error) {
+      this.delay = Math.min(this.delay ? this.delay * 2 : 1_000, 30_000);
+      throw error;
+    } finally {
+      this.writing = undefined;
+      if (this.pending.length) this.schedule();
     }
   }
 }
@@ -133,12 +134,14 @@ export function initializeEventHistory() {
   if (native) void rendererReady().catch(() => {});
 }
 
-export async function checkpointHistory(sessionId: string, positionMs: number, playedMs: number) {
-  if (!native) return;
-  try {
+let checkpointTail = Promise.resolve();
+export function checkpointHistory(sessionId: string, positionMs: number, playedMs: number) {
+  if (!native) return Promise.resolve();
+  checkpointTail = checkpointTail.then(async () => {
     await eventHistory.flush();
     await invoke('events_checkpoint', { sessionId, positionMs, playedMs });
-  } catch {
+  }).catch(() => {
     // Subsequent checkpoints can retry after a transient write failure.
-  }
+  });
+  return checkpointTail;
 }

@@ -2,6 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { EventHistory } from './history';
 
 describe('event writer', () => {
+  it('flushes a playback start recorded immediately after an empty flush', async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    const history = new EventHistory(write);
+    void history.flush();
+    history.action('Play').record('playback_start', {});
+    await history.flush();
+    expect(write).toHaveBeenCalledWith([expect.objectContaining({ eventType: 'playback_start' })]);
+  });
+
   it('retries an unacknowledged batch using its original IDs and action context', async () => {
     const write = vi
       .fn()
