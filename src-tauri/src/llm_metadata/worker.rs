@@ -137,8 +137,12 @@ impl MetadataExtractor {
     }
 
     async fn process_one(&self, app: &AppHandle, store: &MetadataStore) {
-        let paused = self.pause.lock().is_ok_and(|pause| pause.is_some());
-        let revision = self.revision.load(Ordering::Relaxed);
+        let (paused, revision) = {
+            let Ok(pause) = self.pause.lock() else {
+                return;
+            };
+            (pause.is_some(), self.revision.load(Ordering::Relaxed))
+        };
         let Ok(Some((config, key, work))) = store
             .run(move |store| {
                 if !store.has_due_metadata()? {
