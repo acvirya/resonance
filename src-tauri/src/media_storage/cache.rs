@@ -63,6 +63,7 @@ pub struct CacheStatus {
     pub download_bytes: u64,
 }
 pub struct CacheWriter {
+    _reservation: Reservation,
     cache: AudioCache,
     id: String,
     generation: i64,
@@ -258,6 +259,10 @@ impl AudioCache {
         {
             return None;
         }
+        let reservation = Reservation {
+            transfers: self.storage.cache_transfers.clone(),
+            id: id.into(),
+        };
         let source = id.to_string();
         let register_source = self.register_source.clone();
         let setup = self
@@ -275,18 +280,10 @@ impl AudioCache {
                 Ok((generation, storage.stage()?))
             })
             .await;
-        let Ok((generation, temp)) = setup else {
-            self.storage.cache_transfers.active.lock().ok()?.remove(id);
-            return None;
-        };
-        let file = match temp.reopen() {
-            Ok(f) => tokio::fs::File::from_std(f),
-            Err(_) => {
-                self.storage.cache_transfers.active.lock().ok()?.remove(id);
-                return None;
-            }
-        };
+        let (generation, temp) = setup.ok()?;
+        let file = tokio::fs::File::from_std(temp.reopen().ok()?);
         Some(CacheWriter {
+            _reservation: reservation,
             cache: self.clone(),
             id: id.into(),
             generation,
@@ -354,9 +351,13 @@ impl CacheWriter {
             .await
     }
 }
-impl Drop for CacheWriter {
+struct Reservation {
+    transfers: Arc<CacheTransfers>,
+    id: String,
+}
+impl Drop for Reservation {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.cache.storage.cache_transfers.active.lock() {
+        if let Ok(mut active) = self.transfers.active.lock() {
             active.remove(&self.id);
         }
     }
@@ -369,6 +370,22 @@ mod tests {
         let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();
+    }
+    #[tokio::test]
+    async fn cancelling_setup_releases_the_source_reservation() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Catalogue::new(dir.path()).unwrap().audio_cache();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let cache = AudioCache::new(cache.storage, move |_| {
+            let _ = wait.lock().unwrap().recv();
+            Err("Cancelled".into())
+        });
+        let mut setup = Box::pin(cache.begin("abcdefghijk", "audio/mp4", 4));
+        assert!(futures_util::poll!(&mut setup).is_pending());
+        drop(setup);
+        drop(release);
+        assert!(cache.storage.cache_transfers.active.lock().unwrap().is_empty());
     }
     #[tokio::test]
     async fn saved_audio_remains_available_during_another_write() {
