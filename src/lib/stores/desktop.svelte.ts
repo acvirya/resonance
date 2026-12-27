@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { queue } from '$lib/playback/queue.svelte';
+import { coalescedRefresh } from '$lib/services/coalesced-refresh';
 
 export async function handleMediaAction(action: string): Promise<void> {
   switch (action) {
@@ -23,14 +24,15 @@ export const desktop = new (class {
   mini = $state(false);
   maximized = $state(false);
   error = $state('');
-  private async syncWindow(): Promise<void> {
-    this.maximized = await getCurrentWindow().isMaximized();
-  }
+  private syncWindow = coalescedRefresh(
+    () => getCurrentWindow().isMaximized(),
+    (maximized) => { this.maximized = maximized; },
+  );
   async windowAction(action: 'minimize' | 'toggleMaximize' | 'close'): Promise<void> {
     if (!isTauri()) return;
     try {
       await getCurrentWindow()[action]();
-      if (action === 'toggleMaximize') await this.syncWindow();
+      if (action === 'toggleMaximize') await this.syncWindow.refresh();
     } catch (e) {
       this.error = String(e);
     }
@@ -63,12 +65,12 @@ export const desktop = new (class {
       );
       stops.push(
         await getCurrentWindow().onResized(() => {
-          void this.syncWindow().catch((e) => {
+          void this.syncWindow.refresh().catch((e) => {
             this.error = String(e);
           });
         }),
       );
-      await this.syncWindow();
+      await this.syncWindow.refresh();
       const revision = this.modeRevision;
       const status = await invoke<{ mini: boolean; shortcutErrors: string[] }>('desktop_status');
       if (revision === this.modeRevision) this.mini = status.mini;
