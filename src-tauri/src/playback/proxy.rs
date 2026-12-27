@@ -1,5 +1,6 @@
 //! Loopback-only streaming bridge: forwards ranges and extractor headers without buffering a file.
-use crate::media_storage::cache::{AudioCache, CachedAudio};
+use crate::media_storage::cache::{AudioCache, CacheWriter, CachedAudio};
+use futures_util::StreamExt;
 use crate::youtube_resolver::{StreamInfo, full_content_range_length, stream_redirect_policy};
 use axum::{
     Router,
@@ -49,6 +50,7 @@ impl StreamProxy {
             client: reqwest::Client::builder()
                 .redirect(stream_redirect_policy())
                 .connect_timeout(Duration::from_secs(20))
+                .read_timeout(Duration::from_secs(60))
                 .build()
                 .map_err(|e| e.to_string())?,
         };
@@ -277,48 +279,7 @@ async fn stream(
     } else {
         None
     };
-    let body = if let Some(mut writer) = writer {
-        let (sender, receiver) =
-            tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(8);
-        tokio::spawn(async move {
-            let mut response = response;
-            let mut cache_ok = true;
-            loop {
-                match tokio::time::timeout(Duration::from_secs(60), response.chunk()).await {
-                    Ok(Ok(Some(chunk))) => {
-                        if cache_ok && writer.write(&chunk).await.is_err() {
-                            cache_ok = false;
-                        }
-                        // Once the player disconnects, continue the same upstream
-                        // transfer to complete the cache, without a second download.
-                        if !sender.is_closed() {
-                            let _ = sender.send(Ok(chunk)).await;
-                        }
-                    }
-                    Ok(Ok(None)) => {
-                        if cache_ok {
-                            let _ = writer.finish().await;
-                        }
-                        break;
-                    }
-                    _ => {
-                        let _ = sender
-                            .send(Err(std::io::Error::other(
-                                "The audio stream was interrupted",
-                            )))
-                            .await;
-                        break;
-                    }
-                }
-            }
-        });
-        Body::from_stream(futures_util::stream::unfold(
-            receiver,
-            |mut receiver| async move { receiver.recv().await.map(|chunk| (chunk, receiver)) },
-        ))
-    } else {
-        Body::from_stream(response.bytes_stream())
-    };
+    let body = transfer_body(None, Some(response), writer);
     builder
         .header("cache-control", "no-store")
         .body(body)
@@ -339,7 +300,7 @@ async fn prepared_response(
     }
     let split = (prefix.bytes.len() as u64).min(end + 1);
     let head = prefix.bytes.slice(start as usize..split as usize);
-    let mut upstream = if split <= end {
+    let upstream = if split <= end {
         let mut request = proxy.client.get(&target.url);
         for (key, value) in &target.headers {
             request = request.header(key, value);
@@ -363,7 +324,7 @@ async fn prepared_response(
     } else {
         None
     };
-    let mut writer = if start == 0 && end + 1 == prefix.total {
+    let writer = if start == 0 && end + 1 == prefix.total {
         if let Some((cache, id)) = &target.cache {
             cache.begin(id, &prefix.content_type, prefix.total).await
         } else {
@@ -372,44 +333,7 @@ async fn prepared_response(
     } else {
         None
     };
-    let (sender, receiver) =
-        tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(8);
-    tokio::spawn(async move {
-        if let Some(active) = writer.as_mut()
-            && active.write(&head).await.is_err()
-        {
-            writer = None;
-        }
-        let _ = sender.send(Ok(head)).await;
-        if let Some(response) = upstream.as_mut() {
-            loop {
-                match tokio::time::timeout(Duration::from_secs(30), response.chunk()).await {
-                    Ok(Ok(Some(chunk))) => {
-                        if let Some(active) = writer.as_mut()
-                            && active.write(&chunk).await.is_err()
-                        {
-                            writer = None;
-                        }
-                        if !sender.is_closed() {
-                            let _ = sender.send(Ok(chunk)).await;
-                        }
-                    }
-                    Ok(Ok(None)) => break,
-                    _ => {
-                        let _ = sender
-                            .send(Err(std::io::Error::other(
-                                "The audio stream was interrupted",
-                            )))
-                            .await;
-                        return;
-                    }
-                }
-            }
-        }
-        if let Some(writer) = writer {
-            let _ = writer.finish().await;
-        }
-    });
+    let body = transfer_body(Some(head), upstream, writer);
     let mut builder = Response::builder()
         .status(if range.is_some() {
             StatusCode::PARTIAL_CONTENT
@@ -427,11 +351,50 @@ async fn prepared_response(
         );
     }
     builder
-        .body(Body::from_stream(futures_util::stream::unfold(
-            receiver,
-            |mut receiver| async move { receiver.recv().await.map(|chunk| (chunk, receiver)) },
-        )))
+        .body(body)
         .ok()
+}
+
+fn transfer_body(
+    head: Option<axum::body::Bytes>,
+    upstream: Option<reqwest::Response>,
+    mut writer: Option<CacheWriter>,
+) -> Body {
+    let chunks = futures_util::stream::iter(head.map(Ok))
+        .chain(futures_util::stream::iter(upstream).flat_map(reqwest::Response::bytes_stream));
+    if writer.is_none() {
+        // Dropping the response body also drops the upstream request.
+        return Body::from_stream(chunks);
+    }
+    let (sender, receiver) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(async move {
+        tokio::pin!(chunks);
+        while let Some(chunk) = chunks.next().await {
+            let chunk = match chunk {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    let _ = sender.send(Err(error)).await;
+                    return;
+                }
+            };
+            if let Some(active) = writer.as_mut()
+                && active.write(&chunk).await.is_err()
+            {
+                writer = None;
+            }
+            // Complete a cacheable transfer even after the player disconnects.
+            if sender.send(Ok(chunk)).await.is_err() && writer.is_none() {
+                return;
+            }
+        }
+        if let Some(writer) = writer {
+            let _ = writer.finish().await;
+        }
+    });
+    Body::from_stream(futures_util::stream::unfold(
+        receiver,
+        |mut receiver| async move { receiver.recv().await.map(|chunk| (chunk, receiver)) },
+    ))
 }
 
 async fn cached_response(audio: CachedAudio, headers: &HeaderMap) -> Response {
