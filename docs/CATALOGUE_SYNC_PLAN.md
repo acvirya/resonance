@@ -6,7 +6,13 @@ Catalogue Sync tersedia lewat **Settings → Storage & Sync**. Penggabungan dan 
 
 Sinkronisasi Windows dan Android mencakup Collections, Favorites, playlist beserta urutan dan keanggotaannya, serta metadata katalog termasuk sumber, edit manual, dan data bawaan untuk reset. SQLite lokal tetap melayani pembacaan dan penulisan aplikasi saat offline. Google Drive menyediakan penyimpanan bersama agar perangkat bisa bertukar perubahan pada waktu berbeda tanpa server Resonance.
 
-Audio offline, cache, histori dan antrean download, sesi playback, Events History, preferensi perangkat, kredensial, dan karakteristik hasil ekstraksi tetap lokal. Jika penghapusan dari Collections diterapkan di perangkat lain, gunakan aturan Catalogue yang sama untuk favorit, playlist, dan pembersihan audio lokal. Penghapusan download saja berlaku di perangkat itu.
+Audio offline, cache, histori dan antrean download, sesi playback, statistik agregat, preferensi perangkat, kredensial, dan karakteristik hasil ekstraksi tetap lokal. Jika penghapusan dari Collections diterapkan di perangkat lain, gunakan aturan Catalogue yang sama untuk favorit, playlist, dan pembersihan audio lokal. Penghapusan download saja berlaku di perangkat itu.
+
+## Riwayat interaksi antarperangkat
+
+Drive menyimpan batch event terpisah dari katalog. UUID riwayat perangkat dan nomor urut asal menunjukkan urutan lokal. ID event mencegah penghitungan ganda ketika perangkat membaca ulang batch. Setiap perangkat menghitung statistik dari event yang diterima. Persamaan revisi katalog hanya berlaku untuk katalog.
+
+Perangkat mengabaikan event yang sudah berusia 90 hari saat impor. Retensi lokal memeriksa agregasi sebelum menghapus data mentah. Sinkronisasi berikutnya menghapus batch di Drive setelah event terbaru di dalamnya mencapai 90 hari. Perangkat yang lama offline dapat melewatkan event yang sudah kedaluwarsa.
 
 ## Penyiapan OAuth untuk uji
 
@@ -28,7 +34,7 @@ Build desktop debug membaca konfigurasi pilot tadi. Build desktop juga menerima 
 
 1. Di perangkat pertama, buka **Settings → Storage & Sync → Connect Google Drive**. Pilih akun Google dan izinkan akses folder data aplikasi.
 2. Tinjau jumlah Collections, Favorites, playlist, dan edit manual di kedua sisi. Jumlah menunjukkan isi masing-masing sisi sebelum penggabungan. Tekan **Merge and enable sync** untuk menyimpan backup lokal dan memulai pertukaran.
-3. Hubungkan perangkat kedua dengan akun yang sama. Setelah keduanya mengirim konfirmasi pada revisi yang sama, panel **Devices** menampilkan **Same catalogue**. Pembaruan tanpa intervensi berlangsung ketika Resonance aktif, termasuk saat aplikasi kembali ke latar depan atau perangkat tersambung kembali. **Sync now** menjalankan pertukaran segera.
+3. Hubungkan perangkat kedua dengan akun yang sama. Setelah keduanya mengirim konfirmasi pada revisi yang sama, panel **Devices** menampilkan **Same catalogue**. Sinkronisasi otomatis berlangsung paling banyak satu kali per 24 jam per akun selama aplikasi aktif. Percobaan manual memulai ulang interval. **Sync now** menjalankan pertukaran segera.
 4. Buka **Metadata conflicts** untuk memilih nilai ketika dua edit manual menyentuh field yang sama. Jika panel melaporkan masalah riwayat, **Recheck Drive history** memindai ulang folder tanpa menghapus katalog atau perubahan lokal.
 
 **Remove device** memutus sinkronisasi perangkat tujuan satu kali, saat perangkat itu melakukan sinkronisasi berikutnya. Perangkat menyimpan katalog dan edit lokalnya. Untuk menyambung kembali, pengguna masuk dengan akun Google yang sama dan mengonfirmasi penggabungan. Perbarui kedua perangkat agar keduanya mengenali konfirmasi ini.
