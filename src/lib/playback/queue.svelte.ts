@@ -785,10 +785,10 @@ export class QueueStore {
         this.currentTrack !== requestedEntry
       )
         return;
-      this.refreshTracks((item) => (sameTrack(item, updated) ? updated : item));
-      library.replaceTrack(updated);
-      online.replaceTrack(updated);
-      playlists.replaceTrack(updated);
+      const merged = library.replaceTrack(updated);
+      this.refreshTracks((item) => (sameTrack(item, merged) ? merged : item));
+      online.replaceTrack(merged);
+      playlists.replaceTrack(merged);
     });
     return true;
   }

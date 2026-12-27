@@ -14,11 +14,11 @@ export function removeOfflineCandidates(tracks: Track[]): void {
   homeMixes.removeTracks(removed.flatMap((track) => track.youtubeId ?? []));
 }
 
-export function replaceCatalogueTrack(updated: Track): void {
-  library.replaceTrack(updated);
+export function replaceCatalogueTrack(track: Track): void {
+  const updated = library.replaceTrack(track);
   online.replaceTrack(updated);
   playlists.replaceTrack(updated);
-  queue.refreshTracks((track) => (track.id === updated.id ? updated : track));
+  queue.refreshTracks((item) => (item.id === updated.id ? updated : item));
 }
 
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */

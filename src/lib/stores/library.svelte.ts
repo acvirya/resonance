@@ -148,15 +148,18 @@ export class LibraryStore {
     );
     void this.action(track, 'recent').catch((e) => toasts.show(e));
   }
-  replaceTrack(track: Track): void {
+  replaceTrack(track: Track): Track {
     const previous = this.known.get(track.id);
-    this.applyTrack({
+    const downloaded = previous?.downloaded ?? track.downloaded;
+    const updated = {
       ...track,
       inLibrary: previous?.inLibrary ?? track.inLibrary,
       isFavorite: previous?.isFavorite ?? track.isFavorite,
-      downloaded: previous?.downloaded ?? track.downloaded,
-      filePath: previous?.filePath ?? track.filePath,
-    });
+      downloaded,
+      filePath: downloaded === false ? undefined : previous?.filePath ?? track.filePath,
+    };
+    this.applyTrack(updated);
+    return updated;
   }
   async hydrate(tracks: Track[]): Promise<Track[]> {
     const before = new Map(tracks.map((track) => [track.id, this.known.get(track.id)]));

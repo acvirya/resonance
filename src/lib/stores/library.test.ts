@@ -126,6 +126,14 @@ it('keeps managed asset flags when enrichment supplies only remote metadata', ()
     filePath: '/private/hash.opus',
   });
 });
+it('does not reintroduce a deleted file path during metadata enrichment', () => {
+  const store = new LibraryStore();
+  store.remember({ ...track, downloaded: false });
+  const merged = store.replaceTrack({ ...track, title: 'Music title', downloaded: true, filePath: 'old.opus' });
+  expect(merged.downloaded).toBe(false);
+  expect(merged.filePath).toBeUndefined();
+  expect(store.snapshot(track)).toEqual(merged);
+});
 it('serializes toggles and recovers after a failed database write', async () => {
   const store = new LibraryStore();
   vi.mocked(invoke)
