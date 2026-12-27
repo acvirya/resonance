@@ -8,6 +8,15 @@ import type { PlaybackSample } from './playback-events';
 
 type Provider = 'yt-dlp' | 'newpipe';
 type ResolvedStream = { url: string; provider: Provider | null };
+
+function cancellableLoad() {
+  const controller = new AbortController();
+  const cancelled = new Promise<null>((resolve) =>
+    controller.signal.addEventListener('abort', () => resolve(null), { once: true }),
+  );
+  return { cancelled, signal: controller.signal, cancel: () => controller.abort() };
+}
+
 type Preparation = {
   id: string;
   identity: string;
@@ -42,6 +51,7 @@ export class PlayerStore {
   private loadRevision = Symbol();
   private activeRevision: symbol | null = null;
   private cancelLoad: (() => void) | null = null;
+  private cancelRecovery: (() => void) | null = null;
   private commandTail: Promise<void> = Promise.resolve();
   private onTrackEnd: ((filePath: string) => void) | null = null;
   private onTrackFailure: ((filePath: string) => void) | null = null;
@@ -194,6 +204,7 @@ export class PlayerStore {
   }
 
   cancelPendingLoad(): void {
+    this.cancelRecovery?.();
     if (!this.cancelLoad) return;
     this.loadRevision = this.activeRevision ?? Symbol();
     this.cancelLoad();
@@ -210,11 +221,7 @@ export class PlayerStore {
 
     this.cancelPendingLoad();
     const request = (this.loadRevision = Symbol());
-    const controller = new AbortController();
-    const cancellation = new Promise<null>((resolve) =>
-      controller.signal.addEventListener('abort', () => resolve(null), { once: true }),
-    );
-    const cancel = () => controller.abort();
+    const { cancel, cancelled } = cancellableLoad();
     this.cancelLoad = cancel;
     this.failureTrackIdentity = trackIdentity(track);
     if (!connectivity.online || track.downloaded) this.cancelPreparation();
@@ -226,7 +233,7 @@ export class PlayerStore {
     return this.enqueue(async () => {
       try {
         const resolved = prepared
-          ? await Promise.race([this.takePreparedSource(prepared), cancellation])
+          ? await Promise.race([this.takePreparedSource(prepared), cancelled])
           : null;
         if (request !== this.loadRevision) {
           if (prepared) void this.releasePreparation(prepared.id);
@@ -241,7 +248,7 @@ export class PlayerStore {
           false,
           connectivity.online ? resolved : null,
           beforeSwitch,
-          cancellation,
+          cancelled,
         );
       } catch (error) {
         if (request === this.loadRevision) {
@@ -323,7 +330,7 @@ export class PlayerStore {
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
         if (resumeAt > 0) next.currentTime = resumeAt;
-        await Promise.race([
+        const played = await Promise.race([
           next.play(),
           ...(cancelled ? [cancelled] : []),
           new Promise<never>((_, reject) => {
@@ -333,6 +340,12 @@ export class PlayerStore {
             );
           }),
         ]);
+        if (played === null) {
+          next.pause();
+          next.removeAttribute('src');
+          next.load();
+          return false;
+        }
         break;
       } catch (error) {
         next.pause();
@@ -398,6 +411,7 @@ export class PlayerStore {
     };
     const end = () => {
       if (this.onlineAudio !== next || this.ended) return;
+      this.cancelRecovery?.();
       this.pauseSampling();
       this.currentTime = next.currentTime;
       this.ended = true;
@@ -438,11 +452,10 @@ export class PlayerStore {
       lastProgress = Date.now();
     };
     const recover = (reason: unknown) => {
-      if (this.onlineAudio !== next || recovering || request !== this.loadRevision) return;
+      if (this.onlineAudio !== next || recovering || this.ended || request !== this.loadRevision) return;
       this.failureTrackIdentity = trackIdentity(track);
       recovering = true;
       this.pauseSampling();
-      next.onerror = null;
       this.isBuffering = this.wantsPlayback;
       this.currentTime = next.currentTime;
       if (excluded || recoveryAttempted || !connectivity.online) {
@@ -459,9 +472,16 @@ export class PlayerStore {
         this.onTrackFailure?.(trackIdentity(track));
         return;
       }
+      const recovery = cancellableLoad();
+      this.cancelRecovery = () => {
+        recovery.cancel();
+        this.cancelRecovery = null;
+        recovering = false;
+        this.isBuffering = false;
+      };
       void this.enqueue(async () => {
         try {
-          if (this.onlineAudio === next && request === this.loadRevision && this.wantsPlayback)
+          if (!recovery.signal.aborted && this.onlineAudio === next && request === this.loadRevision)
             await this.loadOnline(
               track,
               request,
@@ -469,9 +489,12 @@ export class PlayerStore {
               next.currentTime,
               !provider,
               true,
+              null,
+              undefined,
+              recovery.cancelled,
             );
         } catch (error) {
-          if (request === this.loadRevision) {
+          if (!recovery.signal.aborted && request === this.loadRevision) {
             this.wantsPlayback = false;
             next.pause();
             this.reportError('Both audio sources failed', error);
@@ -480,11 +503,10 @@ export class PlayerStore {
             this.onTrackFailure?.(trackIdentity(track));
           }
         } finally {
-          if (request === this.loadRevision) this.isBuffering = false;
-          // Pausing during recovery must not resume the replacement source.
-          if (!this.wantsPlayback && this.onlineAudio) {
-            this.onlineAudio.pause();
-            this.isPlaying = false;
+          if (!recovery.signal.aborted) {
+            this.cancelRecovery = null;
+            recovering = false;
+            if (this.onlineAudio === next) this.isBuffering = false;
           }
         }
       });
@@ -538,7 +560,8 @@ export class PlayerStore {
   }
 
   togglePlay(): Promise<boolean> {
-    if (this.isBuffering && this.onlineAudio && this.wantsPlayback) {
+    if ((this.isBuffering || this.cancelRecovery) && this.onlineAudio && this.wantsPlayback) {
+      this.cancelRecovery?.();
       this.wantsPlayback = false;
       this.pauseSampling();
       this.onlineAudio.pause();
@@ -575,6 +598,7 @@ export class PlayerStore {
 
   pause(): Promise<boolean> {
     this.cancelPreparation();
+    this.cancelRecovery?.();
     this.wantsPlayback = false;
     this.isBuffering = false;
     return this.enqueue(async () => {

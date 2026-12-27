@@ -306,6 +306,26 @@ it('retries a rejected audio source once through the alternate extractor', async
   store.dispose();
 });
 
+it.each(['pause', 'stop'] as const)('allows %s while a recovery resolver is still pending', async (action) => {
+  const store = new PlayerStore();
+  const pending = Promise.withResolvers<unknown>();
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ url: 'old', provider: 'yt-dlp' })
+    .mockReturnValueOnce(pending.promise);
+  await store.loadTrack(track);
+  const audio = AudioFixture.instances[0];
+  audio.onerror?.();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  await store[action]();
+  pending.resolve({ url: 'late', provider: 'newpipe' });
+  await pending.promise;
+  expect(AudioFixture.instances).toHaveLength(1);
+  expect(store.isBuffering).toBe(false);
+  expect(audio.paused).toBe(true);
+  if (action === 'pause') expect(audio.onerror).toBeTypeOf('function');
+  store.dispose();
+});
+
 it('recovers a broken playing stream at the same position and stops retrying if both fail', async () => {
   const store = new PlayerStore();
   vi.mocked(invoke).mockImplementation(async (command, args) =>
