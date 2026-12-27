@@ -796,6 +796,7 @@ export class DownloadStore {
   }
   private async restart(job: DownloadJob): Promise<void> {
     if (this.repository) await this.initialize();
+    if (this.index.get(job.jobId) !== job) return;
     const promise = this.queueRetry(job);
     if (this.repository) await this.persistQueued(promise ? [this.index.get(job.jobId)!] : []);
     this.pump();
@@ -868,7 +869,20 @@ export class DownloadStore {
     let unlisten: (() => void) | undefined;
     try {
       // Commit queued/preparing identities before starting external work.
-      if (this.repository) await this.persist();
+      if (this.repository) {
+        try {
+          await this.persist();
+        } catch (error) {
+          const failure = storageFailure(error);
+          this.update(jobId, {
+            stage: this.cancelled.has(jobId) ? 'cancelled' : 'interrupted',
+            storageBlocked: failure ? true : undefined,
+            error: failure?.message ?? String(error),
+            percent: null,
+          });
+          return;
+        }
+      }
       if (this.storagePaused && !this.cancelled.has(jobId)) {
         this.update(jobId, { stage: 'interrupted', storageBlocked: true, percent: null });
         return;

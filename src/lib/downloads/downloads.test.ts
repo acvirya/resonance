@@ -927,6 +927,27 @@ it('keeps a queued transfer interruptible when another scheduler runs during a f
   expect(invoke).not.toHaveBeenCalledWith('download_track', expect.anything());
 });
 
+it('keeps a job resumable when persisting the preparing stage fails', async () => {
+  const apply = vi.fn().mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error('Database unavailable')).mockResolvedValue(undefined);
+  const store = new DownloadStore({ read: async () => [], apply });
+  await store.start(track);
+  expect(store.jobs[0]).toMatchObject({ stage: 'interrupted', error: 'Error: Database unavailable' });
+  expect(invoke).not.toHaveBeenCalledWith('download_track', expect.anything());
+});
+
+it('does not reserve a source for a retry removed by clearing history', async () => {
+  const store = new DownloadStore({ read: async () => [], apply: vi.fn() });
+  await store.initialize();
+  store.jobs = [{ jobId: 'failed', title: track.title, track, stage: 'failed', percent: null }];
+  store.retry('failed');
+  store.clearHistory();
+  await Promise.resolve();
+  vi.mocked(invoke).mockResolvedValue({ ...track, downloaded: true });
+  await store.start(track);
+  expect(store.jobs[0].stage).toBe('completed');
+});
+
 it('retains unsaved jobs after a quota error and resumes the same row after storage recovers', async () => {
   const apply = vi
     .fn()
