@@ -137,6 +137,7 @@ async fn initial(
         })
         .await?;
     let mut seen = HashSet::new();
+    let mut cursors = HashSet::new();
     let mut token = None;
     loop {
         let page = remote.list(token.as_deref()).await?;
@@ -159,7 +160,7 @@ async fn initial(
             on_read();
         }
         match page.next_page_token {
-            Some(next) if token.as_ref() != Some(&next) => token = Some(next),
+            Some(next) if cursors.insert(next.clone()) => token = Some(next),
             Some(_) => return Err("Google Drive repeated a listing cursor.".into()),
             None => break,
         }
@@ -177,6 +178,7 @@ async fn pull(
     advance: bool,
     on_read: &mut impl FnMut(),
 ) -> Result<String> {
+    let mut cursors = HashSet::from([cursor.clone()]);
     loop {
         let changes = remote.changes(&cursor).await?;
         for change in changes.changes {
@@ -194,7 +196,7 @@ async fn pull(
             .or(changes.new_start_page_token)
             .filter(|s| !s.is_empty())
             .ok_or("Google Drive omitted the changes cursor.")?;
-        if has_next && next == cursor {
+        if has_next && !cursors.insert(next.clone()) {
             return Err("Google Drive repeated a changes cursor.".into());
         }
         cursor = next;
