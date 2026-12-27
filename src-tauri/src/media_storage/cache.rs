@@ -193,19 +193,10 @@ impl AudioCache {
         db.commit().map_err(|e| e.to_string())?;
         storage.retry_cleanup(&guard)
     }
-    pub async fn status(&self) -> CacheStatus {
+    pub async fn status(&self) -> Result<CacheStatus, String> {
         self.storage
             .run(|storage| Self::status_sync(&storage))
             .await
-            .unwrap_or(CacheStatus {
-                enabled: true,
-                limit: 500,
-                tracks: 0,
-                bytes: 0,
-                max_bytes: default_max_bytes(),
-                download_tracks: 0,
-                download_bytes: 0,
-            })
     }
     pub async fn lookup(&self, id: &str, extension: Option<&str>) -> Option<CachedAudio> {
         let id = id.to_string();
@@ -372,6 +363,18 @@ mod tests {
         writer.finish().await.unwrap();
     }
     #[tokio::test]
+    async fn status_reports_database_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Catalogue::new(dir.path()).unwrap().audio_cache();
+        cache
+            .storage
+            .connect()
+            .unwrap()
+            .execute_batch("DROP TABLE settings")
+            .unwrap();
+        assert!(cache.status().await.is_err());
+    }
+    #[tokio::test]
     async fn cancelling_setup_releases_the_source_reservation() {
         let dir = tempfile::tempdir().unwrap();
         let cache = Catalogue::new(dir.path()).unwrap().audio_cache();
@@ -385,7 +388,15 @@ mod tests {
         assert!(futures_util::poll!(&mut setup).is_pending());
         drop(setup);
         drop(release);
-        assert!(cache.storage.cache_transfers.active.lock().unwrap().is_empty());
+        assert!(
+            cache
+                .storage
+                .cache_transfers
+                .active
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
     }
     #[tokio::test]
     async fn saved_audio_remains_available_during_another_write() {
@@ -431,17 +442,17 @@ mod tests {
         late.finish().await.unwrap();
         assert!(cache.lookup("abcdefghijk", None).await.is_none());
         add(&cache, "abcdefghijk").await;
-        assert_eq!(cache.status().await.tracks, 1);
+        assert_eq!(cache.status().await.unwrap().tracks, 1);
         assert!(cache.lookup("abcdefghijk", None).await.is_some());
         cache.clear().await.unwrap();
         cache.clear().await.unwrap();
-        assert_eq!(cache.status().await.tracks, 0);
+        assert_eq!(cache.status().await.unwrap().tracks, 0);
     }
     #[tokio::test]
     async fn persists_complete_objects_rejects_partial_and_evicts_lru() {
         let dir = tempfile::tempdir().unwrap();
         let cache = Catalogue::new(dir.path()).unwrap().audio_cache();
-        assert_eq!(cache.status().await.limit, 500);
+        assert_eq!(cache.status().await.unwrap().limit, 500);
         add(&cache, "abcdefghijk").await;
         assert!(cache.lookup("abcdefghijk", Some("mp3")).await.is_none());
         assert!(cache.lookup("abcdefghijk", Some("m4a")).await.is_some());
@@ -461,7 +472,7 @@ mod tests {
             .unwrap();
         add(&restored, "12345678901").await;
         assert!(restored.lookup("abcdefghijk", None).await.is_none());
-        assert_eq!(restored.status().await.tracks, 1);
+        assert_eq!(restored.status().await.unwrap().tracks, 1);
         restored
             .configure(CacheOptions {
                 enabled: true,
@@ -471,7 +482,7 @@ mod tests {
             .await
             .unwrap();
         add(&restored, "abcdefghijk").await;
-        assert_eq!(restored.status().await.tracks, 2);
+        assert_eq!(restored.status().await.unwrap().tracks, 2);
         restored
             .configure(CacheOptions {
                 enabled: false,

@@ -553,7 +553,7 @@ mod tests {
             .unwrap();
         proxy.prepare(&url).await.unwrap();
         assert_eq!(*ranges.lock().unwrap(), vec!["bytes=0-262143"]);
-        assert_eq!(cache.status().await.tracks, 0);
+        assert_eq!(cache.status().await.unwrap().tracks, 0);
         let client = reqwest::Client::new();
         let short = client
             .get(&url)
@@ -581,7 +581,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(cache.status().await.tracks, 1);
+        assert_eq!(cache.status().await.unwrap().tracks, 1);
         let abandoned = proxy
             .register(StreamInfo {
                 url: format!("http://{address}/audio"),

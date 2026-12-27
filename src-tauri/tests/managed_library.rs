@@ -296,6 +296,7 @@ async fn byte_budget_and_track_limit_evict_lru_but_never_downloads() {
             .audio_cache()
             .status()
             .await
+            .unwrap()
             .max_bytes,
         0
     );
@@ -703,7 +704,7 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
         .unwrap();
     db.remember(track("12345678901", "Cached"), "add").unwrap();
     let removed_path = cache.lookup("12345678901", None).await.unwrap().path;
-    assert_eq!(cache.status().await.tracks, 1);
+    assert_eq!(cache.status().await.unwrap().tracks, 1);
     let status = cache.clear().await.unwrap();
     assert_eq!(status.tracks, 0);
     assert_eq!(status.bytes, 0);
@@ -735,6 +736,7 @@ async fn clearing_cache_preserves_downloads_artwork_memberships_and_preferences(
             .audio_cache()
             .status()
             .await
+            .unwrap()
             .limit,
         42
     );

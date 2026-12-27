@@ -208,7 +208,7 @@ async fn caches_a_complete_live_stream_and_serves_it_after_cache_restart() {
     let bytes = response.bytes().await.unwrap();
     assert!(!bytes.is_empty());
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while cache.status().await.tracks == 0 {
+        while cache.status().await.unwrap().tracks == 0 {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })

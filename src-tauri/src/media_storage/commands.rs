@@ -62,5 +62,5 @@ pub async fn clear_audio_cache(state: tauri::State<'_, AudioCache>) -> Result<Ca
 
 #[tauri::command]
 pub async fn audio_cache_status(state: tauri::State<'_, AudioCache>) -> Result<CacheStatus> {
-    Ok(state.status().await)
+    state.status().await
 }
