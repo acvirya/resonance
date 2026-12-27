@@ -476,6 +476,10 @@ export class DownloadStore {
     this.pump();
     return this.scanAutomatic();
   }
+  refreshAutomaticMembership(): Promise<void> {
+    if (!this.automaticScope || this.automaticScope === 'off') return Promise.resolve();
+    return this.scanAutomatic();
+  }
   scanAutomatic(): Promise<void> {
     const scope = this.automaticScope;
     const revision = ++this.automaticRevision;

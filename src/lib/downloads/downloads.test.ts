@@ -18,6 +18,17 @@ const track = {
 };
 
 beforeEach(() => library.remember({ ...track, downloaded: false }));
+it('rescans automatic downloads after a remote membership change only when enabled', async () => {
+  const store = new DownloadStore({ read: async () => [], apply: vi.fn() });
+  vi.mocked(invoke).mockResolvedValue([]);
+  await store.refreshAutomaticMembership();
+  expect(invoke).not.toHaveBeenCalled();
+  await store.configureAutomatic('favorites');
+  vi.mocked(invoke).mockClear();
+  await store.refreshAutomaticMembership();
+  expect(invoke).toHaveBeenCalledWith('automatic_download_candidates', { scope: 'favorites' });
+});
+
 it('discards stale scan results and deduplicates current and restored jobs across policy changes', async () => {
   const favorite = { ...track, inLibrary: true, isFavorite: true };
   const other = {

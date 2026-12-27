@@ -82,7 +82,14 @@ class CatalogueSync {
     const report = (error: unknown) => recordError('Catalogue sync', error);
     const listener = listen('catalogue-sync-updated', () => {
       refresh = refresh.then(async () => {
-        if (!disposed) await Promise.all([refreshCatalogue(), undo.refresh()]);
+        if (disposed) return;
+        const refreshDownloads = async () => {
+          await refreshCatalogue();
+          if (disposed) return;
+          const { downloads } = await import('$lib/downloads/downloads.svelte');
+          await downloads.refreshAutomaticMembership();
+        };
+        await Promise.all([refreshDownloads(), undo.refresh()]);
       }).catch(report);
     });
     void listener.catch(report);
