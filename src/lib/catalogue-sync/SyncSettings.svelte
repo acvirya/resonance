@@ -45,11 +45,6 @@
     return String(value);
   }
 
-  async function update() {
-    await sync.refresh();
-    conflicts = await invoke<Conflict[]>('catalogue_sync_conflicts');
-  }
-
   async function action(work: () => Promise<void>) {
     if (busy) return;
     busy = true;
@@ -63,15 +58,19 @@
     }
   }
 
-  onMount(() => { if (!busy && !sync.running) void action(update); });
+  onMount(() => { if (!busy && !sync.running) void action(() => sync.refresh()); });
 
   $effect(() => {
     const status = sync.status;
-    if (status?.connected && status.lastSync) {
-      void invoke<Conflict[]>('catalogue_sync_conflicts')
-        .then((items) => { conflicts = items; })
-        .catch((failure) => { error = String(failure); });
+    if (!status?.connected) {
+      conflicts = [];
+      return;
     }
+    let active = true;
+    void invoke<Conflict[]>('catalogue_sync_conflicts')
+      .then((items) => { if (active) conflicts = items; })
+      .catch((failure) => { if (active) error = String(failure); });
+    return () => { active = false; };
   });
 
   function connect() {
@@ -97,7 +96,7 @@
     void action(async () => {
       await invoke('catalogue_sync_confirm');
       preview = undefined;
-      await update();
+      await sync.refresh();
       await sync.run(true);
     });
   }
@@ -118,7 +117,7 @@
       await invoke(command, args);
       disconnect = false;
       removing = undefined;
-      await update();
+      await sync.refresh();
       if (run) await sync.run(true);
     });
   }
