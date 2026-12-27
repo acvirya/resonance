@@ -32,7 +32,7 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { lookupCatalogue } from '$lib/services/catalogue-query';
-  import { replaceCatalogueTrack } from '$lib/services/catalogue';
+  import { removeOfflineCandidates, replaceCatalogueTrack } from '$lib/services/catalogue';
   import { onBackButtonPress } from '@tauri-apps/api/app';
   import { player } from '$lib/playback/player.svelte';
   import { queue } from '$lib/playback/queue.svelte';
@@ -145,8 +145,7 @@
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releaseMembership = library.subscribeMembership((tracks) => {
       void downloads.updateAutomaticMembership(tracks).catch((error) => toasts.show(error));
-      queue.radio.removeLocalCandidates(tracks);
-      homeMixes.removeTracks(tracks.filter((track) => !track.inLibrary).flatMap((track) => track.youtubeId ?? []));
+      removeOfflineCandidates(tracks);
     });
     const releaseHome = recommendationPreferences.connect((settings) => {
       if (!settings.offlineEnabled) homeMixes.cancel();

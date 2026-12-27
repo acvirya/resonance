@@ -5,6 +5,14 @@ import { online } from '$lib/stores/online.svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
 import type { Track } from '$lib/types/music';
 import { cataloguePageSize } from './catalogue-query';
+import { homeMixes } from '$lib/recommendation/home.svelte';
+
+export function removeOfflineCandidates(tracks: Track[]): void {
+  const removed = tracks.filter((track) => track.inLibrary === false);
+  if (!removed.length) return;
+  queue.radio.removeLocalCandidates(removed);
+  homeMixes.removeTracks(removed.flatMap((track) => track.youtubeId ?? []));
+}
 
 export function replaceCatalogueTrack(updated: Track): void {
   library.replaceTrack(updated);
@@ -46,6 +54,7 @@ async function refreshTrackViews(changed?: Track[]): Promise<void> {
         updated.set(track.id, track);
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
+    removeOfflineCandidates([...updated.values()]);
     library.revision++;
   }
   const replace = (track: Track): Track => {
