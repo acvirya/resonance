@@ -131,13 +131,33 @@ impl Catalogue {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut statement = tx
-            .prepare("SELECT id,name,pinned,cover FROM playlists ORDER BY id")
+            .prepare(
+                "SELECT p.id,p.name,p.pinned,p.cover,t.youtube_id
+                 FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id
+                 ORDER BY p.id,t.position,t.youtube_id",
+            )
             .map_err(err)?;
-        let playlists = statement.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get(1)?,r.get(2)?,r.get::<_,Option<String>>(3)?))).map_err(err)?
-            .map(|row| { let (id,name,pinned,cover)=row.map_err(err)?;
-                let tracks = tx.prepare("SELECT youtube_id FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position,youtube_id").map_err(err)?.query_map([&id], |r|r.get(0)).map_err(err)?.collect::<std::result::Result<Vec<_>,_>>().map_err(err)?;
-                Ok(SavedPlaylist {id,name,pinned,cover:read_cover(cover.as_deref()),tracks})
-            }).collect::<Result<Vec<_>>>()?;
+        let mut rows = statement.query([]).map_err(err)?;
+        let mut playlists: Vec<SavedPlaylist> = Vec::new();
+        while let Some(row) = rows.next().map_err(err)? {
+            let id: String = row.get(0).map_err(err)?;
+            if playlists.last().is_none_or(|p| p.id != id) {
+                let cover: Option<String> = row.get(3).map_err(err)?;
+                playlists.push(SavedPlaylist {
+                    id,
+                    name: row.get(1).map_err(err)?,
+                    pinned: row.get(2).map_err(err)?,
+                    cover: read_cover(cover.as_deref()),
+                    tracks: Vec::new(),
+                });
+            }
+            if let Some(track) = row.get::<_, Option<String>>(4).map_err(err)?
+                && let Some(playlist) = playlists.last_mut()
+            {
+                playlist.tracks.push(track);
+            }
+        }
+        drop(rows);
         let summary = Summary {
             tracks: tracks.len(),
             playlists: playlists.len(),
