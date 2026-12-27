@@ -229,3 +229,18 @@ it('re-resolves a stale prepared source without bypassing saved audio', async ()
     load.mockRestore();
   }
 });
+
+it('does not resolve a private video again after prebuffering', async () => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockReset().mockImplementation(async (command) => {
+    if (command === 'prepare_stream') throw new Error('PrivateContentException');
+  });
+  try {
+    store.prepareNext(song);
+    expect(await store.loadTrack(song)).toBe(false);
+    expect(store.failure?.code).toBe('private');
+    expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'resolve_stream')).toBe(false);
+  } finally {
+    store.dispose();
+  }
+});

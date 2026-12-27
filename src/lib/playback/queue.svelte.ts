@@ -116,6 +116,7 @@ export class QueueStore {
   private repeatChanged = false;
   private loadingEntry = $state.raw<Track | null>(null);
   private offlineSources = new Set<string>();
+  private autoAdvanceOnFailure = false;
   private failedEntries = new Set<string>();
   private unavailableSources = new Set<string>();
   queueId = $state<string>(crypto.randomUUID());
@@ -236,12 +237,16 @@ export class QueueStore {
       !this.unavailableSources.has(trackIdentity(track))
     );
   }
-  reportFailure(track: Track, error: unknown, retryReplacement?: () => Promise<boolean>): void {
+  reportFailure(track: Track, error: unknown, retryReplacement?: () => Promise<boolean>, advance = false): void {
     const failure = sourceFailure(error);
     if (!retryReplacement) {
       this.failedEntries.add(track.queueEntryId!);
       if (['private', 'deleted', 'restricted'].includes(failure.code))
         this.unavailableSources.add(trackIdentity(track));
+    }
+    if (advance) {
+      toasts.show(`Skipped ${track.title}: ${failure.message}`, 'error');
+      return;
     }
     toasts.show(`${track.title}: ${failure.message}`, 'error', [
       {
@@ -301,7 +306,14 @@ export class QueueStore {
       if (!track || trackIdentity(track) !== filePath) return;
       const action = this.events.history.action('Playback failed', 'automatic');
       this.events.end(action, this.sample(), 'error');
-      this.reportFailure(track, player.failure ?? player.error);
+      const advance = this.autoAdvanceOnFailure;
+      this.reportFailure(track, player.failure ?? player.error, undefined, advance);
+      if (advance) void this.serialize(async () => {
+        if (!sameEntry(this.currentTrack, track) || this.pendingActions > 1) return false;
+        this.events.skip(action, this.queueId, track, 'playback_error');
+        if (!(await this.refreshOffline([track, ...this.radio.suggestions]))) return false;
+        return this.advance(track, true, action);
+      });
     });
   }
 
@@ -736,11 +748,10 @@ export class QueueStore {
     const requestedEntry = this.items.find((item) => sameEntry(item, track)) ?? track;
     const source = downloaded === track.downloaded ? track : { ...track, downloaded };
     // A catalogue edit replaces the entry object even when the occurrence ID stays the same.
-    const metadata =
-      track.source === 'youtube' && connectivity.online
-        ? invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null)
-        : Promise.resolve(null);
+
     this.loadingEntry = track;
+    const automatic = !replacement && skipReason !== 'direct_play' &&
+      ['next', 'repeat', 'up_next', 'queue', 'session_restore'].includes(trigger);
     const previousSample = this.sample();
     let switched = false;
     const commit = (sample: ReturnType<QueueStore['sample']>) => {
@@ -760,6 +771,7 @@ export class QueueStore {
       }
       // Publish the occurrence in the same turn as the audio clock and duration change.
       this.currentTrack = track;
+      this.autoAdvanceOnFailure = automatic;
       this.restored = false;
     };
     let loaded: boolean;
@@ -768,8 +780,10 @@ export class QueueStore {
     } finally {
       this.loadingEntry = null;
     }
-    if (!loaded && generation === this.generation && player.error)
-      this.reportFailure(track, player.failure ?? player.error, replacement?.retry);
+    if (!loaded && generation === this.generation && player.error && this.pendingActions <= 1) {
+      this.reportFailure(track, player.failure ?? player.error, replacement?.retry, automatic);
+      if (!automatic && player.isPlaying) await player.pause();
+    }
     if (!loaded || generation !== this.generation) return false;
     if (!switched) commit(previousSample);
     if (!player.isPlaying) {
@@ -777,7 +791,8 @@ export class QueueStore {
     } else {
       this.startPlayback(track, action, trigger);
     }
-    void metadata.then((updated) => {
+    if (track.source !== 'youtube' || !connectivity.online) return true;
+    void invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null).then((updated) => {
       if (
         !updated ||
         generation !== this.generation ||
@@ -803,6 +818,10 @@ export class QueueStore {
     this.unavailableSources.delete(trackIdentity(track));
     return this.serialize(async () => {
       const loaded = await this.loadAndCommit(track, action, trigger, true, 0, skipReason);
+      if (!loaded && skipReason === 'queue_removed' && player.error && this.pendingActions <= 1) {
+        this.events.skip(action, this.queueId, track, 'playback_error');
+        return this.advance(track, true, action);
+      }
       if (loaded) {
         this.shufflePool = [];
         this.shuffleCycleStarted = false;
@@ -846,25 +865,25 @@ export class QueueStore {
     const skipReason = automatic ? undefined : 'manual_next';
     if (next) {
       const loaded = await this.loadAndCommit(next, action, repeated ? 'repeat' : 'next', !repeated, 0, skipReason);
-      if (loaded || !automatic || initialGeneration !== this.generation || this.pendingActions > 1) return loaded;
+      if (loaded || initialGeneration !== this.generation || this.pendingActions > 1 || (!automatic && !player.error)) return loaded;
       if (!(await this.refreshOffline([next, ...this.radio.suggestions]))) return false;
       this.events.skip(action, this.queueId, next, this.available(next) ? 'playback_error' : 'offline_unavailable');
       this.failedEntries.add(next.queueEntryId!);
-      if (retries > 0) return this.advance(next, true, action, retries - 1);
+      if (retries > 0) return this.advance(next, automatic, action, retries - 1);
       await player.pause();
       return false;
     }
-    if (current && this.repeatMode === 'off') return this.advanceRadio(current, automatic, action);
+    if (current && this.repeatMode === 'off') return this.advanceRadio(current, automatic, action, retries);
     await player.pause();
     return false;
   }
 
-  private async advanceRadio(current: Track, automatic: boolean, action: Action): Promise<boolean> {
+  private async advanceRadio(current: Track, automatic: boolean, action: Action, retries: number): Promise<boolean> {
     const generation = this.generation;
     if (this.radio.suggestions.length && !(await this.refreshOffline(this.radio.suggestions))) return false;
     if (!(await this.revalidateSuggestions())) return false;
     const recommendation = this.nextRadioTrack(action);
-    if (recommendation) return this.tryRecommendation(recommendation, generation, automatic, action);
+    if (recommendation) return this.tryRecommendation(recommendation, generation, automatic, action, retries);
 
     if (this.repeatMode === 'off') this.radio.finishLocalBatch(current);
     if (connectivity.online || this.radio.mode === 'offline') {
@@ -875,25 +894,25 @@ export class QueueStore {
       // The queue or repeat mode may have changed while waiting for a radio page.
       if (!(await this.refreshOffline(this.radio.suggestions))) return false;
       const repeated = automatic ? this.repeatTarget(current) : null;
-      if (repeated) return this.loadAndCommit(repeated, action, 'repeat', false);
-      const upcoming = this.chooseNext(current, true, action);
-      if (upcoming) return this.loadAndCommit(upcoming, action, 'next', true, 0, automatic ? undefined : 'manual_next');
+      if (repeated || this.chooseNext(current, false)) return this.advance(current, automatic, action, retries);
       if (!(await this.revalidateSuggestions())) return false;
       const refreshed = this.nextRadioTrack(action);
-      if (refreshed) return this.tryRecommendation(refreshed, generation, automatic, action);
+      if (refreshed) return this.tryRecommendation(refreshed, generation, automatic, action, retries);
     }
     await player.pause();
     return false;
   }
 
-  private async tryRecommendation(track: Track, generation: number, automatic: boolean, action: Action): Promise<boolean> {
+  private async tryRecommendation(track: Track, generation: number, automatic: boolean, action: Action, retries: number): Promise<boolean> {
     const skipReason = automatic ? undefined : 'manual_next';
     const loaded = await this.promoteRadioTrack(track, action, 'autoplay', skipReason);
-    if (loaded || this.radio.mode !== 'offline' || this.generation !== generation) return loaded;
+    if (loaded || this.generation !== generation) return loaded;
     this.unavailableSources.add(trackIdentity(track));
     this.events.skip(action, this.queueId, track, this.available(track) ? 'playback_error' : 'offline_unavailable');
     if (this.pendingActions > 1) return false;
-    return this.advanceRadio(this.currentTrack ?? track, automatic, action);
+    if (retries > 0) return this.advanceRadio(this.currentTrack ?? track, automatic, action, retries - 1);
+    await player.pause();
+    return false;
   }
 
   playRadioTrack(track: Track): Promise<boolean> {
@@ -965,13 +984,18 @@ export class QueueStore {
       const current = this.currentTrack;
       if (isPlayable(current)) {
         if (!player.isLoaded(current) || player.isFinished) {
-          return this.loadAndCommit(
+          const loaded = await this.loadAndCommit(
             current,
             action,
             this.restored ? 'session_restore' : 'queue',
             false,
             player.isFinished && !player.error ? 0 : player.currentTime,
+            automatic ? undefined : 'direct_play',
           );
+          if (loaded || !automatic || !player.error || this.pendingActions > 1) return loaded;
+          this.failedEntries.add(current.queueEntryId!);
+          this.events.skip(action, this.queueId, current, 'playback_error');
+          return this.advance(current, true, action);
         }
         const generation = this.generation;
         const playing = await player.togglePlay();
@@ -986,7 +1010,7 @@ export class QueueStore {
       if (!(await this.refreshOffline())) return false;
       const first = this.firstAllowed(this.queue.filter(isPlayable), action);
       if (!first) return false;
-      return this.loadAndCommit(first, action, 'queue');
+      return this.loadAndCommit(first, action, 'queue', true, 0, automatic ? undefined : 'direct_play');
     });
   }
 

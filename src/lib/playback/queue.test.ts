@@ -258,7 +258,8 @@ it('offers retry/skip and excludes permanent failures even across repeated queue
   await queue.playTrack(queue.queue[0]);
   Reflect.set(player, 'error', 'Private video');
   vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
-  expect(await queue.playNext()).toBe(false);
+  expect(await queue.playTrack(queue.queue[1])).toBe(false);
+  expect(player.pause).toHaveBeenCalled();
   expect(toasts.items.at(-1)?.actions?.map((action) => action.label)).toEqual(['Retry', 'Skip']);
   Reflect.set(player, 'error', null);
   await toasts.items
@@ -272,6 +273,17 @@ it('offers retry/skip and excludes permanent failures even across repeated queue
   await queue.playNext();
   expect(queue.currentTrack?.id).toBe('c');
 });
+it('skips a paid track during queue navigation without requesting its metadata', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(queue.queue[0]);
+  Reflect.set(player, 'error', 'PaidContentException');
+  vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
+  expect(await queue.playNext()).toBe(true);
+  expect(queue.currentTrack?.id).toBe('c');
+  expect(invoke).not.toHaveBeenCalledWith('online_metadata', { youtubeId: tracks[1].youtubeId });
+});
+
 it('navigates, removes and reorders duplicate occurrences by entry identity', async () => {
   const queue = new QueueStore();
   queue.setQueue([tracks[0], tracks[0], tracks[1]]);

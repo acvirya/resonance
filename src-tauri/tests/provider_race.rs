@@ -57,3 +57,25 @@ async fn early_failure_waits_for_success_and_both_errors_are_reported() {
     .unwrap();
     assert_eq!(result.1, 1);
 }
+
+#[tokio::test]
+async fn terminal_error_cancels_the_other_provider() {
+    for error in [
+        "PaidContentException",
+        "Private video",
+        "Video has been removed",
+    ] {
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            race_providers::<(), _, _>(None, |provider| async move {
+                if provider == Provider::Newpipe {
+                    std::future::pending::<()>().await;
+                }
+                Err(error.into())
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap_err(), error);
+    }
+}

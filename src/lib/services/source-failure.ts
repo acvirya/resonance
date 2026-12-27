@@ -34,7 +34,7 @@ export function sourceFailure(error: unknown): SourceFailure {
       retryable: false,
     };
   if (
-    /not available in your country|geo.?restrict|age.?restrict|sign in to confirm your age|members.only|copyright|premium.only/.test(
+    /not available in your country|geo.?restrict|age.?restrict|sign in to confirm your age|members.only|copyright|premium.only|paidcontent|paid content|geographic restriction/.test(
       value,
     )
   )

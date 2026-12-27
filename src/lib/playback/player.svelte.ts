@@ -17,10 +17,16 @@ function cancellableLoad() {
   return { cancelled, signal: controller.signal, cancel: () => controller.abort() };
 }
 
+function terminalFailure(error: unknown): SourceFailure | undefined {
+  const failure = sourceFailure(error);
+  return ['deleted', 'private', 'restricted'].includes(failure.code) ? failure : undefined;
+}
+
 type Preparation = {
   id: string;
   identity: string;
   claimed: boolean;
+  terminalError?: SourceFailure;
   result: Promise<ResolvedStream | null>;
 };
 
@@ -84,7 +90,10 @@ export class PlayerStore {
         }
         return resolved;
       })
-      .catch(() => null);
+      .catch((error) => {
+        item.terminalError = terminalFailure(error);
+        return null;
+      });
     this.preparationExpiry = setTimeout(() => this.cancelPreparation(), 60_000);
   }
   private async releasePreparation(id: string): Promise<void> {
@@ -118,14 +127,16 @@ export class PlayerStore {
           deadline = setTimeout(() => resolve(null), 2000);
         }),
       ]);
+      if (item.terminalError) throw item.terminalError;
       if (!resolved || !connectivity.online) {
         void this.releasePreparation(item.id);
         return null;
       }
       await invoke('consume_prepared_stream', { preparationId: item.id });
       return resolved;
-    } catch {
+    } catch (error) {
       void this.releasePreparation(item.id);
+      if (terminalFailure(error)) throw error;
       return null;
     } finally {
       clearTimeout(deadline);
@@ -360,6 +371,7 @@ export class PlayerStore {
         ) {
           throw error;
         }
+        if (terminalFailure(error)) throw error;
         if (attempt === -1) continue;
         if (attempt > 0 || excludedProvider) throw error;
         excluded = provider ?? undefined;

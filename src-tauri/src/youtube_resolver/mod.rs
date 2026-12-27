@@ -427,7 +427,37 @@ where
     ))
 }
 
-/// Start both extractors together. An early error cannot beat a later success;
+// Only explicit video restrictions can rule out both extractors. HTTP 403
+// and sign-in challenges can also be caused by a stale stream or a provider.
+fn terminal_video_error(error: &str) -> bool {
+    let text = error.to_ascii_lowercase();
+    [
+        "paidcontent",
+        "privatecontent",
+        "private video",
+        "video is private",
+        "members-only",
+        "members only",
+        "premium only",
+        "premium-only",
+        "video has been removed",
+        "video has been deleted",
+        "video is deleted",
+        "no longer available",
+        "not available in your country",
+        "geographic restriction",
+        "age-restricted",
+        "age restricted",
+        "sign in to confirm your age",
+        "copyright claim",
+        "copyright strike",
+        "blocked on copyright grounds",
+    ]
+    .iter()
+    .any(|reason| text.contains(reason))
+}
+
+/// Start both extractors together. Only a definite restriction cancels the other provider;
 /// dropping the losing future also kills its subprocess (kill_on_drop).
 pub async fn race_providers<T, F, Fut>(
     excluded: Option<Provider>,
@@ -460,6 +490,7 @@ where
     };
     match first {
         Ok(value) => Ok((first_provider, value)),
+        Err(first) if terminal_video_error(&first) => Err(first),
         Err(first) => {
             let other = if first_provider == Provider::YtDlp {
                 Provider::Newpipe
@@ -467,6 +498,9 @@ where
                 Provider::YtDlp
             };
             second.await.map(|value| (other, value)).map_err(|second| {
+                if terminal_video_error(&second) {
+                    return second;
+                }
                 format!(
                     "The audio source is unavailable. {first_provider:?}: {}; {other:?}: {}",
                     first.chars().take(1000).collect::<String>(),
