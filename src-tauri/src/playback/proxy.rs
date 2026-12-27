@@ -1,6 +1,5 @@
 //! Loopback-only streaming bridge: forwards ranges and extractor headers without buffering a file.
 use crate::media_storage::cache::{AudioCache, CacheWriter, CachedAudio};
-use futures_util::StreamExt;
 use crate::youtube_resolver::{StreamInfo, full_content_range_length, stream_redirect_policy};
 use axum::{
     Router,
@@ -10,6 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use futures_util::StreamExt;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -350,9 +350,7 @@ async fn prepared_response(
             format!("bytes {start}-{end}/{}", prefix.total),
         );
     }
-    builder
-        .body(body)
-        .ok()
+    builder.body(body).ok()
 }
 
 fn transfer_body(
