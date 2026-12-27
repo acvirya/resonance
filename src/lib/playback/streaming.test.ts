@@ -317,12 +317,19 @@ it.each(['pause', 'stop'] as const)('allows %s while a recovery resolver is stil
   audio.onerror?.();
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
   await store[action]();
+  connectivity.source = 'unknown';
   pending.resolve({ url: 'late', provider: 'newpipe' });
   await pending.promise;
+  expect(connectivity.source).toBe('unknown');
   expect(AudioFixture.instances).toHaveLength(1);
   expect(store.isBuffering).toBe(false);
   expect(audio.paused).toBe(true);
-  if (action === 'pause') expect(audio.onerror).toBeTypeOf('function');
+  if (action === 'pause') {
+    expect(audio.onerror).toBeTypeOf('function');
+    audio.onerror?.();
+    await Promise.resolve();
+    expect(invoke).toHaveBeenCalledTimes(2);
+  }
   store.dispose();
 });
 

@@ -221,7 +221,8 @@ export class PlayerStore {
 
     this.cancelPendingLoad();
     const request = (this.loadRevision = Symbol());
-    const { cancel, cancelled } = cancellableLoad();
+    const load = cancellableLoad();
+    const { cancel, cancelled } = load;
     this.cancelLoad = cancel;
     this.failureTrackIdentity = trackIdentity(track);
     if (!connectivity.online || track.downloaded) this.cancelPreparation();
@@ -242,13 +243,13 @@ export class PlayerStore {
         return await this.loadOnline(
           track,
           request,
+          load,
           undefined,
           Math.max(0, startAt),
           false,
           false,
           connectivity.online ? resolved : null,
           beforeSwitch,
-          cancelled,
         );
       } catch (error) {
         if (request === this.loadRevision) {
@@ -296,13 +297,13 @@ export class PlayerStore {
   private async loadOnline(
     track: Track,
     request: symbol,
+    load: ReturnType<typeof cancellableLoad>,
     excludedProvider?: Provider,
     resumeAt = 0,
     bypassCache = false,
     recoveryAttempted = false,
     prepared: ResolvedStream | null = null,
     beforeSwitch?: (sample: PlaybackSample) => void,
-    cancelled?: Promise<null>,
   ): Promise<boolean> {
     let next!: HTMLAudioElement;
     let provider!: Provider | null;
@@ -318,10 +319,10 @@ export class PlayerStore {
           ...(!connectivity.online ? { offlineOnly: true } : {}),
           ...(excluded ? { excludedProvider: excluded } : {}),
           ...(bypassCache ? { bypassCache: true } : {}),
-        }, request);
-        resolved = cancelled ? await Promise.race([source, cancelled]) : await source;
+        }, load.signal);
+        resolved = await Promise.race([source, load.cancelled]);
       }
-      if (!resolved || request !== this.loadRevision) return false;
+      if (!resolved || load.signal.aborted || request !== this.loadRevision) return false;
       provider = resolved.provider;
       next = new Audio(resolved.url);
       next.preload = 'none';
@@ -332,7 +333,7 @@ export class PlayerStore {
         if (resumeAt > 0) next.currentTime = resumeAt;
         const played = await Promise.race([
           next.play(),
-          ...(cancelled ? [cancelled] : []),
+          load.cancelled,
           new Promise<never>((_, reject) => {
             deadline = setTimeout(
               () => reject(new Error('The audio stream did not respond within 30 seconds')),
@@ -340,7 +341,7 @@ export class PlayerStore {
             );
           }),
         ]);
-        if (played === null) {
+        if (played === null || load.signal.aborted) {
           next.pause();
           next.removeAttribute('src');
           next.load();
@@ -351,7 +352,7 @@ export class PlayerStore {
         next.pause();
         next.removeAttribute('src');
         next.load();
-        if (request !== this.loadRevision) return false;
+        if (load.signal.aborted || request !== this.loadRevision) return false;
         if (
           error instanceof DOMException &&
           error.name === 'AbortError' &&
@@ -452,7 +453,8 @@ export class PlayerStore {
       lastProgress = Date.now();
     };
     const recover = (reason: unknown) => {
-      if (this.onlineAudio !== next || recovering || this.ended || request !== this.loadRevision) return;
+      if (this.onlineAudio !== next || recovering || this.ended || !this.wantsPlayback ||
+        request !== this.loadRevision) return;
       this.failureTrackIdentity = trackIdentity(track);
       recovering = true;
       this.pauseSampling();
@@ -485,13 +487,11 @@ export class PlayerStore {
             await this.loadOnline(
               track,
               request,
+              recovery,
               provider ?? undefined,
               next.currentTime,
               !provider,
               true,
-              null,
-              undefined,
-              recovery.cancelled,
             );
         } catch (error) {
           if (!recovery.signal.aborted && request === this.loadRevision) {
@@ -541,19 +541,19 @@ export class PlayerStore {
 
   private async resolveStream(
     args: Record<string, unknown>,
-    request: symbol,
+    signal: AbortSignal,
   ): Promise<ResolvedStream> {
     for (let attempt = 0; ; attempt++) {
       try {
         const stream = await invoke<ResolvedStream>('resolve_stream', args);
-        if (request === this.loadRevision && stream.provider) connectivity.succeeded();
+        if (!signal.aborted && stream.provider) connectivity.succeeded();
         return stream;
       } catch (error) {
-        if (request !== this.loadRevision) throw error;
+        if (signal.aborted) throw error;
         if (!args.offlineOnly) connectivity.failed(error);
         if (attempt >= 1 || !connectivity.online || !sourceFailure(error).retryable) throw error;
         await new Promise((resolve) => setTimeout(resolve, 500));
-        if (request !== this.loadRevision || !this.wantsPlayback)
+        if (signal.aborted || !this.wantsPlayback)
           throw new Error('Playback cancelled');
       }
     }
