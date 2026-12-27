@@ -1,0 +1,39 @@
+import { expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { catalogueSync } from './sync.svelte';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
+vi.mock('$lib/services/catalogue', () => ({ refreshCatalogue: vi.fn() }));
+vi.mock('$lib/stores/undo.svelte', () => ({ undo: { refresh: vi.fn() } }));
+vi.mock('$lib/services/error-log', () => ({ recordError: vi.fn() }));
+
+it('waits for the catalogue listener before starting automatic sync', async () => {
+  const registration = Promise.withResolvers<() => void>();
+  vi.mocked(listen).mockReturnValueOnce(registration.promise);
+  vi.mocked(invoke).mockResolvedValue({ enabled: true, busy: false });
+  const disconnect = catalogueSync.connect();
+  try {
+    window.dispatchEvent(new Event('focus'));
+    expect(invoke).not.toHaveBeenCalled();
+    registration.resolve(vi.fn<() => void>());
+    await registration.promise;
+    expect(invoke).toHaveBeenCalledWith('catalogue_sync_run');
+    await catalogueSync.run();
+  } finally {
+    disconnect();
+  }
+});
+
+it('reads current status after a concurrent run returns a busy snapshot', async () => {
+  const run = Promise.withResolvers<unknown>();
+  vi.mocked(invoke)
+    .mockReturnValueOnce(run.promise)
+    .mockResolvedValueOnce({ enabled: false, busy: false });
+  const running = catalogueSync.run(true);
+  const refresh = catalogueSync.refresh();
+  run.resolve({ enabled: true, busy: true });
+  await Promise.all([running, refresh]);
+  expect(catalogueSync.status).toMatchObject({ enabled: false, busy: false });
+});

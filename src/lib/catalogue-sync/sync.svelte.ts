@@ -51,7 +51,7 @@ class CatalogueSync {
   #statusRequest = 0;
 
   async refresh() {
-    if (this.#run) return this.#run;
+    if (this.#run) await this.#run;
     const request = ++this.#statusRequest;
     const status = await invoke<SyncStatus>('catalogue_sync_status');
     if (request === this.#statusRequest) this.status = status;
@@ -60,7 +60,7 @@ class CatalogueSync {
   run(manual = false): Promise<void> {
     if (this.#run) return this.#run;
     if (!manual && (!navigator.onLine
-      || (this.status != null && (!this.status.enabled || this.status.consentRequired || this.status.blocked))
+      || (this.status && !this.status.busy && (!this.status.enabled || this.status.consentRequired || this.status.blocked))
       || Date.now() - this.#lastRun < 10_000)) return Promise.resolve();
 
     this.#lastRun = Date.now();
@@ -92,8 +92,14 @@ class CatalogueSync {
         await Promise.all([refreshDownloads(), undo.refresh()]);
       }).catch(report);
     });
-    void listener.catch(report);
-    const wake = () => { void this.run().catch(report); };
+    let listening = false;
+    const wake = () => {
+      if (listening && !disposed) void this.run().catch(report);
+    };
+    void listener.then(() => {
+      listening = true;
+      wake();
+    }, report);
     const online = () => {
       this.#lastRun = 0;
       wake();
@@ -102,7 +108,6 @@ class CatalogueSync {
     window.addEventListener('online', online);
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);
-    wake();
     return () => {
       disposed = true;
       clearInterval(timer);
