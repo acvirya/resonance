@@ -71,6 +71,7 @@ it('recovers the IndexedDB checkpoint when a metadata commit superseded localSto
 });
 
 it('retains occurrence identity without turning it into the source identity', () => {
+  expect(persistedTrack({ ...track, youtubeId: [track.youtubeId] })).toBeNull();
   expect(persistedTrack({ ...track, queueEntryId: 'entry-second' })).toMatchObject({
     id: 'youtube:abcdefghijk',
     queueEntryId: 'entry-second',
