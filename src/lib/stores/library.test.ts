@@ -4,7 +4,9 @@ import { library, LibraryStore } from './library.svelte';
 import { CollectionStore } from './collection.svelte';
 import { playlists } from './playlists.svelte';
 import { toasts } from './toasts.svelte';
-import { DownloadStore } from '$lib/downloads/downloads.svelte';
+import { downloads as sharedDownloads, DownloadStore } from '$lib/downloads/downloads.svelte';
+import { removeTrack } from '$lib/services/track-batch';
+import { online } from './online.svelte';
 const track = {
   id: 'youtube:abcdefghijk',
   youtubeId: 'abcdefghijk',
@@ -17,7 +19,11 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset();
   playlists.items = [];
 });
-afterEach(() => toasts.clear());
+afterEach(() => {
+  vi.restoreAllMocks();
+  toasts.clear();
+  online.results = [];
+});
 it('does not overwrite a catalogue mutation with a page that started before it', async () => {
   const collection = new CollectionStore();
   let finish!: (value: unknown) => void;
@@ -58,7 +64,8 @@ it('uses the authoritative favorite result including automatic library membershi
   expect(store.isInLibrary(track)).toBe(true);
 });
 it('removes the managed download and clears favorites and playlist references', async () => {
-  const store = new LibraryStore(new DownloadStore());
+  const store = library;
+  vi.spyOn(sharedDownloads, 'withCancelledSources').mockImplementation((_, mutate) => mutate());
   const downloaded = {
     ...track,
     isFavorite: true,
@@ -67,24 +74,26 @@ it('removes the managed download and clears favorites and playlist references', 
     filePath: '/private/hash.opus',
   };
   store.remember(downloaded);
+  online.results = [downloaded];
   playlists.items = [{ id: 'mix', name: 'Mix', tracks: [downloaded] }];
   vi.mocked(invoke).mockResolvedValue({
     changeId,
     tracks: [{ ...track, inLibrary: false, isFavorite: false, downloaded: false }],
   });
-  await store.remove(downloaded);
+  await removeTrack(downloaded, 'remove', store);
   expect(invoke).toHaveBeenCalledWith('track_batch', { tracks: [downloaded], action: 'remove' });
   expect(store.isInLibrary(downloaded)).toBe(false);
   expect(store.isFavorite(track)).toBe(false);
   expect(store.snapshot(track).filePath).toBeUndefined();
   expect(playlists.items[0].tracks).toEqual([]);
+  expect(online.results[0].downloaded).toBe(false);
 });
 it('preserves membership and favorite state when removal fails', async () => {
   const store = new LibraryStore(new DownloadStore());
   const saved = { ...track, inLibrary: true, isFavorite: true };
   store.remember(saved);
   vi.mocked(invoke).mockRejectedValue('locked');
-  expect(await store.remove(track)).toBe(false);
+  expect(await removeTrack(track, 'remove', store)).toBe(false);
   expect(store.isInLibrary(track)).toBe(true);
   expect(store.isFavorite(track)).toBe(true);
 });
@@ -107,7 +116,7 @@ it('waits for a pending favorite before removing so it cannot restore deleted me
   );
   const favorite = store.action(track, 'favorite');
   await vi.waitFor(() => expect(finish).toBeDefined());
-  const removal = store.remove(track);
+  const removal = removeTrack(track, 'remove', store);
   expect(invoke).not.toHaveBeenCalledWith('track_batch', expect.anything());
   finish({ ...track, inLibrary: true, isFavorite: true });
   await favorite;
@@ -186,8 +195,7 @@ it.each(['remove', 'delete-download'] as const)(
         };
       }
     });
-    if (action === 'remove') expect(await store.remove(saved)).toBe(true);
-    else await store.deleteDownload(saved);
+    expect(await removeTrack(saved, action, store)).toBe(true);
     expect(downloads.getJob('matching').cancelledByChange?.id).toBe(id);
     expect(downloads.getJob('other')).toBe(other);
     expect(store.snapshot(track)).toMatchObject({
@@ -222,10 +230,10 @@ it('retries deletion after download repository initialization fails without losi
   const store = new LibraryStore(downloads);
   store.remember({ ...track, inLibrary: true });
   vi.mocked(invoke).mockResolvedValue({ changeId, tracks: [{ ...track, inLibrary: false }] });
-  expect(await store.remove(track)).toBe(false);
+  expect(await removeTrack(track, 'remove', store)).toBe(false);
   expect(store.isInLibrary(track)).toBe(true);
   expect(invoke).not.toHaveBeenCalled();
-  expect(await store.remove(track)).toBe(true);
+  expect(await removeTrack(track, 'remove', store)).toBe(true);
   expect(read).toHaveBeenCalledTimes(2);
   expect(downloads.getJob('saved')).toMatchObject({
     stage: 'cancelled',

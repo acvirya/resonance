@@ -21,6 +21,7 @@ import { library } from '$lib/stores/library.svelte';
 import { queue } from '$lib/playback/queue.svelte';
 import type { Track } from '$lib/types/music';
 import { isPlayable } from './tracks';
+import { removeTrack } from './track-batch';
 
 export function youtubeLinkItems(track: Track): ContextMenuItem[] {
   if (!isPlayable(track) || !track.youtubeId) return [];
@@ -88,7 +89,7 @@ export function trackMenu(
             label: 'Delete download',
             icon: Trash2,
             danger: true,
-            action: () => void library.deleteDownload(track),
+            action: () => void removeTrack(track, 'delete-download'),
           },
         ]
       : []),

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { library } from '$lib/stores/library.svelte';
+  import { removeTrack } from '$lib/services/track-batch';
   import Modal from './Modal.svelte';
   const track = library.pendingRemoval!;
   const descriptionId = $props.id();
@@ -9,7 +10,7 @@
     if (saving) return;
     saving = true;
     try {
-      if (await library.remove(track)) library.pendingRemoval = null;
+      if (await removeTrack(track, 'remove')) library.pendingRemoval = null;
     } finally {
       saving = false;
     }

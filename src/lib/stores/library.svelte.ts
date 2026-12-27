@@ -114,30 +114,6 @@ export class LibraryStore {
       toasts.show(e);
     }
   }
-  async remove(track: Track): Promise<boolean> {
-    try {
-      await this.batch([track], 'remove');
-    } catch (e) {
-      toasts.show(e);
-      return false;
-    }
-    try {
-      const { playlists } = await import('./playlists.svelte');
-      await playlists.refreshAfterRemoval(track);
-    } catch (error) {
-      toasts.show(`Track removed, but playlists could not be refreshed: ${String(error)}`);
-    }
-    await undo.refresh();
-    return true;
-  }
-  async deleteDownload(track: Track): Promise<void> {
-    try {
-      await this.batch([track], 'delete-download');
-      await undo.refresh();
-    } catch (error) {
-      toasts.show(error);
-    }
-  }
   toggleFavorite(track: Track): void {
     void this.action(track, 'favorite').catch((e) => toasts.show(e));
   }

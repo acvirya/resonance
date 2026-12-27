@@ -90,12 +90,12 @@ export class PlaylistStore {
       await undo.refresh();
     });
   }
-  async refreshAfterRemoval(track: Track): Promise<void> {
-    if (isTauri()) await this.hydrate();
-    else
-      this.commit(
-        this.items.map((p) => ({ ...p, tracks: p.tracks.filter((t) => t.id !== track.id) })),
-      );
+  async refreshAfterRemoval(tracks: Track[]): Promise<void> {
+    if (isTauri()) return this.hydrate();
+    const removed = new Set(tracks.map((track) => track.id));
+    this.commit(
+      this.items.map((p) => ({ ...p, tracks: p.tracks.filter((t) => !removed.has(t.id)) })),
+    );
   }
   async containingPlaylists(tracks: Track[]): Promise<Set<string>> {
     if (!tracks.length) return new Set();

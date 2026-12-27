@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { library } from '$lib/stores/library.svelte';
+import * as actions from '$lib/services/track-batch';
 import RemoveFromLibrary from './RemoveFromLibrary.svelte';
 
 const track = {
@@ -17,7 +18,7 @@ afterEach(() => {
 });
 
 it('explains all effects, initially focuses Cancel, traps focus and cancels without deletion', async () => {
-  const remove = vi.spyOn(library, 'remove').mockResolvedValue(true);
+  const remove = vi.spyOn(actions, 'removeTrack').mockResolvedValue(true);
   library.pendingRemoval = track;
   render(RemoveFromLibrary);
   expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(
@@ -38,7 +39,7 @@ it('explains all effects, initially focuses Cancel, traps focus and cancels with
 it('prevents duplicate submissions and closes only after a successful deletion', async () => {
   let finish!: (value: boolean) => void;
   const remove = vi
-    .spyOn(library, 'remove')
+    .spyOn(actions, 'removeTrack')
     .mockImplementation(() => new Promise((resolve) => (finish = resolve)));
   library.pendingRemoval = track;
   render(RemoveFromLibrary);

@@ -22,8 +22,9 @@ export function replaceCatalogueTrack(track: Track): void {
 }
 
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */
-export async function refreshCatalogue(changed?: Track[]): Promise<void> {
-  await finishRefreshes([playlists.hydrate(), refreshCatalogueTracks(changed)]);
+export async function refreshCatalogue(changed?: Track[], removed?: Track[]): Promise<void> {
+  const playlistRefresh = removed ? playlists.refreshAfterRemoval(removed) : playlists.hydrate();
+  await finishRefreshes([playlistRefresh, refreshCatalogueTracks(changed, { reconcileDownloads: !removed })]);
 }
 
 async function finishRefreshes(reads: Promise<void>[]): Promise<void> {
@@ -32,11 +33,14 @@ async function finishRefreshes(reads: Promise<void>[]): Promise<void> {
   if (failure) throw failure.reason;
 }
 
-export function refreshCatalogueTracks(changed?: Track[]): Promise<void> {
-  return finishRefreshes([refreshTrackViews(changed), preferences.refreshCacheStatus()]);
+export function refreshCatalogueTracks(
+  changed?: Track[],
+  { reconcileDownloads = true } = {},
+): Promise<void> {
+  return finishRefreshes([refreshTrackViews(changed, reconcileDownloads), preferences.refreshCacheStatus()]);
 }
 
-async function refreshTrackViews(changed?: Track[]): Promise<void> {
+async function refreshTrackViews(changed: Track[] | undefined, reconcileDownloads: boolean): Promise<void> {
   const updated = new Map(changed?.map((track) => [track.id, track]));
   if (!changed) {
     const visible = [
@@ -66,6 +70,8 @@ async function refreshTrackViews(changed?: Track[]): Promise<void> {
   library.recentTracks = library.recentTracks.map(replace);
   queue.refreshTracks(replace);
   online.results = online.results.map(replace);
+  // Intentional removal leaves a completed history entry, even after deleting its file.
+  if (!reconcileDownloads) return;
   const { downloads } = await import('$lib/downloads/downloads.svelte');
   await downloads.reconcile(changed ? updated : undefined);
 }

@@ -3,6 +3,7 @@
   import { downloads } from './downloads.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { library } from '$lib/stores/library.svelte';
+  import { removeTrack } from '$lib/services/track-batch';
   import TrackCover from '$lib/components/TrackCover.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
   import CollectionPage from '$lib/components/CollectionPage.svelte';
@@ -174,7 +175,7 @@
                   class="icon-button text-rose-400"
                   aria-label={`Delete download ${job.title}`}
                   disabled={!library.snapshot(job.track).downloaded}
-                  onclick={() => void library.deleteDownload(job.track)}
+                  onclick={() => void removeTrack(job.track, 'delete-download')}
                   ><Trash2 class="h-5 w-5" /></button
                 >
               {:else}
