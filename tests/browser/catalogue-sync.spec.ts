@@ -77,7 +77,7 @@ test('previews both catalogues before enabling Google Drive sync and resolves me
   await expect(page.getByText('No other devices have confirmed a sync.')).toBeVisible();
 });
 
-test('connected Android resumes automatic sync after reload and can disconnect', async ({ page }) => {
+test('connected Android respects the daily interval after reload and can sync manually', async ({ page }) => {
   await installTauriFixture(page, { platform: 'android' });
   await page.goto('/settings/storage');
   await page.getByRole('button', { name: 'Connect Google Drive' }).click();
@@ -86,17 +86,22 @@ test('connected Android resumes automatic sync after reload and can disconnect',
   const region = page.getByRole('region', { name: 'Google Drive sync' });
   await expect(region.getByRole('button', { name: 'Sync now' })).toBeEnabled();
   await expect(region.getByRole('button', { name: /Pause|Reconnect/ })).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => {
+  const runs = () => page.evaluate(() => {
     const { __calls } = window as unknown as { __calls: { command: string }[] };
-    return __calls.some(({ command }) => command === 'catalogue_sync_run');
-  })).toBe(true);
+    return __calls.filter(({ command }) => command === 'catalogue_sync_run').length;
+  });
+  const before = await runs();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  expect(await runs()).toBe(before);
+  await region.getByRole('button', { name: 'Sync now' }).click();
+  await expect.poll(runs).toBe(before + 1);
   await region.getByRole('button', { name: 'Disconnect' }).click();
   await page.getByRole('dialog', { name: 'Disconnect Google Drive?' })
     .getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(region.getByRole('button', { name: 'Connect Google Drive' })).toBeVisible();
 });
 
-test('a linked catalogue syncs when connectivity returns with the window hidden', async ({ page }) => {
+test('reconnection with a hidden window triggers sync only after the daily interval', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/storage');
   await page.getByRole('button', { name: 'Connect Google Drive' }).click();
@@ -108,8 +113,12 @@ test('a linked catalogue syncs when connectivity returns with the window hidden'
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     window.dispatchEvent(new Event('online'));
   });
-  await expect.poll(() => page.evaluate(() => {
+  const count = () => page.evaluate(() => {
     const { __calls } = window as unknown as { __calls: { command: string }[] };
-    return __calls.some(({ command }) => command === 'catalogue_sync_run');
-  })).toBe(true);
+    return __calls.filter(({ command }) => command === 'catalogue_sync_run').length;
+  });
+  expect(await count()).toBe(0);
+  await page.clock.setFixedTime(new Date(Date.now() + 86_400_000 + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(count).toBe(1);
 });
