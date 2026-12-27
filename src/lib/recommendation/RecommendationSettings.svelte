@@ -33,7 +33,7 @@
     gpuDevice: string | null;
     gpuPackageAvailable: boolean;
     counts: Record<'ready' | 'waiting' | 'running' | 'failed' | 'extracted', number> & { scanning: boolean };
-    worker: { phase: string; current: string | null; backend: string | null; gpuFallback: boolean; completedChunks: number; cooldownUntil: number | null; thermalTelemetry: boolean; error: string | null };
+    worker: { phase: string; current: string | null; backend: string | null; gpuFallback: boolean; gpuError?: string | null; completedChunks: number; cooldownUntil: number | null; thermalTelemetry: boolean; error: string | null };
     controls: { running?: boolean; canRun: boolean; canCancel: boolean; canBenchmark: boolean };
     jobs: Job[];
     nextRun: number | null;
@@ -198,7 +198,7 @@
           {#if installed}
             <p role="status">MERT is installed. Quit and reopen Resonance to enable audio analysis.</p>
           {:else}
-            <p class="text-sm text-zinc-400">Audio analysis needs the optional MERT package. Allow 2 GB of free space for installation. GPU inference requires a compatible NVIDIA CUDA runtime.</p>
+            <p class="text-sm text-zinc-400">Audio analysis needs the optional MERT package. Allow 2 GB of free space for installation. On Windows, install NVIDIA CUDA Toolkit 12.8 and cuDNN 9 for CUDA 12, then restart Resonance to use your GPU.</p>
             <button class="button-secondary" disabled={installing} onclick={installMert}>
               {installing ? "Downloading MERT?" : "Download MERT (864 MB)"}
             </button>
@@ -313,7 +313,7 @@
           {/if}
         </p>
         {#if current.preferGpu && status.worker.gpuFallback}
-          <p class="text-sm text-amber-300">CUDA initialization failed. The last analysis or benchmark used the CPU.</p>
+          <p class="text-sm text-amber-300">The last analysis or benchmark used the CPU. {status.worker.gpuError ?? "CUDA initialization failed."}</p>
         {/if}
         {#if status.worker.error}<p class="break-words text-sm text-amber-300">{status.worker.error}</p>{/if}
         {#if status.taggingError}

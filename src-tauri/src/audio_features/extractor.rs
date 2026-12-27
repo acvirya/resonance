@@ -10,6 +10,8 @@ use crate::{
     downloads::Downloads,
     persistence::{err, now},
 };
+#[cfg(windows)]
+mod cuda;
 mod input;
 
 use input::{Batch, Decoder, Waveform};
@@ -92,6 +94,7 @@ struct Model {
     session: Session,
     probes: Probes,
     cuda: bool,
+    gpu_error: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,14 +120,25 @@ impl Model {
             "415ec6dc86464ba88cb2172a34d795c6c1040652e7a97d66802ba4f12ef62feb",
         )?;
         ort::init_from(&library).map_err(err)?.commit();
-        if config.cuda
-            && let Ok(session) = Self::open_cuda(root, config.threads)
-        {
-            return Ok(Self {
-                session,
-                probes,
-                cuda: true,
-            });
+        let mut gpu_error = None;
+        if config.cuda {
+            match Self::open_cuda(root, config.threads) {
+                Ok(session) => {
+                    return Ok(Self {
+                        session,
+                        probes,
+                        cuda: true,
+                        gpu_error: None,
+                    });
+                }
+                Err(error) => {
+                    gpu_error = Some(if error.contains("Error 126") {
+                        "A required NVIDIA library is missing. Install CUDA Toolkit 12.8 and cuDNN 9 for CUDA 12, then restart Resonance.".into()
+                    } else {
+                        error.chars().take(400).collect()
+                    });
+                }
+            }
         }
         let cpu = root.join("mert-fp32.onnx");
         if hash(&cpu)? != GRAPH_FP32_HASH {
@@ -140,6 +154,7 @@ impl Model {
             session,
             probes,
             cuda: false,
+            gpu_error,
         })
     }
 
@@ -159,6 +174,8 @@ impl Model {
                 "65559264a0ac1a90ea8c734c0eef25ac039ced79550ad5ab2ee307a39df81b9a",
             )?;
         }
+        #[cfg(windows)]
+        cuda::load()?;
         let provider = ep::CUDA::default()
             .with_tf32(false)
             .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
@@ -220,6 +237,7 @@ pub(super) struct Status {
     pub current: Option<String>,
     pub backend: Option<String>,
     pub gpu_fallback: bool,
+    pub gpu_error: Option<String>,
     pub completed_chunks: usize,
     pub cooldown_until: Option<i64>,
     pub thermal_telemetry: bool,
@@ -1095,6 +1113,7 @@ impl Worker {
         if let Ok(mut status) = self.status.lock() {
             status.backend = Some(model.backend().into());
             status.gpu_fallback = config.cuda && !model.cuda;
+            status.gpu_error = model.gpu_error.clone();
         }
     }
 
