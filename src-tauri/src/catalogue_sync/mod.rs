@@ -416,11 +416,10 @@ pub(crate) async fn catalogue_sync_run(
         let task = crate::tasks::begin(&app, "sync.transfer");
         let token = CancellationToken::new();
         sync.cancel.lock().map_err(err)?.replace(token.clone());
-        let result = tokio::select! {
-            biased;
-            _ = token.cancelled() => None,
-            result = sync.exchange(&app,&catalogue,&account,token.clone()) => Some(result),
-        };
+        // Keep the gate until any in-flight database work finishes. Dropping the
+        // exchange future would leave spawn_blocking transactions running.
+        let result = sync.exchange(&app, &catalogue, &account, token.clone()).await;
+        let result = (!token.is_cancelled()).then_some(result);
         sync.cancel.lock().map_err(err)?.take();
         if let Some(task) = task {
             match &result {

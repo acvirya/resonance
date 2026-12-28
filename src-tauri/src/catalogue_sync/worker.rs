@@ -123,6 +123,7 @@ async fn missing(catalogue: &Catalogue, id: String) -> Result<()> {
 async fn initial(
     catalogue: &Catalogue,
     remote: &impl Remote,
+    cancel: &CancellationToken,
     on_read: &mut impl FnMut(),
 ) -> Result<String> {
     let start = remote.start().await?;
@@ -140,6 +141,7 @@ async fn initial(
     let mut cursors = HashSet::new();
     let mut token = None;
     loop {
+        if cancel.is_cancelled() { return Err("Catalogue sync cancelled".into()); }
         let page = remote.list(token.as_deref()).await?;
         let mut files = Vec::with_capacity(page.files.len());
         for file in page.files {
@@ -155,6 +157,7 @@ async fn initial(
             .buffered(INITIAL_READ_CONCURRENCY);
         tokio::pin!(downloads);
         while let Some(download) = downloads.next().await {
+            if cancel.is_cancelled() { return Err("Catalogue sync cancelled".into()); }
             let (file, body) = download?;
             stage_body(catalogue, file, body).await?;
             on_read();
@@ -176,12 +179,15 @@ async fn pull(
     remote: &impl Remote,
     mut cursor: String,
     advance: bool,
+    cancel: &CancellationToken,
     on_read: &mut impl FnMut(),
 ) -> Result<String> {
     let mut cursors = HashSet::from([cursor.clone()]);
     loop {
+        if cancel.is_cancelled() { return Err("Catalogue sync cancelled".into()); }
         let changes = remote.changes(&cursor).await?;
         for change in changes.changes {
+            if cancel.is_cancelled() { return Err("Catalogue sync cancelled".into()); }
             if change.removed || change.file.is_none() {
                 if let Some(id) = change.file_id {
                     missing(catalogue, id).await?;
@@ -235,8 +241,9 @@ pub(super) async fn preview(
     let catalogue = tokio::task::spawn_blocking(move || Catalogue::new(&root))
         .await
         .map_err(err)??;
-    let cursor = initial(&catalogue, remote, &mut on_read).await?;
-    pull(&catalogue, remote, cursor, false, &mut on_read).await?;
+    let cancel = CancellationToken::new();
+    let cursor = initial(&catalogue, remote, &cancel, &mut on_read).await?;
+    pull(&catalogue, remote, cursor, false, &cancel, &mut on_read).await?;
     report(PreviewProgress::Applying);
     catalogue
         .run(|cat| {
@@ -409,9 +416,10 @@ pub(super) async fn exchange(
         let full_scan = cursor.is_none();
         let start = match cursor {
             Some(cursor) => cursor,
-            None => initial(catalogue, remote, &mut || {}).await?,
+            None => initial(catalogue, remote, &cancel, &mut || {}).await?,
         };
-        let next = pull(catalogue, remote, start, !full_scan, &mut || {}).await?;
+        let next = pull(catalogue, remote, start, !full_scan, &cancel, &mut || {}).await?;
+        if cancel.is_cancelled() { return Ok(()); }
         let cancel_apply = cancel.clone();
         let on_changed = on_changed.clone();
         let complete = catalogue
@@ -453,7 +461,8 @@ pub(super) async fn exchange(
             })
             .await?;
         if complete {
-            push(catalogue, remote).await?;
+            push(catalogue, remote, &cancel).await?;
+            if cancel.is_cancelled() { return Ok(()); }
             return super::events::exchange(catalogue, remote, &cancel).await;
         }
         cursor = None;
@@ -461,9 +470,10 @@ pub(super) async fn exchange(
     Ok(())
 }
 
-async fn push(catalogue: &Catalogue, remote: &impl Remote) -> Result<()> {
+async fn push(catalogue: &Catalogue, remote: &impl Remote, cancel: &CancellationToken) -> Result<()> {
     let ack = catalogue.run(|cat| prepare_ack(&cat)).await?;
     loop {
+        if cancel.is_cancelled() { return Ok(()); }
         let next = catalogue.run(|cat| {
             let db = cat.connect()?;
             db.query_row(
@@ -478,7 +488,7 @@ async fn push(catalogue: &Catalogue, remote: &impl Remote) -> Result<()> {
         let Some(next) = next else { break };
         upload(catalogue, remote, next).await?;
     }
-    if let Some(ack) = ack {
+    if let Some(ack) = ack.filter(|_| !cancel.is_cancelled()) {
         upload(catalogue, remote, ack).await?;
     }
     Ok(())
