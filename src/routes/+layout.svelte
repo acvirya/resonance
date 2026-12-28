@@ -166,7 +166,7 @@
       // Hidden windows may not receive animation frames.
       wakeTimer = setTimeout(resolve, 1200);
       frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(resolve);
+        frame = requestAnimationFrame(() => resolve());
       });
     });
     void Promise.all([restoreApplicationData(), afterPaint]).then(() => {
