@@ -7,9 +7,10 @@ import { undo } from '$lib/stores/undo.svelte';
 import { initializeLibrary } from './library';
 
 /** Native catalogue migration precedes reconciliation of persisted download jobs. */
-export async function restoreApplicationData(): Promise<void> {
+export async function restoreApplicationData(): Promise<boolean> {
+  let migrated = true;
   if (isTauri()) {
-    await initializeLibrary((message) => toasts.show(message));
+    migrated = await initializeLibrary((message) => toasts.show(message));
   } else {
     playlists.restore();
     library.ready = true;
@@ -20,4 +21,5 @@ export async function restoreApplicationData(): Promise<void> {
       .initialize()
       .catch((error) => toasts.show(`Could not restore the download queue: ${String(error)}`)),
   ]);
+  return migrated;
 }

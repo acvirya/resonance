@@ -75,7 +75,7 @@ class CatalogueSync {
     return this.#run;
   }
 
-  connect() {
+  connect(automatic = true) {
     if (!isTauri()) return () => {};
     let disposed = false;
     let refresh: Promise<void> = Promise.resolve();
@@ -95,7 +95,7 @@ class CatalogueSync {
     let listening = false;
     let initial: ReturnType<typeof setTimeout> | undefined;
     const wake = () => {
-      if (listening && !disposed) void this.run().catch(report);
+      if (automatic && listening && !disposed) void this.run().catch(report);
     };
     void listener.then(() => {
       if (disposed) return;

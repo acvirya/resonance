@@ -38,7 +38,7 @@ it('waits for migration before download reconciliation and isolates startup view
     expect(library.ready).toBe(true);
     library.recentTracks = [recent];
     finishRecent({ tracks: [{ ...recent, title: 'Older snapshot' }] });
-    await startup;
+    expect(await startup).toBe(true);
     expect(library.recentTracks).toEqual([recent]);
     expect(report).toHaveBeenCalledWith(expect.stringContaining('Could not load playlists'));
     expect(reconcile).toHaveBeenCalledOnce();
@@ -48,5 +48,21 @@ it('waits for migration before download reconciliation and isolates startup view
     vi.mocked(isTauri).mockReset();
     vi.mocked(invoke).mockReset();
     library.recentTracks = [];
+  }
+});
+
+it('reports an incomplete migration while keeping the local library accessible', async () => {
+  library.ready = false;
+  vi.mocked(isTauri).mockReturnValue(true);
+  vi.mocked(invoke).mockRejectedValueOnce(new Error('Disk full')).mockResolvedValue([]);
+  vi.spyOn(downloads, 'initialize').mockResolvedValue();
+  const report = vi.spyOn(toasts, 'show').mockImplementation(() => {});
+  try {
+    expect(await restoreApplicationData()).toBe(false);
+    expect(library.ready).toBe(true);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining('migration is incomplete'));
+  } finally {
+    vi.restoreAllMocks();
+    vi.mocked(invoke).mockReset();
   }
 });

@@ -108,10 +108,12 @@ export async function migrateLibrary(): Promise<void> {
   await invoke('library_migration', { complete: true });
   // v1 localStorage and IndexedDB are retained as a recovery backup.
 }
-export async function initializeLibrary(report: (message: string) => void): Promise<void> {
+export async function initializeLibrary(report: (message: string) => void): Promise<boolean> {
+  let migrated = true;
   try {
     await migrateLibrary();
   } catch (error) {
+    migrated = false;
     report(`The collection migration is incomplete: ${String(error)}`);
   } finally {
     // Page reads can begin even if a separate startup view failed to load.
@@ -131,4 +133,5 @@ export async function initializeLibrary(report: (message: string) => void): Prom
       })
       .catch((error) => report(`Could not load playback history: ${String(error)}`)),
   ]);
+  return migrated;
 }

@@ -169,9 +169,9 @@
         frame = requestAnimationFrame(() => resolve());
       });
     });
-    void Promise.all([restoreApplicationData(), afterPaint]).then(() => {
+    void Promise.all([restoreApplicationData(), afterPaint]).then(([migrated]) => {
       if (disposed) return;
-      releaseCatalogueSync = catalogueSync.connect();
+      releaseCatalogueSync = catalogueSync.connect(migrated);
       clearTimeout(wakeTimer);
       cancelAnimationFrame(frame);
       wakeTimer = setTimeout(() => {

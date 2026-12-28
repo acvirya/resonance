@@ -31,6 +31,23 @@ it('waits for the catalogue listener before starting automatic sync', async () =
   }
 });
 
+it('keeps listening without automatically publishing a partially migrated library', async () => {
+  vi.mocked(invoke).mockClear();
+  vi.mocked(listen).mockResolvedValueOnce(vi.fn());
+  vi.useFakeTimers();
+  const disconnect = catalogueSync.connect(false);
+  try {
+    await vi.advanceTimersByTimeAsync(900_000);
+    window.dispatchEvent(new Event('online'));
+    expect(invoke).not.toHaveBeenCalled();
+    await catalogueSync.run(true);
+    expect(invoke).toHaveBeenCalledWith('catalogue_sync_run', { automatic: false });
+  } finally {
+    disconnect();
+    vi.useRealTimers();
+  }
+});
+
 it('retries busy and failed runs and respects the last successful sync', async () => {
   const lastSync = Date.now();
   vi.mocked(invoke)
