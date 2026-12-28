@@ -56,6 +56,12 @@ pub fn canonical(mut track: Track) -> Result<Track> {
         None
     };
     track.file_path = None;
+    track.is_favorite = None;
+    track.play_count = None;
+    track.date_added = None;
+    track.format = None;
+    track.file_size = None;
+    track.bitrate = None;
     track.has_embedded_cover = Some(false);
     track.in_library = false;
     track.downloaded = false;

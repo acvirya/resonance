@@ -53,12 +53,6 @@ pub struct Summary {
 }
 pub(crate) fn portable(track: Track) -> Result<Track> {
     let mut track = canonical(track)?;
-    track.is_favorite = None;
-    track.play_count = None;
-    track.date_added = None;
-    track.format = None;
-    track.file_size = None;
-    track.bitrate = None;
     track.cover_url = track.cover_url.filter(|url| {
         reqwest::Url::parse(url).is_ok_and(|u| {
             u.scheme() == "https"
