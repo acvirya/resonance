@@ -118,7 +118,7 @@ pub(super) fn ensure_tables(db: &Connection) -> Result<()> {
 }
 
 impl EventLog {
-    pub(crate) fn prepare_transfer(&self, account: &str) -> Result<(i64, i64)> {
+    pub(crate) fn prepare_transfer(&self, account: &str) -> Result<(i64, i64, i64)> {
         self.publish_pending()?;
         let db = self.connect()?;
         let cutoff = retention::raw_cutoff(&db)?.max(now() - retention::RAW_AGE);
@@ -133,10 +133,11 @@ impl EventLog {
             .optional()
             .map_err(err)?
             .unwrap_or_default();
-        Ok((cutoff, through))
+        let ceiling = db.query_row("SELECT coalesce(max(sequence),0) FROM events", [], |r| r.get(0)).map_err(err)?;
+        Ok((cutoff, through, ceiling))
     }
 
-    pub(crate) fn pending_events(&self, after: i64, cutoff: i64) -> Result<Option<Upload>> {
+    pub(crate) fn pending_events(&self, after: i64, cutoff: i64, ceiling: i64) -> Result<Option<Upload>> {
         let db = self.connect()?;
         let mut batch = Batch {
             device: identity(&db)?,
@@ -144,9 +145,10 @@ impl EventLog {
         };
         let mut query = db.prepare("SELECT e.sequence,e.event_id,e.action_id,e.event_type,e.origin,e.occurred_at,e.payload,e.schema_version,a.label,a.origin
             FROM events e JOIN actions a ON a.action_id=e.action_id
-            WHERE e.sequence>?1 AND e.occurred_at>=?2 AND NOT EXISTS(SELECT 1 FROM event_sources s WHERE s.event_id=e.event_id)
+            WHERE e.sequence>?1 AND e.occurred_at>=?2 AND e.sequence<=?3
+            AND NOT EXISTS(SELECT 1 FROM event_sources s WHERE s.event_id=e.event_id)
             ORDER BY e.sequence").map_err(err)?;
-        let mut rows = query.query(params![after, cutoff]).map_err(err)?;
+        let mut rows = query.query(params![after, cutoff, ceiling]).map_err(err)?;
         let mut bytes = 128;
         while batch.records.len() < 512 {
             let Some(row) = rows.next().map_err(err)? else { break };

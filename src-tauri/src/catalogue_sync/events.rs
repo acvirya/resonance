@@ -12,27 +12,29 @@ pub(super) async fn exchange(
     remote: &impl Remote,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    let (log, account, cutoff, mut through) = catalogue
+    let (log, account, cutoff, mut through, ceiling) = catalogue
         .run(|cat| {
             let account = store::state_on(&cat.connect()?)?
                 .account
                 .ok_or("Disconnected")?;
             let log = Arc::new(EventLog::new(cat.root())?);
-            let (cutoff, through) = log.prepare_transfer(&account)?;
-            Ok((log, account, cutoff, through))
+            let (cutoff, through, ceiling) = log.prepare_transfer(&account)?;
+            Ok((log, account, cutoff, through, ceiling))
         })
         .await?;
     let mut files = Vec::new();
     let mut next = None;
+    let mut cursors = std::collections::HashSet::new();
     loop {
         if cancel.is_cancelled() {
             return Ok(());
         }
         let page = remote.event_files(next.as_deref()).await?;
         files.extend(page.files.into_iter().filter(|f| !f.trashed));
-        next = page.next_page_token;
-        if next.is_none() {
-            break;
+        match page.next_page_token {
+            Some(token) if cursors.insert(token.clone()) => next = Some(token),
+            Some(_) => return Err("Google Drive repeated a listing cursor.".into()),
+            None => break,
         }
     }
     files.sort_unstable_by(|a, b| a.name.cmp(&b.name));
@@ -44,6 +46,7 @@ pub(super) async fn exchange(
             move |_| log.received_events(&account)
         })
         .await?;
+    let mut present = std::collections::HashSet::new();
     for file in files {
         if cancel.is_cancelled() {
             return Ok(());
@@ -51,7 +54,7 @@ pub(super) async fn exchange(
         match transfer::expired(&file.name, cutoff) {
             None => continue,
             Some(true) => remote.delete_event_file(&file.id).await?,
-            Some(false) if received.insert(file.name.clone()) => {
+            Some(false) if present.insert(file.name.clone()) && received.insert(file.name.clone()) => {
                 let body = remote.read(&file.id).await?;
                 let log = log.clone();
                 let account = account.clone();
@@ -72,14 +75,18 @@ pub(super) async fn exchange(
         let batch = catalogue
             .run({
                 let log = log.clone();
-                move |_| log.pending_events(through, cutoff)
+                move |_| log.pending_events(through, cutoff, ceiling)
             })
             .await?;
         let Some(batch) = batch else {
             return worker::mark_synced(catalogue).await;
         };
-        let id = remote.reserve().await?;
-        remote.create(&id, &batch.name, &batch.body).await?;
+        // A lost create response leaves an immutable batch on Drive. The import above
+        // verifies its digest before we advance the local upload cursor.
+        if !present.contains(&batch.name) {
+            let id = remote.reserve().await?;
+            remote.create(&id, &batch.name, &batch.body).await?;
+        }
         through = batch.through;
         let log = log.clone();
         let account = account.clone();

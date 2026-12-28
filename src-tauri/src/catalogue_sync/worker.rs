@@ -664,6 +664,11 @@ mod tests {
             let payload = serde_json::json!({"youtubeId":"abcdefghijk","queueEntryId":device,"queueId":device,"playbackSessionId":device,"startPositionMs":0,"durationMs":1000,"trigger":"direct_play"});
             db.execute("INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload) VALUES(?1,?1,'playback_start','user',?2,?3)",params![device,at,payload.to_string()]).unwrap();
         }
+        let cancel = CancellationToken::new();
+        super::super::events::exchange(&first, &drive, &cancel).await.unwrap();
+        let history = rusqlite::Connection::open(first.root().join("data/events.db")).unwrap();
+        history.execute_batch("DELETE FROM event_receipts; DELETE FROM event_uploads;").unwrap();
+        drop(history);
         for cat in [&first, &second, &first, &second] {
             exchange(cat, &drive, CancellationToken::new(), || {})
                 .await

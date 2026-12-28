@@ -797,8 +797,8 @@ fn pending_events_retry_and_recover_open_session_exactly_once() {
     let peer_root = tempfile::tempdir().unwrap();
     Catalogue::new(peer_root.path()).unwrap();
     let peer = EventLog::new(peer_root.path()).unwrap();
-    let (cutoff, mut through) = log.prepare_transfer("account").unwrap();
-    while let Some(batch) = log.pending_events(through, cutoff).unwrap() {
+    let (cutoff, mut through, ceiling) = log.prepare_transfer("account").unwrap();
+    while let Some(batch) = log.pending_events(through, cutoff, ceiling).unwrap() {
         peer.import_events("account", &batch.name, &batch.body, cutoff).unwrap();
         through = batch.through;
     }
