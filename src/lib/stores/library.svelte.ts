@@ -167,7 +167,7 @@ export class LibraryStore {
     for (const track of hydrated.values()) this.remember(track);
     return tracks.map((track) => {
       const updated = hydrated.get(track.id);
-      return updated ? { ...track, ...updated, queueEntryId: track.queueEntryId } : track;
+      return updated ? { ...updated, queueEntryId: track.queueEntryId } : track;
     });
   }
 }

@@ -15,10 +15,10 @@ export function removeOfflineCandidates(tracks: Track[]): void {
 }
 
 export function replaceCatalogueTrack(track: Track): void {
-  const updated = library.replaceTrack(track);
-  online.replaceTrack(updated);
-  playlists.replaceTrack(updated);
-  queue.refreshTracks((item) => (item.id === updated.id ? updated : item));
+  library.applyTrack(track);
+  online.replaceTrack(track);
+  playlists.replaceTrack(track);
+  queue.refreshTracks((item) => (item.id === track.id ? track : item));
 }
 
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */
@@ -64,7 +64,7 @@ async function refreshTrackViews(changed: Track[] | undefined, reconcileDownload
   const replace = (track: Track): Track => {
     const saved = updated.get(track.id);
     return saved
-      ? { ...track, ...library.snapshot(saved), queueEntryId: track.queueEntryId }
+      ? { ...library.snapshot(saved), queueEntryId: track.queueEntryId }
       : track;
   };
   library.recentTracks = library.recentTracks.map(replace);

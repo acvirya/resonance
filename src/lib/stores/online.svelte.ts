@@ -14,7 +14,7 @@ export class OnlineStore extends AppendResults<Track, number> {
 
   replaceTrack(track: Track): void {
     this.results = this.results.map((item) =>
-      item.id === track.id && item.youtubeId === track.youtubeId ? { ...item, ...track } : item,
+      item.id === track.id && item.youtubeId === track.youtubeId ? track : item,
     );
   }
 
