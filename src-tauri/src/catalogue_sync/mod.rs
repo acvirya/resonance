@@ -75,20 +75,31 @@ impl Sync {
         }
     }
 
-    async fn active_drive(&self, app: &AppHandle, catalogue: &Catalogue) -> Result<drive::Drive> {
+    async fn active_drive(&self, app: &AppHandle, catalogue: &Catalogue, account: &str) -> Result<drive::Drive> {
         let mut cache = self.access.lock().await;
         if let Some(token) = cache.as_ref().filter(|t| t.expires > Instant::now()) {
-            return Ok(drive::Drive::new(self.client.clone(), token.access.clone()));
+            let remote = drive::Drive::new(self.client.clone(), token.access.clone());
+            match remote.account().await {
+                Ok(actual) if actual == account => return Ok(remote),
+                Ok(_) => return Err(WRONG_ACCOUNT.into()),
+                Err(error) if error == drive::REAUTHORIZE => { cache.take(); }
+                Err(error) => return Err(error),
+            }
         }
         let root = catalogue.root().to_owned();
         let grant = auth::authorize(app, &self.client, root.clone(), false).await?;
+        let remote = drive::Drive::new(self.client.clone(), grant.access.clone());
+        if remote.account().await? != account {
+            cache.take();
+            return Err(WRONG_ACCOUNT.into());
+        }
         let token = auth::persist(root, grant).await?;
         cache.replace(CachedToken {
             verified: false,
             access: token.clone(),
             expires: Instant::now() + Duration::from_secs(20 * 60),
         });
-        Ok(drive::Drive::new(self.client.clone(), token))
+        Ok(remote)
     }
 
     async fn exchange(
@@ -98,19 +109,7 @@ impl Sync {
         account: &str,
         cancel: CancellationToken,
     ) -> Result<()> {
-        let mut remote = self.active_drive(app, catalogue).await?;
-        let actual_account = match remote.account().await {
-            Err(error) if error == drive::REAUTHORIZE => {
-                self.access.lock().await.take();
-                remote = self.active_drive(app, catalogue).await?;
-                remote.account().await?
-            }
-            result => result?,
-        };
-        if actual_account != account {
-            self.access.lock().await.take();
-            return Err(WRONG_ACCOUNT.into());
-        }
+        let remote = self.active_drive(app, catalogue, account).await?;
         let mut cache = self.access.lock().await;
         if let Some(token) = cache.as_mut().filter(|token| !token.verified) {
             worker::verify_anchor(catalogue, &remote).await?;
@@ -278,6 +277,7 @@ pub(crate) async fn catalogue_sync_confirm(
         let remote = drive::Drive::new(sync.client.clone(), auth.access.clone());
         worker::confirm_reconnection(&remote, &removals).await?;
     }
+    sync.access.lock().await.take();
     let access = auth::persist(catalogue.root().to_owned(), auth).await?;
     catalogue
         .run(move |cat| store::connect(&cat, &account, rebuild))
@@ -326,10 +326,8 @@ pub(crate) async fn catalogue_sync_remove_device(
     if !state.enabled || state.consent_required || state.blocked.is_some() {
         return Err("Connect to Google Drive before removing a device.".into());
     }
-    let remote = sync.active_drive(&app, &catalogue).await?;
-    if state.account.as_ref() != Some(&remote.account().await?) {
-        return Err(WRONG_ACCOUNT.into());
-    }
+    let account = state.account.ok_or("Disconnected")?;
+    let remote = sync.active_drive(&app, &catalogue, &account).await?;
     worker::remove_device(&catalogue, &remote, &device).await
 }
 
@@ -432,7 +430,7 @@ pub(crate) async fn catalogue_sync_run(
                 if error == store::REVOKED {
                     disconnect(&catalogue, &sync).await?;
                 }
-                if error == drive::REAUTHORIZE {
+                if error == drive::REAUTHORIZE || error == WRONG_ACCOUNT {
                     sync.access.lock().await.take();
                     catalogue
                         .run(|cat| {
