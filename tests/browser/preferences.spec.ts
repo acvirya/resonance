@@ -44,7 +44,7 @@ for (const width of [320, 1440]) {
     await expect(offline).toHaveAccessibleDescription(/Home mixes and the Offline mode in Up Next/);
     if (width > 320) {
       const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
-      await expect(gpu).toHaveAccessibleDescription(/GPU extraction requires/);
+      await expect(gpu).toHaveAccessibleDescription(/compatible GPU backends.*uses the CPU/);
       const gpuBounds = (await gpu.boundingBox())!;
       const labelBounds = (await page.getByText('Use GPU for extraction', { exact: true }).boundingBox())!;
       expect(gpuBounds.x).toBeGreaterThan(labelBounds.x + labelBounds.width);
