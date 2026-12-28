@@ -405,9 +405,10 @@ pub(super) async fn exchange(
     cancel: CancellationToken,
     on_changed: impl Fn() + Send + Sync + 'static,
 ) -> Result<()> {
+    let cancel_capture = cancel.clone();
     let mut cursor = catalogue
-        .run(|cat| {
-            store::capture(&cat)?;
+        .run(move |cat| {
+            store::capture(&cat, &cancel_capture)?;
             Ok(store::state_on(&cat.connect()?)?.cursor)
         })
         .await?;

@@ -360,9 +360,9 @@ fn local_packets(db: &Connection, entities: &[Vec<Patch>]) -> Result<()> {
 
 /// The dirty keys are a transactional, coalescing outbox. Capture before ingest to give
 /// offline edits the causal history that was actually visible on this device.
-pub(super) fn capture(catalogue: &Catalogue) -> Result<()> {
+pub(super) fn capture(catalogue: &Catalogue, cancel: &CancellationToken) -> Result<()> {
     let mut db = catalogue.connect()?;
-    loop {
+    while !cancel.is_cancelled() {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
@@ -373,6 +373,7 @@ pub(super) fn capture(catalogue: &Catalogue) -> Result<()> {
         }
         std::thread::yield_now();
     }
+    Err("Catalogue sync cancelled".into())
 }
 
 fn capture_on(db: &Connection) -> Result<bool> {
@@ -1298,7 +1299,7 @@ pub(super) mod tests {
     }
 
     fn export(catalogue: &Catalogue) -> Vec<(String, String, String)> {
-        capture(catalogue).unwrap();
+        capture(catalogue, &CancellationToken::new()).unwrap();
         let db = catalogue.connect().unwrap();
         let device = state_on(&db).unwrap().device;
         let mut statement = db
