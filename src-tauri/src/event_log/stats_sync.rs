@@ -217,7 +217,7 @@ impl EventLog {
             for (day, track, m) in records {
                 if track.is_empty()
                     || track.len() > 128
-                    || m.iter().any(|&v| v < 0 || v > i64::MAX / 1000000)
+                    || m.iter().any(|v| !(0..=i64::MAX / 1000000).contains(v))
                     || m[0] == 0
                     || m[2..7].iter().any(|&v| v > m[0])
                     || (daily && day.parse::<chrono::NaiveDate>().is_err())
