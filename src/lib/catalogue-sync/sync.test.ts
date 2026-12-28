@@ -31,6 +31,19 @@ it('waits for the catalogue listener before starting automatic sync', async () =
   }
 });
 
+it('retries busy and failed runs and respects the last successful sync', async () => {
+  const lastSync = Date.now();
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ enabled: true, busy: true, lastSync })
+    .mockResolvedValueOnce({ enabled: true, busy: false, error: 'Offline' })
+    .mockResolvedValueOnce({ enabled: true, busy: false, lastSync });
+  await catalogueSync.run(true);
+  await catalogueSync.run();
+  await catalogueSync.run();
+  await catalogueSync.run();
+  expect(catalogueSync.status).toMatchObject({ busy: false, lastSync });
+});
+
 it('reads current status after a concurrent run returns a busy snapshot', async () => {
   const run = Promise.withResolvers<unknown>();
   vi.mocked(invoke)

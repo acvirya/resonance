@@ -405,6 +405,7 @@ pub(crate) async fn catalogue_sync_run(
                     &key,
                     crate::persistence::now(),
                     automatic.unwrap_or(false),
+                    state.last_sync,
                 )
             })
             .await?;

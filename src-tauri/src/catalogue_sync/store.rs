@@ -1680,12 +1680,16 @@ pub(super) mod tests {
     }
 }
 
-pub(super) fn schedule(db: &Connection, account: &str, now: i64, automatic: bool) -> Result<bool> {
+pub(super) fn schedule(db: &Connection, account: &str, now: i64, automatic: bool, last_sync: Option<i64>) -> Result<bool> {
+    if automatic && last_sync.is_some_and(|last| (0..86_400_000).contains(&now.saturating_sub(last))) {
+        return Ok(false);
+    }
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_schedule(account TEXT PRIMARY KEY, attempted_at INTEGER NOT NULL)").map_err(err)?;
     db.execute(
         "INSERT INTO sync_schedule VALUES(?1,?2)
         ON CONFLICT(account) DO UPDATE SET attempted_at=excluded.attempted_at
-        WHERE NOT ?3 OR sync_schedule.attempted_at<=excluded.attempted_at-86400000",
+        WHERE NOT ?3 OR sync_schedule.attempted_at>excluded.attempted_at
+            OR sync_schedule.attempted_at<=excluded.attempted_at-900000",
         params![account, now, automatic],
     )
     .map(|n| n > 0)
@@ -1695,10 +1699,12 @@ pub(super) fn schedule(db: &Connection, account: &str, now: i64, automatic: bool
 #[test]
 fn daily_schedule_allows_manual_sync() {
     let db = Connection::open_in_memory().unwrap();
-    assert!(schedule(&db, "a", 100, true).unwrap());
-    assert!(!schedule(&db, "a", 101, true).unwrap());
-    assert!(schedule(&db, "a", 102, false).unwrap());
-    assert!(!schedule(&db, "a", 86_400_101, true).unwrap());
-    assert!(schedule(&db, "a", 86_400_102, true).unwrap());
-    assert!(schedule(&db, "b", 103, true).unwrap());
+    assert!(schedule(&db, "a", 100, true, None).unwrap());
+    assert!(!schedule(&db, "a", 101, true, None).unwrap());
+    assert!(schedule(&db, "a", 900_100, true, None).unwrap());
+    assert!(schedule(&db, "a", 102, false, None).unwrap());
+    assert!(!schedule(&db, "a", 86_400_101, true, Some(102)).unwrap());
+    assert!(schedule(&db, "a", 86_400_102, true, Some(102)).unwrap());
+    assert!(schedule(&db, "a", 103, true, Some(86_400_102)).unwrap());
+    assert!(schedule(&db, "b", 103, true, None).unwrap());
 }

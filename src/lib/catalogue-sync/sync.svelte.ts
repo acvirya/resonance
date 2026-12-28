@@ -47,7 +47,6 @@ class CatalogueSync {
   status = $state<SyncStatus>();
   running = $state(false);
   #run: Promise<void> | undefined;
-  #lastRun = 0;
   #statusRequest = 0;
 
   async refresh() {
@@ -59,11 +58,12 @@ class CatalogueSync {
 
   run(manual = false): Promise<void> {
     if (this.#run) return this.#run;
-    if (!manual && (!navigator.onLine
-      || (this.status && !this.status.busy && (!this.status.enabled || this.status.consentRequired || this.status.blocked))
-      || Date.now() - Math.max(this.#lastRun, this.status?.lastSync ?? 0) < 86_400_000)) return Promise.resolve();
-
-    this.#lastRun = Date.now();
+    if (!manual && !navigator.onLine) return Promise.resolve();
+    if (!manual && this.status && !this.status.busy) {
+      if (!this.status.enabled || this.status.consentRequired || this.status.blocked) return Promise.resolve();
+      const age = Date.now() - (this.status.lastSync ?? 0);
+      if (!this.status.error && age >= 0 && age < 86_400_000) return Promise.resolve();
+    }
     this.#statusRequest++;
     this.running = true;
     this.#run = invoke<SyncStatus>('catalogue_sync_run', { automatic: !manual })
