@@ -247,10 +247,11 @@ pub(crate) async fn recommendation_extraction_status(
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 #[tauri::command]
 pub(crate) async fn recommendation_benchmark(
+    app: tauri::AppHandle,
     worker: State<'_, std::sync::Arc<Worker>>,
     catalogue: State<'_, Catalogue>,
 ) -> Result<extractor::Benchmark> {
-    worker.inner().clone().benchmark(&catalogue).await
+    worker.inner().clone().benchmark(&app, &catalogue).await
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]

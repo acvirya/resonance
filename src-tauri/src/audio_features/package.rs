@@ -62,6 +62,7 @@ pub(crate) async fn install_mert(app: tauri::AppHandle) -> Result<()> {
     if path(&root).exists() {
         return Err("MERT is already installed. Quit and reopen Resonance.".into());
     }
+    let _task = crate::tasks::begin(&app, "audio_features.install");
     usage::ensure_space(&root, BYTES * 2)?;
     let staging = tempfile::tempdir_in(&root).map_err(err)?;
     let archive = staging.path().join("mert.zip");

@@ -36,6 +36,15 @@ pub(crate) struct Tasks {
     notify: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 }
 
+pub(crate) fn begin<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    kind: &'static str,
+) -> Option<Job> {
+    use tauri::Manager;
+    app.try_state::<Tasks>()
+        .map(|tasks| tasks.start(kind, "running"))
+}
+
 impl Tasks {
     pub fn for_app<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Self {
         Self {

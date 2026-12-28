@@ -772,6 +772,7 @@ impl Worker {
                                 self.release_model();
                             }
                             Poll::Start => {
+                                let _task = crate::tasks::begin(&app, "audio_features.extract");
                                 let result = self.process(&app, &catalogue, settings).await;
                                 if let Ok(mut run) = self.run.lock() {
                                     run.finish();
@@ -841,7 +842,11 @@ impl Worker {
         }
     }
 
-    pub(super) async fn benchmark(self: Arc<Self>, catalogue: &Catalogue) -> Result<Benchmark> {
+    pub(super) async fn benchmark(
+        self: Arc<Self>,
+        app: &tauri::AppHandle,
+        catalogue: &Catalogue,
+    ) -> Result<Benchmark> {
         let settings = catalogue.run(|cat| Settings::read(&cat.connect()?)).await?;
         self.ensure_safe(&settings)?;
         {
@@ -858,9 +863,13 @@ impl Worker {
         let result = async {
             let config = self.model_config(&settings).await;
             let worker = self.clone();
-            tokio::task::spawn_blocking(move || worker.run_benchmark(&settings, config))
-                .await
-                .map_err(err)?
+            let task = crate::tasks::begin(app, "audio_features.benchmark");
+            tokio::task::spawn_blocking(move || {
+                let _task = task;
+                worker.run_benchmark(&settings, config)
+            })
+            .await
+            .map_err(err)?
         }
         .await;
         self.run.lock().map_err(err)?.finish();

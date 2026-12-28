@@ -190,6 +190,7 @@ impl MetadataExtractor {
             return;
         };
         let _ = app.emit(CHANGED, ());
+        let _task = self.resolver.tasks.start("metadata.extract", "running");
         let work = Arc::new(work);
         let active = config;
         let config = work

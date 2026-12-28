@@ -93,6 +93,7 @@ async fn check(app: &tauri::AppHandle, state: &Updates, mode: Check) -> Result<O
     if !configured(app) {
         return Err("Updates are unavailable for this build".into());
     }
+    let _task = crate::tasks::begin(app, "updates.check");
     #[cfg(desktop)]
     let pending = desktop::fetch(app, rollback).await?;
     #[cfg(target_os = "android")]

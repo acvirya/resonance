@@ -412,10 +412,7 @@ pub(crate) async fn catalogue_sync_run(
             drop(guard);
             return status(&catalogue, &sync).await;
         }
-        use tauri::Manager;
-        let _task = app
-            .try_state::<crate::tasks::Tasks>()
-            .map(|tasks| tasks.start("sync.transfer", "running"));
+        let _task = crate::tasks::begin(&app, "sync.transfer");
         let token = CancellationToken::new();
         sync.cancel.lock().map_err(err)?.replace(token.clone());
         let result = tokio::select! {

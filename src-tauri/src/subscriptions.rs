@@ -118,6 +118,7 @@ impl Subscriptions {
                     .await
                 {
                     Ok(Some(channel)) => {
+                        let task = resolver.tasks.start("subscriptions.refresh", "running");
                         let result = resolver.channel_uploads(&channel.id, now() - WINDOW).await;
                         let saved = catalogue
                             .run(move |catalogue| {
@@ -127,6 +128,7 @@ impl Subscriptions {
                         if let Ok(true) = saved {
                             let _ = app.emit(CHANGE_EVENT, ());
                         }
+                        drop(task);
                         // Always give YouTube a break, including when recording a response fails.
                         let seconds = if saved.is_ok() { 5 } else { 60 };
                         tokio::time::sleep(Duration::from_secs(seconds)).await;
