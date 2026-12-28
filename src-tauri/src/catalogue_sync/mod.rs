@@ -8,6 +8,7 @@ mod worker;
 #[cfg(target_os = "android")]
 pub(crate) use auth::android_plugin;
 pub(crate) use store::install;
+pub(crate) use protocol::validate_track_metadata;
 
 use crate::catalogue::Catalogue;
 use reqwest::Client;

@@ -346,6 +346,9 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
             return Err("Invalid metadata in the backup".into());
         }
         item.track = portable(item.track.clone())?;
+        if !crate::catalogue_sync::validate_track_metadata(&item.track) {
+            return Err("Track metadata exceeds catalogue sync limits".into());
+        }
         item.edited = item.track.metadata_edit_state() == super::metadata::MetadataEditState::User;
         if !ids.insert(item.track.youtube_id.clone().unwrap()) {
             return Err("The backup contains a duplicate track ID".into());

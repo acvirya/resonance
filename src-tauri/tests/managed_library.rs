@@ -421,6 +421,24 @@ fn favorites_belong_to_library_and_removal_clears_relations_but_preserves_histor
 }
 
 #[test]
+fn oversized_backup_metadata_is_rejected_before_import() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    db.remember(track("abcdefghijk", "Original"), "add").unwrap();
+    db.remember(track("abcdefghijk", "Edited"), "metadata").unwrap();
+    let export = tempfile::tempdir().unwrap();
+    let path = export.path().join("export.json");
+    db.export_catalogue(&path).unwrap();
+    let mut backup: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    backup["tracks"][0]["track"]["metadata"]["artists"] = serde_json::json!(["a".repeat(201)]);
+    std::fs::write(&path, serde_json::to_vec(&backup).unwrap()).unwrap();
+    assert_eq!(
+        db.import_catalogue(&path).err().as_deref(),
+        Some("Track metadata exceeds catalogue sync limits")
+    );
+}
+
+#[test]
 fn metadata_requires_saved_membership_and_rejected_edits_leave_no_changes() {
     let dir = tempfile::tempdir().unwrap();
     let db = Catalogue::new(dir.path()).unwrap();

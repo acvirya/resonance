@@ -56,9 +56,9 @@ impl Field {
         }
     }
 
-    fn validate(&self, key: &Entity, field: &str) -> bool {
+    fn valid_value(&self, key: &Entity, field: &str) -> bool {
         let text = |value: &Value, max| value.as_str().is_some_and(|s| s.chars().count() <= max);
-        let valid = match (key.kind.as_str(), field) {
+        match (key.kind.as_str(), field) {
             ("track" | "playlist", "exists") => {
                 self.value.is_null() || self.value.as_str().is_some_and(device_id)
             }
@@ -88,19 +88,30 @@ impl Field {
             ),
             ("member", "position") => self.value.is_null() || self.value.as_i64().is_some(),
             _ => false,
-        };
+        }
+    }
+
+    fn validate(&self, key: &Entity, field: &str) -> bool {
         let scope = match field {
             "exists" => 0,
             "position" => 2,
             _ => 1,
         };
-        valid
+        self.valid_value(key, field)
             && self.scope.len() == scope
             && self.scope.iter().all(|s| device_id(s))
             && (!self.manual
                 || key.kind == "track"
                     && matches!(field, "titles" | "artists" | "context" | "album"))
     }
+}
+
+pub(crate) fn validate_track_metadata(track: &crate::models::Track) -> bool {
+    let key = Entity::new("track", track.youtube_id.as_deref().unwrap_or_default(), "");
+    let (_, fields) = crate::catalogue::metadata::sync_fields(track);
+    fields.into_iter().all(|(name, value, manual)| {
+        Field { value, manual, scope: Vec::new() }.valid_value(&key, name)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
