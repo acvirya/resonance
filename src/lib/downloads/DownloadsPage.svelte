@@ -9,7 +9,7 @@
   import VirtualList from '$lib/components/VirtualList.svelte';
   import CollectionPage from '$lib/components/CollectionPage.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
-  import { X, RotateCcw, Trash2 } from 'lucide-svelte';
+  import { X, RotateCcw, Trash2, ChevronDown } from 'lucide-svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { jobErrorMessage } from '$lib/services/job-error';
@@ -109,7 +109,18 @@
           available.
         </p>
       {/if}
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative">
+          <select aria-label="Filter download history" bind:value={filter}
+            class="min-h-11 rounded-lg border border-zinc-700 bg-zinc-900 appearance-none pl-3 pr-10 text-sm">
+            <option value="all">All downloads</option>
+            <option value="queue">Queue</option>
+            <option value="completed">Completed</option>
+            <option value="error">Error</option>
+          </select>
+          <ChevronDown class="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
+        </div>
+        <div class="ml-auto flex flex-wrap justify-end gap-2">
         {#if downloads.hasInterrupted || downloads.storagePaused}<button
             class="button-secondary"
             onclick={() => void downloads.resumeInterrupted().catch((error) => toasts.show(error))}
@@ -125,14 +136,8 @@
           disabled={!downloads.jobIds.length}
           onclick={() => downloads.clearHistory()}>Clear download history</button
         >
+        </div>
       </div>
-      <select aria-label="Filter download history" bind:value={filter}
-        class="min-h-11 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-sm">
-        <option value="all">All downloads</option>
-        <option value="queue">Queue</option>
-        <option value="completed">Completed</option>
-        <option value="error">Error</option>
-      </select>
       {#if visible.length}
         <VirtualList
           items={visible}

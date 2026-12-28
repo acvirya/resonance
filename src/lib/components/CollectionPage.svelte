@@ -16,13 +16,15 @@
   import { nextCollectionSort } from '$lib/services/catalogue-query';
   import { resetPageScroll } from '$lib/services/page-scroll';
 
-  let { scope = 'library', embedded = false }: { scope?: CollectionScope; embedded?: boolean } =
+  let { scope = 'library', embedded = false, enableSorting = scope !== 'recent' }: { scope?: CollectionScope; embedded?: boolean; enableSorting?: boolean } =
     $props();
   const collection = new CollectionStore();
   const view = pageMemory.get(untrack(() => `collection:${scope}`));
-  const sortable = $derived(scope === 'library' || scope === 'favorites');
-  const field = $derived(scope === 'favorites' ? preferences.value.favoriteSortField : preferences.value.sortField);
-  const order = $derived(scope === 'favorites' ? preferences.value.favoriteSortOrder : preferences.value.sortOrder);
+  const sortable = $derived(enableSorting && scope !== 'recent');
+  const field = $derived(scope === 'favorites' ? preferences.value.favoriteSortField
+    : scope === 'downloaded' ? preferences.value.downloadedSortField : preferences.value.sortField);
+  const order = $derived(scope === 'favorites' ? preferences.value.favoriteSortOrder
+    : scope === 'downloaded' ? preferences.value.downloadedSortOrder : preferences.value.sortOrder);
   let resultKey = $state('');
   const title = $derived(
     scope === 'recent' ? 'Recents' : scope === 'downloaded' ? 'Downloaded' : scope === 'library' ? 'Collections' : 'Favorites',
@@ -87,7 +89,9 @@
         const next = nextCollectionSort(field, order, column);
         preferences.update(scope === 'favorites'
           ? { favoriteSortField: next.sortField, favoriteSortOrder: next.sortOrder }
-          : next);
+          : scope === 'downloaded'
+            ? { downloadedSortField: next.sortField, downloadedSortOrder: next.sortOrder }
+            : next);
       },
     } : undefined}
   />
