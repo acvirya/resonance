@@ -260,23 +260,20 @@ pub(crate) fn apply_sync_fields(
 }
 
 pub(crate) fn manual_edit(track: &mut Track, requested: Track) -> Result<()> {
-    let mut metadata = metadata_for(track);
+    let mut edits = MetadataEdits::new();
     let title = requested.title.trim();
     if !title.is_empty() && track.title != title {
-        metadata.fields.titles = vec![LocalizedTitle::source(title.to_owned())];
-        metadata.manual.titles = true;
+        edits.insert("titles".into(), serde_json::json!([LocalizedTitle::source(title.to_owned())]));
     }
     let artist = optional_text(requested.artist);
     if track.artist != artist {
-        metadata.fields.artists = artist.into_iter().collect();
-        metadata.manual.artists = true;
+        edits.insert("artists".into(), serde_json::json!(artist.into_iter().collect::<Vec<_>>()));
     }
     let album = optional_text(requested.album);
     if track.album != album {
-        set_manual_album(track, &mut metadata, album)?;
+        edits.insert("album".into(), serde_json::json!(album));
     }
-    project(track, metadata);
-    Ok(())
+    apply_edits(track, edits)
 }
 
 fn set_manual_album(
@@ -552,6 +549,20 @@ pub(crate) fn journal_change<T>(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn legacy_editor_rejects_untransferable_fields_before_mutating_track() {
+        let mut track: Track = serde_json::from_value(json!({
+            "id": "youtube:abcdefghijk", "youtubeId": "abcdefghijk", "source": "youtube",
+            "title": "Source", "duration": 120
+        })).unwrap();
+        let mut request = track.clone();
+        request.title = "New title".into();
+        request.artist = Some("a".repeat(121));
+        assert!(manual_edit(&mut track, request).is_err());
+        assert_eq!(track.title, "Source");
+        assert!(track.metadata.is_none());
+    }
 
     #[test]
     fn accepted_fields_replace_values_and_empty_fields_keep_manual_values() {
