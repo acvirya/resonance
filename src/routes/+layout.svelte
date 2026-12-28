@@ -142,7 +142,7 @@
     void metadataListener?.catch((error) => recordError('Metadata catalogue refresh', error));
     const releaseCatalogueSync = catalogueSync.connect();
     const releaseConnectivity = connectivity.connect();
-    const releaseHomeDiscovery = isTauri() ? homeDiscovery.connect() : undefined;
+    let releaseHomeDiscovery: (() => void) | undefined;
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
     const releaseMembership = library.subscribeMembership((tracks) => {
       void downloads.updateAutomaticMembership(tracks).catch((error) => toasts.show(error));
@@ -158,8 +158,26 @@
     const releaseAndroidMedia = connectAndroidMedia();
     preferences.restore();
     preferencesReady = true;
-    void restoreApplicationData();
+
     let disposed = false;
+    let wakeTimer: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    const afterPaint = new Promise<void>((resolve) => {
+      // Hidden windows may not receive animation frames.
+      wakeTimer = setTimeout(resolve, 1200);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(resolve);
+      });
+    });
+    void Promise.all([restoreApplicationData(), afterPaint]).then(() => {
+      if (disposed) return;
+      clearTimeout(wakeTimer);
+      cancelAnimationFrame(frame);
+      wakeTimer = setTimeout(() => {
+        if (!disposed && isTauri()) releaseHomeDiscovery = homeDiscovery.connect();
+      }, mobile ? 1200 : 400);
+    }).catch((error) => recordError('Application startup', error));
+
     let release = () => {};
     if (!mobile) {
       void desktop
@@ -173,6 +191,8 @@
         });
     }
     return () => {
+      clearTimeout(wakeTimer);
+      cancelAnimationFrame(frame);
       releaseTasks?.();
       void androidBack?.then((listener) => listener.unregister(), () => {}).catch((error) =>
         recordError('Android navigation', error));

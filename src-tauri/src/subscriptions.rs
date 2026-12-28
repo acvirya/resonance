@@ -112,6 +112,7 @@ impl Subscriptions {
     pub fn start(&self, app: AppHandle, catalogue: Catalogue, resolver: YoutubeResolver) {
         let wake = self.wake.clone();
         tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
             loop {
                 match catalogue
                     .run(|catalogue| pending(&catalogue.connect()?, now()))

@@ -93,12 +93,16 @@ class CatalogueSync {
       }).catch(report);
     });
     let listening = false;
+    let initial: ReturnType<typeof setTimeout> | undefined;
     const wake = () => {
       if (listening && !disposed) void this.run().catch(report);
     };
     void listener.then(() => {
-      listening = true;
-      wake();
+      if (disposed) return;
+      initial = setTimeout(() => {
+        listening = true;
+        wake();
+      }, 1500);
     }, report);
     const online = () => {
       wake();
@@ -109,6 +113,7 @@ class CatalogueSync {
     document.addEventListener('visibilitychange', wake);
     return () => {
       disposed = true;
+      clearTimeout(initial);
       clearInterval(timer);
       window.removeEventListener('online', online);
       window.removeEventListener('focus', wake);

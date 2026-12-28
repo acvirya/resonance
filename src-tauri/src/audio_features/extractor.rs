@@ -738,6 +738,7 @@ impl Worker {
         catalogue: Catalogue,
     ) {
         tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(4)).await;
             let tagging = self.tagging_available();
             loop {
                 let current = catalogue
