@@ -198,8 +198,6 @@ pub(crate) struct ExtractionStatus {
     available: bool,
     tagging_available: bool,
     tagging_error: Option<String>,
-    gpu_device: Option<String>,
-    gpu_package_available: bool,
     counts: store::Counts,
     worker: extractor::Status,
     controls: extractor::Controls,
@@ -217,8 +215,6 @@ pub(crate) async fn recommendation_extraction_status(
     let available = worker.available();
     let tagging = worker.tagging_available();
     let tagging_error = worker.tagging_error().map(str::to_owned);
-    let gpu_device = worker.gpu_device().await.map(str::to_owned);
-    let gpu_package_available = worker.gpu_package_available();
     let worker = worker.inner().clone();
     catalogue
         .run(move |cat| {
@@ -232,8 +228,6 @@ pub(crate) async fn recommendation_extraction_status(
                 available,
                 tagging_available: tagging,
                 tagging_error,
-                gpu_device,
-                gpu_package_available,
                 counts: store::counts(&db, time, tagging)?,
                 worker,
                 controls,

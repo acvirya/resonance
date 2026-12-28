@@ -15,6 +15,7 @@ mod cuda;
 mod input;
 
 use input::{Batch, Decoder, Waveform};
+use ort::ep::ExecutionProvider;
 use ort::{ep, session::Session, value::Tensor};
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -28,7 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{Manager, Runtime};
-use tokio::sync::{Notify, OnceCell};
+use tokio::sync::Notify;
 
 const PROBE_HASH: &str = "1b331a9899c3ed8febfc3558ddd6dd8462ab885401052f0db43b94c0a14d7e13";
 const MOOD_HASH: &str = "7999a89b6832a3561409f0547a5dec64280cd1114b4d89a673bf92d95284f98f";
@@ -38,17 +39,6 @@ const ORT_LIBRARY: &str = if cfg!(windows) {
     "onnxruntime.dll"
 } else {
     "libonnxruntime.so"
-};
-const CUDA_LIBRARIES: [&str; 2] = if cfg!(windows) {
-    [
-        "onnxruntime_providers_cuda.dll",
-        "onnxruntime_providers_shared.dll",
-    ]
-} else {
-    [
-        "libonnxruntime_providers_cuda.so",
-        "libonnxruntime_providers_shared.so",
-    ]
 };
 
 fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -92,15 +82,16 @@ fn open_mood(root: &Path) -> Result<Option<Mood>> {
 
 struct Model {
     session: Session,
-    probes: Probes,
+    probes: Arc<Probes>,
     cuda: bool,
+    backend: &'static str,
     gpu_error: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ModelConfig {
     threads: usize,
-    cuda: bool,
+    prefer_gpu: bool,
 }
 
 impl Model {
@@ -109,7 +100,8 @@ impl Model {
         if hash(&probe_file)? != PROBE_HASH {
             return Err("MERT probe integrity check failed".into());
         }
-        let probes = serde_json::from_reader(File::open(probe_file).map_err(err)?).map_err(err)?;
+        let probes: Arc<Probes> =
+            Arc::new(serde_json::from_reader(File::open(probe_file).map_err(err)?).map_err(err)?);
         let library = root.join(ORT_LIBRARY);
         if !library.is_file() {
             return Err("The desktop ONNX Runtime package is missing".into());
@@ -120,29 +112,64 @@ impl Model {
             "415ec6dc86464ba88cb2172a34d795c6c1040652e7a97d66802ba4f12ef62feb",
         )?;
         ort::init_from(&library).map_err(err)?.commit();
-        let mut gpu_error = None;
-        if config.cuda {
-            match Self::open_cuda(root, config.threads) {
-                Ok(session) => {
-                    return Ok(Self {
-                        session,
-                        probes,
-                        cuda: true,
-                        gpu_error: None,
-                    });
-                }
-                Err(error) => {
-                    gpu_error = Some(if error.contains("Error 126") {
-                        "A required NVIDIA library is missing. Install CUDA Toolkit 12.8 and cuDNN 9 for CUDA 12, then restart Resonance.".into()
-                    } else {
-                        error.chars().take(400).collect()
-                    });
-                }
-            }
-        }
         let cpu = root.join("mert-fp32.onnx");
         if hash(&cpu)? != GRAPH_FP32_HASH {
             return Err("MERT CPU graph integrity check failed".into());
+        }
+
+        let mut gpu_error = None;
+        if config.prefer_gpu {
+            let try_session = |session: Result<Session>, backend, cuda| {
+                let mut model = Self {
+                    session: session?,
+                    probes: probes.clone(),
+                    cuda,
+                    backend,
+                    gpu_error: None,
+                };
+                model.infer(Batch::prepare(vec![vec![0.; CHUNK_SAMPLES]], cuda))?;
+                Ok::<_, String>(model)
+            };
+            if ep::CUDA::default().is_available().unwrap_or(false) {
+                match try_session(Self::open_cuda(root, config.threads), "CUDA FP16", true) {
+                    Ok(model) => return Ok(model),
+                    Err(error) => gpu_error = Some(error.chars().take(400).collect()),
+                }
+            }
+            let mut providers = Vec::new();
+            macro_rules! candidate {
+                ($name:literal, $provider:expr) => {{
+                    let provider = $provider;
+                    if provider.supported_by_platform() && provider.is_available().unwrap_or(false)
+                    {
+                        providers.push(($name, provider.build().error_on_failure()));
+                    }
+                }};
+            }
+            candidate!("DirectML FP32", ep::DirectML::default());
+            candidate!("MIGraphX FP32", ep::MIGraphX::default());
+            candidate!("ROCm FP32", ep::ROCm::default());
+            candidate!("WebGPU FP32", ep::WebGPU::default());
+            for (name, provider) in providers {
+                let session = (|| {
+                    Session::builder()
+                        .map_err(err)?
+                        .with_intra_threads(config.threads)
+                        .map_err(err)?
+                        .with_parallel_execution(false)
+                        .map_err(err)?
+                        .with_memory_pattern(false)
+                        .map_err(err)?
+                        .with_execution_providers([provider])
+                        .map_err(err)?
+                        .commit_from_file(&cpu)
+                        .map_err(err)
+                })();
+                match try_session(session, name, false) {
+                    Ok(model) => return Ok(model),
+                    Err(error) => gpu_error = Some(error.chars().take(400).collect()),
+                }
+            }
         }
         let session = Session::builder()
             .map_err(err)?
@@ -154,6 +181,7 @@ impl Model {
             session,
             probes,
             cuda: false,
+            backend: "CPU FP32",
             gpu_error,
         })
     }
@@ -192,7 +220,7 @@ impl Model {
     }
 
     fn backend(&self) -> &'static str {
-        if self.cuda { "CUDA FP16" } else { "CPU FP32" }
+        self.backend
     }
 
     fn infer(&mut self, batch: Batch) -> Result<Vec<Chunk>> {
@@ -563,7 +591,6 @@ pub(crate) struct Worker {
     thermal: Mutex<Thermal>,
     model: Mutex<Option<(ModelConfig, Model)>>,
     mood: Result<Option<Mood>>,
-    gpu_device: OnceCell<Option<String>>,
 }
 
 impl Worker {
@@ -582,7 +609,6 @@ impl Worker {
             thermal: Mutex::new(Thermal::default()),
             model: Mutex::new(None),
             mood,
-            gpu_device: OnceCell::new(),
         })
     }
 
@@ -600,35 +626,10 @@ impl Worker {
         self.mood.as_ref().err().map(String::as_str)
     }
 
-    pub(super) fn gpu_package_available(&self) -> bool {
-        self.available()
-            && self.root.join("mert-fp16.onnx").is_file()
-            && CUDA_LIBRARIES
-                .iter()
-                .all(|library| self.root.join(library).is_file())
-    }
-
-    pub(super) async fn gpu_device(&self) -> Option<&str> {
-        self.gpu_device
-            .get_or_init(|| async {
-                let mut query = tokio::process::Command::from(gpu_query("name"));
-                query.kill_on_drop(true);
-                tokio::time::timeout(Duration::from_secs(3), query.output())
-                    .await
-                    .ok()?
-                    .ok()
-                    .and_then(gpu_value)
-            })
-            .await
-            .as_deref()
-    }
-
-    async fn model_config(&self, settings: &Settings) -> ModelConfig {
+    fn model_config(&self, settings: &Settings) -> ModelConfig {
         ModelConfig {
             threads: settings.cpu_threads,
-            cuda: settings.prefer_gpu
-                && self.gpu_package_available()
-                && self.gpu_device().await.is_some(),
+            prefer_gpu: settings.prefer_gpu,
         }
     }
 
@@ -861,7 +862,7 @@ impl Worker {
         }
         self.display("Benchmarking inference", None);
         let result = async {
-            let config = self.model_config(&settings).await;
+            let config = self.model_config(&settings);
             let worker = self.clone();
             let task = crate::tasks::begin(app, "audio_features.benchmark");
             tokio::task::spawn_blocking(move || {
@@ -1010,7 +1011,7 @@ impl Worker {
             return Ok(false);
         };
         let temp = self.temporary_audio(app, catalogue, &job).await;
-        let config = self.model_config(&settings).await;
+        let config = self.model_config(&settings);
         let worker = self.clone();
         let job = Arc::new(job);
         let claimed = job.clone();
@@ -1121,7 +1122,7 @@ impl Worker {
     fn show_backend(&self, model: &Model, config: ModelConfig) {
         if let Ok(mut status) = self.status.lock() {
             status.backend = Some(model.backend().into());
-            status.gpu_fallback = config.cuda && !model.cuda;
+            status.gpu_fallback = config.prefer_gpu && model.backend == "CPU FP32";
             status.gpu_error = model.gpu_error.clone();
         }
     }

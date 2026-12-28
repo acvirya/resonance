@@ -70,7 +70,8 @@ test('GPU extraction is preferred by default and a CPU override survives reload'
   const settings = page.getByRole('link', { name: 'Recommendation System' });
   await settings.click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
-  await expect(gpu).toHaveAccessibleDescription(new RegExp(device));
+  await expect(gpu).toHaveAccessibleDescription(/compatible GPU backends/);
+  await expect(gpu).not.toHaveAccessibleDescription(new RegExp(device));
   await expect(gpu).toBeChecked();
   await gpu.click();
   await expect(gpu).not.toBeChecked();
@@ -87,7 +88,7 @@ test('the preference remains editable when the GPU model is unavailable', async 
   await page.getByRole('link', { name: 'Recommendation System' }).click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
   await expect(gpu).toBeEnabled();
-  await expect(gpu).toHaveAccessibleDescription(/needs the CUDA-enabled MERT package/);
+  await expect(gpu).toHaveAccessibleDescription(/uses the CPU/);
   await gpu.click();
   await expect(gpu).not.toBeChecked();
 });
@@ -98,7 +99,7 @@ test('CPU extraction remains available without a detected GPU', async ({ page })
   await page.getByRole('link', { name: 'Recommendation System' }).click();
   await expect(page.getByRole('switch', { name: 'Enable Audio Extraction' })).toBeEnabled();
   await expect(page.getByRole('checkbox', { name: 'Use GPU for extraction' }))
-    .toHaveAccessibleDescription(/Extraction uses the CPU on this device/);
+    .toHaveAccessibleDescription(/uses the CPU/);
   await page.getByRole('switch', { name: 'Enable Audio Extraction' }).click();
   const requirements = page.getByRole('dialog', { name: 'Audio analysis requirements' });
   await expect(requirements).toContainText('4 GB of VRAM');

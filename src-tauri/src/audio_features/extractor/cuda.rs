@@ -150,7 +150,7 @@ mod tests {
         let mut model = super::super::Model::open(
             Path::new(&root),
             super::super::ModelConfig {
-                cuda: true,
+                prefer_gpu: true,
                 threads: 4,
             },
         )

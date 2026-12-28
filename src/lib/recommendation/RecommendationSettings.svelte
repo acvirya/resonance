@@ -30,8 +30,6 @@
     available: boolean;
     taggingAvailable: boolean;
     taggingError: string | null;
-    gpuDevice: string | null;
-    gpuPackageAvailable: boolean;
     counts: Record<'ready' | 'waiting' | 'running' | 'failed' | 'extracted', number> & { scanning: boolean };
     worker: { phase: string; current: string | null; backend: string | null; gpuFallback: boolean; gpuError?: string | null; completedChunks: number; cooldownUntil: number | null; thermalTelemetry: boolean; error: string | null };
     controls: { running?: boolean; canRun: boolean; canCancel: boolean; canBenchmark: boolean };
@@ -41,15 +39,7 @@
   let status = $state.raw<Status | null>(null);
   let offset = $state(0);
   let current = $derived(preferences.value);
-  let gpuDescription = $derived(
-    status?.gpuDevice
-      ? `${status.gpuDevice}. ${status.gpuPackageAvailable
-          ? 'Use the GPU for the next track and benchmark. Extraction falls back to the CPU if CUDA cannot start.'
-          : 'GPU extraction needs the CUDA-enabled MERT package. Extraction uses the CPU with the CPU-only package.'}`
-      : status
-        ? 'Extraction uses the CPU on this device. GPU extraction requires a compatible NVIDIA GPU.'
-        : 'Prefer a compatible GPU when available.',
-  );
+  const gpuDescription = 'Try compatible GPU backends automatically for analysis and benchmarks. If none can run the model, Resonance uses the CPU.';
   let poll: Promise<void> | null = null;
   let mounted = false;
 
@@ -198,7 +188,7 @@
           {#if installed}
             <p role="status">MERT is installed. Quit and reopen Resonance to enable audio analysis.</p>
           {:else}
-            <p class="text-sm text-zinc-400">Audio analysis needs the optional MERT package. Allow 2 GB of free space for installation. On Windows, install NVIDIA CUDA Toolkit 12.8 and cuDNN 9 for CUDA 12, then restart Resonance to use your GPU.</p>
+            <p class="text-sm text-zinc-400">Audio analysis needs the optional MERT package. Allow 2 GB of free space for installation.</p>
             <button class="button-secondary" disabled={installing} onclick={installMert}>
               {installing ? "Downloading MERT?" : "Download MERT (864 MB)"}
             </button>
@@ -313,7 +303,7 @@
           {/if}
         </p>
         {#if current.preferGpu && status.worker.gpuFallback}
-          <p class="text-sm text-amber-300">The last analysis or benchmark used the CPU. {status.worker.gpuError ?? "CUDA initialization failed."}</p>
+          <p class="text-sm text-amber-300">The last analysis or benchmark used the CPU. GPU acceleration was unavailable.</p>
         {/if}
         {#if status.worker.error}<p class="break-words text-sm text-amber-300">{status.worker.error}</p>{/if}
         {#if status.taggingError}
@@ -354,7 +344,7 @@
   <Drawer label="Audio analysis requirements" heading="Audio analysis requirements" onclose={() => { confirmation = null; }} busy={saving}>
     <div class="space-y-4 overflow-y-auto px-5 pb-5 text-sm">
       <p class="text-zinc-300">Inference runs in the background using MERT. Offline Recommendations can also use existing characteristics independently of the extractor.</p>
-      <p class="text-zinc-300"><strong class="text-zinc-100">A compatible NVIDIA GPU with at least 4 GB of VRAM is recommended.</strong> CPU analysis is available and can take considerably longer.</p>
+      <p class="text-zinc-300"><strong class="text-zinc-100">A compatible GPU with at least 4 GB of VRAM is recommended.</strong> CPU analysis is available and can take considerably longer.</p>
       <div class="flex flex-wrap gap-2">
         <button class="button-secondary" onclick={() => { confirmation = null; }}>Cancel</button>
         <button class="button-primary" disabled={saving} onclick={() => confirmation && void save({ [confirmation]: true })}>
