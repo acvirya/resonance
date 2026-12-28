@@ -162,6 +162,13 @@ fn relocate(home: &Path, old: &Path, parent: &Path) -> io::Result<Location> {
             copy_verified(&old.join(&item.relative), &path, item.size)?;
         }
     }
+    // Keep the original keyring namespace when moving a pre-existing profile.
+    let namespace = super::credential_namespace(old)?;
+    if !new.join(super::CREDENTIAL_NAMESPACE).exists() {
+        let mut file = File::create_new(new.join(super::CREDENTIAL_NAMESPACE))?;
+        file.write_all(namespace.as_bytes())?;
+        file.sync_all()?;
+    }
     // Pending media deletions are the only absolute paths in the native catalogue.
     let db = rusqlite::Connection::open_with_flags(
         new.join("data/local.db"),
@@ -332,6 +339,8 @@ mod tests {
         state.schedule(Some(parent.clone())).unwrap();
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
         let (first, state) = ProfileLocation::startup(&home).unwrap();
+        let namespace = crate::persistence::source_key(&home.to_string_lossy());
+        assert_eq!(super::super::credential_namespace(&first).unwrap(), namespace);
         assert!(!home.join("data").exists());
         assert_eq!(fs::read(first.join(path).join("audio")).unwrap(), contents);
         assert_eq!(fs::read(parent.join("unrelated")).unwrap(), b"keep");
@@ -340,6 +349,7 @@ mod tests {
         fs::remove_file(first.join(path).join("audio")).unwrap();
         state.schedule(Some(temp.path().into())).unwrap();
         let (second, _) = ProfileLocation::startup(&home).unwrap();
+        assert_eq!(super::super::credential_namespace(&second).unwrap(), namespace);
         assert!(!first.exists());
         assert_eq!(fs::read(second.join("added")).unwrap(), b"new");
         assert!(!second.join(path).join("audio").exists());

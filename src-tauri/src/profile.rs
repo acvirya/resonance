@@ -3,6 +3,19 @@ pub(crate) mod location;
 
 use std::{fs, io, path::Path};
 
+const CREDENTIAL_NAMESPACE: &str = ".credential-namespace";
+
+pub(crate) fn credential_namespace(root: &Path) -> io::Result<String> {
+    match fs::read_to_string(root.join(CREDENTIAL_NAMESPACE)) {
+        Ok(value) if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(value),
+        Ok(_) => Err(io::Error::other("Invalid profile credential namespace")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(crate::persistence::source_key(&root.to_string_lossy()))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// The file handle keeps the operating-system lock alive until the app exits.
 pub(crate) struct ProfileLease {
     _lock: fs::File,

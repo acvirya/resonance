@@ -14,7 +14,7 @@ pub enum ProviderKey {
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn entry(root: &Path, provider: ProviderKey) -> Result<keyring::Entry> {
-    let profile = crate::persistence::source_key(&root.to_string_lossy());
+    let profile = crate::profile::credential_namespace(root).map_err(crate::persistence::err)?;
     let account = match provider {
         ProviderKey::OpenRouter => "openrouter",
         ProviderKey::OpenAi => "openai",
