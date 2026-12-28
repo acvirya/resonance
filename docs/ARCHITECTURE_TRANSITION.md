@@ -88,3 +88,22 @@ Audit statis 28 Desember 2026 pada `2e8c805`. Bagian ini mencatat temuan dan usu
 - Tambahkan tujuan panggilan di batas IPC dan resolver. Ukur konkurensi, waktu tunggu, waktu sampai audio mulai, pembatalan dan hasil per provider. Uji dengan jam simulasi dan fixture HTTP tanpa mengirim trafik massal ke YouTube.
 - Aktifkan batas untuk pekerjaan otomatis, lalu uji playback saat subscription, AI, enrichment dan MERT bersamaan. Pastikan cache dan playback lokal tetap langsung tersedia, permintaan lama tidak menumpuk, dan job yang dibatalkan tidak menghabiskan slot.
 - Koordinasikan pekerjaan disk dan GPU setelah profil menunjukkan persaingan. Uji audit bersamaan dengan publikasi audio, backup dan sync. Pastikan proteksi termal tetap berlaku. Pertahankan timer UI, debounce, virtual scrolling, cover loader dan watchdog playback di modul masing-masing.
+
+### Implementasi pengelolaan tugas dan izin YouTube
+
+Backend menyimpan pekerjaan aktif di `src-tauri/src/tasks.rs`. UI membaca `task_snapshot` melalui store bersama dan memakai revisi `tasks-changed` untuk mengejar perubahan yang terjadi selama pembacaan. Pekerjaan hilang dari daftar saat guard dilepas. Antrean persisten, hasil akhir, retry dan kebijakan jadwal tetap milik modul masing-masing.
+
+Registry mencatat transfer Sync, audit storage, transfer unduhan, ekstraksi metadata AI, pemeriksaan channel, ekstraksi dan benchmark karakteristik audio, instalasi MERT serta pemeriksaan pembaruan. Operasi YouTube punya entri tersendiri. Status transfer Sync berasal dari registry. Download History memakai alasan `higher_priority` untuk menunjukkan jeda sementara.
+
+| Prioritas | Pekerjaan | Aturan |
+| --- | --- | --- |
+| 1 | Resolusi playback, pembukaan stream dan seek yang perlu jaringan | Satu jalur khusus, terpisah dari antrean umum |
+| 2 | Pencarian trek, artist dan isi channel | Didahulukan di antrean umum |
+| 3 | Radio untuk queue dan prebuffer | Menunggu pencarian dan mendahului pekerjaan otomatis |
+| 4 | Unduhan manual dan otomatis, metadata, deskripsi AI, subscription, radio Home dan audio analisis | Menunggu prioritas lebih tinggi dan jeda otomatis |
+
+`youtube_resolver/scheduler.rs` membatasi satu operasi logis di jalur umum. Urutan kedatangan berlaku dalam prioritas yang sama. Jeda lima detik setelah operasi otomatis berakhir, termasuk gagal, berlaku untuk pekerjaan otomatis berikutnya. Pencarian dan persiapan playback dapat berjalan selama jeda. Operasi logis dapat mencakup beberapa panggilan provider. Android mempertahankan slot JNI hingga panggilan native selesai meski pemanggilnya sudah timeout.
+
+Playback memeriksa unduhan, cache lengkap dan rentang prefix yang tersedia sebelum meminta akses jaringan. Seek yang dilayani buffer pemutar tidak membuat request baru. Izin proxy dilepas setelah header diterima agar lagu panjang tidak mengunci jalur playback. Resolusi playback masih dapat memakai dua provider secara bersamaan.
+
+Transfer yang mendukung HTTP Range dan memiliki validator kuat menyerahkan slot setelah respons selesai dan sebelum meminta rentang berikutnya. Transfer menyimpan posisi dan tiket asal. Jika server mengubah objek, validasi memicu pengambilan ulang yang aman. Respons tunggal tanpa dukungan resume diselesaikan dahulu. Pembatalan menghapus tiket yang menunggu. Belum ada jaminan batas waktu tunggu untuk batch otomatis saat permintaan prioritas tinggi terus datang.
