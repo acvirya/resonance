@@ -4,6 +4,8 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { isTauri, invoke } from '@tauri-apps/api/core';
   import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
+  import AppUpdates from '$lib/components/AppUpdates.svelte';
+  import { updates } from '$lib/stores/app-updates.svelte';
   import GeneralSettings from '$lib/components/settings/GeneralSettings.svelte';
   import StorageSettings from '$lib/components/settings/StorageSettings.svelte';
   import SubscriptionSettings from '$lib/subscriptions/SubscriptionSettings.svelte';
@@ -43,6 +45,7 @@
       </dl>
       <p class="text-sm text-zinc-400">Include the version and platform when reporting an issue.</p>
     </SettingsSection>
+    {#if platform === 'desktop' || updates.android}<AppUpdates about />{/if}
   {:else if section?.id === 'storage'}
     <StorageSettings />
   {:else if section?.id === 'subscriptions'}

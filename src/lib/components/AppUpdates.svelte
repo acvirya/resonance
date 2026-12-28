@@ -1,6 +1,7 @@
 <script lang="ts">
   import { updates } from '$lib/stores/app-updates.svelte';
   import SettingsSection from './settings/SettingsSection.svelte';
+  let { about = false }: { about?: boolean } = $props();
   const status = $derived(updates.status);
 </script>
 
@@ -11,7 +12,7 @@
     ? 'Check for new beta releases. Download the APK from GitHub and confirm installation on your device.'
     : 'Update Resonance and its bundled extractors together. Resonance verifies the package and backs up your catalogue before installation.'}
 >
-  {#if status?.currentVersion}<p class="text-sm text-zinc-400">
+  {#if !about && status?.currentVersion}<p class="text-sm text-zinc-400">
       Installed version {status.currentVersion}
     </p>{/if}
   {#if status && !status.configured}
@@ -25,7 +26,7 @@
       disabled={!status?.configured || updates.busy}
       onclick={() => void updates.check(false)}>Check for updates</button
     >
-    {#if !updates.android}<button
+    {#if !about && !updates.android}<button
         class="button-secondary"
         disabled={!status?.configured || updates.busy}
         onclick={() => void updates.check(true)}>Check rollback</button
@@ -33,7 +34,7 @@
     {#if status?.offer}<button
         class="button-secondary"
         disabled={updates.busy}
-        onclick={() => (updates.confirm = true)}>Review {status.offer.version}</button
+        onclick={() => (updates.confirm = true)}>{about && !status.offer.rollback ? 'Update' : 'Review'} {status.offer.version}</button
       >{/if}
   </div>
   {#if updates.message}<p class="text-sm text-zinc-400" role="status">{updates.message}</p>{/if}
