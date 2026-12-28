@@ -665,17 +665,7 @@ fn project_packet(catalogue: &Catalogue, db: &Connection, packet: &Packet) -> Re
         } else {
             project_playlist(db, key)?;
         }
-        // Protect raw-SQL Undo steps that predate a synced change on this entity,
-        // including membership cascades.
-        db.execute(
-            "INSERT INTO sync_undo_blocked SELECT event_id FROM sync_undo_entities
-             WHERE (kind=?1 AND entity=?2 AND item=?3)
-                OR (?1='track' AND kind='member' AND item=?2)
-                OR (?1='playlist' AND kind='member' AND entity=?2)
-             ON CONFLICT DO NOTHING",
-            params![key.kind, key.entity, key.item],
-        )
-        .map_err(err)?;
+        block_parent_undo(db, &key)?;
     }
     for key in members {
         project_member(db, &key)?;
@@ -1001,6 +991,19 @@ pub(super) fn conflicts(db: &Connection) -> Result<Vec<Conflict>> {
     Ok(conflicts)
 }
 
+// Inverse SQL for a parent can also restore stale membership rows.
+fn block_parent_undo(db: &Connection, key: &Entity) -> Result<()> {
+    db.execute(
+        "INSERT INTO sync_undo_blocked SELECT event_id FROM sync_undo_entities
+         WHERE (kind=?1 AND entity=?2 AND item=?3)
+            OR (?1='track' AND kind='member' AND item=?2)
+            OR (?1='playlist' AND kind='member' AND entity=?2)
+         ON CONFLICT DO NOTHING",
+        params![key.kind, key.entity, key.item],
+    ).map_err(err)?;
+    Ok(())
+}
+
 pub(super) fn resolve(
     catalogue: &Catalogue,
     key: Entity,
@@ -1033,6 +1036,7 @@ pub(super) fn resolve(
     tx.execute("UPDATE sync_state SET applying=1 WHERE row=1", [])
         .map_err(err)?;
     project_track(catalogue, &tx, &conflict.key)?;
+    block_parent_undo(&tx, &conflict.key)?;
     tx.execute("UPDATE sync_state SET applying=0 WHERE row=1", [])
         .map_err(err)?;
     tx.commit().map_err(err)
@@ -1649,6 +1653,8 @@ pub(super) mod tests {
             assert_eq!(list.len(), 1);
             assert_eq!(list[0].choices.len(), 2);
         }
+        a.edit_metadata("abcdefghijk", BTreeMap::from([("artists".into(), json!(["Local"]))])).unwrap();
+        let undo = a.undo_history().unwrap()[0].id.clone();
         resolve(
             &a,
             Entity::new("track", "abcdefghijk", ""),
@@ -1656,6 +1662,7 @@ pub(super) mod tests {
             json!("Beta"),
         )
         .unwrap();
+        assert!(a.undo_change(&undo).is_err());
         receive(&b, &export(&a)[2..]);
         assert!(conflicts(&b.connect().unwrap()).unwrap().is_empty());
         a.connect()
