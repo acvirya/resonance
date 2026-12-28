@@ -268,6 +268,8 @@ pub fn run() {
             updates::desktop::update_install,
             catalogue_actions::track_batch,
             catalogue::batch::playlist_memberships_many,
+            catalogue::batch::playlist_intersection,
+            catalogue::batch::playlist_tracks_snapshot,
             catalogue::backup::catalogue_export,
             catalogue::backup::catalogue_import,
             catalogue::backup::catalogue_preview,

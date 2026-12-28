@@ -15,6 +15,32 @@ pub struct TrackBatchResult {
 }
 
 impl Catalogue {
+    pub fn playlist_tracks_snapshot(&self, id: &str) -> Result<Vec<Track>, String> {
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(err)?;
+        let mut query = tx.prepare(
+            "SELECT youtube_id FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position,youtube_id",
+        ).map_err(err)?;
+        let ids = query.query_map([id], |row| row.get::<_, String>(0)).map_err(err)?;
+        let mut tracks = Vec::new();
+        for id in ids {
+            let track = self.get_on(&tx, &id.map_err(err)?)?.ok_or("Playlist track missing")?;
+            tracks.push(track);
+        }
+        Ok(tracks)
+    }
+
+    pub fn playlist_intersection(&self, ids: Vec<String>) -> Result<Vec<String>, String> {
+        let db = self.connect()?;
+        let mut query = db.prepare(
+            "WITH selected AS (SELECT DISTINCT value FROM json_each(?1))
+             SELECT playlist_id FROM playlist_tracks JOIN selected ON youtube_id=value
+             GROUP BY playlist_id HAVING count(*)=(SELECT count(*) FROM selected)",
+        ).map_err(err)?;
+        query.query_map([serde_json::to_string(&ids).map_err(err)?], |row| row.get(0))
+            .map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
     pub fn playlist_memberships_many(
         &self,
         ids: Vec<String>,
@@ -203,6 +229,22 @@ impl Catalogue {
         })
     }
 }
+#[tauri::command]
+pub async fn playlist_tracks_snapshot(
+    state: tauri::State<'_, Catalogue>,
+    id: String,
+) -> Result<Vec<Track>, String> {
+    state.run(move |db| db.playlist_tracks_snapshot(&id)).await
+}
+
+#[tauri::command]
+pub async fn playlist_intersection(
+    state: tauri::State<'_, Catalogue>,
+    youtube_ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    state.run(move |db| db.playlist_intersection(youtube_ids)).await
+}
+
 #[tauri::command]
 pub async fn playlist_memberships_many(
     state: tauri::State<'_, Catalogue>,

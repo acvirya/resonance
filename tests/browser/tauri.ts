@@ -1030,6 +1030,14 @@ export async function installTauriFixture(
                   incomplete: 0,
                   repaired: args.repair,
                 };
+              case 'playlist_tracks_snapshot':
+                return (db.playlists.find((p: any) => p.id === args.id)?.tracks ?? []).map(get);
+              case 'playlist_intersection':
+                return db.playlists
+                  .filter((p: any) => (args.youtubeIds as string[]).every(
+                    (id) => p.tracks.some((t: Song) => t.youtubeId === id),
+                  ))
+                  .map((p: any) => p.id);
               case 'playlist_memberships_many':
                 return Object.fromEntries(
                   (args.youtubeIds as string[]).map((id) => [

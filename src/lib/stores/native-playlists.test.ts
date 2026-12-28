@@ -25,7 +25,7 @@ it('finishes a pending summary read before publishing a newer playlist mutation'
         finish = resolve;
       });
     if (command === 'playlist_mutate') return [updated];
-    if (command === 'playlist_memberships_many') return { abcdefghijk: ['mix'] };
+    if (command === 'playlist_intersection') return ['mix'];
     return [];
   });
   const initial = store.hydrate();
@@ -66,17 +66,9 @@ it('reports a failed summary refresh without presenting a committed playlist as 
   expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'track_batch')).toHaveLength(1);
 });
 
-it('loads playlist audio in bounded batches only for an explicit queue action', async () => {
+it('loads the ordered playlist in one snapshot for an explicit queue action', async () => {
   const store = new PlaylistStore();
-  vi.mocked(invoke).mockImplementation(async (_command, args) => {
-    const offset = (args as { query: { offset: number } }).query.offset;
-    return { tracks: Array.from({ length: offset === 0 ? 200 : 5 }, () => song), total: 205 };
-  });
+  vi.mocked(invoke).mockResolvedValue(Array.from({ length: 205 }, () => song));
   expect(await store.allTracks('mix')).toHaveLength(205);
-  expect(invoke).toHaveBeenNthCalledWith(1, 'library_query', {
-    query: { playlistId: 'mix', offset: 0, limit: 200 },
-  });
-  expect(invoke).toHaveBeenNthCalledWith(2, 'library_query', {
-    query: { playlistId: 'mix', offset: 200, limit: 200 },
-  });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('playlist_tracks_snapshot', { id: 'mix' });
 });

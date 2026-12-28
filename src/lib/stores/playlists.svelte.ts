@@ -3,7 +3,6 @@ import { isTrack } from '$lib/services/tracks';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { toasts } from './toasts.svelte';
 import { readSaved, save } from '$lib/services/storage';
-import { cataloguePageSize, queryCatalogue } from '$lib/services/catalogue-query';
 import { undo } from './undo.svelte';
 import { library } from './library.svelte';
 
@@ -113,35 +112,12 @@ export class PlaylistStore {
     await this.tail;
     const ids = [...new Set(tracks.flatMap((track) => (track.youtubeId ? [track.youtubeId] : [])))];
     if (tracks.some((track) => !track.youtubeId)) return new Set();
-    const counts = new Map<string, number>();
-    for (let offset = 0; offset < ids.length; offset += cataloguePageSize) {
-      const batch = ids.slice(offset, offset + cataloguePageSize);
-      const memberships = await invoke<Record<string, string[]>>('playlist_memberships_many', {
-        youtubeIds: batch,
-      });
-      for (const id of batch) {
-        for (const playlist of memberships[id] ?? []) {
-          counts.set(playlist, (counts.get(playlist) ?? 0) + 1);
-        }
-      }
-    }
-    return new Set([...counts].filter(([, count]) => count === ids.length).map(([id]) => id));
+    return new Set(await invoke<string[]>('playlist_intersection', { youtubeIds: ids }));
   }
   async allTracks(id: string): Promise<Track[]> {
     if (!isTauri()) return this.items.find((p) => p.id === id)?.tracks ?? [];
     await this.tail;
-    const tracks: Track[] = [];
-    for (let offset = 0; ; offset += cataloguePageSize) {
-      const page = await queryCatalogue({
-        playlistId: id,
-        offset,
-        limit: cataloguePageSize,
-      });
-      tracks.push(...page.tracks);
-      if (tracks.length >= page.total || !page.tracks.length) break;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    return tracks;
+    return invoke<Track[]>('playlist_tracks_snapshot', { id });
   }
   async play(id: string, where?: 'next' | 'last'): Promise<void> {
     try {

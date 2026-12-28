@@ -57,16 +57,13 @@ it('persists pins and cover overrides, and toggles exact membership independentl
   restored.setCover(b, null);
   expect(restored.items[1].cover).toBeNull();
 });
-it('intersects memberships across bounded batches and deduplicates the selection', async () => {
+it('intersects memberships in a single native read and deduplicates the selection', async () => {
   vi.spyOn(core, 'isTauri').mockReturnValue(true);
-  const invoke = vi.spyOn(core, 'invoke').mockImplementation(async (_command, args) => {
-    const ids = (args as { youtubeIds: string[] }).youtubeIds;
-    return Object.fromEntries(ids.map((id) => [id, id === 'id-404' ? ['b'] : ['a', 'b']]));
-  });
+  const invoke = vi.spyOn(core, 'invoke').mockResolvedValue(['b']);
   const store = new PlaylistStore();
   const selected = Array.from({ length: 405 }, (_, i) => ({ ...track, youtubeId: `id-${i}` }));
   expect(await store.containingPlaylists([...selected, selected[0]])).toEqual(new Set(['b']));
-  expect(
-    invoke.mock.calls.map(([, args]) => (args as { youtubeIds: string[] }).youtubeIds.length),
-  ).toEqual([200, 200, 5]);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('playlist_intersection', {
+    youtubeIds: selected.map((track) => track.youtubeId),
+  });
 });
