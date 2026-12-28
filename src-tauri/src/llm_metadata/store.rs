@@ -815,6 +815,23 @@ const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_
     )";
 
 impl MetadataStore {
+    // Notifications handle new work. A bounded recovery timer covers missed signals
+    // and external changes to credentials without repeatedly claiming blocked jobs.
+    pub fn next_metadata_delay(&self) -> Result<std::time::Duration> {
+        let db = self.connect()?;
+        let current = now();
+        let due: Option<i64> = db.query_row(
+            "SELECT MIN(ready) FROM (
+                SELECT CASE WHEN status='submitted' THEN due ELSE MAX(due,
+                    COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='metadata_retry_at'),0))
+                END AS ready FROM metadata_jobs WHERE status IN ('queued','submitted')
+            ) WHERE ready > ?1",
+            [current], |row| row.get(0),
+        ).map_err(err)?;
+        let delay = due.map_or(60_000, |time| time.saturating_sub(current).clamp(1, 60_000));
+        Ok(std::time::Duration::from_millis(delay as u64))
+    }
+
     pub fn has_due_metadata(&self) -> Result<bool> {
         let db = self.connect()?;
         let priority = if has_setting(&db, "metadata_auto")? {

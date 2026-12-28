@@ -251,6 +251,22 @@ mod tests {
         drop(sql);
         let store = MetadataStore::new(library);
         store.enqueue_metadata(id, true).unwrap();
+
+        let idle = std::time::Duration::from_secs(60);
+        assert_eq!(store.next_metadata_delay().unwrap(), idle);
+        let db = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
+        db.execute(
+            "UPDATE metadata_jobs SET due=?1",
+            [crate::persistence::now() + 30_000],
+        )
+        .unwrap();
+        let delay = store.next_metadata_delay().unwrap();
+        assert!(
+            delay > std::time::Duration::from_secs(25)
+                && delay <= std::time::Duration::from_secs(30)
+        );
+        db.execute("UPDATE metadata_jobs SET due=0", []).unwrap();
+        drop(db);
         let job = store.claim_metadata().unwrap().unwrap();
         let proposal = serde_json::from_value(serde_json::json!({
             "fields": {"titles": [{"name": "AI title", "textLanguage": "English"}]}

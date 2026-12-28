@@ -77,9 +77,10 @@ impl MetadataExtractor {
         let seeder = self.clone();
         let seed_app = app.clone();
         let seed_store = store.clone();
-        tauri::async_runtime::spawn(
-            async move { seeder.seed_existing(seed_app, seed_store).await },
-        );
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            seeder.seed_existing(seed_app, seed_store).await
+        });
         let worker = self.clone();
         tauri::async_runtime::spawn(async move { worker.work(app, store).await });
     }
@@ -128,18 +129,25 @@ impl MetadataExtractor {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
         loop {
-            self.process_one(&app, &store).await;
+            if self.process_one(&app, &store).await {
+                tokio::task::yield_now().await;
+                continue;
+            }
+            let delay = store
+                .run(|store| store.next_metadata_delay())
+                .await
+                .unwrap_or(Duration::from_secs(5));
             tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                _ = tokio::time::sleep(delay) => {},
                 _ = self.wake.notified() => {},
             }
         }
     }
 
-    async fn process_one(&self, app: &AppHandle, store: &MetadataStore) {
+    async fn process_one(&self, app: &AppHandle, store: &MetadataStore) -> bool {
         let (paused, revision) = {
             let Ok(pause) = self.pause.lock() else {
-                return;
+                return false;
             };
             (pause.is_some(), self.revision.load(Ordering::Relaxed))
         };
@@ -187,7 +195,7 @@ impl MetadataExtractor {
             })
             .await
         else {
-            return;
+            return false;
         };
         let _ = app.emit(CHANGED, ());
         let _task = self.resolver.tasks.start("metadata.extract", "running");
@@ -242,6 +250,7 @@ impl MetadataExtractor {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
         let _ = app.emit(CHANGED, ());
+        true
     }
 
     async fn run_step(
