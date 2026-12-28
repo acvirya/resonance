@@ -96,7 +96,10 @@ fn validate(kind: &str, value: &Value, recovery: bool) -> bool {
                 ("playbackSessionId", Id),
                 ("endPositionMs", Integer),
                 ("playedMs", Integer),
-                ("reason", Choice(&["interrupted", "renderer_restarted", "app_closed"])),
+                (
+                    "reason",
+                    Choice(&["interrupted", "renderer_restarted", "app_closed"]),
+                ),
                 ("positionEstimated", Boolean),
             ],
         ),

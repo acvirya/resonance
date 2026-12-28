@@ -3,12 +3,9 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    io::Read,
-};
 #[cfg(test)]
 use std::io::Write;
+use std::{collections::HashMap, io::Read};
 
 mod chunks;
 pub(crate) use chunks::{Manifest, PART_PREFIX, V2};

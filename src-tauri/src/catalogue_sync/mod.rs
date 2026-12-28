@@ -7,8 +7,8 @@ mod worker;
 
 #[cfg(target_os = "android")]
 pub(crate) use auth::android_plugin;
-pub(crate) use store::install;
 pub(crate) use protocol::validate_track_metadata;
+pub(crate) use store::install;
 
 use crate::catalogue::Catalogue;
 use reqwest::Client;
@@ -76,14 +76,21 @@ impl Sync {
         }
     }
 
-    async fn active_drive(&self, app: &AppHandle, catalogue: &Catalogue, account: &str) -> Result<drive::Drive> {
+    async fn active_drive(
+        &self,
+        app: &AppHandle,
+        catalogue: &Catalogue,
+        account: &str,
+    ) -> Result<drive::Drive> {
         let mut cache = self.access.lock().await;
         if let Some(token) = cache.as_ref().filter(|t| t.expires > Instant::now()) {
             let remote = drive::Drive::new(self.client.clone(), token.access.clone());
             match remote.account().await {
                 Ok(actual) if actual == account => return Ok(remote),
                 Ok(_) => return Err(WRONG_ACCOUNT.into()),
-                Err(error) if error == drive::REAUTHORIZE => { cache.take(); }
+                Err(error) if error == drive::REAUTHORIZE => {
+                    cache.take();
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -417,7 +424,9 @@ pub(crate) async fn catalogue_sync_run(
         sync.cancel.lock().map_err(err)?.replace(token.clone());
         // Keep the gate until any in-flight database work finishes. Dropping the
         // exchange future would leave spawn_blocking transactions running.
-        let result = sync.exchange(&app, &catalogue, &account, token.clone()).await;
+        let result = sync
+            .exchange(&app, &catalogue, &account, token.clone())
+            .await;
         let result = (!token.is_cancelled()).then_some(result);
         sync.cancel.lock().map_err(err)?.take();
         if let Some(task) = task {

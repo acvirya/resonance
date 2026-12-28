@@ -54,7 +54,9 @@ pub(super) async fn exchange(
         match transfer::expired(&file.name, cutoff) {
             None => continue,
             Some(true) => remote.delete_event_file(&file.id).await?,
-            Some(false) if present.insert(file.name.clone()) && received.insert(file.name.clone()) => {
+            Some(false)
+                if present.insert(file.name.clone()) && received.insert(file.name.clone()) =>
+            {
                 let body = remote.read(&file.id).await?;
                 let log = log.clone();
                 let account = account.clone();
@@ -154,11 +156,15 @@ async fn exchange_stats(
                 keep.extend(stats_sync::Manifest::read(&file.name, &body)?.parts);
             }
         }
-        if published < state.revision || keep.iter().any(|name| !parts.contains_key(name.as_str())) {
+        if published < state.revision || keep.iter().any(|name| !parts.contains_key(name.as_str()))
+        {
             let log = log.clone();
             let publication = catalogue.run(move |_| log.stats_publication()).await?;
-            let (_, local_revision) = stats_sync::parse(&publication.name).ok_or("Invalid local revision")?;
-            if local_revision == published && current.is_some_and(|file| file.name != publication.name) {
+            let (_, local_revision) =
+                stats_sync::parse(&publication.name).ok_or("Invalid local revision")?;
+            if local_revision == published
+                && current.is_some_and(|file| file.name != publication.name)
+            {
                 return Err("Conflicting listening statistics snapshots".into());
             }
             revision = local_revision;
@@ -182,7 +188,9 @@ async fn exchange_stats(
             }
             if revision > published {
                 let id = remote.reserve().await?;
-                remote.create(&id, &publication.name, &publication.body).await?;
+                remote
+                    .create(&id, &publication.name, &publication.body)
+                    .await?;
             }
         }
         let prefix = format!("{}{}-", stats_sync::PART_PREFIX, state.device.simple());

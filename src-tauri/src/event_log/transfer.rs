@@ -133,11 +133,20 @@ impl EventLog {
             .optional()
             .map_err(err)?
             .unwrap_or_default();
-        let ceiling = db.query_row("SELECT coalesce(max(sequence),0) FROM events", [], |r| r.get(0)).map_err(err)?;
+        let ceiling = db
+            .query_row("SELECT coalesce(max(sequence),0) FROM events", [], |r| {
+                r.get(0)
+            })
+            .map_err(err)?;
         Ok((cutoff, through, ceiling))
     }
 
-    pub(crate) fn pending_events(&self, after: i64, cutoff: i64, ceiling: i64) -> Result<Option<Upload>> {
+    pub(crate) fn pending_events(
+        &self,
+        after: i64,
+        cutoff: i64,
+        ceiling: i64,
+    ) -> Result<Option<Upload>> {
         let db = self.connect()?;
         let mut batch = Batch {
             device: identity(&db)?,
@@ -151,7 +160,9 @@ impl EventLog {
         let mut rows = query.query(params![after, cutoff, ceiling]).map_err(err)?;
         let mut bytes = 128;
         while batch.records.len() < 512 {
-            let Some(row) = rows.next().map_err(err)? else { break };
+            let Some(row) = rows.next().map_err(err)? else {
+                break;
+            };
             let record = Record {
                 event: read_event(row).map_err(err)?,
                 label: row.get(8).map_err(err)?,

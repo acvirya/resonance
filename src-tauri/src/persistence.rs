@@ -15,10 +15,15 @@ type Result<T> = std::result::Result<T, String>;
 pub(crate) const SCHEMA_VERSION: i64 = 20;
 
 pub(crate) fn migrate_batch_recovery(db: &mut Connection) -> Result<()> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
-    let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let version: i64 = tx
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(err)?;
     if version < 20 {
-        tx.execute_batch(crate::llm_metadata::ELIGIBILITY_TRIGGERS).map_err(err)?;
+        tx.execute_batch(crate::llm_metadata::ELIGIBILITY_TRIGGERS)
+            .map_err(err)?;
         tx.pragma_update(None, "user_version", 20).map_err(err)?;
     }
     tx.commit().map_err(err)

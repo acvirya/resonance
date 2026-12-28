@@ -27,14 +27,22 @@ fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
     assert_eq!(memberships["abcdefghij0"].len(), 1);
     assert_eq!(memberships["abcdefghij1"], memberships["abcdefghij0"]);
     assert!(memberships["abcdefghij2"].is_empty());
-    let selected = vec!["abcdefghij1".into(), "abcdefghij0".into(), "abcdefghij1".into()];
+    let selected = vec![
+        "abcdefghij1".into(),
+        "abcdefghij0".into(),
+        "abcdefghij1".into(),
+    ];
     let common = db.playlist_intersection(selected).unwrap();
     assert_eq!(common, memberships["abcdefghij0"]);
     let ordered = db.playlist_tracks_snapshot(&common[0]).unwrap();
     assert_eq!(ordered.len(), 2);
     assert_eq!(ordered[0].id, track(0).id);
     assert_eq!(ordered[1].id, track(1).id);
-    assert!(db.playlist_intersection(vec!["abcdefghij2".into()]).unwrap().is_empty());
+    assert!(
+        db.playlist_intersection(vec!["abcdefghij2".into()])
+            .unwrap()
+            .is_empty()
+    );
     assert!(result.tracks.iter().all(|t| t.in_library));
     db.undo_change(&result.change_id).unwrap();
     assert_eq!(db.query(Query::default()).unwrap().total, 0);

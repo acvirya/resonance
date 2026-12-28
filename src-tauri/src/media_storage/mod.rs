@@ -434,21 +434,28 @@ impl MediaStorage {
             Some(asset) if asset.sha256 != fresh_digest => {
                 // A different encoding can reuse the old file only if its bytes still
                 // match the manifest. Length alone cannot identify a corrupted file.
-                audit::valid_audio(asset, &directory, &std::sync::atomic::AtomicBool::new(false), &mut |_| {})?
+                audit::valid_audio(
+                    asset,
+                    &directory,
+                    &std::sync::atomic::AtomicBool::new(false),
+                    &mut |_| {},
+                )?
             }
-            Some(asset) => fs::metadata(directory.join(format!("{}.{}", asset.sha256, asset.extension)))
-                .is_ok_and(|m| m.is_file() && m.len() == asset.bytes),
+            Some(asset) => {
+                fs::metadata(directory.join(format!("{}.{}", asset.sha256, asset.extension)))
+                    .is_ok_and(|m| m.is_file() && m.len() == asset.bytes)
+            }
             None => false,
         };
         let mut asset = existing.clone().filter(|_| reusable).unwrap_or(Asset {
-                youtube_id: id.into(),
-                sha256: digest,
-                extension: extension.into(),
-                content_type: content_type.into(),
-                bytes,
-                pinned: pinned || existing.as_ref().is_some_and(|a| a.pinned),
-                cover: existing.as_ref().and_then(|a| a.cover.clone()),
-            });
+            youtube_id: id.into(),
+            sha256: digest,
+            extension: extension.into(),
+            content_type: content_type.into(),
+            bytes,
+            pinned: pinned || existing.as_ref().is_some_and(|a| a.pinned),
+            cover: existing.as_ref().and_then(|a| a.cover.clone()),
+        });
         asset.pinned |= pinned;
         let target = directory.join(format!("{}.{}", asset.sha256, asset.extension));
         if fs::metadata(&target).is_ok_and(|m| m.len() != asset.bytes) {

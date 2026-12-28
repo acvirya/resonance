@@ -1350,17 +1350,29 @@ fn removing_a_track_preserves_paid_batch_usage_across_restart() {
     let work = store.claim_metadata().unwrap().unwrap();
     assert!(store.begin_metadata_batch(&work, &config).unwrap());
     db.track_batch(vec![track(SONG)], "remove", None).unwrap();
-    store.defer_metadata_batch(&work, "paid", std::time::Duration::ZERO, None).unwrap();
+    store
+        .defer_metadata_batch(&work, "paid", std::time::Duration::ZERO, None)
+        .unwrap();
     drop(store);
     drop(db);
     let db = Catalogue::new(root.path()).unwrap();
     let store = MetadataStore::new(&db);
     let resumed = store.claim_metadata().unwrap().unwrap();
     assert_eq!(resumed.token, work.token);
-    assert!(!store.finish_metadata(&resumed, &config, &success()).unwrap());
+    assert!(
+        !store
+            .finish_metadata(&resumed, &config, &success())
+            .unwrap()
+    );
     let usage = serde_json::to_value(store.metadata_usage(None, 0).unwrap()).unwrap();
     assert_eq!(usage["items"][0]["status"], "discarded");
-    assert_eq!(store.metadata_jobs(Category::Confirmation, "", 0).unwrap().total, 0);
+    assert_eq!(
+        store
+            .metadata_jobs(Category::Confirmation, "", 0)
+            .unwrap()
+            .total,
+        0
+    );
 }
 
 #[test]

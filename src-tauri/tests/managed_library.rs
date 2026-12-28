@@ -424,12 +424,15 @@ fn favorites_belong_to_library_and_removal_clears_relations_but_preserves_histor
 fn oversized_backup_metadata_is_rejected_before_import() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
-    db.remember(track("abcdefghijk", "Original"), "add").unwrap();
-    db.remember(track("abcdefghijk", "Edited"), "metadata").unwrap();
+    db.remember(track("abcdefghijk", "Original"), "add")
+        .unwrap();
+    db.remember(track("abcdefghijk", "Edited"), "metadata")
+        .unwrap();
     let export = tempfile::tempdir().unwrap();
     let path = export.path().join("export.json");
     db.export_catalogue(&path).unwrap();
-    let mut backup: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut backup: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     backup["tracks"][0]["track"]["metadata"]["artists"] = serde_json::json!(["a".repeat(201)]);
     std::fs::write(&path, serde_json::to_vec(&backup).unwrap()).unwrap();
     assert_eq!(
@@ -1094,12 +1097,18 @@ fn legacy_playlist_migration_is_bounded_retryable_and_preserves_order() {
     db.migrate_playlist(batch(0, 200), 0).unwrap();
     db.migrate_playlist(batch(400, 1), 400).unwrap();
     assert!(db.playlist_catalogue().unwrap().is_empty());
-    db.playlist_mutate("legacy", "create", Some("New".into()), None).unwrap();
+    db.playlist_mutate("legacy", "create", Some("New".into()), None)
+        .unwrap();
     db.migrate_playlist(batch(600, 1), 600).unwrap();
-    assert_eq!(db.query(Query {
-        playlist_id: Some("legacy".into()),
-        ..Default::default()
-    }).unwrap().total, 0);
+    assert_eq!(
+        db.query(Query {
+            playlist_id: Some("legacy".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        0
+    );
 }
 #[test]
 fn repairs_truncated_assets_without_publishing_a_second_audio_file() {

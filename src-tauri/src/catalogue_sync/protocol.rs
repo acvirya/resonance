@@ -110,7 +110,12 @@ pub(crate) fn validate_track_metadata(track: &crate::models::Track) -> bool {
     let key = Entity::new("track", track.youtube_id.as_deref().unwrap_or_default(), "");
     let (_, fields) = crate::catalogue::metadata::sync_fields(track);
     fields.into_iter().all(|(name, value, manual)| {
-        Field { value, manual, scope: Vec::new() }.valid_value(&key, name)
+        Field {
+            value,
+            manual,
+            scope: Vec::new(),
+        }
+        .valid_value(&key, name)
     })
 }
 
@@ -177,7 +182,12 @@ impl Packet {
     }
 
     pub fn ready(&self, progress: &Clock) -> bool {
-        progress.get(&self.device).copied().unwrap_or(0).checked_add(1) == Some(self.seq)
+        progress
+            .get(&self.device)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            == Some(self.seq)
             && self
                 .seen
                 .iter()

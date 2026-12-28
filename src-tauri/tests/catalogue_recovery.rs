@@ -311,13 +311,25 @@ fn fresh_encoding_replaces_corrupt_audio_without_losing_pin_or_artwork() {
     asset(&db, id);
     let saved = db.storage().asset(id).unwrap().unwrap();
     let directory = db.storage().asset_dir(id);
-    std::fs::write(directory.join(format!("{}.m4a", saved.sha256)), b"corrupted bytes").unwrap();
+    std::fs::write(
+        directory.join(format!("{}.m4a", saved.sha256)),
+        b"corrupted bytes",
+    )
+    .unwrap();
     let source = root.path().join("staging/redownload");
     std::fs::write(&source, b"different encoding").unwrap();
-    let fresh = db.storage().publish(
-        id, &source, "opus", "audio/ogg", false,
-        db.storage().generation(id).unwrap().unwrap(), None,
-    ).unwrap();
+    let fresh = db
+        .storage()
+        .publish(
+            id,
+            &source,
+            "opus",
+            "audio/ogg",
+            false,
+            db.storage().generation(id).unwrap().unwrap(),
+            None,
+        )
+        .unwrap();
     assert_ne!(fresh.sha256, saved.sha256);
     assert!(fresh.pinned);
     assert_eq!(fresh.cover, saved.cover);

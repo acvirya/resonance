@@ -340,7 +340,10 @@ mod tests {
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
         let (first, state) = ProfileLocation::startup(&home).unwrap();
         let namespace = crate::persistence::source_key(&home.to_string_lossy());
-        assert_eq!(super::super::credential_namespace(&first).unwrap(), namespace);
+        assert_eq!(
+            super::super::credential_namespace(&first).unwrap(),
+            namespace
+        );
         assert!(!home.join("data").exists());
         assert_eq!(fs::read(first.join(path).join("audio")).unwrap(), contents);
         assert_eq!(fs::read(parent.join("unrelated")).unwrap(), b"keep");
@@ -349,7 +352,10 @@ mod tests {
         fs::remove_file(first.join(path).join("audio")).unwrap();
         state.schedule(Some(temp.path().into())).unwrap();
         let (second, _) = ProfileLocation::startup(&home).unwrap();
-        assert_eq!(super::super::credential_namespace(&second).unwrap(), namespace);
+        assert_eq!(
+            super::super::credential_namespace(&second).unwrap(),
+            namespace
+        );
         assert!(!first.exists());
         assert_eq!(fs::read(second.join("added")).unwrap(), b"new");
         assert!(!second.join(path).join("audio").exists());

@@ -799,7 +799,8 @@ fn pending_events_retry_and_recover_open_session_exactly_once() {
     let peer = EventLog::new(peer_root.path()).unwrap();
     let (cutoff, mut through, ceiling) = log.prepare_transfer("account").unwrap();
     while let Some(batch) = log.pending_events(through, cutoff, ceiling).unwrap() {
-        peer.import_events("account", &batch.name, &batch.body, cutoff).unwrap();
+        peer.import_events("account", &batch.name, &batch.body, cutoff)
+            .unwrap();
         through = batch.through;
     }
     assert_eq!(peer.actions(None).unwrap().len(), 2);

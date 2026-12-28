@@ -263,11 +263,17 @@ pub(crate) fn manual_edit(track: &mut Track, requested: Track) -> Result<()> {
     let mut edits = MetadataEdits::new();
     let title = requested.title.trim();
     if !title.is_empty() && track.title != title {
-        edits.insert("titles".into(), serde_json::json!([LocalizedTitle::source(title.to_owned())]));
+        edits.insert(
+            "titles".into(),
+            serde_json::json!([LocalizedTitle::source(title.to_owned())]),
+        );
     }
     let artist = optional_text(requested.artist);
     if track.artist != artist {
-        edits.insert("artists".into(), serde_json::json!(artist.into_iter().collect::<Vec<_>>()));
+        edits.insert(
+            "artists".into(),
+            serde_json::json!(artist.into_iter().collect::<Vec<_>>()),
+        );
     }
     let album = optional_text(requested.album);
     if track.album != album {
@@ -555,7 +561,8 @@ mod tests {
         let mut track: Track = serde_json::from_value(json!({
             "id": "youtube:abcdefghijk", "youtubeId": "abcdefghijk", "source": "youtube",
             "title": "Source", "duration": 120
-        })).unwrap();
+        }))
+        .unwrap();
         let mut request = track.clone();
         request.title = "New title".into();
         request.artist = Some("a".repeat(121));

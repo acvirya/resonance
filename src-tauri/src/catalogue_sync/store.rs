@@ -329,7 +329,11 @@ fn local_packets(db: &Connection, entities: &[Vec<Patch>]) -> Result<()> {
     let seen = clock(db)?;
     let packet = Packet {
         version: VERSION,
-        seq: seen.get(&device).copied().unwrap_or(0).checked_add(1)
+        seq: seen
+            .get(&device)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
             .ok_or("Catalogue sync sequence exhausted.")?,
         device,
         seen,
@@ -938,7 +942,8 @@ pub(super) fn make_ack(db: &Connection) -> Result<Option<Ack>> {
     Ok(Some(Ack {
         version: VERSION,
         device,
-        revision: previous.map_or(Some(1), |ack| ack.revision.checked_add(1))
+        revision: previous
+            .map_or(Some(1), |ack| ack.revision.checked_add(1))
             .ok_or("Catalogue sync acknowledgement sequence exhausted.")?,
         progress,
         digest: format!("{:x}", digest.finalize()),
@@ -1001,7 +1006,8 @@ fn block_parent_undo(db: &Connection, key: &Entity) -> Result<()> {
             OR (?1='playlist' AND kind='member' AND entity=?2)
          ON CONFLICT DO NOTHING",
         params![key.kind, key.entity, key.item],
-    ).map_err(err)?;
+    )
+    .map_err(err)?;
     Ok(())
 }
 
@@ -1654,7 +1660,11 @@ pub(super) mod tests {
             assert_eq!(list.len(), 1);
             assert_eq!(list[0].choices.len(), 2);
         }
-        a.edit_metadata("abcdefghijk", BTreeMap::from([("artists".into(), json!(["Local"]))])).unwrap();
+        a.edit_metadata(
+            "abcdefghijk",
+            BTreeMap::from([("artists".into(), json!(["Local"]))]),
+        )
+        .unwrap();
         let undo = a.undo_history().unwrap()[0].id.clone();
         resolve(
             &a,
@@ -1698,8 +1708,16 @@ pub(super) mod tests {
     }
 }
 
-pub(super) fn schedule(db: &Connection, account: &str, now: i64, automatic: bool, last_sync: Option<i64>) -> Result<bool> {
-    if automatic && last_sync.is_some_and(|last| (0..86_400_000).contains(&now.saturating_sub(last))) {
+pub(super) fn schedule(
+    db: &Connection,
+    account: &str,
+    now: i64,
+    automatic: bool,
+    last_sync: Option<i64>,
+) -> Result<bool> {
+    if automatic
+        && last_sync.is_some_and(|last| (0..86_400_000).contains(&now.saturating_sub(last)))
+    {
         return Ok(false);
     }
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_schedule(account TEXT PRIMARY KEY, attempted_at INTEGER NOT NULL)").map_err(err)?;

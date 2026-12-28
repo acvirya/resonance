@@ -10,12 +10,18 @@ fn archive_mixed_history(db: &Connection) -> Result<()> {
     let Some(path) = db.path().filter(|path| !path.is_empty()) else {
         return Ok(());
     };
-    let folder = std::path::Path::new(path).parent().ok_or("Missing history directory")?;
+    let folder = std::path::Path::new(path)
+        .parent()
+        .ok_or("Missing history directory")?;
     let temp = tempfile::NamedTempFile::new_in(folder).map_err(err)?;
-    db.execute("VACUUM INTO ?1", [temp.path().to_string_lossy().as_ref()]).map_err(err)?;
-    let snapshot = Connection::open_with_flags(temp.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    db.execute("VACUUM INTO ?1", [temp.path().to_string_lossy().as_ref()])
         .map_err(err)?;
-    let status: String = snapshot.query_row("PRAGMA integrity_check", [], |row| row.get(0)).map_err(err)?;
+    let snapshot =
+        Connection::open_with_flags(temp.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(err)?;
+    let status: String = snapshot
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(err)?;
     if status != "ok" {
         return Err("Pre-migration listening history backup failed verification".into());
     }
@@ -184,11 +190,19 @@ mod tests {
         let original = super::super::transfer::identity(&db).unwrap();
         migrate(&mut db).unwrap();
         assert_ne!(original, super::super::transfer::identity(&db).unwrap());
-        let archive = std::fs::read_dir(folder.path()).unwrap()
+        let archive = std::fs::read_dir(folder.path())
+            .unwrap()
             .map(|entry| entry.unwrap().path())
-            .find(|path| path.to_string_lossy().ends_with(".backup.db")).unwrap();
+            .find(|path| path.to_string_lossy().ends_with(".backup.db"))
+            .unwrap();
         let snapshot = Connection::open(archive).unwrap();
-        assert_eq!(snapshot.query_row("SELECT event_id FROM events", [], |row| row.get::<_, String>(0)).unwrap(), "id");
+        assert_eq!(
+            snapshot
+                .query_row("SELECT event_id FROM events", [], |row| row
+                    .get::<_, String>(0))
+                .unwrap(),
+            "id"
+        );
         for table in ["events", "track_stats_lifetime"] {
             assert_eq!(
                 db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r

@@ -259,7 +259,8 @@ mod desktop {
     }
 
     fn keyring(root: &Path) -> Result<keyring::Entry> {
-        let profile = crate::profile::credential_namespace(root).map_err(crate::persistence::err)?;
+        let profile =
+            crate::profile::credential_namespace(root).map_err(crate::persistence::err)?;
         keyring::Entry::new(&format!("com.virya.resonance.drive.{profile}"), "sync")
             .map_err(|_| "The system credential store is unavailable.".into())
     }

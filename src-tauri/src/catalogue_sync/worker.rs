@@ -141,7 +141,9 @@ async fn initial(
     let mut cursors = HashSet::new();
     let mut token = None;
     loop {
-        if cancel.is_cancelled() { return Err("Catalogue sync cancelled".into()); }
+        if cancel.is_cancelled() {
+            return Err("Catalogue sync cancelled".into());
+        }
         let page = remote.list(token.as_deref()).await?;
         let mut files = Vec::with_capacity(page.files.len());
         for file in page.files {
@@ -157,7 +159,9 @@ async fn initial(
             .buffered(INITIAL_READ_CONCURRENCY);
         tokio::pin!(downloads);
         while let Some(download) = downloads.next().await {
-            if cancel.is_cancelled() { return Err("Catalogue sync cancelled".into()); }
+            if cancel.is_cancelled() {
+                return Err("Catalogue sync cancelled".into());
+            }
             let (file, body) = download?;
             stage_body(catalogue, file, body).await?;
             on_read();
@@ -184,10 +188,14 @@ async fn pull(
 ) -> Result<String> {
     let mut cursors = HashSet::from([cursor.clone()]);
     loop {
-        if cancel.is_cancelled() { return Err("Catalogue sync cancelled".into()); }
+        if cancel.is_cancelled() {
+            return Err("Catalogue sync cancelled".into());
+        }
         let changes = remote.changes(&cursor).await?;
         for change in changes.changes {
-            if cancel.is_cancelled() { return Err("Catalogue sync cancelled".into()); }
+            if cancel.is_cancelled() {
+                return Err("Catalogue sync cancelled".into());
+            }
             if change.removed || change.file.is_none() {
                 if let Some(id) = change.file_id {
                     missing(catalogue, id).await?;
@@ -420,7 +428,9 @@ pub(super) async fn exchange(
             None => initial(catalogue, remote, &cancel, &mut || {}).await?,
         };
         let next = pull(catalogue, remote, start, !full_scan, &cancel, &mut || {}).await?;
-        if cancel.is_cancelled() { return Ok(()); }
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         let cancel_apply = cancel.clone();
         let on_changed = on_changed.clone();
         let complete = catalogue
@@ -463,7 +473,9 @@ pub(super) async fn exchange(
             .await?;
         if complete {
             push(catalogue, remote, &cancel).await?;
-            if cancel.is_cancelled() { return Ok(()); }
+            if cancel.is_cancelled() {
+                return Ok(());
+            }
             return super::events::exchange(catalogue, remote, &cancel).await;
         }
         cursor = None;
@@ -471,10 +483,16 @@ pub(super) async fn exchange(
     Ok(())
 }
 
-async fn push(catalogue: &Catalogue, remote: &impl Remote, cancel: &CancellationToken) -> Result<()> {
+async fn push(
+    catalogue: &Catalogue,
+    remote: &impl Remote,
+    cancel: &CancellationToken,
+) -> Result<()> {
     let ack = catalogue.run(|cat| prepare_ack(&cat)).await?;
     loop {
-        if cancel.is_cancelled() { return Ok(()); }
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         let next = catalogue.run(|cat| {
             let db = cat.connect()?;
             db.query_row(
@@ -676,9 +694,13 @@ mod tests {
             db.execute("INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload) VALUES(?1,?1,'playback_start','user',?2,?3)",params![device,at,payload.to_string()]).unwrap();
         }
         let cancel = CancellationToken::new();
-        super::super::events::exchange(&first, &drive, &cancel).await.unwrap();
+        super::super::events::exchange(&first, &drive, &cancel)
+            .await
+            .unwrap();
         let history = rusqlite::Connection::open(first.root().join("data/events.db")).unwrap();
-        history.execute_batch("DELETE FROM event_receipts; DELETE FROM event_uploads;").unwrap();
+        history
+            .execute_batch("DELETE FROM event_receipts; DELETE FROM event_uploads;")
+            .unwrap();
         drop(history);
         for cat in [&first, &second, &first, &second] {
             exchange(cat, &drive, CancellationToken::new(), || {})
@@ -742,7 +764,9 @@ mod tests {
         assert_eq!(drive.files_named("resonance-stat-part-").len(), 4);
         drive.remove(&drive.files_named("resonance-stat-part-")[0]);
         for cat in [&first, &second] {
-            exchange(cat, &drive, CancellationToken::new(), || {}).await.unwrap();
+            exchange(cat, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
         }
         assert_eq!(drive.files_named("resonance-stat-part-").len(), 4);
         assert_eq!(drive.files_named("resonance-stats-v2-").len(), 2);

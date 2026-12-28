@@ -301,8 +301,10 @@ impl Catalogue {
         AudioCache::evict(self.storage(), AudioCache::options(&self.connect()?)?)
     }
     pub fn migrate_playlist(&self, playlist: Playlist, offset: usize) -> Result<()> {
-        if playlist.id.is_empty() || playlist.id.len() > 200
-            || playlist.name.trim().is_empty() || playlist.name.len() > 800
+        if playlist.id.is_empty()
+            || playlist.id.len() > 200
+            || playlist.name.trim().is_empty()
+            || playlist.name.len() > 800
         {
             return Err("Invalid legacy playlist".into());
         }
@@ -328,11 +330,12 @@ impl Catalogue {
         }
         let first = format!("migration-v2-playlist:{}:0", playlist.id);
         if offset != 0 {
-            let status = tx.query_row(
-                "SELECT value FROM settings WHERE key=?1",
-                [&first],
-                |row| row.get::<_, String>(0),
-            ).optional().map_err(err)?;
+            let status = tx
+                .query_row("SELECT value FROM settings WHERE key=?1", [&first], |row| {
+                    row.get::<_, String>(0)
+                })
+                .optional()
+                .map_err(err)?;
             match status.as_deref() {
                 Some("complete") => {}
                 Some(_) => return Ok(()),
@@ -344,18 +347,20 @@ impl Catalogue {
             let cover = playlist
                 .cover
                 .filter(|value| backup::valid_cover(Some(value)));
-            let inserted = tx.execute(
-                "INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO NOTHING",
-                params![
-                    playlist.id,
-                    playlist.name,
-                    playlist.pinned.unwrap_or(false),
-                    cover.map(|v| v.to_string())
-                ],
-            )
-            .map_err(err)?;
+            let inserted = tx
+                .execute(
+                    "INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO NOTHING",
+                    params![
+                        playlist.id,
+                        playlist.name,
+                        playlist.pinned.unwrap_or(false),
+                        cover.map(|v| v.to_string())
+                    ],
+                )
+                .map_err(err)?;
             if inserted == 0 {
-                tx.execute("INSERT INTO settings VALUES(?1,'skipped')", [&first]).map_err(err)?;
+                tx.execute("INSERT INTO settings VALUES(?1,'skipped')", [&first])
+                    .map_err(err)?;
                 crate::event_log::finish(&tx)?;
                 return tx.commit().map_err(err);
             }
