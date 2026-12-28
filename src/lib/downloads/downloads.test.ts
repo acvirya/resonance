@@ -1105,7 +1105,7 @@ it('starts a selection under one durable Undo group and removes its completed ro
       ([, args]) => (args as any).undoGroupId === '12345678-1234-1234-1234-123456789abc',
     ),
   ).toBe(true);
-  await store.undoSelection('12345678-1234-1234-1234-123456789abc');
+  await store.undoSelection('12345678-1234-1234-1234-123456789abc', async () => {});
   expect(store.jobs).toHaveLength(0);
 });
 it('resumes recovered jobs with grouped writes and yields between batches', async () => {
@@ -1146,7 +1146,15 @@ it('loads persisted download groups before undoing their plan after restart', as
     ],
     apply,
   });
-  await store.undoSelection(group);
+  await expect(store.undoSelection(group, async () => {
+    throw new Error('Stale undo');
+  })).rejects.toThrow('Stale undo');
+  expect(store.jobs[0].stage).toBe('interrupted');
+  expect(apply).toHaveBeenLastCalledWith({
+    upsert: [expect.objectContaining({ jobId: 'restored', stage: 'interrupted' })],
+    remove: [],
+  });
+  await store.undoSelection(group, async () => {});
   expect(store.jobs).toEqual([]);
   expect(apply).toHaveBeenCalledWith({ upsert: [], remove: ['restored'] });
   expect(invoke).not.toHaveBeenCalled();

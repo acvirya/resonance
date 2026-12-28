@@ -667,17 +667,35 @@ export class DownloadStore {
     if (revision !== this.batchRevision || this.undoneGroups.has(group)) return;
     await this.startMany(eligible, false, group);
   }
-  async undoSelection(group: string): Promise<void> {
+  async undoSelection(group: string, undoChange: () => Promise<void>): Promise<void> {
     if (this.repository) await this.initialize();
     this.undoneGroups.add(group);
     const jobs = this.jobs.filter((job) => job.undoGroupId === group);
-    if (!jobs.length) return;
-    this.batchRevision++;
     const pending = jobs.flatMap((job) => this.completions.get(job.jobId)?.promise ?? []);
-    await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
-    await Promise.all(pending);
+    try {
+      await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
+      await Promise.all(pending);
+      await undoChange();
+    } catch (error) {
+      this.undoneGroups.delete(group);
+      this.restoreInterruptedJobs(jobs);
+      await this.persist().catch((failure) => toasts.show(failure));
+      throw error;
+    }
+    if (!jobs.length) return;
     this.jobs = this.jobs.filter((job) => job.undoGroupId !== group);
-    await this.persist();
+    await this.persist().catch((failure) => toasts.show(failure));
+  }
+  private restoreInterruptedJobs(jobs: DownloadJob[]): void {
+    for (const job of jobs) {
+      if (job.stage !== 'cancelled' && this.index.get(job.jobId)?.stage === 'cancelled')
+        this.update(job.jobId, {
+          stage: 'interrupted',
+          percent: null,
+          storageBlocked: job.storageBlocked,
+          error: job.error,
+        });
+    }
   }
   /** Stop matching queued/native work before deletion; unrelated sources keep transferring. */
   async withCancelledSources(
@@ -705,14 +723,7 @@ export class DownloadStore {
       return result;
     } catch (error) {
       // A failed catalogue mutation must leave a recoverable plan, never restart it silently.
-      for (const job of jobs)
-        if (this.index.get(job.jobId)?.stage === 'cancelled')
-          this.update(job.jobId, {
-            stage: 'interrupted',
-            percent: null,
-            storageBlocked: job.storageBlocked,
-            error: job.error,
-          });
+      this.restoreInterruptedJobs(jobs);
       await this.persist().catch((failure) => toasts.show(failure));
       throw error;
     } finally {

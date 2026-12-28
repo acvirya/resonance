@@ -46,8 +46,7 @@ export class UndoStore {
       if (change.undo) await change.undo();
       else {
         const { downloads } = await import('$lib/downloads/downloads.svelte');
-        await downloads.undoSelection(change.id);
-        await invoke('undo_change', { id: change.id });
+        await downloads.undoSelection(change.id, () => invoke('undo_change', { id: change.id }));
         await downloads.restoreCancelledSelection(change.id);
       }
       this.entries = this.entries.filter((entry) => entry.id !== change.id);
