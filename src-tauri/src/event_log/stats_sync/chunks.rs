@@ -6,6 +6,7 @@ pub(crate) const PART_PREFIX: &str = "resonance-stat-part-";
 const ROWS_PER_PART: usize = 5000;
 const MAX_PARTS: usize = 4096;
 const MAX_TOTAL: usize = 256 * 1024 * 1024;
+const MAX_EXPANDED_PART: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Manifest {
@@ -37,9 +38,14 @@ fn group(row: &Row) -> String {
     }
 }
 
-fn encode(records: &[Row]) -> Result<String> {
+fn encode(records: &[Row], budget: &mut usize) -> Result<String> {
+    let data = serde_json::to_vec(records).map_err(err)?;
+    if data.len() > (*budget).min(MAX_EXPANDED_PART) {
+        return Err("Statistics expansion limit exceeded".into());
+    }
+    *budget -= data.len();
     let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    serde_json::to_writer(&mut encoder, records).map_err(err)?;
+    std::io::Write::write_all(&mut encoder, &data).map_err(err)?;
     let body =
         serde_json::to_string(&STANDARD.encode(encoder.finish().map_err(err)?)).map_err(err)?;
     if body.len() > MAX_BODY {
@@ -55,7 +61,7 @@ fn decode(device: Uuid, name: &str, body: &str, budget: &mut usize) -> Result<Ve
     let encoded: &str = serde_json::from_str(body).map_err(err)?;
     let bytes = STANDARD.decode(encoded).map_err(err)?;
     let mut data = Vec::new();
-    let limit = (*budget).min(8 * 1024 * 1024);
+    let limit = (*budget).min(MAX_EXPANDED_PART);
     GzDecoder::new(bytes.as_slice())
         .take(limit as u64 + 1)
         .read_to_end(&mut data)
@@ -108,9 +114,10 @@ impl EventLog {
             grouped.entry(group(&row)).or_default().push(row);
         }
         let mut parts = Vec::new();
+        let mut budget = MAX_TOTAL;
         for records in grouped.values() {
             for rows in records.chunks(ROWS_PER_PART) {
-                let body = encode(rows)?;
+                let body = encode(rows, &mut budget)?;
                 parts.push((key(snapshot.device, &body), body));
             }
         }
@@ -305,13 +312,16 @@ mod tests {
             .collect();
         let device = Uuid::new_v4();
         let mut budget = MAX_TOTAL;
+        let mut upload_budget = MAX_TOTAL;
         let mut count = 0;
         for part in rows.chunks(ROWS_PER_PART) {
-            let body = encode(part).unwrap();
+            assert!(encode(part, &mut 1).is_err());
+            let body = encode(part, &mut upload_budget).unwrap();
             let name = key(device, &body);
             assert!(decode(device, &name, &body, &mut 1).is_err());
             count += decode(device, &name, &body, &mut budget).unwrap().len();
         }
         assert_eq!(count, rows.len());
+        assert_eq!(upload_budget, budget);
     }
 }

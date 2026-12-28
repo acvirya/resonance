@@ -5,8 +5,10 @@ use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    io::{Read, Write},
+    io::Read,
 };
+#[cfg(test)]
+use std::io::Write;
 
 mod chunks;
 pub(crate) use chunks::{Manifest, PART_PREFIX, V2};
