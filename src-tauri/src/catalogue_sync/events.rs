@@ -143,33 +143,48 @@ async fn exchange_stats(
     if cancel.is_cancelled() {
         return Ok(());
     }
-    if published < state.revision {
-        let log = log.clone();
-
-        let publication = catalogue.run(move |_| log.stats_publication()).await?;
-        let (_, revision) = stats_sync::parse(&publication.name).ok_or("Invalid local revision")?;
-        for (name, body) in &publication.parts {
+    if state.revision > 0 {
+        let mut revision = published;
+        let mut keep = std::collections::HashSet::new();
+        let current = latest.get(&state.device).map(|(_, file)| *file);
+        if published == state.revision {
+            let file = current.ok_or("Missing statistics manifest")?;
+            if file.name.starts_with(stats_sync::V2) {
+                let body = remote.read(&file.id).await?;
+                keep.extend(stats_sync::Manifest::read(&file.name, &body)?.parts);
+            }
+        }
+        if published < state.revision || keep.iter().any(|name| !parts.contains_key(name.as_str())) {
+            let log = log.clone();
+            let publication = catalogue.run(move |_| log.stats_publication()).await?;
+            let (_, local_revision) = stats_sync::parse(&publication.name).ok_or("Invalid local revision")?;
+            if local_revision == published && current.is_some_and(|file| file.name != publication.name) {
+                return Err("Conflicting listening statistics snapshots".into());
+            }
+            revision = local_revision;
+            keep.clear();
+            for (name, body) in &publication.parts {
+                if cancel.is_cancelled() {
+                    return Ok(());
+                }
+                keep.insert(name.clone());
+                if let Some(id) = parts.get(name.as_str()) {
+                    if remote.read(id).await? == *body {
+                        continue;
+                    }
+                    remote.delete_event_file(id).await?;
+                }
+                let id = remote.reserve().await?;
+                remote.create(&id, name, body).await?;
+            }
             if cancel.is_cancelled() {
                 return Ok(());
             }
-            if parts.contains_key(name.as_str()) {
-                continue;
+            if revision > published {
+                let id = remote.reserve().await?;
+                remote.create(&id, &publication.name, &publication.body).await?;
             }
-            let id = remote.reserve().await?;
-            remote.create(&id, name, body).await?;
         }
-        if cancel.is_cancelled() {
-            return Ok(());
-        }
-        let id = remote.reserve().await?;
-        remote
-            .create(&id, &publication.name, &publication.body)
-            .await?;
-        let keep: std::collections::HashSet<_> = publication
-            .parts
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect();
         let prefix = format!("{}{}-", stats_sync::PART_PREFIX, state.device.simple());
         for file in files {
             if cancel.is_cancelled() {
@@ -177,7 +192,7 @@ async fn exchange_stats(
             }
             let obsolete = stats_sync::parse(&file.name)
                 .is_some_and(|(device, old)| device == state.device && old < revision);
-            if obsolete || (file.name.starts_with(&prefix) && !keep.contains(file.name.as_str())) {
+            if obsolete || (file.name.starts_with(&prefix) && !keep.contains(&file.name)) {
                 remote.delete_event_file(&file.id).await?;
             }
         }

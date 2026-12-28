@@ -739,6 +739,12 @@ mod tests {
         );
         assert_eq!(drive.files_named("resonance-stats-v2-").len(), 2);
         assert_eq!(drive.files_named("resonance-stat-part-").len(), 4);
+        drive.remove(&drive.files_named("resonance-stat-part-")[0]);
+        for cat in [&first, &second] {
+            exchange(cat, &drive, CancellationToken::new(), || {}).await.unwrap();
+        }
+        assert_eq!(drive.files_named("resonance-stat-part-").len(), 4);
+        assert_eq!(drive.files_named("resonance-stats-v2-").len(), 2);
     }
 
     #[tokio::test]
