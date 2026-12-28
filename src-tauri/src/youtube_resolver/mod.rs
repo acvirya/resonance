@@ -204,7 +204,7 @@ impl YoutubeResolver {
         video_url(id)?;
         let _permit = self.scheduler.playback(&self.tasks).await;
         race_providers(excluded, |provider| {
-            self.resolve_provider(id, provider, probe)
+            self.resolve_provider(id, provider, probe, true)
         })
         .await
     }
@@ -214,7 +214,10 @@ impl YoutubeResolver {
         id: &str,
     ) -> Result<(Provider, StreamInfo), String> {
         video_url(id)?;
-        fallback(None, |provider| self.resolve_provider(id, provider, true)).await
+        fallback(None, |provider| {
+            self.resolve_provider(id, provider, true, false)
+        })
+        .await
     }
 
     async fn resolve_provider(
@@ -222,11 +225,22 @@ impl YoutubeResolver {
         id: &str,
         provider: Provider,
         probe: bool,
+        _playback: bool,
     ) -> Result<StreamInfo, String> {
         crate::diagnostics::measured(provider.name(), "resolve", async {
             let mut stream = match provider {
                 Provider::YtDlp => self.resolve_primary(id).await?,
-                Provider::Newpipe => parse_stream(&self.bridge("resolve", &[id]).await?)?,
+                Provider::Newpipe => {
+                    #[cfg(target_os = "android")]
+                    let output = if _playback {
+                        android::resolve_playback(id).await?
+                    } else {
+                        self.bridge("resolve", &[id]).await?
+                    };
+                    #[cfg(not(target_os = "android"))]
+                    let output = self.bridge("resolve", &[id]).await?;
+                    parse_stream(&output)?
+                }
             };
             if probe {
                 probe_stream(&mut stream).await?;

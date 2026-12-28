@@ -8,7 +8,14 @@ use std::sync::OnceLock;
 use tokio::sync::Semaphore;
 
 static BRIDGE: OnceLock<(JavaVM, Global<JClass<'static>>)> = OnceLock::new();
-static WORKERS: Semaphore = Semaphore::const_new(3);
+static BACKGROUND: Semaphore = Semaphore::const_new(1);
+static PLAYBACK: Semaphore = Semaphore::const_new(1);
+
+// A timed-out JNI call can still be running on the blocking pool.
+pub(super) async fn wait_until_idle(playback: bool) {
+    let lane = if playback { &PLAYBACK } else { &BACKGROUND };
+    drop(lane.acquire().await);
+}
 
 pub(crate) fn init(env: &mut Env<'_>, extractor: JClass<'_>) -> jni::errors::Result<()> {
     if BRIDGE.get().is_none() {
@@ -25,10 +32,22 @@ enum Response {
 }
 
 pub(super) async fn run(operation: &str, arguments: &[&str]) -> Result<String, String> {
+    run_on(&BACKGROUND, operation, arguments).await
+}
+
+pub(super) async fn resolve_playback(id: &str) -> Result<String, String> {
+    run_on(&PLAYBACK, "resolve", &[id]).await
+}
+
+async fn run_on(
+    workers: &'static Semaphore,
+    operation: &str,
+    arguments: &[&str],
+) -> Result<String, String> {
     let input = serde_json::to_string(arguments).map_err(|error| error.to_string())?;
     let operation = operation.to_owned();
     tokio::time::timeout(super::bridge_timeout(&operation), async move {
-        let permit = WORKERS.acquire().await.map_err(|error| error.to_string())?;
+        let permit = workers.acquire().await.map_err(|error| error.to_string())?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             call_java(&operation, &input)

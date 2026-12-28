@@ -50,6 +50,8 @@ impl Scheduler {
     pub async fn playback(&self, tasks: &Tasks) -> PlaybackPermit {
         let job = tasks.start("youtube.playback", "queued");
         let slot = self.playback.clone().lock_owned().await;
+        #[cfg(target_os = "android")]
+        super::android::wait_until_idle(true).await;
         job.status("running", None);
         #[cfg(test)]
         self.playback_count
@@ -88,6 +90,8 @@ impl Scheduler {
 impl Permit {
     async fn wait(&self) {
         loop {
+            #[cfg(target_os = "android")]
+            super::android::wait_until_idle(false).await;
             // Register before inspecting the queue so a concurrent release cannot be lost.
             let notified = self.scheduler.changed.notified();
             tokio::pin!(notified);
