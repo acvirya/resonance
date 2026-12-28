@@ -472,7 +472,7 @@ export class DownloadStore {
   configureAutomatic(scope: AutomaticDownloadMode): Promise<void> {
     if (scope === this.automaticScope) return Promise.resolve();
     this.automaticScope = scope;
-    this.pruneAutomatic();
+    if (!scope || scope === 'off') this.pruneAutomatic();
     this.pump();
     return this.scanAutomatic();
   }
@@ -488,6 +488,19 @@ export class DownloadStore {
       .then(async () => {
         await this.initialize();
         if (revision !== this.automaticRevision) return;
+        if (scope && scope !== 'off') {
+          const pending = this.jobs.filter((job) =>
+            job.automatic && !this.running.has(job.jobId) &&
+            (!this.terminal(job) || job.stage === 'interrupted'));
+          for (let offset = 0; offset < pending.length; offset += 200) {
+            const page = pending.slice(offset, offset + 200);
+            const saved = await library.hydrate(page.map((job) => job.track));
+            if (revision !== this.automaticRevision) return;
+            page.forEach((job, i) => {
+              if (this.index.get(job.jobId) === job) this.update(job.jobId, { track: saved[i] });
+            });
+          }
+        }
         this.pruneAutomatic();
         this.automaticRescan = false;
         if (this.storagePaused) {
@@ -498,9 +511,14 @@ export class DownloadStore {
         if (!scope || scope === 'off') return;
         let after: string | undefined;
         while (revision === this.automaticRevision && !this.storagePaused) {
+          const before = new Map(library.rememberedTracks().map((track) => [track.id, track]));
           const tracks = await invoke<Track[]>('automatic_download_candidates', { scope, after });
           if (revision !== this.automaticRevision || this.storagePaused) break;
           if (!tracks?.length) return;
+          for (const track of tracks) {
+            const current = library.snapshot(track);
+            if (current === track || current === before.get(track.id)) library.remember(track);
+          }
           await this.enqueueAutomatic(tracks, scope);
           after = tracks.at(-1)!.youtubeId;
           await new Promise((resolve) => setTimeout(resolve, 0));
@@ -918,6 +936,8 @@ export class DownloadStore {
       this.storageDelay = 5000;
       this.update(jobId, {
         stage: 'completed',
+        track: downloaded,
+        title: downloaded.title,
         percent: 100,
         filePath: downloaded.filePath,
         error: undefined,

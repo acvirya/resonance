@@ -39,6 +39,29 @@ it('rescans automatic downloads after a remote membership change only when enabl
   expect(invoke).toHaveBeenCalledWith('automatic_download_candidates', { scope: 'favorites' });
 });
 
+it('rechecks restored automatic jobs and uses fresh candidates over stale membership', async () => {
+  const old = { ...track, inLibrary: true, isFavorite: true };
+  const fresh = { ...old, id: 'youtube:12345678901', youtubeId: '12345678901' };
+  library.remember({ ...fresh, isFavorite: false });
+  const store = new DownloadStore({
+    read: async () => [{ jobId: 'old', title: old.title, track: old, stage: 'interrupted', percent: null, automatic: true }],
+    apply: vi.fn(async () => {}),
+  });
+  vi.mocked(invoke).mockImplementation(async (command, input) => {
+    if (command === 'library_tracks') return [{ ...old, isFavorite: false }];
+    if (command === 'automatic_download_candidates' && !(input as { after?: string }).after) return [fresh];
+    return [];
+  });
+  connectivity.online = false;
+  try {
+    await store.configureAutomatic('favorites');
+    expect(store.jobIds).toHaveLength(1);
+    expect(store.getJob(store.jobIds[0])?.track).toEqual(fresh);
+  } finally {
+    connectivity.online = true;
+  }
+});
+
 it('discards stale scan results and deduplicates current and restored jobs across policy changes', async () => {
   const favorite = { ...track, inLibrary: true, isFavorite: true };
   const other = {
@@ -60,6 +83,7 @@ it('discards stale scan results and deduplicates current and restored jobs acros
   let resolveStale!: (tracks: Track[]) => void;
   vi.mocked(invoke).mockImplementation(async (command, input) => {
     const args = input as { after?: string; scope?: string } | undefined;
+    if (command === 'library_tracks') return [favorite, other];
     if (command !== 'automatic_download_candidates' || args?.after) return [];
     if (args?.scope === 'favorites') return new Promise((resolve) => (resolveStale = resolve));
     return [favorite, other];
@@ -104,6 +128,7 @@ it('automatically resumes low-disk transfers with the same IDs after the disk ha
   let diskReady = false;
   vi.mocked(invoke).mockImplementation(async (command, input) => {
     const args = input as { after?: string; metadataSnapshot?: Track } | undefined;
+    if (command === 'library_tracks') return [favorite, other];
     if (command === 'automatic_download_candidates') return args?.after ? [] : [favorite, other];
     if (command === 'download_track') return transfer(args?.metadataSnapshot as Track);
     if (command === 'storage_can_resume') return diskReady;
