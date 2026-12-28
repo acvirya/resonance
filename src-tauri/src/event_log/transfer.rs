@@ -2,7 +2,7 @@ use super::*;
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
 
-const PREFIX: &str = "resonance-events-v1-";
+const PREFIX: &str = "resonance-events-v2-";
 const LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -53,7 +53,11 @@ fn encode(batch: &Batch) -> Result<Upload> {
 }
 
 pub(crate) fn expired(name: &str, cutoff: i64) -> Option<bool> {
-    let mut fields = name.strip_prefix(PREFIX)?.split('-');
+    let legacy = name.starts_with("resonance-events-v1-");
+    let mut fields = name
+        .strip_prefix(PREFIX)
+        .or_else(|| name.strip_prefix("resonance-events-v1-"))?
+        .split('-');
     Uuid::parse_str(fields.next()?).ok()?;
     let first = fields.next()?.parse::<i64>().ok()?;
     let last = fields.next()?.parse::<i64>().ok()?;
@@ -68,7 +72,13 @@ pub(crate) fn expired(name: &str, cutoff: i64) -> Option<bool> {
     {
         return None;
     }
-    Some(latest < cutoff)
+    if latest < cutoff {
+        Some(true)
+    } else if legacy {
+        None
+    } else {
+        Some(false)
+    }
 }
 
 fn valid_event(event: &Event) -> bool {
@@ -86,7 +96,7 @@ fn valid_event(event: &Event) -> bool {
     }
 }
 
-fn identity(db: &Connection) -> Result<Uuid> {
+pub(super) fn identity(db: &Connection) -> Result<Uuid> {
     let id: String = db
         .query_row("SELECT history_id FROM aggregation_state", [], |row| {
             row.get(0)

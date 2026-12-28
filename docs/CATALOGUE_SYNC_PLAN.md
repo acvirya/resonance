@@ -6,11 +6,11 @@ Catalogue Sync tersedia lewat **Settings → Storage & Sync**. Penggabungan dan 
 
 Sinkronisasi Windows dan Android mencakup Collections, Favorites, playlist beserta urutan dan keanggotaannya, serta metadata katalog termasuk sumber, edit manual, dan data bawaan untuk reset. SQLite lokal tetap melayani pembacaan dan penulisan aplikasi saat offline. Google Drive menyediakan penyimpanan bersama agar perangkat bisa bertukar perubahan pada waktu berbeda tanpa server Resonance.
 
-Audio offline, cache, histori dan antrean download, sesi playback, statistik agregat, preferensi perangkat, kredensial, dan karakteristik hasil ekstraksi tetap lokal. Jika penghapusan dari Collections diterapkan di perangkat lain, gunakan aturan Catalogue yang sama untuk favorit, playlist, dan pembersihan audio lokal. Penghapusan download saja berlaku di perangkat itu.
+Audio offline, cache, histori dan antrean download, sesi playback, preferensi perangkat, kredensial, dan karakteristik hasil ekstraksi tetap lokal. Jika penghapusan dari Collections diterapkan di perangkat lain, gunakan aturan Catalogue yang sama untuk favorit, playlist, dan pembersihan audio lokal. Penghapusan download saja berlaku di perangkat itu.
 
 ## Riwayat interaksi antarperangkat
 
-Drive menyimpan batch event terpisah dari katalog. UUID riwayat perangkat dan nomor urut asal menunjukkan urutan lokal. ID event mencegah penghitungan ganda ketika perangkat membaca ulang batch. Setiap perangkat menghitung statistik dari event yang diterima. Persamaan revisi katalog hanya berlaku untuk katalog.
+Drive menyimpan batch event terpisah dari katalog. UUID riwayat perangkat dan nomor urut asal menunjukkan urutan lokal. ID event mencegah penghitungan ganda ketika perangkat membaca ulang batch. Sejak beta.6, setiap perangkat menerbitkan statistiknya sendiri dalam snapshot terkompresi dengan UUID riwayat, revisi monoton dan checksum. Snapshot baru menggantikan kontribusi perangkat tersebut secara atomik. Statistik gabungan menjumlahkan hitungan dan durasi serta mengambil waktu putar terakhir terbesar. Hari laporan memakai UTC. Statistik harian dipertahankan 18 bulan dan total per trek tetap tersedia setelah event mentah kedaluwarsa. Event impor hanya mendukung log dan sinyal terbaru. Migrasi v6 ke v7 mereset riwayat lama satu kali. Batch v1 hanya diperiksa untuk kedaluwarsa. Persamaan revisi katalog hanya berlaku untuk katalog.
 
 Perangkat mengabaikan event yang sudah berusia 90 hari saat impor. Retensi lokal memeriksa agregasi sebelum menghapus data mentah. Sinkronisasi berikutnya menghapus batch di Drive setelah event terbaru di dalamnya mencapai 90 hari. Perangkat yang lama offline dapat melewatkan event yang sudah kedaluwarsa.
 

@@ -9,6 +9,7 @@ WITH daily_boundary AS (
         (ended IS NOT NULL AND ended<>'error' AND NOT estimated
          AND coalesce(played_ms,-1)>=min(30000,coalesce((duration_ms*40+99)/100,30000))) AS qualified
     FROM source.playback_session_state WHERE start_at IS NOT NULL
+        AND session_id NOT IN (SELECT session_id FROM source.remote_sessions)
 ), lifetime AS (
     SELECT youtube_id,count(*),sum(listened_ms),sum(completed),sum(skipped),sum(failed),sum(completed+skipped),sum(qualified),max(start_at)
     FROM facts GROUP BY youtube_id

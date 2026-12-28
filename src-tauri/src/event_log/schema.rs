@@ -2,7 +2,7 @@ use super::Result;
 use crate::persistence::{err, now};
 use rusqlite::{Connection, TransactionBehavior};
 
-pub(super) const VERSION: i64 = 6;
+pub(super) const VERSION: i64 = 7;
 
 pub(super) fn migrate(db: &mut Connection) -> Result<()> {
     let version: i64 = db
@@ -28,6 +28,20 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
     match version {
         VERSION => return tx.commit().map_err(err),
         3..=5 => (),
+        6 => {
+            // v6 mixed local and imported plays in the same counters.
+            tx.execute_batch(
+                "DELETE FROM events; DELETE FROM actions; DELETE FROM active_playback;
+                DELETE FROM track_stats_lifetime; DELETE FROM track_stats_daily;
+                DELETE FROM playback_session_state; DELETE FROM queued_autoplay;
+                DELETE FROM track_queue_summary; DELETE FROM track_transitions;
+                DELETE FROM aggregation_state;
+                INSERT INTO aggregation_state(singleton,metrics_version) VALUES (1,1);
+                DROP TABLE IF EXISTS event_uploads; DROP TABLE IF EXISTS event_receipts;
+                DROP TRIGGER IF EXISTS event_source_cleanup; DROP TABLE IF EXISTS event_sources;",
+            )
+            .map_err(err)?;
+        }
         2 => upgrade_aggregation_state(&tx)?,
         0 | 1 => {
             if version == 0 {
@@ -40,6 +54,8 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
         }
         _ => return Err(format!("Unsupported Events Log database version {version}")),
     }
+    tx.execute_batch(include_str!("peers.sql")).map_err(err)?;
+    super::transfer::ensure_tables(&tx)?;
     if !has_state_column(&tx, "history_id")? {
         tx.execute_batch(
             "ALTER TABLE aggregation_state ADD COLUMN history_id TEXT NOT NULL DEFAULT ''",
@@ -131,6 +147,35 @@ fn upgrade_aggregation_state(db: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resets_legacy_history_once_and_keeps_new_plays() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db).unwrap();
+        db.execute_batch("INSERT INTO track_stats_lifetime VALUES('id',1,100,0,0,0,0,0,10);
+            INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload) VALUES('id','a','playback_start','user',1,'{}');
+            PRAGMA user_version=6;").unwrap();
+        let original = super::super::transfer::identity(&db).unwrap();
+        migrate(&mut db).unwrap();
+        assert_ne!(original, super::super::transfer::identity(&db).unwrap());
+        for table in ["events", "track_stats_lifetime"] {
+            assert_eq!(
+                db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
+        db.execute_batch("INSERT INTO track_stats_lifetime VALUES('new',1,100,0,0,0,0,0,10);")
+            .unwrap();
+        migrate(&mut db).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM combined_lifetime", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
 
     #[test]
     fn restores_defaults_for_v2_without_maintenance_state() {

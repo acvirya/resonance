@@ -31,9 +31,9 @@ pub(crate) struct ListeningStatistics {
 
 fn totals(db: &Connection, id: Option<&str>, timestamp: i64, days: Option<u64>) -> Result<Totals> {
     let (table, period) = if days.is_some() {
-        ("track_stats_daily", "report_day BETWEEN :start AND :end")
+        ("combined_daily", "report_day BETWEEN :start AND :end")
     } else {
-        ("track_stats_lifetime", "1")
+        ("combined_lifetime", "1")
     };
     let track = if id.is_some() {
         "youtube_id=:track"
@@ -193,7 +193,7 @@ mod tests {
             7
         );
         let mut backup = Connection::open_with_flags(
-            root.path().join("data/listening-aggregates.backup.db"),
+            root.path().join("data/listening-aggregates-v2.backup.db"),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .unwrap();

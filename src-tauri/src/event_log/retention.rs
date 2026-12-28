@@ -9,8 +9,14 @@ use std::{collections::HashSet, path::Path};
 pub(super) const RAW_AGE: i64 = 90 * DAY_MS;
 const BATCH: i64 = 256;
 const BACKUP_ID: i32 = 0x5241_4747;
-const BACKUP_VERSION: i32 = 3;
+const BACKUP_VERSION: i32 = 4;
 const PROJECTIONS: &[&str] = &[
+    "remote_sessions",
+    "local_revision",
+    "peer_account",
+    "peer_snapshots",
+    "peer_daily",
+    "peer_lifetime",
     "track_stats_daily",
     "track_stats_lifetime",
     "playback_session_state",
@@ -35,7 +41,7 @@ impl EventLog {
         let backup = self
             .catalogue
             .root()
-            .join("data/listening-aggregates.backup.db");
+            .join("data/listening-aggregates-v2.backup.db");
         maintain(&mut db, &backup, now())
     }
 }
@@ -62,6 +68,8 @@ fn readonly(path: &Path) -> Result<String> {
 fn copy_projections(db: &Connection, source: &str) -> Result<()> {
     db.execute_batch(include_str!("aggregation.sql"))
         .map_err(err)?;
+    db.execute_batch(include_str!("peers.sql")).map_err(err)?;
+    db.execute("DELETE FROM local_revision", []).map_err(err)?;
     db.execute("DELETE FROM aggregation_state", [])
         .map_err(err)?;
     for &table in PROJECTIONS {
@@ -344,6 +352,11 @@ pub(super) fn prune_batch(
                WHERE evaluated.youtube_id=original.youtube_id AND evaluated.start_at IS NOT NULL AND estimated=0
                  AND (ended='completed' OR (ended='skipped' AND manual_skip=1))
                ORDER BY evaluated.start_at DESC,evaluated.start_seq DESC LIMIT 1))) LIMIT ?2)",params![raw,BATCH]).map_err(err)?;
+    tx.execute(
+        "DELETE FROM peer_daily WHERE report_day<?1",
+        [daily.to_string()],
+    )
+    .map_err(err)?;
     let more = [
         actions.len(),
         old_days,

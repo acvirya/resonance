@@ -87,7 +87,7 @@ fn taste_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeTaste>> 
     let (monday, today) = history::week_bounds(timestamp);
     let mut statement = snapshot.prepare(
         "WITH listening AS (
-           SELECT youtube_id,sum(listened_ms) AS listened_ms FROM events_db.track_stats_daily
+           SELECT youtube_id,sum(listened_ms) AS listened_ms FROM events_db.combined_daily
            WHERE report_day BETWEEN ?1 AND ?2 AND listened_ms>0 GROUP BY youtube_id
          ) SELECT d.listened_ms,f.tags FROM listening d
          LEFT JOIN tracks t ON t.youtube_id=d.youtube_id AND t.removed=0

@@ -12,6 +12,7 @@ mod ranking_signals;
 mod retention;
 mod schema;
 pub(crate) mod statistics;
+pub(crate) mod stats_sync;
 pub(crate) mod transfer;
 
 pub(crate) use ranking_signals::{MembershipScope, RankingHistory, ranking_history};

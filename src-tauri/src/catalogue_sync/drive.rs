@@ -250,7 +250,7 @@ impl Remote for Drive {
             ("spaces", "appDataFolder"),
             (
                 "q",
-                "trashed = false and name contains 'resonance-events-v1-'",
+                "trashed = false and (name contains 'resonance-events-v1-' or name contains 'resonance-events-v2-' or name contains 'resonance-stats-v1-')",
             ),
             ("fields", "nextPageToken,files(id,name,trashed)"),
             ("pageSize", PAGE_SIZE),

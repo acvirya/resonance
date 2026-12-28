@@ -57,7 +57,7 @@ pub(crate) fn ranking_history(
           ORDER BY s.start_at DESC,s.start_seq DESC LIMIT 1),0),
         coalesce((SELECT sum(weight) FROM events_db.track_queue_summary WHERE youtube_id=i.value),0),
         coalesce(l.play_starts,0)
-        FROM json_each(?1) i LEFT JOIN events_db.track_stats_lifetime l ON l.youtube_id=i.value").map_err(err)?;
+        FROM json_each(?1) i LEFT JOIN events_db.combined_lifetime l ON l.youtube_id=i.value").map_err(err)?;
     let mut history = query
         .query_map([&ids], |row| {
             Ok((
@@ -79,7 +79,7 @@ pub(crate) fn ranking_history(
     let mut query = db
         .prepare(
             "SELECT d.youtube_id,d.report_day,d.qualified_plays FROM json_each(?1) ids
-        JOIN events_db.track_stats_daily d ON d.youtube_id=ids.value
+        JOIN events_db.combined_daily d ON d.youtube_id=ids.value
         WHERE d.report_day BETWEEN ?2 AND ?3 AND d.qualified_plays>0
         ORDER BY d.youtube_id,d.report_day",
         )

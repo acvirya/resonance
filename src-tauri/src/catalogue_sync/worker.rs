@@ -676,7 +676,7 @@ mod tests {
                 "SELECT count(*) FROM event_sources",
                 "SELECT count(*) FROM event_receipts",
                 "SELECT count(*) FROM events",
-                "SELECT play_starts FROM track_stats_lifetime",
+                "SELECT play_starts FROM combined_lifetime",
             ] {
                 let expected = if sql.contains("event_sources") { 1 } else { 2 };
                 assert_eq!(
@@ -700,6 +700,29 @@ mod tests {
             .await
             .unwrap();
         assert!(drive.files_named("resonance-events").is_empty());
+        let c = tempfile::tempdir().unwrap();
+        let third = Catalogue::new(c.path()).unwrap();
+        store::enroll(&third, "account").unwrap();
+        for _ in 0..2 {
+            exchange(&third, &drive, CancellationToken::new(), || {})
+                .await
+                .unwrap();
+        }
+        let db = rusqlite::Connection::open(third.root().join("data/events.db")).unwrap();
+        for table in ["combined_daily", "combined_lifetime"] {
+            assert_eq!(
+                db.query_row(&format!("SELECT play_starts FROM {table}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                2
+            );
+        }
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(drive.files_named("resonance-stats").len(), 2);
     }
 
     #[tokio::test]

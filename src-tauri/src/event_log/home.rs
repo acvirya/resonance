@@ -55,7 +55,7 @@ pub(crate) fn discovery_seeds(db: &Connection, timestamp: i64) -> Result<Vec<Str
         .prepare(
             "WITH plays AS (
                 SELECT youtube_id,play_starts AS starts,last_played_at AS latest
-                FROM events_db.track_stats_lifetime WHERE play_starts>0
+                FROM events_db.combined_lifetime WHERE play_starts>0
                 UNION ALL
                 SELECT youtube_id,1,occurred_at FROM events_db.events
                 WHERE sequence>(SELECT cursor FROM events_db.aggregation_state)
@@ -113,7 +113,7 @@ pub(crate) fn week(db: &Connection, timestamp: i64) -> Result<Week> {
     let period = |from: NaiveDate, through: NaiveDate| {
         db.query_row(
             "SELECT coalesce(sum(listened_ms),0),count(DISTINCT youtube_id),count(DISTINCT report_day)
-             FROM events_db.track_stats_daily WHERE report_day BETWEEN ?1 AND ?2 AND listened_ms>0",
+             FROM events_db.combined_daily WHERE report_day BETWEEN ?1 AND ?2 AND listened_ms>0",
             params![from.to_string(), through.to_string()],
             |row| Ok(Period { listened_ms: row.get(0)?, unique_tracks: row.get(1)?, active_days: row.get(2)? }),
         ).map_err(err)
@@ -139,7 +139,7 @@ pub(crate) fn repeat_tracks(db: &Connection, timestamp: i64) -> Result<Vec<Strin
         .prepare(&format!(
             "WITH repeated AS (
             SELECT d.youtube_id,count(*) days,max(d.last_played_at) latest
-            FROM events_db.track_stats_daily d JOIN tracks t USING(youtube_id)
+            FROM events_db.combined_daily d JOIN tracks t USING(youtube_id)
             WHERE d.report_day BETWEEN ?1 AND ?2 AND d.qualified_plays>0
             GROUP BY d.youtube_id HAVING count(*)>=2
         )
@@ -190,7 +190,7 @@ pub(crate) fn anchors(
         .prepare(&format!(
             "WITH seeds AS (SELECT d.youtube_id,l.audio_sha,count(*) AS days, max(d.last_played_at) AS latest,
            sum(1.0/(1.0+(julianday(?2)-julianday(d.report_day))/7.0)) AS weight
-         FROM events_db.track_stats_daily d
+         FROM events_db.combined_daily d
          JOIN feature_links l USING(youtube_id) JOIN tracks t USING(youtube_id)
          LEFT JOIN assets a USING(youtube_id)
          LEFT JOIN recommendation_exclusions x USING(youtube_id)
@@ -237,7 +237,7 @@ pub(crate) fn anchors(
 pub(crate) fn rediscover(db: &Connection, timestamp: i64) -> Result<Vec<(String, i64)>> {
     let mut query = db.prepare(
         "SELECT t.youtube_id,coalesce(l.last_played_at,0)
-         FROM tracks t LEFT JOIN events_db.track_stats_lifetime l USING(youtube_id)
+         FROM tracks t LEFT JOIN events_db.combined_lifetime l USING(youtube_id)
          WHERE t.in_library=1 AND t.removed=0 AND (
            (l.last_played_at<=?1 AND (l.qualified_plays>0 OR t.favorite=1))
            OR (coalesce(l.play_starts,0)=0 AND EXISTS(

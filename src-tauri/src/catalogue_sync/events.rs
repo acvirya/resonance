@@ -1,7 +1,7 @@
 use super::{Result, drive::Remote, store, worker};
 use crate::{
     catalogue::Catalogue,
-    event_log::{EventLog, transfer},
+    event_log::{EventLog, stats_sync, transfer},
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -36,6 +36,7 @@ pub(super) async fn exchange(
         }
     }
     files.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    exchange_stats(catalogue, remote, cancel, &log, &account, &files).await?;
     let mut received = catalogue
         .run({
             let log = log.clone();
@@ -84,6 +85,80 @@ pub(super) async fn exchange(
         let account = account.clone();
         catalogue
             .run(move |_| log.mark_uploaded(&account, &batch))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn exchange_stats(
+    catalogue: &Catalogue,
+    remote: &impl Remote,
+    cancel: &CancellationToken,
+    log: &Arc<EventLog>,
+    account: &str,
+    files: &[super::drive::File],
+) -> Result<()> {
+    let state = catalogue
+        .run({
+            let log = log.clone();
+            let account = account.to_owned();
+            move |_| log.stats_state(&account)
+        })
+        .await?;
+    let mut latest = std::collections::BTreeMap::new();
+    for file in files {
+        let Some((device, revision)) = stats_sync::parse(&file.name) else {
+            continue;
+        };
+        if let Some((old, previous)) = latest.get(&device).copied() {
+            let previous: &super::drive::File = previous;
+            if old == revision && previous.name != file.name {
+                return Err("Conflicting listening statistics snapshots".into());
+            }
+            if old >= revision {
+                continue;
+            }
+        }
+        latest.insert(device, (revision, file));
+    }
+    let published = latest.get(&state.device).map_or(0, |(rev, _)| *rev);
+    if published > state.revision {
+        return Err("This device has an older copy of its listening statistics".into());
+    }
+    if cancel.is_cancelled() {
+        return Ok(());
+    }
+    if published < state.revision {
+        let log = log.clone();
+        let (name, body) = catalogue.run(move |_| log.stats_export()).await?;
+        let id = remote.reserve().await?;
+        remote.create(&id, &name, &body).await?;
+    }
+    // Remove superseded files only after a replacement exists in Drive.
+    for file in files {
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        if let Some((id, revision)) = stats_sync::parse(&file.name)
+            && id == state.device
+            && revision < state.revision
+        {
+            remote.delete_event_file(&file.id).await?;
+        }
+    }
+    for (device, (_, file)) in latest {
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        if device == state.device || state.peers.get(&device) == Some(&file.name) {
+            continue;
+        }
+        let body = remote.read(&file.id).await?;
+        let log = log.clone();
+        let account = account.to_owned();
+        let name = file.name.clone();
+        catalogue
+            .run(move |_| log.stats_import(&account, &name, &body))
             .await?;
     }
     Ok(())

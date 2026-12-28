@@ -1,6 +1,6 @@
 use super::{Event, EventLog, Result, read_event};
 use crate::persistence::err;
-use chrono::{DateTime, Days, Local, Months, NaiveDate};
+use chrono::{DateTime, Days, Months, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 const BATCH: usize = 256;
@@ -8,8 +8,8 @@ pub(crate) const DAY_MS: i64 = 86_400_000;
 
 pub(crate) fn report_day(timestamp: i64) -> NaiveDate {
     DateTime::from_timestamp_millis(timestamp)
-        .map(|time| time.with_timezone(&Local).date_naive())
-        .unwrap_or_else(|| Local::now().date_naive())
+        .map(|time| time.with_timezone(&Utc).date_naive())
+        .unwrap_or_else(|| Utc::now().date_naive())
 }
 
 pub(super) fn daily_cutoff(timestamp: i64) -> NaiveDate {
@@ -212,7 +212,26 @@ fn apply_session(db: &Connection, event: &Event, id: &str, daily_cutoff: &str) -
     let start = session.start.expect("only started sessions are projected");
     let after = session.metrics();
     let delta: [i64; 7] = std::array::from_fn(|i| after[i] - before[i]);
-    if delta.iter().any(|&value| value != 0) {
+    if event.event_type == "playback_start" {
+        db.execute(
+            "INSERT OR IGNORE INTO remote_sessions SELECT ?1 WHERE EXISTS(
+            SELECT 1 FROM event_sources WHERE event_id=?2)",
+            params![session_id, event.event_id],
+        )
+        .map_err(err)?;
+    }
+    // Imported sessions feed recent signals. Only their owner publishes the counters.
+    if delta.iter().any(|&value| value != 0)
+        && !db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM remote_sessions WHERE session_id=?1)",
+                [session_id],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(err)?
+    {
+        db.execute("UPDATE local_revision SET value=value+1", [])
+            .map_err(err)?;
         db.prepare_cached(&format!(
             "INSERT INTO track_stats_lifetime VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
             ON CONFLICT(youtube_id) DO UPDATE SET {STATS_UPDATE}"

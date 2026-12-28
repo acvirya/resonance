@@ -438,7 +438,7 @@ fn preserves_the_verified_backup_when_the_live_history_is_recreated() {
     let root = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::new(root.path()).unwrap();
     let log = EventLog::new(root.path()).unwrap();
-    let backup = root.path().join("data/listening-aggregates.backup.db");
+    let backup = root.path().join("data/listening-aggregates-v2.backup.db");
     let events = root.path().join("data/events.db");
     let timestamp = now();
 
