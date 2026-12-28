@@ -44,9 +44,10 @@ pub struct Playback {
 impl Playback {
     pub fn new(resolver: YoutubeResolver, cache: AudioCache) -> Result<Self, String> {
         Ok(Self {
+            proxy: StreamProxy::with_resolver(resolver.clone())?,
             resolver,
             cache,
-            proxy: StreamProxy::start()?,
+
             preparations: Mutex::default(),
         })
     }
@@ -66,6 +67,7 @@ pub async fn resolve_stream(
         excluded_provider,
         bypass_cache,
         offline_only,
+        false,
     )
     .await
 }
@@ -75,6 +77,7 @@ async fn resolve_source(
     excluded_provider: Option<Provider>,
     bypass_cache: Option<bool>,
     offline_only: Option<bool>,
+    preparing: bool,
 ) -> Result<ResolvedStream, String> {
     video_url(&youtube_id)?;
     if !bypass_cache.unwrap_or(false)
@@ -89,10 +92,21 @@ async fn resolve_source(
     if offline_only.unwrap_or(false) {
         return Err("Audio is unavailable offline".into());
     }
-    let (provider, stream) = state
-        .resolver
-        .resolve_with_provider(&youtube_id, excluded_provider, true)
-        .await?;
+    let (provider, stream) = if preparing {
+        let _permit = state
+            .resolver
+            .youtube(
+                "youtube.prebuffer",
+                crate::youtube_resolver::scheduler::Priority::Upcoming,
+            )
+            .await;
+        state.resolver.resolve_background(&youtube_id).await?
+    } else {
+        state
+            .resolver
+            .resolve_with_provider(&youtube_id, excluded_provider, true)
+            .await?
+    };
     Ok(ResolvedStream {
         url: state
             .proxy
@@ -154,7 +168,7 @@ async fn prepare_source(
     let result = tokio::select! {
         _ = receiver.changed() => Err("Playback preparation was cancelled".into()),
         result = async {
-            let resolved = resolve_source(state, youtube_id, None, None, None).await?;
+            let resolved = resolve_source(state, youtube_id, None, None, None, true).await?;
             {
                 let mut items = state.preparations.lock().map_err(|e| e.to_string())?;
                 let Some(item) = items.active.as_mut().filter(|item| item.id == preparation_id) else { state.proxy.release(&resolved.url); return Err("Playback preparation was cancelled".into()); };
@@ -227,7 +241,7 @@ mod tests {
             .unwrap();
         assert!(error.contains("cancelled"));
         assert!(
-            resolve_source(&state, "abcdefghijk".into(), None, None, Some(true))
+            resolve_source(&state, "abcdefghijk".into(), None, None, Some(true), false)
                 .await
                 .err()
                 .unwrap()

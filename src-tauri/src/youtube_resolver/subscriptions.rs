@@ -16,6 +16,12 @@ impl YoutubeResolver {
         if !valid_channel_id(channel_id) {
             return Err("Invalid YouTube channel ID".into());
         }
+        let _permit = self
+            .youtube(
+                "youtube.subscriptions",
+                super::scheduler::Priority::Automatic,
+            )
+            .await;
         let output = self
             .bridge("channel-news", &[channel_id, &cutoff.to_string()])
             .await?;

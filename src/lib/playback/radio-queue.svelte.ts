@@ -73,7 +73,7 @@ export class RadioQueue {
 
   constructor(
     private readonly fetchPage: FetchPage = (youtubeId, continuation) =>
-      invoke('online_radio', { youtubeId, continuation }),
+      invoke('online_radio', { youtubeId, continuation, upcoming: true }),
     private readonly fetchLocal: FetchLocal = (seed, excluded, online, batchId) =>
       invoke('recommendation_local', { seed, excluded, online, batchId }),
   ) {}

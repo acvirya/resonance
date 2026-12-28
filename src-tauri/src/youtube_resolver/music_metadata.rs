@@ -45,6 +45,9 @@ impl MusicMetadata {
         {
             return Ok(track.clone());
         }
+        let _permit = resolver
+            .youtube("youtube.metadata", super::scheduler::Priority::Automatic)
+            .await;
         let result = self.fetch_music(id).await;
         let track = match result {
             Ok(track) => track,

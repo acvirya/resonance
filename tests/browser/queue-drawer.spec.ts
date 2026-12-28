@@ -154,7 +154,7 @@ test('prebuffers and promotes Up Next tracks, then refills without duplicating t
   await expect(suggested('Radio B')).toHaveCount(1);
   expect(await calls()).toContainEqual({
     command: 'online_radio',
-    args: { youtubeId: 'fixture0001', continuation: '1' },
+    args: { youtubeId: 'fixture0001', continuation: '1', upcoming: true },
   });
   expect(await calls()).toContainEqual({
     command: 'consume_prepared_stream',

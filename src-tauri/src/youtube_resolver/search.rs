@@ -24,7 +24,11 @@ struct SourcePage {
 
 impl YoutubeResolver {
     pub async fn search(&self, query: &str, music: bool) -> Result<Vec<Track>, String> {
-        let page = self.search_source(search_query(query)?, 0, music).await?;
+        let query = search_query(query)?;
+        let _permit = self
+            .youtube("youtube.search", super::scheduler::Priority::Interactive)
+            .await;
+        let page = self.search_source(query, 0, music).await?;
         Ok(page.tracks)
     }
 
@@ -33,10 +37,11 @@ impl YoutubeResolver {
         if !offset.is_multiple_of(PAGE_SIZE) || offset.checked_add(PAGE_SIZE + 1).is_none() {
             return Err("Invalid track search page".into());
         }
-        let (music, videos) = tokio::join!(
-            self.search_source(query, offset, true),
-            self.search_source(query, offset, false),
-        );
+        let _permit = self
+            .youtube("youtube.search", super::scheduler::Priority::Interactive)
+            .await;
+        let music = self.search_source(query, offset, true).await;
+        let videos = self.search_source(query, offset, false).await;
         let has_more = [&music, &videos]
             .into_iter()
             .any(|page| page.as_ref().is_ok_and(|page| page.has_more));

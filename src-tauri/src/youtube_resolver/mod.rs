@@ -4,6 +4,7 @@ pub(crate) mod android;
 pub mod artists;
 mod music_metadata;
 pub mod radio;
+pub(crate) mod scheduler;
 mod search;
 pub(crate) mod subscriptions;
 
@@ -92,6 +93,7 @@ impl Tools {
 #[derive(Clone)]
 pub struct YoutubeResolver {
     pub(crate) tasks: crate::tasks::Tasks,
+    pub(crate) scheduler: scheduler::Scheduler,
     tools: Tools,
     metadata: Arc<MusicMetadata>,
 }
@@ -102,7 +104,16 @@ impl YoutubeResolver {
             tools,
             metadata: Arc::new(MusicMetadata::default()),
             tasks: Default::default(),
+            scheduler: Default::default(),
         }
+    }
+
+    pub(crate) async fn youtube(
+        &self,
+        kind: &'static str,
+        priority: scheduler::Priority,
+    ) -> scheduler::Permit {
+        self.scheduler.acquire(&self.tasks, kind, priority).await
     }
 
     #[cfg(test)]
@@ -191,18 +202,36 @@ impl YoutubeResolver {
         probe: bool,
     ) -> Result<(Provider, StreamInfo), String> {
         video_url(id)?;
-        race_providers(excluded, |provider| async move {
-            crate::diagnostics::measured(provider.name(), "resolve", async {
-                let mut stream = match provider {
-                    Provider::YtDlp => self.resolve_primary(id).await?,
-                    Provider::Newpipe => parse_stream(&self.bridge("resolve", &[id]).await?)?,
-                };
-                if probe {
-                    probe_stream(&mut stream).await?;
-                }
-                Ok(stream)
-            })
-            .await
+        let _permit = self.scheduler.playback(&self.tasks).await;
+        race_providers(excluded, |provider| {
+            self.resolve_provider(id, provider, probe)
+        })
+        .await
+    }
+
+    pub(crate) async fn resolve_background(
+        &self,
+        id: &str,
+    ) -> Result<(Provider, StreamInfo), String> {
+        video_url(id)?;
+        fallback(None, |provider| self.resolve_provider(id, provider, true)).await
+    }
+
+    async fn resolve_provider(
+        &self,
+        id: &str,
+        provider: Provider,
+        probe: bool,
+    ) -> Result<StreamInfo, String> {
+        crate::diagnostics::measured(provider.name(), "resolve", async {
+            let mut stream = match provider {
+                Provider::YtDlp => self.resolve_primary(id).await?,
+                Provider::Newpipe => parse_stream(&self.bridge("resolve", &[id]).await?)?,
+            };
+            if probe {
+                probe_stream(&mut stream).await?;
+            }
+            Ok(stream)
         })
         .await
     }
@@ -266,6 +295,9 @@ impl YoutubeResolver {
 
     pub(crate) async fn video_text(&self, id: &str) -> Result<VideoText, String> {
         let url = video_url(id)?;
+        let _permit = self
+            .youtube("youtube.video_text", scheduler::Priority::Automatic)
+            .await;
         if cfg!(target_os = "android") {
             return parse_video_text(&self.bridge("video-text", &[id]).await?, id);
         }
@@ -417,6 +449,7 @@ where
         }
         match operation(provider).await {
             Ok(value) => return Ok((provider, value)),
+            Err(error) if terminal_video_error(&error) => return Err(error),
             Err(error) => errors.push(format!(
                 "{provider:?}: {}",
                 error.chars().take(1000).collect::<String>()

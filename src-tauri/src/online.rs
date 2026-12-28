@@ -70,10 +70,19 @@ pub async fn online_radio(
     catalogue: tauri::State<'_, Catalogue>,
     youtube_id: String,
     continuation: Option<String>,
+    upcoming: Option<bool>,
 ) -> Result<RadioPage, String> {
+    use crate::youtube_resolver::scheduler::Priority;
+    let priority = if upcoming.unwrap_or(false) {
+        Priority::Upcoming
+    } else {
+        Priority::Automatic
+    };
+    let permit = resolver.youtube("youtube.radio", priority).await;
     let mut page = resolver
         .radio_page(&youtube_id, continuation.as_deref())
         .await?;
+    drop(permit);
     page.tracks = with_saved_tracks(&catalogue, page.tracks).await?;
     Ok(page)
 }

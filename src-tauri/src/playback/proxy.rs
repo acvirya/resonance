@@ -38,13 +38,22 @@ pub struct StreamProxy {
     port: u16,
     targets: Arc<Mutex<HashMap<String, Target>>>,
     client: reqwest::Client,
+    resolver: crate::youtube_resolver::YoutubeResolver,
 }
 impl StreamProxy {
     pub fn start() -> Result<Self, String> {
+        Self::with_resolver(crate::youtube_resolver::YoutubeResolver::new(
+            Default::default(),
+        ))
+    }
+    pub(super) fn with_resolver(
+        resolver: crate::youtube_resolver::YoutubeResolver,
+    ) -> Result<Self, String> {
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let proxy = Self {
+            resolver,
             port: listener.local_addr().map_err(|e| e.to_string())?.port(),
             targets: Arc::default(),
             client: reqwest::Client::builder()
@@ -69,6 +78,15 @@ impl StreamProxy {
         });
         Ok(proxy)
     }
+    // The decoder owns the response body. Release the exclusive request slot at headers.
+    async fn send_playback(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> reqwest::Result<reqwest::Response> {
+        let _permit = self.resolver.scheduler.playback(&self.resolver.tasks).await;
+        request.send().await
+    }
+
     pub fn register(&self, info: StreamInfo) -> Result<String, String> {
         self.register_target(info, None, None)
     }
@@ -137,7 +155,7 @@ impl StreamProxy {
             .get(token)
             .cloned()
             .ok_or("Audio stream cancelled")?;
-        if target.local.is_some() {
+        if target.local.is_some() || target.prefix.is_some() {
             return Ok(());
         }
         let mut request = self
@@ -147,6 +165,18 @@ impl StreamProxy {
         for (key, value) in &target.headers {
             request = request.header(key, value);
         }
+        if let Some((cache, id)) = &target.cache
+            && cache.lookup(id, None).await.is_some()
+        {
+            return Ok(());
+        }
+        let _permit = self
+            .resolver
+            .youtube(
+                "youtube.prebuffer",
+                crate::youtube_resolver::scheduler::Priority::Upcoming,
+            )
+            .await;
         let mut response = request
             .header("range", format!("bytes=0-{}", PREPARE_BYTES - 1))
             .send()
@@ -236,7 +266,7 @@ async fn stream(
     if let Some(range) = headers.get("range") {
         request = request.header("range", range);
     }
-    let response = match request.send().await {
+    let response = match proxy.send_playback(request).await {
         Ok(response) => response,
         Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
     };
@@ -305,9 +335,8 @@ async fn prepared_response(
         for (key, value) in &target.headers {
             request = request.header(key, value);
         }
-        let response = request
-            .header("range", format!("bytes={split}-{end}"))
-            .send()
+        let response = proxy
+            .send_playback(request.header("range", format!("bytes={split}-{end}")))
             .await
             .ok()?;
         let expected = format!("bytes {split}-{end}/{}", prefix.total);
@@ -525,6 +554,7 @@ mod tests {
         assert_eq!(short.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(short.bytes().await.unwrap().as_ref(), &[42u8; 10]);
         assert_eq!(ranges.lock().unwrap().len(), 1);
+        assert_eq!(proxy.resolver.scheduler.playback_count(), 0);
         let played = client
             .get(&url)
             .header("range", "bytes=0-")
@@ -643,6 +673,7 @@ mod tests {
             416
         );
         assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert_eq!(proxy.resolver.scheduler.playback_count(), 1);
     }
     #[tokio::test]
     async fn proxies_audio_ranges_and_extractor_headers_and_rejects_unknown_tokens() {

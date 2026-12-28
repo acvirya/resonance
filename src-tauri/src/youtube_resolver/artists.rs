@@ -97,10 +97,11 @@ impl YoutubeResolver {
                 None => Ok(None),
             }
         };
-        let (music, channels) = tokio::join!(
-            search(cursor.music_offset, ArtistSource::YoutubeMusic),
-            search(cursor.channels_offset, ArtistSource::Youtube),
-        );
+        let _permit = self
+            .youtube("youtube.artists", super::scheduler::Priority::Interactive)
+            .await;
+        let music = search(cursor.music_offset, ArtistSource::YoutubeMusic).await;
+        let channels = search(cursor.channels_offset, ArtistSource::Youtube).await;
         if !matches!(&music, Ok(Some(_))) && !matches!(&channels, Ok(Some(_))) {
             let errors = [("YouTube Music", music.err()), ("YouTube", channels.err())];
             return Err(errors
@@ -164,6 +165,12 @@ impl YoutubeResolver {
         if offset > MAX_OFFSET || !offset.is_multiple_of(PAGE_SIZE) {
             return Err("Invalid artist catalogue page".into());
         }
+        let _permit = self
+            .youtube(
+                "youtube.artist_tracks",
+                super::scheduler::Priority::Interactive,
+            )
+            .await;
         let catalogue = |source| async move {
             match source {
                 ArtistSource::Youtube => self.channel_videos(id, offset).await,
@@ -205,6 +212,12 @@ impl YoutubeResolver {
             return Err("Invalid artist search page".into());
         }
         let query = search_query(query)?;
+        let _permit = self
+            .youtube(
+                "youtube.artist_search",
+                super::scheduler::Priority::Interactive,
+            )
+            .await;
         if let Some(mode) = mode {
             return self.artist_search_page(id, query, offset, mode).await;
         }
