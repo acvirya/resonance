@@ -793,6 +793,17 @@ fn pending_events_retry_and_recover_open_session_exactly_once() {
     assert_eq!(recovered[0].payload["reason"], "interrupted");
     assert_eq!(recovered[0].payload["endPositionMs"], 6789);
     assert_eq!(recovered[0].payload["playedMs"], 5789);
+
+    let peer_root = tempfile::tempdir().unwrap();
+    Catalogue::new(peer_root.path()).unwrap();
+    let peer = EventLog::new(peer_root.path()).unwrap();
+    let (cutoff, mut through) = log.prepare_transfer("account").unwrap();
+    while let Some(batch) = log.pending_events(through, cutoff).unwrap() {
+        peer.import_events("account", &batch.name, &batch.body, cutoff).unwrap();
+        through = batch.through;
+    }
+    assert_eq!(peer.actions(None).unwrap().len(), 2);
+    assert!(!payload::valid("playback_end", &recovered[0].payload));
 }
 
 #[test]

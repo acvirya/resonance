@@ -48,6 +48,19 @@ fn fields(payload: &Map<String, Value>, rules: &[Rule<'_>]) -> bool {
 }
 
 pub(super) fn valid(kind: &str, value: &Value) -> bool {
+    validate(kind, value, false)
+}
+
+pub(super) fn valid_recovery(event: &super::Event) -> bool {
+    event.event_type == "playback_end"
+        && event.origin == "automatic"
+        && event.payload["playbackSessionId"]
+            .as_str()
+            .is_some_and(|session| event.event_id == format!("recovered-{session}"))
+        && validate(&event.event_type, &event.payload, true)
+}
+
+fn validate(kind: &str, value: &Value, recovery: bool) -> bool {
     use Field::*;
     let Some(payload) = value.as_object() else {
         return false;
@@ -75,6 +88,16 @@ pub(super) fn valid(kind: &str, value: &Value) -> bool {
                         "retry",
                     ]),
                 ),
+            ],
+        ),
+        "playback_end" if recovery => (
+            &track,
+            &[
+                ("playbackSessionId", Id),
+                ("endPositionMs", Integer),
+                ("playedMs", Integer),
+                ("reason", Choice(&["interrupted", "renderer_restarted", "app_closed"])),
+                ("positionEstimated", Boolean),
             ],
         ),
         "playback_end" => (
@@ -146,6 +169,7 @@ pub(super) fn valid(kind: &str, value: &Value) -> bool {
         _ => false,
     };
     valid_intent
+        && (!recovery || payload.get("positionEstimated") == Some(&Value::Bool(true)))
         && payload.len() == 1 + identity.len() + specific.len() + usize::from(intent.is_some())
         && fields(payload, &[("queueId", Id)])
         && fields(payload, identity)

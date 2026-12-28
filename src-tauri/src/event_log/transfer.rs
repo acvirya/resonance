@@ -92,7 +92,7 @@ fn valid_event(event: &Event) -> bool {
                 && data["youtubeId"].as_str().is_some_and(|id| !id.is_empty())
                 && (!playlist || data["playlistId"].as_str().is_some_and(|id| !id.is_empty()))
         }
-        _ => payload::valid(&event.event_type, data),
+        _ => payload::valid(&event.event_type, data) || payload::valid_recovery(event),
     }
 }
 
@@ -145,15 +145,20 @@ impl EventLog {
         let mut query = db.prepare("SELECT e.sequence,e.event_id,e.action_id,e.event_type,e.origin,e.occurred_at,e.payload,e.schema_version,a.label,a.origin
             FROM events e JOIN actions a ON a.action_id=e.action_id
             WHERE e.sequence>?1 AND e.occurred_at>=?2 AND NOT EXISTS(SELECT 1 FROM event_sources s WHERE s.event_id=e.event_id)
-            ORDER BY e.sequence LIMIT 512").map_err(err)?;
+            ORDER BY e.sequence").map_err(err)?;
         let mut rows = query.query(params![after, cutoff]).map_err(err)?;
         let mut bytes = 128;
-        while let Some(row) = rows.next().map_err(err)? {
+        while batch.records.len() < 512 {
+            let Some(row) = rows.next().map_err(err)? else { break };
             let record = Record {
                 event: read_event(row).map_err(err)?,
                 label: row.get(8).map_err(err)?,
                 action_origin: row.get(9).map_err(err)?,
             };
+            // Legacy records can remain in local history without blocking newer batches.
+            if record.event.schema_version != 1 || !valid_event(&record.event) {
+                continue;
+            }
             // Keep batches within a UTC day so old history can expire independently.
             if batch.records.first().is_some_and(|first| {
                 first.event.occurred_at / 86400000 != record.event.occurred_at / 86400000
