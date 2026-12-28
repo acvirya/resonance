@@ -13,16 +13,21 @@ it('waits for the catalogue listener before starting automatic sync', async () =
   const registration = Promise.withResolvers<() => void>();
   vi.mocked(listen).mockReturnValueOnce(registration.promise);
   vi.mocked(invoke).mockResolvedValue({ enabled: true, busy: false });
+  vi.useFakeTimers();
   const disconnect = catalogueSync.connect();
   try {
     window.dispatchEvent(new Event('focus'));
     expect(invoke).not.toHaveBeenCalled();
     registration.resolve(vi.fn<() => void>());
     await registration.promise;
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(invoke).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     expect(invoke).toHaveBeenCalledWith('catalogue_sync_run', { automatic: true });
     await catalogueSync.run();
   } finally {
     disconnect();
+    vi.useRealTimers();
   }
 });
 
