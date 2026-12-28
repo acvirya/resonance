@@ -4,6 +4,28 @@ use rusqlite::{Connection, TransactionBehavior};
 
 pub(super) const VERSION: i64 = 7;
 
+fn archive_mixed_history(db: &Connection) -> Result<()> {
+    // v6 counters cannot distinguish local plays from peer contributions. Preserve
+    // the original database, including the WAL, before resetting those projections.
+    let Some(path) = db.path().filter(|path| !path.is_empty()) else {
+        return Ok(());
+    };
+    let folder = std::path::Path::new(path).parent().ok_or("Missing history directory")?;
+    let temp = tempfile::NamedTempFile::new_in(folder).map_err(err)?;
+    db.execute("VACUUM INTO ?1", [temp.path().to_string_lossy().as_ref()]).map_err(err)?;
+    let snapshot = Connection::open_with_flags(temp.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(err)?;
+    let status: String = snapshot.query_row("PRAGMA integrity_check", [], |row| row.get(0)).map_err(err)?;
+    if status != "ok" {
+        return Err("Pre-migration listening history backup failed verification".into());
+    }
+    drop(snapshot);
+    temp.as_file().sync_all().map_err(err)?;
+    let name = format!("events-v6-{}.backup.db", uuid::Uuid::new_v4());
+    temp.persist_noclobber(folder.join(name)).map_err(err)?;
+    Ok(())
+}
+
 pub(super) fn migrate(db: &mut Connection) -> Result<()> {
     let version: i64 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -19,6 +41,9 @@ pub(super) fn migrate(db: &mut Connection) -> Result<()> {
             .map_err(err)?;
     }
     db.pragma_update(None, "journal_mode", "WAL").map_err(err)?;
+    if version == 6 {
+        archive_mixed_history(db)?;
+    }
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -150,7 +175,8 @@ mod tests {
 
     #[test]
     fn resets_legacy_history_once_and_keeps_new_plays() {
-        let mut db = Connection::open_in_memory().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let mut db = Connection::open(folder.path().join("events.db")).unwrap();
         migrate(&mut db).unwrap();
         db.execute_batch("INSERT INTO track_stats_lifetime VALUES('id',1,100,0,0,0,0,0,10);
             INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload) VALUES('id','a','playback_start','user',1,'{}');
@@ -158,6 +184,11 @@ mod tests {
         let original = super::super::transfer::identity(&db).unwrap();
         migrate(&mut db).unwrap();
         assert_ne!(original, super::super::transfer::identity(&db).unwrap());
+        let archive = std::fs::read_dir(folder.path()).unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.to_string_lossy().ends_with(".backup.db")).unwrap();
+        let snapshot = Connection::open(archive).unwrap();
+        assert_eq!(snapshot.query_row("SELECT event_id FROM events", [], |row| row.get::<_, String>(0)).unwrap(), "id");
         for table in ["events", "track_stats_lifetime"] {
             assert_eq!(
                 db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
