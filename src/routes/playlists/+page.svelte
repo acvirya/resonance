@@ -32,7 +32,7 @@
 </script>
 
 <div class="page-content">
-  <PageHeader title="Playlists">
+  <PageHeader back="Library" title="Playlists">
     <SearchField
       bind:value={view.search}
       label="Search playlists"

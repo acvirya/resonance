@@ -79,7 +79,7 @@
 {/snippet}
 
 <div class={embedded ? 'min-w-0 space-y-4' : 'page-content'}>
-  {#if !embedded}<PageHeader {title}>{@render search()}</PageHeader>{/if}
+  {#if !embedded}<PageHeader back="Library" {title}>{@render search()}</PageHeader>{/if}
   <TrackTable source={collection} resetKey={resultKey} controls={embedded ? search : undefined}
     sorting={sortable ? {
       field, order,

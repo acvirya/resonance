@@ -1,8 +1,11 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  let { title, leading, trailing, children }: {
+  import { ArrowLeft } from 'lucide-svelte';
+
+  let { title, back, leading, trailing, children }: {
     title: string;
+    back?: 'Library' | 'Settings';
     leading?: Snippet;
     trailing?: Snippet;
     children?: Snippet;
@@ -33,6 +36,11 @@
   use:measure
 >
   <div class="flex min-h-8 min-w-0 items-center gap-2">
+    {#if back}
+      <a href={back === 'Library' ? '/library' : '/settings'} class="icon-button size-8 shrink-0" aria-label={"Back to " + back}>
+        <ArrowLeft class="size-4" aria-hidden="true" />
+      </a>
+    {/if}
     {@render leading?.()}
     <h2 class="page-heading min-w-0 flex-1 truncate" {title}>{title}</h2>
     {@render trailing?.()}

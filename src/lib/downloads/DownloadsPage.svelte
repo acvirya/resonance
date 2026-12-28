@@ -55,7 +55,7 @@
 </script>
 
 <div class="page-content">
-  <PageHeader title="Downloads">
+  <PageHeader back="Library" title="Downloads">
     <div role="tablist" aria-label="Downloads views" class="flex flex-wrap gap-2">
       {#each tabs as item}
         <button

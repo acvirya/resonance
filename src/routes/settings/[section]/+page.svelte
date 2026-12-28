@@ -1,6 +1,5 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { ArrowLeft } from 'lucide-svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { isTauri, invoke } from '@tauri-apps/api/core';
   import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
@@ -25,13 +24,7 @@
 </script>
 
 <div class="page-content">
-  <PageHeader title={section?.name ?? 'Settings'}>
-    {#snippet leading()}
-      <a href="/settings" class="icon-button size-8 shrink-0" aria-label="Back to Settings">
-        <ArrowLeft class="size-4" aria-hidden="true" />
-      </a>
-    {/snippet}
-  </PageHeader>
+  <PageHeader title={section?.name ?? 'Settings'} back="Settings" />
   {#if section?.id === 'general'}
     <GeneralSettings />
   {:else if section?.id === 'about'}
