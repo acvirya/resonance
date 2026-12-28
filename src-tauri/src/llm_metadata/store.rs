@@ -803,7 +803,8 @@ const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_
     FROM metadata_jobs m JOIN tracks t USING(youtube_id)
     WHERE m.youtube_id=coalesce(
         (SELECT job.youtube_id FROM metadata_jobs job JOIN tracks member USING(youtube_id)
-         WHERE ?4 AND job.status='submitted' AND job.due<=?1 AND member.in_library=1
+         WHERE ?4 AND job.status='submitted' AND job.due<=?1
+           AND (member.in_library=1 OR job.discard_result=1)
          ORDER BY job.manual DESC,job.due,job.created,job.youtube_id LIMIT 1),
         (SELECT job.youtube_id FROM metadata_jobs job JOIN tracks member USING(youtube_id)
          WHERE ?5 AND job.status='queued' AND job.due<=?1 AND member.in_library=1

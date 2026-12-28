@@ -48,5 +48,10 @@ END;
 CREATE TRIGGER metadata_member_remove AFTER UPDATE OF in_library ON tracks
 WHEN OLD.in_library=1 AND NEW.in_library=0
 BEGIN
-    DELETE FROM metadata_jobs WHERE youtube_id=OLD.youtube_id;
+    -- A paid batch may still be awaiting its first response or its final usage.
+    UPDATE metadata_jobs SET discard_result=1
+    WHERE youtube_id=OLD.youtube_id AND status IN ('running','submitted')
+        AND batch_configuration IS NOT NULL;
+    DELETE FROM metadata_jobs WHERE youtube_id=OLD.youtube_id
+        AND (batch_configuration IS NULL OR status NOT IN ('running','submitted'));
 END;

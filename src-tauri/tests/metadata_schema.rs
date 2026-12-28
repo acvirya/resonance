@@ -106,7 +106,7 @@ fn schema_upgrade_removes_legacy_metadata_and_old_undo_cannot_restore_it() {
     assert_eq!(
         sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        19
+        20
     );
     assert_eq!(
         sql.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
@@ -214,6 +214,7 @@ fn batch_schema_upgrade_preserves_post_reset_metadata_jobs_and_usage() {
     let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
     sql.execute_batch(r#"
         DROP TRIGGER metadata_complete_update;
+        DROP TRIGGER metadata_member_remove;
         ALTER TABLE metadata_jobs DROP COLUMN batch_id;
         ALTER TABLE metadata_jobs DROP COLUMN batch_configuration;
         CREATE TRIGGER metadata_complete_update AFTER UPDATE OF json,title,artist ON tracks

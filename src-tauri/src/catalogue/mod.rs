@@ -225,6 +225,7 @@ impl Catalogue {
         crate::audio_features::install(&mut db)?;
         crate::event_log::install(&mut db)?;
         crate::catalogue_sync::install(&mut db)?;
+        crate::persistence::migrate_batch_recovery(&mut db)?;
         catalogue.storage.recover_on_startup()?;
         Ok(catalogue)
     }
