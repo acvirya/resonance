@@ -52,7 +52,8 @@ it('focuses the editor, traps keyboard focus and dismisses on Escape', async () 
   };
   render(TagEditor);
   const title = screen.getByLabelText('Title');
-  expect(title).toHaveFocus();
+  expect(title).not.toHaveFocus();
+  expect(screen.getByRole('dialog')).toHaveFocus();
   const close = screen.getByRole('button', { name: 'Close dialog' });
   close.focus();
   await fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
