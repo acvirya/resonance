@@ -41,7 +41,7 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-medium">#{task.id} {task.kind.replaceAll('_', ' ')}</span>
             <span class="capitalize" class:text-red-300={task.state === 'failed'}>
-              {task.state}{task.percent == null ? '' : ' ? ' + Math.round(task.percent) + '%'}
+              {task.state}{task.percent == null ? '' : ' · ' + Math.round(task.percent) + '%'}
             </span>
           </div>
           <div class="flex flex-wrap gap-x-3 text-zinc-400">
@@ -50,7 +50,7 @@
             <span>{task.elapsedMs} ms elapsed</span>
             <span>{task.waitMs} ms waiting</span>
             {#if task.reason || task.lastWait}
-              <span>{task.reason ? 'Waiting for' : 'Last wait'} ? {(task.reason ?? task.lastWait)?.replaceAll('_', ' ')}</span>
+              <span>{task.reason ? 'Waiting for' : 'Last wait'} · {(task.reason ?? task.lastWait)?.replaceAll('_', ' ')}</span>
             {/if}
           </div>
         </li>
