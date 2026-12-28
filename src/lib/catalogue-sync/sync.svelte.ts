@@ -84,12 +84,12 @@ class CatalogueSync {
       refresh = refresh.then(async () => {
         if (disposed) return;
         const refreshDownloads = async () => {
-          await refreshCatalogue();
+          await refreshCatalogue().catch(report);
           if (disposed) return;
           const { downloads } = await import('$lib/downloads/downloads.svelte');
           await downloads.refreshAutomaticMembership();
         };
-        await Promise.all([refreshDownloads(), undo.refresh()]);
+        await Promise.all([refreshDownloads().catch(report), undo.refresh().catch(report)]);
       }).catch(report);
     });
     let listening = false;

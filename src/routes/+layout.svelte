@@ -140,7 +140,7 @@
         .catch((error) => recordError('Metadata catalogue refresh', error));
     }) : undefined;
     void metadataListener?.catch((error) => recordError('Metadata catalogue refresh', error));
-    const releaseCatalogueSync = catalogueSync.connect();
+    let releaseCatalogueSync: (() => void) | undefined;
     const releaseConnectivity = connectivity.connect();
     let releaseHomeDiscovery: (() => void) | undefined;
     const releaseDownloadsConnectivity = downloads.connectConnectivity();
@@ -171,6 +171,7 @@
     });
     void Promise.all([restoreApplicationData(), afterPaint]).then(() => {
       if (disposed) return;
+      releaseCatalogueSync = catalogueSync.connect();
       clearTimeout(wakeTimer);
       cancelAnimationFrame(frame);
       wakeTimer = setTimeout(() => {
@@ -198,7 +199,7 @@
         recordError('Android navigation', error));
       releaseErrors();
       void metadataListener?.then((unlisten) => unlisten(), () => {});
-      releaseCatalogueSync();
+      releaseCatalogueSync?.();
       releasePlayback();
       releaseRadio();
       releasePreparation();
