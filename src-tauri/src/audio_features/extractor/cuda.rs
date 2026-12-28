@@ -98,6 +98,48 @@ fn load_from(program_files: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn select_runtime(primary: PathBuf, ffmpeg: &Path) -> PathBuf {
+    let Some(directory) = ffmpeg.parent().filter(|path| path.is_absolute()) else {
+        return primary;
+    };
+    let directory = directory.join("directml");
+    if !directory.is_dir() || cuda_available() {
+        return primary;
+    }
+    let libraries = [
+        (
+            "onnxruntime.dll",
+            "f5131591edac6b0a8090d0e329040a49319d7a689cb5b465235fbf7030fa8027",
+        ),
+        (
+            "onnxruntime_providers_shared.dll",
+            "3b27e1417d12b73a6a34d80414c083e359e092d2f0ce572d7e67be8cdbe9e825",
+        ),
+        (
+            "DirectML.dll",
+            "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1",
+        ),
+    ];
+    if libraries
+        .iter()
+        .any(|(file, hash)| super::verify_library(&directory.join(file), hash).is_err())
+        || preload(&directory, &["DirectML.dll"]).is_err()
+    {
+        return primary;
+    }
+    directory.join("onnxruntime.dll")
+}
+
+fn cuda_available() -> bool {
+    load().is_ok()
+        && ["cublasLt64_12.dll", "cudnn64_9.dll"].iter().all(|name| {
+            let wide = name.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+            // Inspect modules already loaded from the trusted toolkit directories.
+            !unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(wide.as_ptr()) }
+                .is_null()
+        })
+}
+
 pub(super) fn load() -> Result<()> {
     static LOADED: OnceLock<Result<()>> = OnceLock::new();
     LOADED
@@ -131,6 +173,26 @@ mod tests {
     }
 
     #[test]
+    fn installed_directml_inference() {
+        let Some(root) = std::env::var_os("RESONANCE_TEST_MERT_PATH") else {
+            return;
+        };
+        let Some(tools) = std::env::var_os("RESONANCE_TEST_DIRECTML_TOOLS") else {
+            return;
+        };
+        let model = super::super::Model::open(
+            Path::new(&root),
+            super::super::ModelConfig {
+                prefer_gpu: true,
+                threads: 4,
+            },
+            &Path::new(&tools).join("ffmpeg.exe"),
+        )
+        .unwrap();
+        assert_eq!(model.backend(), "DirectML FP32", "{:?}", model.gpu_error);
+    }
+
+    #[test]
     fn installed_cuda_inference() {
         let Some(root) = std::env::var_os("RESONANCE_TEST_MERT_PATH") else {
             return;
@@ -153,6 +215,7 @@ mod tests {
                 prefer_gpu: true,
                 threads: 4,
             },
+            Path::new("ffmpeg"),
         )
         .unwrap();
         assert!(model.cuda, "{:?}", model.gpu_error);

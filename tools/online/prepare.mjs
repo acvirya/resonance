@@ -93,6 +93,9 @@ export async function prepare() {
   try {
     if ((await readFile(join(output, 'ready'), 'utf8')) === fingerprint) {
       for (const path of [
+        'directml/DirectML.dll',
+        'directml/onnxruntime.dll',
+        'directml/onnxruntime_providers_shared.dll',
         'yt-dlp.exe',
         'deno.exe',
         'ffmpeg.exe',
@@ -126,6 +129,20 @@ export async function prepare() {
       await mkdir(extracted, { recursive: true });
       const archive = join(cache, 'downloads', asset.name);
       validateEntries(await run('tar', ['-tf', archive]));
+      if (asset.name.endsWith('.nupkg')) {
+        const ort = asset.name === 'ort-dml.nupkg';
+        const files = ort
+          ? ['runtimes/win-x64/native/onnxruntime.dll', 'runtimes/win-x64/native/onnxruntime_providers_shared.dll', 'LICENSE', 'ThirdPartyNotices.txt']
+          : ['bin/x64-win/DirectML.dll', 'LICENSE.txt', 'LICENSE-CODE.txt', 'ThirdPartyNotices.txt'];
+        const directory = join(output, 'directml');
+        await mkdir(directory, { recursive: true });
+        await run('tar', ['-xf', archive, '-C', extracted, ...files]);
+        for (const file of files) {
+          const name = file.endsWith('.dll') ? file.split('/').pop() : asset.name + '-' + file;
+          await cp(join(extracted, file), join(directory, name));
+        }
+        continue;
+      }
       await run('tar', ['-xf', archive, '-C', extracted]);
       const entries = await readdir(extracted);
       if (asset.name === 'deno.zip')

@@ -95,7 +95,7 @@ struct ModelConfig {
 }
 
 impl Model {
-    fn open(root: &Path, config: ModelConfig) -> Result<Self> {
+    fn open(root: &Path, config: ModelConfig, ffmpeg: &Path) -> Result<Self> {
         let probe_file = root.join("probes.json");
         if hash(&probe_file)? != PROBE_HASH {
             return Err("MERT probe integrity check failed".into());
@@ -111,6 +111,12 @@ impl Model {
             &library,
             "415ec6dc86464ba88cb2172a34d795c6c1040652e7a97d66802ba4f12ef62feb",
         )?;
+        // ORT loads only one native runtime per process. Decide before the first
+        // session, even when the user initially requests CPU-only inference.
+        #[cfg(windows)]
+        let library = cuda::select_runtime(library, ffmpeg);
+        #[cfg(not(windows))]
+        let _ = ffmpeg;
         ort::init_from(&library).map_err(err)?.commit();
         let cpu = root.join("mert-fp32.onnx");
         if hash(&cpu)? != GRAPH_FP32_HASH {
@@ -888,7 +894,7 @@ impl Worker {
         if self.check_budget(settings, None)? {
             return Err(self.status().phase);
         }
-        let mut model = Model::open(&self.root, config)?;
+        let mut model = Model::open(&self.root, config, &self.ffmpeg)?;
         self.show_backend(&model, config);
         let backend = model.backend();
         let mut results = Benchmark {
@@ -1151,7 +1157,7 @@ impl Worker {
             .is_none_or(|(cached, _)| *cached != config)
         {
             *model_slot = None;
-            *model_slot = Some((config, Model::open(&self.root, config)?));
+            *model_slot = Some((config, Model::open(&self.root, config, &self.ffmpeg)?));
         }
         let model = &mut model_slot.as_mut().unwrap().1;
         self.show_backend(model, config);

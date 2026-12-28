@@ -44,3 +44,7 @@ The [yt-dlp release](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.26),
 [Temurin release](https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.21%2B9)
 correspond to the other bundled executables. Before publishing, check that the chosen source
 distribution covers the exact binary builds and all components that require corresponding source.
+
+The Windows analysis fallback includes Microsoft.ML.OnnxRuntime.DirectML 1.23.0
+and Microsoft.AI.DirectML 1.15.4. Their licenses and notices are in the directml
+resource directory. The build extracts only the Windows x64 runtime and notices.
