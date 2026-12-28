@@ -19,8 +19,12 @@ interface Snapshot {
 export class TaskStore {
   private snapshot = $state.raw<Snapshot>({ revision: -1, active: [] });
 
+  get active(): readonly Task[] {
+    return this.snapshot.active;
+  }
+
   isRunning(kind: string) {
-    return this.snapshot.active.some(task => task.kind === kind && task.state === 'running');
+    return this.active.some(task => task.kind === kind && task.state === 'running');
   }
 
   connect() {

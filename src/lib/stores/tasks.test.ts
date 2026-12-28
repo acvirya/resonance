@@ -25,3 +25,20 @@ it('reconciles task changes during a pending snapshot and ignores old notificati
   stop();
   expect(unlisten).toHaveBeenCalledOnce();
 });
+
+it('shows a paused transfer until the same task resumes', async () => {
+  vi.mocked(listen).mockResolvedValueOnce(vi.fn());
+  const task = { id: 1, kind: 'youtube.download', state: 'waiting', reason: 'higher_priority' };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ revision: 1, active: [task] })
+    .mockResolvedValueOnce({ revision: 2, active: [{ ...task, state: 'running', reason: null }] });
+  const store = new TaskStore();
+  const stop = store.connect();
+  await vi.waitFor(() => expect(store.active[0]?.reason).toBe('higher_priority'));
+  expect(store.isRunning(task.kind)).toBe(false);
+  const notify = vi.mocked(listen).mock.calls.at(-1)![1];
+  notify({ event: 'tasks-changed', id: 1, payload: 2 });
+  await vi.waitFor(() => expect(store.isRunning(task.kind)).toBe(true));
+  expect(store.active[0].reason).toBeNull();
+  stop();
+});

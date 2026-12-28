@@ -1,5 +1,6 @@
 <script lang="ts">
   import { toasts } from '$lib/stores/toasts.svelte';
+  import { tasks } from '$lib/stores/tasks.svelte';
   import { downloads } from './downloads.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { library } from '$lib/stores/library.svelte';
@@ -97,6 +98,11 @@
         >
           YouTube is unreachable. Downloads will retry up to three times with increasing delays.
         </p>{/if}
+      {#if tasks.active.some(task => task.kind === 'youtube.download' && task.reason === 'higher_priority')}
+        <p role="status" class="text-sm text-zinc-400">
+          Download paused for a higher-priority YouTube request. It will resume automatically.
+        </p>
+      {/if}
       {#if downloads.storagePaused}
         <p role="status" class="text-sm text-amber-300">
           Downloads are waiting for disk space. They will resume automatically when space is
