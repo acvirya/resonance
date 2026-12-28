@@ -55,7 +55,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     if (width < 768) await page.getByRole('button', { name: 'Open full player' }).click();
     await page.getByRole('button', { name: 'Toggle Queue' }).click();
     const dialog = page.getByRole('dialog', { name: 'Playing tracks', exact: true });
-    await expect(page.getByRole('searchbox', { name: 'Search queue' })).toBeFocused();
+    await expect(page.getByRole('searchbox', { name: 'Search queue' })).not.toBeFocused();
     await expect(dialog.getByRole('button', { name: 'Play Radio suggestion from Up Next' }))
       .toBeInViewport();
     await expect(page.getByRole('button', { name: 'Close Queue', exact: true })).toHaveCount(0);

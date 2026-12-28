@@ -54,7 +54,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await trigger.focus();
     await page.keyboard.press('ArrowRight');
     const picker = page.getByRole('menu', { name: 'Add to playlist', exact: true });
-    await expect(page.getByLabel('Search destination playlists')).toBeFocused();
+    await expect(page.getByLabel('Search destination playlists')).not.toBeFocused();
     const bounds = await picker.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
@@ -125,7 +125,7 @@ test('playlist picker follows hover until its trigger is explicitly clicked', as
   await expect(picker).toHaveCount(0);
 
   await trigger.click();
-  await expect(page.getByLabel('Search destination playlists')).toBeFocused();
+  await expect(page.getByLabel('Search destination playlists')).not.toBeFocused();
   await sibling.hover();
   await page.mouse.move(10, 70);
   await expect(picker).toBeVisible();

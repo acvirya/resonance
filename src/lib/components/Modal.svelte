@@ -26,7 +26,7 @@
   onMount(() => {
     const releaseBack = registerOverlayBack(dismiss);
     const previous = document.activeElement;
-    (dialog.querySelector<HTMLElement>('[data-initial-focus]') ?? dialog).focus();
+    (dialog.querySelector<HTMLElement>('[data-initial-focus]:not(input, textarea, select)') ?? dialog).focus({ preventScroll: true });
     return () => {
       releaseBack();
       if (previous instanceof HTMLElement && previous.isConnected)

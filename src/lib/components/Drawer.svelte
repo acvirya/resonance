@@ -31,13 +31,7 @@
   onMount(() => {
     const releaseBack = registerOverlayBack(dismiss);
     const previous = document.activeElement;
-    const preferred = surface.querySelector<HTMLElement>('[data-drawer-focus]');
-    const initialFocus = platform === 'mobile'
-      ? surface
-      : preferred?.getClientRects().length ? preferred : (focusableControls()[0] ?? surface);
-    initialFocus.focus({
-      preventScroll: true,
-    });
+    surface.focus({ preventScroll: true });
     return () => {
       releaseBack();
       contextMenu.closeWithin(surface);

@@ -15,7 +15,6 @@
         <label class="grid min-w-0 gap-1">
           <span class="text-sm text-zinc-200">{index === 0 ? 'Title' : `Title ${index + 1}`}</span>
           <input
-            data-initial-focus={index === 0 ? '' : undefined}
             class={control}
             maxlength="240"
             bind:value={title.name}

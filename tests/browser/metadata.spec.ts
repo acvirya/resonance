@@ -26,7 +26,7 @@ test('dismisses catalogue dialogs by their close button or backdrop without savi
     await page.getByRole('button', { name: 'Edit metadata', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Metadata' });
     const title = dialog.getByLabel('Title', { exact: true });
-    await expect(title).toBeFocused();
+    await expect(title).not.toBeFocused();
     await belowTitleBar();
     await expect(dialog).toBeVisible();
     await title.fill('Discard this title');

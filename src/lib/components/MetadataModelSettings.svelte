@@ -155,7 +155,7 @@
       modelSearch = '';
       visibleModels = 20;
       await tick();
-      chooser?.querySelector('input')?.focus();
+      chooser?.querySelector('button')?.focus({ preventScroll: true });
     }
   }
 

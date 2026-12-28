@@ -74,7 +74,7 @@
     onscrollcapture={() => contextMenu.closeIfAnchorMoved()}
   >
     <div bind:this={top} bind:clientHeight={topHeight} class="sticky top-0 z-30 bg-zinc-950 px-3 pt-3">
-      <SearchField bind:value={search} label="Search queue" placeholder="Search the queue…" drawerFocus />
+      <SearchField bind:value={search} label="Search queue" placeholder="Search the queue…" />
       {#if query}
         <p role="status" class="px-1 pt-2 text-xs text-zinc-500">
           {#if filtering || result?.query !== query}Searching…

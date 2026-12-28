@@ -183,7 +183,7 @@
       <PlaylistPicker
         tracks={selected.tracks}
         anchor={selected.anchor}
-        autofocus={selected.pinned}
+        focusMenu={selected.pinned}
         onback={back}
         onpointerenter={cancelPreviewClose}
         onpointerleave={leavePreview}

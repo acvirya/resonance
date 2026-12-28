@@ -189,7 +189,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     // The player stays mounted beneath the queue and is temporarily inert.
     await expect(footer).toHaveClass(/expanded/);
     await expect(footer.locator('..')).toHaveAttribute('inert', '');
-    await expect(page.getByRole('searchbox', { name: 'Search queue' })).toBeFocused();
+    await expect(page.getByRole('searchbox', { name: 'Search queue' })).not.toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Playing tracks' })).toHaveCount(0);
     await expect(dialog).toBeVisible();

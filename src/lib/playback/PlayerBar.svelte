@@ -158,7 +158,7 @@
       await tick();
     }
     if (queueDocked) {
-      document.querySelector<HTMLElement>('[data-queue-docked] input')?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>('[data-queue-docked] button')?.focus({ preventScroll: true });
     } else queue.toggleDrawer();
   }
 

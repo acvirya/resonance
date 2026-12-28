@@ -7,14 +7,14 @@
   let {
     tracks,
     anchor,
-    autofocus = true,
+    focusMenu = true,
     onback,
     onpointerenter,
     onpointerleave,
   }: {
     tracks: Track[];
     anchor: HTMLElement;
-    autofocus?: boolean;
+    focusMenu?: boolean;
     onback: () => void;
     onpointerenter: (event: PointerEvent) => void;
     onpointerleave: (event: PointerEvent) => void;
@@ -69,7 +69,7 @@
           ? parent.left - width - 4
           : Math.max(8, Math.min(parent.left, window.innerWidth - width - 8));
     y = Math.max(8, Math.min(rect.top, window.innerHeight - height - 8));
-    if (autofocus) panel.querySelector('input')?.focus({ preventScroll: true });
+    if (focusMenu) panel.focus({ preventScroll: true });
   });
   async function create() {
     if (saving) return;
@@ -80,7 +80,7 @@
       name = '';
       search = '';
       await tick();
-      panel.querySelector('input')?.focus({ preventScroll: true });
+      panel.focus({ preventScroll: true });
     } catch (error) {
       toasts.show(error);
     } finally {
