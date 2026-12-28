@@ -235,14 +235,14 @@ impl Downloads {
         let cover_url = metadata_snapshot
             .cover_url
             .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"));
-        let audio =
-            transfer::obtain_audio(storage, &self.resolver, &youtube_id, existing, |percent| {
-                progress("downloading", percent)
-            });
-        let transfer = async {
-            let (audio, cover) = tokio::join!(audio, artwork::fetch_artwork(&cover_url));
-            audio.map(|audio| (audio, cover.ok()))
-        };
+        let transfer = transfer::obtain_audio(
+            storage,
+            &self.resolver,
+            &youtube_id,
+            existing,
+            &cover_url,
+            |percent| progress("downloading", percent),
+        );
         let (audio, cover) = tokio::select! {
             result = tokio::time::timeout(Duration::from_secs(3600), transfer) =>
                 result.map_err(|_| "The download timed out")??,

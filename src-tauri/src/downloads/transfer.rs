@@ -17,6 +17,7 @@ use std::{
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use self::ranges::{RANGE_BYTES, RangeDownload};
+use crate::youtube_resolver::scheduler::{Permit, Priority};
 
 pub(super) struct Audio {
     pub(super) staging: Option<tempfile::NamedTempFile>,
@@ -30,25 +31,53 @@ pub(super) async fn obtain_audio(
     resolver: &YoutubeResolver,
     youtube_id: &str,
     existing: Option<(Asset, PathBuf)>,
+    cover_url: &str,
     progress: impl Fn(Option<f64>),
-) -> Result<Audio, String> {
+) -> Result<(Audio, Option<Vec<u8>>), String> {
     // Promote a complete cache object in place, even if caching has since been disabled.
-    if let Some((asset, path)) = existing {
-        return Ok(Audio {
+    let (audio, permit) = if let Some((asset, path)) = existing {
+        let audio = Audio {
             staging: None,
             path,
             extension: asset.extension,
             mime: asset.content_type,
-        });
-    }
-    let (_, stream) = resolver
-        .resolve_with_provider(youtube_id, None, true)
-        .await?;
+        };
+        if asset.cover.is_some() {
+            return Ok((audio, None));
+        }
+        (
+            audio,
+            resolver
+                .youtube("youtube.artwork", Priority::Automatic)
+                .await,
+        )
+    } else {
+        let permit = resolver
+            .youtube("youtube.download", Priority::Automatic)
+            .await;
+        let audio = fetch_audio(storage, resolver, youtube_id, &permit, progress, None).await?;
+        (audio, permit)
+    };
+    permit.checkpoint().await;
+    let cover = super::artwork::fetch_artwork(cover_url).await.ok();
+    Ok((audio, cover))
+}
+
+async fn fetch_audio(
+    storage: &MediaStorage,
+    resolver: &YoutubeResolver,
+    youtube_id: &str,
+    permit: &Permit,
+    progress: impl Fn(Option<f64>),
+    limit: Option<u64>,
+) -> Result<Audio, String> {
+    let (_, stream) = resolver.resolve_background(youtube_id).await?;
+    permit.checkpoint().await;
     let client = Client::builder()
         .redirect(stream_redirect_policy())
         .build()
         .map_err(|e| e.to_string())?;
-    download_audio(storage, &client, &stream, progress).await
+    download_with_limit(storage, &client, &stream, progress, limit, Some(permit)).await
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -57,19 +86,24 @@ pub(super) async fn obtain_analysis_audio(
     resolver: &YoutubeResolver,
     youtube_id: &str,
 ) -> Result<Audio, String> {
-    let (_, stream) = resolver
-        .resolve_with_provider(youtube_id, None, true)
-        .await?;
-    let client = Client::builder()
-        .redirect(stream_redirect_policy())
-        .build()
-        .map_err(|e| e.to_string())?;
-    download_with_limit(storage, &client, &stream, |_| {}, Some(256 * 1024 * 1024)).await
+    let permit = resolver
+        .youtube("youtube.analysis_audio", Priority::Automatic)
+        .await;
+    fetch_audio(
+        storage,
+        resolver,
+        youtube_id,
+        &permit,
+        |_| {},
+        Some(256 * 1024 * 1024),
+    )
+    .await
 }
 
 struct AudioRequests<'a> {
     client: &'a Client,
     stream: &'a StreamInfo,
+    permit: Option<&'a Permit>,
 }
 
 impl AudioRequests<'_> {
@@ -136,13 +170,14 @@ fn full_audio_size(response: &Response) -> Result<Option<u64>, String> {
     }
 }
 
+#[cfg(test)]
 async fn download_audio(
     storage: &MediaStorage,
     client: &Client,
     stream: &StreamInfo,
     progress: impl Fn(Option<f64>),
 ) -> Result<Audio, String> {
-    download_with_limit(storage, client, stream, progress, None).await
+    download_with_limit(storage, client, stream, progress, None, None).await
 }
 
 async fn download_with_limit(
@@ -151,8 +186,13 @@ async fn download_with_limit(
     stream: &StreamInfo,
     progress: impl Fn(Option<f64>),
     limit: Option<u64>,
+    permit: Option<&Permit>,
 ) -> Result<Audio, String> {
-    let requests = AudioRequests { client, stream };
+    let requests = AudioRequests {
+        client,
+        stream,
+        permit,
+    };
     // An open-ended range can still be paced by the CDN for long recordings.
     let response = requests
         .get(&stream.url)
@@ -186,6 +226,9 @@ async fn download_with_limit(
         Ok(size) => (response, size),
         Err(_) if can_retry_range(response.status()) => {
             drop(response);
+            if let Some(permit) = requests.permit {
+                permit.checkpoint().await;
+            }
             request_audio(&requests).await?
         }
         Err(error) => return Err(error),
@@ -284,6 +327,9 @@ async fn write_audio(
         let Some(ranges) = ranges.as_ref().filter(|r| written < r.total()) else {
             break;
         };
+        if let Some(permit) = requests.permit {
+            permit.checkpoint().await;
+        }
         response = ranges.request(requests, written).await?;
         match response.status() {
             StatusCode::PARTIAL_CONTENT if ranges.matches(&response, written) => (),
@@ -432,6 +478,7 @@ mod tests {
             .await;
             let requests = AudioRequests {
                 client: &Client::new(),
+                permit: None,
                 stream: &stream,
             };
             let (response, size) = request_audio(&requests).await.unwrap();
@@ -455,6 +502,7 @@ mod tests {
         })
         .await;
         let requests = AudioRequests {
+            permit: None,
             client: &Client::new(),
             stream: &stream,
         };
@@ -496,7 +544,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn writes_consecutive_ranges_with_the_same_validator_and_a_short_final_part() {
+    async fn yields_to_search_then_resumes_validated_ranges_without_repeating_bytes() {
         use reqwest::header::{DATE, LAST_MODIFIED};
         const MODIFIED: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
         const TOTAL: u64 = 2 * RANGE_BYTES + 3;
@@ -525,9 +573,31 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let catalogue = Catalogue::new(root.path()).unwrap();
-        let audio = download_audio(catalogue.storage(), &Client::new(), &stream, |_| {})
-            .await
-            .unwrap();
+        let resolver = YoutubeResolver::new(Default::default());
+        let permit = resolver.youtube("download", Priority::Automatic).await;
+        let mut search = Box::pin(resolver.youtube("search", Priority::Interactive));
+        assert!(futures_util::poll!(&mut search).is_pending());
+        let client = Client::new();
+        let transfer = download_with_limit(
+            catalogue.storage(),
+            &client,
+            &stream,
+            |_| {},
+            None,
+            Some(&permit),
+        );
+        let interrupt = async {
+            let _search = search.await;
+            assert_eq!(count.load(Ordering::Relaxed), 1);
+            tokio::task::yield_now().await;
+            assert_eq!(count.load(Ordering::Relaxed), 1);
+        };
+        let (audio, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(transfer, interrupt)
+        })
+        .await
+        .unwrap();
+        let audio = audio.unwrap();
         assert_eq!(count.load(Ordering::Relaxed), 3);
         let bytes = std::fs::read(audio.path).unwrap();
         assert_eq!(bytes.len() as u64, TOTAL);
