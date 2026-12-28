@@ -9,11 +9,26 @@ use reqwest::{
 };
 use std::time::Duration;
 
-pub(super) const RANGE_BYTES: u64 = 4 * 1024 * 1024;
+pub(super) const RANGE_BYTES: u64 = 256 * 1024;
+const MAX_RANGE: u64 = 4 * 1024 * 1024;
+
+// Estimate the next 1.5 seconds from a fully validated response, excluding time spent paused.
+fn next_size(bytes: u64, elapsed: Duration) -> u64 {
+    let millis = elapsed.as_millis().max(1) as u64;
+    (bytes.saturating_mul(1500) / millis).clamp(64 * 1024, MAX_RANGE)
+}
+
+#[test]
+fn range_size_tracks_the_connection_with_bounded_requests() {
+    assert_eq!(next_size(RANGE_BYTES, Duration::from_secs(3)), RANGE_BYTES / 2);
+    assert_eq!(next_size(RANGE_BYTES, Duration::from_secs(60)), 64 * 1024);
+    assert_eq!(next_size(RANGE_BYTES, Duration::ZERO), MAX_RANGE);
+}
 
 pub(super) struct RangeDownload {
     url: Url,
     total: u64,
+    size: u64,
     content_type: Option<HeaderValue>,
     validator: (HeaderName, HeaderValue),
 }
@@ -27,6 +42,7 @@ impl RangeDownload {
         let download = Self {
             url: response.url().clone(),
             total,
+            size: RANGE_BYTES,
             content_type: response.headers().get(CONTENT_TYPE).cloned(),
             validator: strong_validator(response.headers())?,
         };
@@ -37,8 +53,12 @@ impl RangeDownload {
         self.total
     }
 
+    pub(super) fn adjust(&mut self, bytes: u64, elapsed: Duration) {
+        self.size = next_size(bytes, elapsed);
+    }
+
     pub(super) fn end(&self, start: u64) -> u64 {
-        start.saturating_add(RANGE_BYTES).min(self.total)
+        start.saturating_add(self.size).min(self.total)
     }
 
     pub(super) async fn request(

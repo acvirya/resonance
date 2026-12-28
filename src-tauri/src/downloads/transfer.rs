@@ -194,6 +194,7 @@ async fn download_with_limit(
         permit,
     };
     // An open-ended range can still be paced by the CDN for long recordings.
+    let started = Instant::now();
     let response = requests
         .get(&stream.url)
         .header(RANGE, format!("bytes=0-{}", RANGE_BYTES - 1))
@@ -205,7 +206,7 @@ async fn download_with_limit(
             storage,
             response,
             Some(ranges.total()),
-            Some(ranges),
+            Some((ranges, started)),
             &requests,
             &progress,
             limit,
@@ -252,7 +253,7 @@ async fn write_audio(
     storage: &MediaStorage,
     mut response: Response,
     expected: Option<u64>,
-    ranges: Option<RangeDownload>,
+    ranges: Option<(RangeDownload, Instant)>,
     requests: &AudioRequests<'_>,
     progress: &impl Fn(Option<f64>),
     limit: Option<u64>,
@@ -289,12 +290,14 @@ async fn write_audio(
         .await?;
     let file = tokio::fs::File::from_std(staging.reopen().map_err(|e| e.to_string())?);
     let mut file = BufWriter::with_capacity(128 * 1024, file);
+    let mut ranges = ranges;
     let mut written = 0u64;
     let mut last_progress = Instant::now() - Duration::from_secs(1);
     loop {
+        let offset = written;
         let part_end = ranges
             .as_ref()
-            .map_or(expected, |ranges| Some(ranges.end(written)));
+            .map_or(expected, |(ranges, _)| Some(ranges.end(written)));
         while let Some(chunk) = tokio::time::timeout(Duration::from_secs(30), response.chunk())
             .await
             .map_err(|_| "The download connection is not responding")?
@@ -324,12 +327,14 @@ async fn write_audio(
         if written == 0 || part_end.is_some_and(|end| written != end) {
             return Err("The audio download is incomplete".into());
         }
-        let Some(ranges) = ranges.as_ref().filter(|r| written < r.total()) else {
+        let Some((ranges, started)) = ranges.as_mut().filter(|(r, _)| written < r.total()) else {
             break;
         };
         if let Some(permit) = requests.permit {
             permit.checkpoint().await;
         }
+        ranges.adjust(written - offset, started.elapsed());
+        *started = Instant::now();
         response = ranges.request(requests, written).await?;
         match response.status() {
             StatusCode::PARTIAL_CONTENT if ranges.matches(&response, written) => (),
@@ -553,10 +558,13 @@ mod tests {
         let requests = count.clone();
         let (stream, server) = serve(move |headers| {
             let index = requests.fetch_add(1, Ordering::Relaxed) as u64;
-            assert!(index < 3);
-            let start = index * RANGE_BYTES;
-            let end = (start + RANGE_BYTES).min(TOTAL) - 1;
-            assert_eq!(headers[RANGE], format!("bytes={start}-{end}"));
+            let (start, end) = headers[RANGE].to_str().unwrap().strip_prefix("bytes=").unwrap().split_once('-').unwrap();
+            let start = start.parse::<u64>().unwrap();
+            let end = end.parse::<u64>().unwrap();
+            assert!(end < TOTAL);
+            if index == 0 {
+                assert_eq!((start, end), (0, RANGE_BYTES - 1));
+            }
             if index > 0 {
                 assert_eq!(headers[IF_RANGE], MODIFIED);
             }
@@ -566,7 +574,7 @@ mod tests {
                 .header(CONTENT_TYPE, "audio/mp4")
                 .header(LAST_MODIFIED, MODIFIED)
                 .header(DATE, "Tue, 02 Jan 2024 00:00:00 GMT")
-                .body(Body::from(vec![index as u8; (end + 1 - start) as usize]))
+                .body(Body::from((start..=end).map(|byte| byte as u8).collect::<Vec<_>>()))
                 .unwrap()
         })
         .await;
@@ -598,14 +606,11 @@ mod tests {
         .await
         .unwrap();
         let audio = audio.unwrap();
-        assert_eq!(count.load(Ordering::Relaxed), 3);
+        assert!(count.load(Ordering::Relaxed) >= 2);
         let bytes = std::fs::read(audio.path).unwrap();
         assert_eq!(bytes.len() as u64, TOTAL);
         assert!(
-            bytes
-                .chunks(RANGE_BYTES as usize)
-                .enumerate()
-                .all(|(index, chunk)| { chunk.iter().all(|byte| *byte == index as u8) })
+            bytes.iter().enumerate().all(|(index, byte)| *byte == index as u8)
         );
         server.abort();
     }
