@@ -166,7 +166,7 @@ impl Packet {
     }
 
     pub fn ready(&self, progress: &Clock) -> bool {
-        self.seq == progress.get(&self.device).copied().unwrap_or(0) + 1
+        progress.get(&self.device).copied().unwrap_or(0).checked_add(1) == Some(self.seq)
             && self
                 .seen
                 .iter()

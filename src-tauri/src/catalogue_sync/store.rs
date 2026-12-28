@@ -273,6 +273,11 @@ fn current_fields(db: &Connection, key: &Entity) -> Result<BTreeMap<String, Fiel
 }
 
 fn save_packet(db: &Connection, packet: &Packet) -> Result<()> {
+    let mut progress = clock(db)?;
+    progress.insert(packet.device.clone(), packet.seq);
+    if !validate_clock(&progress) {
+        return Err("Catalogue sync device limit exceeded.".into());
+    }
     for patch in &packet.patches {
         let key = &patch.key;
         let mut statement = db.prepare_cached(
@@ -324,7 +329,8 @@ fn local_packets(db: &Connection, entities: &[Vec<Patch>]) -> Result<()> {
     let seen = clock(db)?;
     let packet = Packet {
         version: VERSION,
-        seq: seen.get(&device).unwrap_or(&0) + 1,
+        seq: seen.get(&device).copied().unwrap_or(0).checked_add(1)
+            .ok_or("Catalogue sync sequence exhausted.")?,
         device,
         seen,
         patches,
@@ -913,6 +919,9 @@ pub(super) fn make_ack(db: &Connection) -> Result<Option<Ack>> {
         })
         .map_err(err)?;
     let progress = clock(db)?;
+    if !validate_clock(&progress) {
+        return Err("Catalogue sync device limit exceeded.".into());
+    }
     let previous = previous.as_deref().map(decode::<Ack>).transpose()?;
     if previous
         .as_ref()
@@ -938,7 +947,8 @@ pub(super) fn make_ack(db: &Connection) -> Result<Option<Ack>> {
     Ok(Some(Ack {
         version: VERSION,
         device,
-        revision: previous.map_or(1, |ack| ack.revision + 1),
+        revision: previous.map_or(Some(1), |ack| ack.revision.checked_add(1))
+            .ok_or("Catalogue sync acknowledgement sequence exhausted.")?,
         progress,
         digest: format!("{:x}", digest.finalize()),
         at: crate::persistence::now(),
