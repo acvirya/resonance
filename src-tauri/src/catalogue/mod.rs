@@ -174,6 +174,9 @@ impl Catalogue {
           CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS recommendation_exclusions(youtube_id TEXT PRIMARY KEY, changed_at INTEGER NOT NULL) WITHOUT ROWID;
           CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,name TEXT NOT NULL,pinned INTEGER NOT NULL,cover TEXT);
+          CREATE TRIGGER IF NOT EXISTS legacy_playlist_deleted AFTER DELETE ON playlists BEGIN
+            UPDATE settings SET value='deleted' WHERE key='migration-v2-playlist:' || OLD.id || ':0';
+          END;
           CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
             youtube_id TEXT NOT NULL REFERENCES tracks(youtube_id),position INTEGER NOT NULL,
             PRIMARY KEY(playlist_id,youtube_id));
@@ -298,6 +301,11 @@ impl Catalogue {
         AudioCache::evict(self.storage(), AudioCache::options(&self.connect()?)?)
     }
     pub fn migrate_playlist(&self, playlist: Playlist, offset: usize) -> Result<()> {
+        if playlist.id.is_empty() || playlist.id.len() > 200
+            || playlist.name.trim().is_empty() || playlist.name.len() > 800
+        {
+            return Err("Invalid legacy playlist".into());
+        }
         if playlist.tracks.len() > 200 {
             return Err("The playlist batch is too large".into());
         }
@@ -318,12 +326,25 @@ impl Catalogue {
         if completed(&checkpoint)? {
             return Ok(());
         }
+        let first = format!("migration-v2-playlist:{}:0", playlist.id);
+        if offset != 0 {
+            let status = tx.query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                [&first],
+                |row| row.get::<_, String>(0),
+            ).optional().map_err(err)?;
+            match status.as_deref() {
+                Some("complete") => {}
+                Some(_) => return Ok(()),
+                None => return Err("The first legacy playlist batch is missing".into()),
+            }
+        }
         crate::event_log::begin(&tx, "Migrate playlist", "automatic")?;
         if offset == 0 {
             let cover = playlist
                 .cover
                 .filter(|value| backup::valid_cover(Some(value)));
-            tx.execute(
+            let inserted = tx.execute(
                 "INSERT INTO playlists VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO NOTHING",
                 params![
                     playlist.id,
@@ -333,6 +354,11 @@ impl Catalogue {
                 ],
             )
             .map_err(err)?;
+            if inserted == 0 {
+                tx.execute("INSERT INTO settings VALUES(?1,'skipped')", [&first]).map_err(err)?;
+                crate::event_log::finish(&tx)?;
+                return tx.commit().map_err(err);
+            }
         }
         let exists: bool = tx
             .query_row(
@@ -365,8 +391,6 @@ impl Catalogue {
                 )
                 .map_err(err)?;
             }
-        } else if !completed(&format!("migration-v2-playlist:{}:0", playlist.id))? {
-            return Err("The first legacy playlist batch is missing".into());
         }
         crate::event_log::finish(&tx)?;
         tx.execute(

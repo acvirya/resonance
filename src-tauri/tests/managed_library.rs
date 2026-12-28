@@ -1018,6 +1018,10 @@ fn legacy_playlist_migration_is_bounded_retryable_and_preserves_order() {
             .collect(),
     };
     assert!(db.migrate_playlist(batch(0, 201), 0).is_err());
+    assert!(db.migrate_playlist(batch(200, 1), 200).is_err());
+    let mut invalid = batch(0, 1);
+    invalid.name = " ".into();
+    assert!(db.migrate_playlist(invalid, 0).is_err());
     db.migrate_playlist(batch(0, 200), 0).unwrap();
     db.migrate_playlist(batch(200, 5), 200).unwrap();
     db.migrate_playlist(batch(200, 5), 200).unwrap();
@@ -1072,6 +1076,12 @@ fn legacy_playlist_migration_is_bounded_retryable_and_preserves_order() {
     db.migrate_playlist(batch(0, 200), 0).unwrap();
     db.migrate_playlist(batch(400, 1), 400).unwrap();
     assert!(db.playlist_catalogue().unwrap().is_empty());
+    db.playlist_mutate("legacy", "create", Some("New".into()), None).unwrap();
+    db.migrate_playlist(batch(600, 1), 600).unwrap();
+    assert_eq!(db.query(Query {
+        playlist_id: Some("legacy".into()),
+        ..Default::default()
+    }).unwrap().total, 0);
 }
 #[test]
 fn repairs_truncated_assets_without_publishing_a_second_audio_file() {
