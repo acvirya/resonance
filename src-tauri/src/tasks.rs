@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -8,13 +8,32 @@ use tauri::Emitter;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Task {
+pub(crate) struct Task {
     id: u64,
     kind: &'static str,
     state: &'static str,
     reason: Option<&'static str>,
     percent: Option<f64>,
+
     started_at: i64,
+    parent_id: Option<u64>,
+    last_wait: Option<&'static str>,
+    wait_ms: u64,
+    elapsed_ms: u64,
+    #[serde(skip)]
+    start: Instant,
+    #[serde(skip)]
+    waiting: Option<Instant>,
+}
+
+impl Task {
+    fn update_time(&mut self, now: Instant) {
+        self.elapsed_ms = now.duration_since(self.start).as_millis() as u64;
+        if let Some(since) = self.waiting.as_mut() {
+            self.wait_ms += now.duration_since(*since).as_millis() as u64;
+            *since = now;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -22,6 +41,7 @@ struct State {
     revision: u64,
     next_id: u64,
     active: BTreeMap<u64, Task>,
+    history: VecDeque<Task>,
 }
 
 #[derive(Serialize)]
@@ -59,7 +79,15 @@ impl Tasks {
         let state = self.state.lock().unwrap();
         Snapshot {
             revision: state.revision,
-            active: state.active.values().cloned().collect(),
+            active: state
+                .active
+                .values()
+                .cloned()
+                .map(|mut task| {
+                    task.update_time(Instant::now());
+                    task
+                })
+                .collect(),
         }
     }
 
@@ -76,7 +104,17 @@ impl Tasks {
     }
 
     pub fn start(&self, kind: &'static str, initial: &'static str) -> Job {
+        self.start_child(kind, initial, None)
+    }
+
+    pub fn start_child(
+        &self,
+        kind: &'static str,
+        initial: &'static str,
+        parent_id: Option<u64>,
+    ) -> Job {
         let id = self.change(|state| {
+            let start = Instant::now();
             state.next_id += 1;
             let id = state.next_id;
             state.active.insert(
@@ -87,7 +125,14 @@ impl Tasks {
                     state: initial,
                     reason: None,
                     percent: None,
+
                     started_at: crate::persistence::now(),
+                    parent_id,
+                    last_wait: None,
+                    wait_ms: 0,
+                    elapsed_ms: 0,
+                    start,
+                    waiting: (initial != "running").then_some(start),
                 },
             );
             id
@@ -107,9 +152,24 @@ pub(crate) struct Job {
 }
 
 impl Job {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn result(&self, success: bool) {
+        self.status(if success { "completed" } else { "failed" }, None);
+    }
+
     pub fn status(&self, status: &'static str, reason: Option<&'static str>) {
         self.tasks.change(|state| {
             let task = state.active.get_mut(&self.id).unwrap();
+
+            let now = Instant::now();
+            task.update_time(now);
+            task.waiting = matches!(status, "queued" | "waiting").then_some(now);
+            if task.waiting.is_some() && reason.is_some() {
+                task.last_wait = reason;
+            }
             task.state = status;
             task.reason = reason;
         });
@@ -131,7 +191,19 @@ impl Job {
 impl Drop for Job {
     fn drop(&mut self) {
         self.tasks.change(|state| {
-            state.active.remove(&self.id);
+            let mut task = state.active.remove(&self.id).unwrap();
+            task.update_time(Instant::now());
+            if !matches!(task.state, "completed" | "failed" | "cancelled") {
+                task.state = if task.waiting.is_some() {
+                    "cancelled"
+                } else {
+                    "ended"
+                };
+            }
+            if state.history.len() == 200 {
+                state.history.pop_front();
+            }
+            state.history.push_back(task);
         });
     }
 }
@@ -141,9 +213,52 @@ pub(crate) fn task_snapshot(tasks: tauri::State<'_, Tasks>) -> Snapshot {
     tasks.snapshot()
 }
 
+#[tauri::command]
+pub(crate) fn task_history(tasks: tauri::State<'_, Tasks>) -> Vec<Task> {
+    tasks
+        .state
+        .lock()
+        .unwrap()
+        .history
+        .iter()
+        .rev()
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+
+    fn history_is_bounded_and_preserves_parent_wait_and_outcome() {
+        let tasks = Tasks::default();
+        for _ in 0..201 {
+            drop(tasks.start("test", "running"));
+        }
+        let parent = tasks.start("parent", "running");
+        let child = tasks.start_child("child", "queued", Some(parent.id()));
+        child.status("waiting", Some("cooldown"));
+        tasks
+            .state
+            .lock()
+            .unwrap()
+            .active
+            .get_mut(&child.id)
+            .unwrap()
+            .waiting = Some(Instant::now() - Duration::from_millis(20));
+        child.status("running", None);
+        child.result(false);
+        drop(child);
+        let state = tasks.state.lock().unwrap();
+        assert_eq!(state.history.len(), 200);
+        let last = state.history.back().unwrap();
+        assert_eq!(last.parent_id, Some(parent.id()));
+        assert_eq!(last.last_wait, Some("cooldown"));
+        assert!(last.wait_ms >= 20);
+        assert_eq!(last.state, "failed");
+    }
+
     #[test]
     fn overlapping_jobs_have_unique_identity_and_cleanup_on_drop() {
         let tasks = Tasks::default();

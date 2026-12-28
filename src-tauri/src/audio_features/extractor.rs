@@ -774,8 +774,11 @@ impl Worker {
                                 self.release_model();
                             }
                             Poll::Start => {
-                                let _task = crate::tasks::begin(&app, "audio_features.extract");
+                                let task = crate::tasks::begin(&app, "audio_features.extract");
                                 let result = self.process(&app, &catalogue, settings).await;
+                                if let Some(task) = task {
+                                    task.result(result.is_ok());
+                                }
                                 if let Ok(mut run) = self.run.lock() {
                                     run.finish();
                                 } else {

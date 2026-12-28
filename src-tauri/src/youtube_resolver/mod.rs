@@ -116,6 +116,17 @@ impl YoutubeResolver {
         self.scheduler.acquire(&self.tasks, kind, priority).await
     }
 
+    pub(crate) async fn youtube_child(
+        &self,
+        kind: &'static str,
+        priority: scheduler::Priority,
+        parent: u64,
+    ) -> scheduler::Permit {
+        self.scheduler
+            .acquire_child(&self.tasks, kind, priority, Some(parent))
+            .await
+    }
+
     #[cfg(test)]
     pub(crate) fn with_music_endpoint(mut self, endpoint: String) -> Self {
         self.metadata = Arc::new(MusicMetadata::for_test(endpoint));

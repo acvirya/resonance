@@ -198,7 +198,7 @@ impl MetadataExtractor {
             return false;
         };
         let _ = app.emit(CHANGED, ());
-        let _task = self.resolver.tasks.start("metadata.extract", "running");
+        let task = self.resolver.tasks.start("metadata.extract", "running");
         let work = Arc::new(work);
         let active = config;
         let config = work
@@ -249,6 +249,7 @@ impl MetadataExtractor {
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
+        task.result(pending.2.failure().is_none());
         let _ = app.emit(CHANGED, ());
         true
     }

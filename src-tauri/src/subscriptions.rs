@@ -121,6 +121,7 @@ impl Subscriptions {
                     Ok(Some(channel)) => {
                         let task = resolver.tasks.start("subscriptions.refresh", "running");
                         let result = resolver.channel_uploads(&channel.id, now() - WINDOW).await;
+                        let success = result.is_ok();
                         let saved = catalogue
                             .run(move |catalogue| {
                                 finish_check(&mut catalogue.connect()?, &channel, result, now())
@@ -129,6 +130,7 @@ impl Subscriptions {
                         if let Ok(true) = saved {
                             let _ = app.emit(CHANGE_EVENT, ());
                         }
+                        task.result(success && saved.is_ok());
                         drop(task);
                         // Always give YouTube a break, including when recording a response fails.
                         let seconds = if saved.is_ok() { 5 } else { 60 };

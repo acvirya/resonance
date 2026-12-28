@@ -28,15 +28,24 @@ struct Queue {
 
 impl Queue {
     fn next_ticket(&self, now: Instant) -> Option<Ticket> {
-        let eligible = |ticket: Ticket| ticket.0 != Priority::Automatic
-            || self.cooldown.is_none_or(|until| until <= now);
+        let eligible = |ticket: Ticket| {
+            ticket.0 != Priority::Automatic || self.cooldown.is_none_or(|until| until <= now)
+        };
         // Give the oldest overdue waiter one turn. A preempted transfer starts
         // waiting again at its next checkpoint, keeping its original FIFO ticket.
-        self.waiting.iter()
-            .filter(|(ticket, since)| eligible(**ticket) && now.duration_since(**since) >= Duration::from_secs(60))
+        self.waiting
+            .iter()
+            .filter(|(ticket, since)| {
+                eligible(**ticket) && now.duration_since(**since) >= Duration::from_secs(60)
+            })
             .min_by_key(|(_, since)| **since)
             .map(|(ticket, _)| *ticket)
-            .or_else(|| self.waiting.keys().copied().find(|ticket| eligible(*ticket)))
+            .or_else(|| {
+                self.waiting
+                    .keys()
+                    .copied()
+                    .find(|ticket| eligible(*ticket))
+            })
     }
 }
 
@@ -83,7 +92,17 @@ impl Scheduler {
     }
 
     pub async fn acquire(&self, tasks: &Tasks, kind: &'static str, priority: Priority) -> Permit {
-        let job = tasks.start(kind, "queued");
+        self.acquire_child(tasks, kind, priority, None).await
+    }
+
+    pub async fn acquire_child(
+        &self,
+        tasks: &Tasks,
+        kind: &'static str,
+        priority: Priority,
+        parent: Option<u64>,
+    ) -> Permit {
+        let job = tasks.start_child(kind, "queued", parent);
         let ticket = {
             let mut queue = self.queue.lock().unwrap();
             queue.next += 1;
@@ -129,11 +148,13 @@ impl Permit {
                 return;
             }
             if let Some(until) = deadline {
+                self.job.status("waiting", Some("cooldown"));
                 tokio::select! {
                     _ = notified => {},
                     _ = tokio::time::sleep_until(until) => {},
                 }
             } else {
+                self.job.status("waiting", Some("youtube_slot"));
                 notified.await;
             }
         }
@@ -190,7 +211,10 @@ mod tests {
         let search = (Interactive, 2);
         queue.waiting.insert(download, now);
         queue.waiting.insert(search, now + Duration::from_secs(30));
-        assert_eq!(queue.next_ticket(now + Duration::from_secs(31)), Some(search));
+        assert_eq!(
+            queue.next_ticket(now + Duration::from_secs(31)),
+            Some(search)
+        );
         let overdue = now + Duration::from_secs(60);
         assert_eq!(queue.next_ticket(overdue), Some(download));
         queue.cooldown = Some(overdue + Duration::from_secs(5));

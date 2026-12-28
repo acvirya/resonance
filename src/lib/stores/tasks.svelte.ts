@@ -2,7 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { recordError } from '$lib/services/error-log';
 
-interface Task {
+export interface Task {
+  parentId: number | null;
+  lastWait: string | null;
+  waitMs: number;
+  elapsedMs: number;
   id: number;
   kind: string;
   state: string;
@@ -18,6 +22,8 @@ interface Snapshot {
 
 export class TaskStore {
   private snapshot = $state.raw<Snapshot>({ revision: -1, active: [] });
+
+  get revision() { return this.snapshot.revision; }
 
   get active(): readonly Task[] {
     return this.snapshot.active;

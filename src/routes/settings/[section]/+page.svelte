@@ -11,6 +11,7 @@
   import RecommendationSettings from '$lib/recommendation/RecommendationSettings.svelte';
   import MetadataSettings from '$lib/components/MetadataSettings.svelte';
   import MetadataManager from '$lib/components/MetadataManager.svelte';
+  import BackgroundTasks from '$lib/components/settings/BackgroundTasks.svelte';
   import EventsLog from '$lib/events/EventsLog.svelte';
   import ErrorLog from '$lib/components/settings/ErrorLog.svelte';
   import { settingsSections } from '$lib/components/settings/sections';
@@ -50,6 +51,8 @@
       <MetadataSettings />
     </div>
     <MetadataManager />
+  {:else if section?.id === 'tasks'}
+    <BackgroundTasks />
   {:else if section?.id === 'events'}
     <EventsLog />
   {:else if section?.id === 'errors'}

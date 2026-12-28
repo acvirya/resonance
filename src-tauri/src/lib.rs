@@ -188,6 +188,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             tasks::task_snapshot,
+            tasks::task_history,
             app_platform,
             #[cfg(windows)]
             audio_features::package::install_mert,

@@ -412,7 +412,7 @@ pub(crate) async fn catalogue_sync_run(
             drop(guard);
             return status(&catalogue, &sync).await;
         }
-        let _task = crate::tasks::begin(&app, "sync.transfer");
+        let task = crate::tasks::begin(&app, "sync.transfer");
         let token = CancellationToken::new();
         sync.cancel.lock().map_err(err)?.replace(token.clone());
         let result = tokio::select! {
@@ -421,6 +421,12 @@ pub(crate) async fn catalogue_sync_run(
             result = sync.exchange(&app,&catalogue,&account,token.clone()) => Some(result),
         };
         sync.cancel.lock().map_err(err)?.take();
+        if let Some(task) = task {
+            match &result {
+                Some(result) => task.result(result.is_ok()),
+                None => task.status("cancelled", None),
+            }
+        }
         if let Some(result) = result {
             if let Err(error) = result {
                 if error == store::REVOKED {

@@ -160,7 +160,10 @@ impl Downloads {
         }
         let storage = self.catalogue.storage();
         let id_owned = id.to_owned();
-        Ok(storage.run(move |media| media.available_asset(&id_owned)).await?.is_some())
+        Ok(storage
+            .run(move |media| media.available_asset(&id_owned))
+            .await?
+            .is_some())
     }
 
     async fn transfer(
@@ -181,109 +184,117 @@ impl Downloads {
         }
         let (_registration, mut receiver) = self.jobs.start(job_id.clone(), youtube_id.clone())?;
         let task = self.resolver.tasks.start("downloads.transfer", "queued");
-        let progress = |stage: &str, percent: Option<f64>| {
-            if let Some(percent) = percent {
-                task.progress(percent);
-            }
-            progress(DownloadProgress {
-                job_id: job_id.clone(),
-                stage: stage.to_owned(),
-                percent,
-            });
-        };
-        progress("queued", None);
+        let result = async {
+            let progress = |stage: &str, percent: Option<f64>| {
+                if let Some(percent) = percent {
+                    task.progress(percent);
+                }
+                progress(DownloadProgress {
+                    job_id: job_id.clone(),
+                    stage: stage.to_owned(),
+                    percent,
+                });
+            };
+            progress("queued", None);
 
-        let publication = if automatic_scope.is_some() {
-            Publication::Automatic
-        } else {
-            Publication::grouped(undo_group_id)?
-        };
-        let snapshot = metadata_snapshot.clone();
-        let source = youtube_id.clone();
-        let preparation_cancel = receiver.clone();
-        let (generation, publication) = self
-            .catalogue
-            .run(move |db| {
-                let generation = match automatic_scope {
-                    Some(scope) => db.prepare_automatic_download(&source, scope),
-                    None => db.prepare_download(snapshot, &publication, &preparation_cancel),
-                }?;
-                Ok((generation, publication))
-            })
-            .await?;
-        let source_lock = self.source_lock(&youtube_id).await;
-        let _source = tokio::select! {
-            guard = source_lock.lock() => guard,
-            _ = receiver.changed() => return Err("Download cancelled".into()),
-        };
-        let _slot = tokio::select! {
-            slot = self.slots.acquire() => slot.map_err(|e| e.to_string())?,
-            _ = receiver.changed() => return Err("Download cancelled".into()),
-        };
-        if *receiver.borrow() {
-            return Err("Download cancelled".into());
-        }
-        task.status("running", None);
-        progress("resolving", None);
-
-        let storage = self.catalogue.storage();
-        let id = youtube_id.clone();
-        let existing = storage.run(move |media| media.available_asset(&id)).await?;
-        if automatic_scope.is_some() && existing.as_ref().is_some_and(|(asset, _)| asset.pinned) {
-            return self
+            let publication = if automatic_scope.is_some() {
+                Publication::Automatic
+            } else {
+                Publication::grouped(undo_group_id)?
+            };
+            let snapshot = metadata_snapshot.clone();
+            let source = youtube_id.clone();
+            let preparation_cancel = receiver.clone();
+            let (generation, publication) = self
                 .catalogue
-                .run(move |db| db.get(&youtube_id)?.ok_or("Track not found".into()))
-                .await;
-        }
-        if automatic_scope.is_some() && existing.is_none() {
-            storage.run(|media| media.ensure_space(0)).await?;
-        }
-        let cover_url = metadata_snapshot
-            .cover_url
-            .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"));
-        let transfer = transfer::obtain_audio(
-            storage,
-            &self.resolver,
-            &youtube_id,
-            existing,
-            &cover_url,
-            |percent| progress("downloading", percent),
-        );
-        let (audio, cover) = tokio::select! {
-            result = tokio::time::timeout(Duration::from_secs(3600), transfer) =>
-                result.map_err(|_| "The download timed out")??,
-            _ = receiver.changed() => return Err("Download cancelled".into()),
-        };
-        if *receiver.borrow() {
-            return Err("Download cancelled".into());
-        }
-        progress("saving", Some(99.));
+                .run(move |db| {
+                    let generation = match automatic_scope {
+                        Some(scope) => db.prepare_automatic_download(&source, scope),
+                        None => db.prepare_download(snapshot, &publication, &preparation_cancel),
+                    }?;
+                    Ok((generation, publication))
+                })
+                .await?;
+            let source_lock = self.source_lock(&youtube_id).await;
+            let _source = tokio::select! {
+                guard = source_lock.lock() => guard,
+                _ = receiver.changed() => return Err("Download cancelled".into()),
+            };
+            task.status("waiting", Some("download_slot"));
+            let _slot = tokio::select! {
+                slot = self.slots.acquire() => slot.map_err(|e| e.to_string())?,
+                _ = receiver.changed() => return Err("Download cancelled".into()),
+            };
+            if *receiver.borrow() {
+                return Err("Download cancelled".into());
+            }
+            task.status("running", None);
+            progress("resolving", None);
 
-        let id = youtube_id.clone();
-        storage
-            .run(move |media| {
-                let transfer::Audio {
-                    staging: _staging,
-                    path,
-                    extension,
-                    mime,
-                } = audio;
-                media.publish_with(
-                    &id,
-                    &path,
-                    &extension,
-                    &mime,
-                    true,
-                    generation,
-                    cover.as_deref(),
-                    &publication,
-                )?;
-                Ok(())
-            })
-            .await?;
-        self.catalogue
-            .run(move |db| db.get(&youtube_id)?.ok_or("Track not found".into()))
-            .await
+            let storage = self.catalogue.storage();
+            let id = youtube_id.clone();
+            let existing = storage.run(move |media| media.available_asset(&id)).await?;
+            if automatic_scope.is_some() && existing.as_ref().is_some_and(|(asset, _)| asset.pinned)
+            {
+                return self
+                    .catalogue
+                    .run(move |db| db.get(&youtube_id)?.ok_or("Track not found".into()))
+                    .await;
+            }
+            if automatic_scope.is_some() && existing.is_none() {
+                storage.run(|media| media.ensure_space(0)).await?;
+            }
+            let cover_url = metadata_snapshot
+                .cover_url
+                .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"));
+            let transfer = transfer::obtain_audio(
+                task.id(),
+                storage,
+                &self.resolver,
+                &youtube_id,
+                existing,
+                &cover_url,
+                |percent| progress("downloading", percent),
+            );
+            let (audio, cover) = tokio::select! {
+                result = tokio::time::timeout(Duration::from_secs(3600), transfer) =>
+                    result.map_err(|_| "The download timed out")??,
+                _ = receiver.changed() => return Err("Download cancelled".into()),
+            };
+            if *receiver.borrow() {
+                return Err("Download cancelled".into());
+            }
+            progress("saving", Some(99.));
+
+            let id = youtube_id.clone();
+            storage
+                .run(move |media| {
+                    let transfer::Audio {
+                        staging: _staging,
+                        path,
+                        extension,
+                        mime,
+                    } = audio;
+                    media.publish_with(
+                        &id,
+                        &path,
+                        &extension,
+                        &mime,
+                        true,
+                        generation,
+                        cover.as_deref(),
+                        &publication,
+                    )?;
+                    Ok(())
+                })
+                .await?;
+            self.catalogue
+                .run(move |db| db.get(&youtube_id)?.ok_or("Track not found".into()))
+                .await
+        }
+        .await;
+        task.result(result.is_ok());
+        result
     }
 }
 
@@ -346,8 +357,13 @@ mod tests {
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             downloads.analysis_audio("abcdefghijk"),
-        ).await.unwrap();
-        assert_eq!(result.unwrap_err(), "This track is no longer in Collections");
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            result.unwrap_err(),
+            "This track is no longer in Collections"
+        );
     }
 
     #[test]

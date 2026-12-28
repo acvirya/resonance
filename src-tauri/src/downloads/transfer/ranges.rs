@@ -20,7 +20,10 @@ fn next_size(bytes: u64, elapsed: Duration) -> u64 {
 
 #[test]
 fn range_size_tracks_the_connection_with_bounded_requests() {
-    assert_eq!(next_size(RANGE_BYTES, Duration::from_secs(3)), RANGE_BYTES / 2);
+    assert_eq!(
+        next_size(RANGE_BYTES, Duration::from_secs(3)),
+        RANGE_BYTES / 2
+    );
     assert_eq!(next_size(RANGE_BYTES, Duration::from_secs(60)), 64 * 1024);
     assert_eq!(next_size(RANGE_BYTES, Duration::ZERO), MAX_RANGE);
 }

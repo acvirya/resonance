@@ -27,6 +27,7 @@ pub(super) struct Audio {
 }
 
 pub(super) async fn obtain_audio(
+    parent: u64,
     storage: &MediaStorage,
     resolver: &YoutubeResolver,
     youtube_id: &str,
@@ -48,12 +49,12 @@ pub(super) async fn obtain_audio(
         (
             audio,
             resolver
-                .youtube("youtube.artwork", Priority::Automatic)
+                .youtube_child("youtube.artwork", Priority::Automatic, parent)
                 .await,
         )
     } else {
         let permit = resolver
-            .youtube("youtube.download", Priority::Automatic)
+            .youtube_child("youtube.download", Priority::Automatic, parent)
             .await;
         let audio = fetch_audio(storage, resolver, youtube_id, &permit, progress, None).await?;
         (audio, permit)
@@ -558,7 +559,13 @@ mod tests {
         let requests = count.clone();
         let (stream, server) = serve(move |headers| {
             let index = requests.fetch_add(1, Ordering::Relaxed) as u64;
-            let (start, end) = headers[RANGE].to_str().unwrap().strip_prefix("bytes=").unwrap().split_once('-').unwrap();
+            let (start, end) = headers[RANGE]
+                .to_str()
+                .unwrap()
+                .strip_prefix("bytes=")
+                .unwrap()
+                .split_once('-')
+                .unwrap();
             let start = start.parse::<u64>().unwrap();
             let end = end.parse::<u64>().unwrap();
             assert!(end < TOTAL);
@@ -574,7 +581,9 @@ mod tests {
                 .header(CONTENT_TYPE, "audio/mp4")
                 .header(LAST_MODIFIED, MODIFIED)
                 .header(DATE, "Tue, 02 Jan 2024 00:00:00 GMT")
-                .body(Body::from((start..=end).map(|byte| byte as u8).collect::<Vec<_>>()))
+                .body(Body::from(
+                    (start..=end).map(|byte| byte as u8).collect::<Vec<_>>(),
+                ))
                 .unwrap()
         })
         .await;
@@ -610,7 +619,10 @@ mod tests {
         let bytes = std::fs::read(audio.path).unwrap();
         assert_eq!(bytes.len() as u64, TOTAL);
         assert!(
-            bytes.iter().enumerate().all(|(index, byte)| *byte == index as u8)
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| *byte == index as u8)
         );
         server.abort();
     }
