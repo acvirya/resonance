@@ -304,6 +304,27 @@ fn audit_revalidates_file_stamps_before_writing_manifest() {
 }
 
 #[test]
+fn fresh_encoding_replaces_corrupt_audio_without_losing_pin_or_artwork() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let id = "abcdefghijk";
+    asset(&db, id);
+    let saved = db.storage().asset(id).unwrap().unwrap();
+    let directory = db.storage().asset_dir(id);
+    std::fs::write(directory.join(format!("{}.m4a", saved.sha256)), b"corrupted bytes").unwrap();
+    let source = root.path().join("staging/redownload");
+    std::fs::write(&source, b"different encoding").unwrap();
+    let fresh = db.storage().publish(
+        id, &source, "opus", "audio/ogg", false,
+        db.storage().generation(id).unwrap().unwrap(), None,
+    ).unwrap();
+    assert_ne!(fresh.sha256, saved.sha256);
+    assert!(fresh.pinned);
+    assert_eq!(fresh.cover, saved.cover);
+    assert_eq!(db.storage().audit_catalogue(false).unwrap().corrupt, 0);
+}
+
+#[test]
 fn repair_allows_redownload_to_replace_same_size_corruption_under_the_original_hash() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();

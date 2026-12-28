@@ -421,12 +421,7 @@ impl MediaStorage {
         let existing = self.asset(id)?.or_else(|| {
             let recovered: Asset =
                 serde_json::from_slice(&fs::read(directory.join("manifest.json")).ok()?).ok()?;
-            if recovered.youtube_id != id
-                || recovered.sha256.len() != 64
-                || !recovered.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-                || !["m4a", "webm", "opus", "ogg", "mp3", "flac", "wav"]
-                    .contains(&recovered.extension.as_str())
-            {
+            if recovered.youtube_id != id || !recovered.valid() {
                 return None;
             }
             fs::metadata(directory.join(format!("{}.{}", recovered.sha256, recovered.extension)))
@@ -435,20 +430,24 @@ impl MediaStorage {
                 .map(|_| recovered)
         });
         let fresh_digest = digest.clone();
-        let mut asset = existing
-            .clone()
-            .filter(|a| {
-                fs::metadata(directory.join(format!("{}.{}", a.sha256, a.extension)))
-                    .is_ok_and(|m| m.is_file() && m.len() == a.bytes)
-            })
-            .unwrap_or(Asset {
+        let reusable = match existing.as_ref() {
+            Some(asset) if asset.sha256 != fresh_digest => {
+                // A different encoding can reuse the old file only if its bytes still
+                // match the manifest. Length alone cannot identify a corrupted file.
+                audit::valid_audio(asset, &directory, &std::sync::atomic::AtomicBool::new(false), &mut |_| {})?
+            }
+            Some(asset) => fs::metadata(directory.join(format!("{}.{}", asset.sha256, asset.extension)))
+                .is_ok_and(|m| m.is_file() && m.len() == asset.bytes),
+            None => false,
+        };
+        let mut asset = existing.clone().filter(|_| reusable).unwrap_or(Asset {
                 youtube_id: id.into(),
                 sha256: digest,
                 extension: extension.into(),
                 content_type: content_type.into(),
                 bytes,
-                pinned,
-                cover: None,
+                pinned: pinned || existing.as_ref().is_some_and(|a| a.pinned),
+                cover: existing.as_ref().and_then(|a| a.cover.clone()),
             });
         asset.pinned |= pinned;
         let target = directory.join(format!("{}.{}", asset.sha256, asset.extension));

@@ -87,7 +87,7 @@ struct Candidate {
     // Recheck all inspected filesystem inputs after reacquiring the publication mutex.
     files: Vec<(PathBuf, Option<Stamp>)>,
 }
-fn valid_audio(
+pub(super) fn valid_audio(
     asset: &Asset,
     folder: &Path,
     cancel: &AtomicBool,
