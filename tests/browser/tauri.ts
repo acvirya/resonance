@@ -574,7 +574,7 @@ export async function installTauriFixture(
                 return 1;
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
-                if (track && metadataListCount && args.category === 'confirmation') {
+                if (track && metadataListCount && args.category !== 'queue') {
                   const offset = Number(args.offset ?? 0);
                   return {
                     total: metadataListCount,

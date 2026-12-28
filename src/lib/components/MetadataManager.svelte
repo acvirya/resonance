@@ -78,6 +78,12 @@
     else url.searchParams.delete('view');
     if (track) url.searchParams.set('track', track);
     else url.searchParams.delete('track');
+    if (!usage && !history && filter !== category.id) {
+      const main = document.querySelector('main');
+      const destination = pageMemory.get(url.pathname + url.search);
+      destination.scroll = main?.scrollTop ?? 0;
+      pageMemory.save(destination);
+    }
     void goto(url, { keepFocus: true, noScroll: true });
   }
 
@@ -304,7 +310,11 @@
           >
         </div>
       {/if}
-      <section class="min-w-0" aria-label={category.name} aria-busy={jobs.pending}>
+      <!-- Keep the viewport anchored while the next category replaces the virtual list. -->
+      <section class="min-w-0" aria-label={category.name} aria-busy={jobs.pending}
+        style:min-height={query?.group !== category.id || (jobs.total === null && !jobs.error)
+          ? 'calc(100dvh + ' + pageMemory.get(page.url.pathname + page.url.search).scroll + 'px)'
+          : undefined}>
         {#if query?.group === category.id && jobs.total}
           <VirtualList
             source={jobs}

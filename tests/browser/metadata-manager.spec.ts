@@ -1,6 +1,20 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('switching metadata categories keeps the visible list position', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', metadataListCount: 1500 });
+  await page.goto('/settings/metadata?filter=confirmation');
+  const main = page.locator('main');
+  await expect(page.getByRole('list', { name: 'Need Confirmation tracks' })).toBeVisible();
+  const chip = page.getByRole('button', { name: 'Extracted', exact: true });
+  await chip.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  const before = await main.evaluate((node) => node.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  await chip.click();
+  await expect(page.getByRole('list', { name: 'Extracted tracks' })).toBeVisible();
+  expect(await main.evaluate((node) => node.scrollTop)).toBeCloseTo(before, 0);
+});
+
 test('keyboard jumps keep the focused review below the sticky page header', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', metadataListCount: 1500 });
   await page.goto('/settings/metadata?filter=confirmation');
