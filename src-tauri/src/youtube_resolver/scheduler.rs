@@ -1,6 +1,6 @@
 use crate::tasks::{Job, Tasks};
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -21,9 +21,23 @@ type Ticket = (Priority, u64);
 #[derive(Default)]
 struct Queue {
     next: u64,
-    waiting: BTreeSet<Ticket>,
+    waiting: BTreeMap<Ticket, Instant>,
     active: Option<Ticket>,
     cooldown: Option<Instant>,
+}
+
+impl Queue {
+    fn next_ticket(&self, now: Instant) -> Option<Ticket> {
+        let eligible = |ticket: Ticket| ticket.0 != Priority::Automatic
+            || self.cooldown.is_none_or(|until| until <= now);
+        // Give the oldest overdue waiter one turn. A preempted transfer starts
+        // waiting again at its next checkpoint, keeping its original FIFO ticket.
+        self.waiting.iter()
+            .filter(|(ticket, since)| eligible(**ticket) && now.duration_since(**since) >= Duration::from_secs(60))
+            .min_by_key(|(_, since)| **since)
+            .map(|(ticket, _)| *ticket)
+            .or_else(|| self.waiting.keys().copied().find(|ticket| eligible(*ticket)))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -74,7 +88,7 @@ impl Scheduler {
             let mut queue = self.queue.lock().unwrap();
             queue.next += 1;
             let ticket = (priority, queue.next);
-            queue.waiting.insert(ticket);
+            queue.waiting.insert(ticket, Instant::now());
             ticket
         };
         let permit = Permit {
@@ -102,7 +116,7 @@ impl Permit {
                     self.ticket.0 == Priority::Automatic && *until > Instant::now()
                 });
                 let granted = queue.active.is_none()
-                    && queue.waiting.first() == Some(&self.ticket)
+                    && queue.next_ticket(Instant::now()) == Some(self.ticket)
                     && deadline.is_none();
                 if granted {
                     queue.waiting.remove(&self.ticket);
@@ -131,13 +145,14 @@ impl Permit {
             let mut queue = self.scheduler.queue.lock().unwrap();
             if !queue
                 .waiting
-                .first()
+                .keys()
+                .next()
                 .is_some_and(|next| next.0 < self.ticket.0)
             {
                 return;
             }
             queue.active = None;
-            queue.waiting.insert(self.ticket);
+            queue.waiting.insert(self.ticket, Instant::now());
         }
         self.job.status("waiting", Some("higher_priority"));
         self.scheduler.changed.notify_waiters();
@@ -166,6 +181,21 @@ mod tests {
     use super::*;
     use Priority::*;
     use futures_util::poll;
+
+    #[test]
+    fn aging_respects_cooldown_and_gives_an_overdue_transfer_a_turn() {
+        let now = Instant::now();
+        let mut queue = Queue::default();
+        let download = (Automatic, 1);
+        let search = (Interactive, 2);
+        queue.waiting.insert(download, now);
+        queue.waiting.insert(search, now + Duration::from_secs(30));
+        assert_eq!(queue.next_ticket(now + Duration::from_secs(31)), Some(search));
+        let overdue = now + Duration::from_secs(60);
+        assert_eq!(queue.next_ticket(overdue), Some(download));
+        queue.cooldown = Some(overdue + Duration::from_secs(5));
+        assert_eq!(queue.next_ticket(overdue), Some(search));
+    }
 
     #[tokio::test]
     async fn priority_then_fifo_and_cancelled_waiters_do_not_block_the_queue() {
