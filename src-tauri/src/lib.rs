@@ -20,6 +20,7 @@ mod profile;
 mod recommendation;
 mod recovery_test;
 mod subscriptions;
+mod tasks;
 #[cfg(any(desktop, target_os = "android"))]
 pub mod updates;
 #[cfg(windows)]
@@ -130,7 +131,10 @@ pub fn run() {
             };
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let extraction = audio_features::Worker::new(models, tools.ffmpeg.clone());
-            let resolver = youtube_resolver::YoutubeResolver::new(tools);
+            let tasks = tasks::Tasks::for_app(app.handle().clone());
+            app.manage(tasks.clone());
+            let mut resolver = youtube_resolver::YoutubeResolver::new(tools);
+            resolver.tasks = tasks;
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
             app.manage(catalogue_sync::Sync::new().map_err(std::io::Error::other)?);
             let events = event_log::EventLog::new(&root).map_err(std::io::Error::other)?;
@@ -183,6 +187,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tasks::task_snapshot,
             app_platform,
             #[cfg(windows)]
             audio_features::package::install_mert,

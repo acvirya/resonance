@@ -1,0 +1,62 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { recordError } from '$lib/services/error-log';
+
+interface Task {
+  id: number;
+  kind: string;
+  state: string;
+  reason: string | null;
+  percent: number | null;
+  startedAt: number;
+}
+
+interface Snapshot {
+  revision: number;
+  active: Task[];
+}
+
+export class TaskStore {
+  private snapshot = $state.raw<Snapshot>({ revision: -1, active: [] });
+
+  isRunning(kind: string) {
+    return this.snapshot.active.some(task => task.kind === kind && task.state === 'running');
+  }
+
+  connect() {
+    let disposed = false;
+    let pending = false;
+    let requested = 0;
+    let stop: (() => void) | undefined;
+
+    const refresh = async (revision: number) => {
+      requested = Math.max(requested, revision);
+      if (disposed || pending || requested <= this.snapshot.revision) return;
+      pending = true;
+      try {
+        const snapshot = await invoke<Snapshot>('task_snapshot');
+        if (!disposed && snapshot.revision > this.snapshot.revision) this.snapshot = snapshot;
+      } catch (error) {
+        recordError('Task status', error);
+        return;
+      } finally {
+        pending = false;
+      }
+      if (requested > this.snapshot.revision) void refresh(requested);
+    };
+
+    void listen<number>('tasks-changed', event => void refresh(event.payload)).then(unlisten => {
+      if (disposed) return unlisten();
+      stop = unlisten;
+      void refresh(0);
+    }).catch(error => recordError('Task status', error));
+
+    return () => {
+      disposed = true;
+      stop?.();
+      this.snapshot = { revision: -1, active: [] };
+    };
+  }
+}
+
+export const tasks = new TaskStore();

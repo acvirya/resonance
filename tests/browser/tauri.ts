@@ -333,6 +333,7 @@ export async function installTauriFixture(
                 syncStatus.peers = syncStatus.peers.filter((peer: {device: string}) => peer.device !== args.device);
                 persistSync();
                 return null;
+              case 'task_snapshot': return { revision: 0, active: [] };
               case 'catalogue_sync_status':
                 return structuredClone(syncStatus);
               case 'catalogue_sync_run':

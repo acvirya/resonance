@@ -1,0 +1,27 @@
+import { expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { TaskStore } from './tasks.svelte';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
+vi.mock('$lib/services/error-log', () => ({ recordError: vi.fn() }));
+
+it('reconciles task changes during a pending snapshot and ignores old notifications', async () => {
+  const first = Promise.withResolvers<unknown>();
+  const unlisten = vi.fn();
+  vi.mocked(listen).mockResolvedValue(unlisten);
+  vi.mocked(invoke).mockReturnValueOnce(first.promise).mockResolvedValueOnce({ revision: 4, active: [] });
+  const store = new TaskStore();
+  const stop = store.connect();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  const listener = vi.mocked(listen).mock.calls[0][1];
+  listener({ event: 'tasks-changed', id: 1, payload: 4 });
+  first.resolve({ revision: 1, active: [{ kind: 'sync.transfer', state: 'running' }] });
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  expect(store.isRunning('sync.transfer')).toBe(false);
+  listener({ event: 'tasks-changed', id: 1, payload: 2 });
+  expect(invoke).toHaveBeenCalledTimes(2);
+  stop();
+  expect(unlisten).toHaveBeenCalledOnce();
+});

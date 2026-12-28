@@ -1,5 +1,6 @@
 <script lang="ts">
   import '../app.css';
+  import { tasks } from '$lib/stores/tasks.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import { catalogueSync } from '$lib/catalogue-sync/sync.svelte';
   import { beforeNavigate, pushState } from '$app/navigation';
@@ -150,6 +151,7 @@
     const releaseHome = recommendationPreferences.connect((settings) => {
       if (!settings.offlineEnabled) homeMixes.cancel();
     });
+    const releaseTasks = isTauri() ? tasks.connect() : undefined;
     const releasePlayback = connectPlaybackSession();
     const releaseRadio = queue.radio.connect();
     const releasePreparation = connectPlaybackPreparation();
@@ -171,6 +173,7 @@
         });
     }
     return () => {
+      releaseTasks?.();
       void androidBack?.then((listener) => listener.unregister(), () => {}).catch((error) =>
         recordError('Android navigation', error));
       releaseErrors();

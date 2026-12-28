@@ -91,6 +91,7 @@ impl Tools {
 
 #[derive(Clone)]
 pub struct YoutubeResolver {
+    pub(crate) tasks: crate::tasks::Tasks,
     tools: Tools,
     metadata: Arc<MusicMetadata>,
 }
@@ -100,6 +101,7 @@ impl YoutubeResolver {
         Self {
             tools,
             metadata: Arc::new(MusicMetadata::default()),
+            tasks: Default::default(),
         }
     }
 

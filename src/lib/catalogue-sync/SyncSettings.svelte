@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { tasks } from '$lib/stores/tasks.svelte';
   import type { Conflict, MergePreview } from './sync.svelte';
   type ConnectionProgress =
     | { phase: 'authorizing' | 'checkingAccount' | 'applying' }
@@ -123,7 +124,8 @@
   }
 
   let status = $derived(sync.status);
-  let locked = $derived(busy || sync.running || !!sync.status?.busy);
+  let transferring = $derived(tasks.isRunning('sync.transfer'));
+  let locked = $derived(busy || transferring || sync.running || !!sync.status?.busy);
   let message = $derived(error || status?.blocked || (!connection && status?.error));
 </script>
 
@@ -140,7 +142,7 @@
     </button>
   {:else}
     <dl class="grid grid-cols-2 gap-3 rounded-xl border border-zinc-800 p-4 text-sm sm:grid-cols-4">
-      <div><dt class="text-zinc-400">Status</dt><dd>{status.consentRequired ? 'Google authorization required' : status.blocked ? 'Needs attention' : locked ? 'Syncing' : 'Connected'}</dd></div>
+      <div><dt class="text-zinc-400">Status</dt><dd>{status.consentRequired ? 'Google authorization required' : status.blocked ? 'Needs attention' : transferring ? 'Syncing' : 'Connected'}</dd></div>
       <div><dt class="text-zinc-400">Pending upload</dt><dd>{status.pending}</dd></div>
       <div><dt class="text-zinc-400">Waiting for batches</dt><dd>{status.waiting}</dd></div>
       <div><dt class="text-zinc-400">Last sync</dt><dd>{status.lastSync ? date.format(status.lastSync) : 'Not synced yet'}</dd></div>

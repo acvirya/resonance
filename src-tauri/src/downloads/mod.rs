@@ -174,7 +174,11 @@ impl Downloads {
             return Err("Invalid download request".into());
         }
         let (_registration, mut receiver) = self.jobs.start(job_id.clone(), youtube_id.clone())?;
-        let progress = |stage: &str, percent| {
+        let task = self.resolver.tasks.start("downloads.transfer", "queued");
+        let progress = |stage: &str, percent: Option<f64>| {
+            if let Some(percent) = percent {
+                task.progress(percent);
+            }
             progress(DownloadProgress {
                 job_id: job_id.clone(),
                 stage: stage.to_owned(),
@@ -213,6 +217,7 @@ impl Downloads {
         if *receiver.borrow() {
             return Err("Download cancelled".into());
         }
+        task.status("running", None);
         progress("resolving", None);
 
         let storage = self.catalogue.storage();

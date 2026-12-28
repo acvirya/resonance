@@ -517,6 +517,10 @@ pub async fn catalogue_audit<R: tauri::Runtime>(
     }
     let result = library
         .run(move |db| {
+            use tauri::Manager;
+            let task = app
+                .try_state::<crate::tasks::Tasks>()
+                .map(|tasks| tasks.start("storage.audit", "running"));
             let mut emitted = Instant::now() - Duration::from_millis(100);
             db.audit_catalogue_controlled(repair, &cancel, |progress| {
                 // Small files can complete faster than a WebView can consume per-file events.
@@ -527,6 +531,11 @@ pub async fn catalogue_audit<R: tauri::Runtime>(
                     return;
                 }
                 emitted = Instant::now();
+                if let Some(task) = &task
+                    && progress.total > 0
+                {
+                    task.progress(100. * progress.checked as f64 / progress.total as f64);
+                }
                 let _ = app.emit(
                     "catalogue-audit-progress",
                     serde_json::json!({"jobId":job_id,"progress":progress}),
