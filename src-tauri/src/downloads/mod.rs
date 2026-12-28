@@ -128,11 +128,25 @@ impl Downloads {
         video_url(id)?;
         let source = self.source_lock(id).await;
         let _source = source.lock().await;
+        if self.analysis_ready(id).await? {
+            return Ok(None);
+        }
         let _slot = self
             .slots
             .acquire()
             .await
             .map_err(|error| error.to_string())?;
+        // A download may have published the asset while we waited.
+        if self.analysis_ready(id).await? {
+            return Ok(None);
+        }
+        let storage = self.catalogue.storage();
+        let audio = transfer::obtain_analysis_audio(storage, &self.resolver, id).await?;
+        Ok(audio.staging)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    async fn analysis_ready(&self, id: &str) -> Result<bool, String> {
         let id_owned = id.to_owned();
         let allowed = self
             .catalogue
@@ -146,15 +160,7 @@ impl Downloads {
         }
         let storage = self.catalogue.storage();
         let id_owned = id.to_owned();
-        if storage
-            .run(move |media| media.available_asset(&id_owned))
-            .await?
-            .is_some()
-        {
-            return Ok(None);
-        }
-        let audio = transfer::obtain_analysis_audio(storage, &self.resolver, id).await?;
-        Ok(audio.staging)
+        Ok(storage.run(move |media| media.available_asset(&id_owned)).await?.is_some())
     }
 
     async fn transfer(
@@ -327,6 +333,22 @@ pub fn cancel_download(state: tauri::State<'_, Downloads>, job_id: String) -> Re
 mod tests {
     use super::*;
     use crate::youtube_resolver::Tools;
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[tokio::test]
+    async fn analysis_checks_membership_without_waiting_for_a_transfer() {
+        let profile = tempfile::tempdir().unwrap();
+        let downloads = Downloads::new(
+            YoutubeResolver::new(Tools::default()),
+            Catalogue::new(profile.path()).unwrap(),
+        );
+        let _occupied = downloads.slots.acquire().await.unwrap();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            downloads.analysis_audio("abcdefghijk"),
+        ).await.unwrap();
+        assert_eq!(result.unwrap_err(), "This track is no longer in Collections");
+    }
 
     #[test]
     fn cancellation_targets_job_or_source_and_dropped_jobs_can_be_retried() {
