@@ -722,7 +722,8 @@ mod tests {
                 .unwrap(),
             0
         );
-        assert_eq!(drive.files_named("resonance-stats").len(), 2);
+        assert_eq!(drive.files_named("resonance-stats-v2-").len(), 2);
+        assert_eq!(drive.files_named("resonance-stat-part-").len(), 4);
     }
 
     #[tokio::test]

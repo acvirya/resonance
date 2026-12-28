@@ -105,7 +105,15 @@ async fn exchange_stats(
             move |_| log.stats_state(&account)
         })
         .await?;
+
     let mut latest = std::collections::BTreeMap::new();
+    let mut parts = std::collections::HashMap::new();
+    for file in files
+        .iter()
+        .filter(|file| file.name.starts_with(stats_sync::PART_PREFIX))
+    {
+        parts.insert(file.name.as_str(), file.id.as_str());
+    }
     for file in files {
         let Some((device, revision)) = stats_sync::parse(&file.name) else {
             continue;
@@ -130,20 +138,41 @@ async fn exchange_stats(
     }
     if published < state.revision {
         let log = log.clone();
-        let (name, body) = catalogue.run(move |_| log.stats_export()).await?;
-        let id = remote.reserve().await?;
-        remote.create(&id, &name, &body).await?;
-    }
-    // Remove superseded files only after a replacement exists in Drive.
-    for file in files {
+
+        let publication = catalogue.run(move |_| log.stats_publication()).await?;
+        let (_, revision) = stats_sync::parse(&publication.name).ok_or("Invalid local revision")?;
+        for (name, body) in &publication.parts {
+            if cancel.is_cancelled() {
+                return Ok(());
+            }
+            if parts.contains_key(name.as_str()) {
+                continue;
+            }
+            let id = remote.reserve().await?;
+            remote.create(&id, name, body).await?;
+        }
         if cancel.is_cancelled() {
             return Ok(());
         }
-        if let Some((id, revision)) = stats_sync::parse(&file.name)
-            && id == state.device
-            && revision < state.revision
-        {
-            remote.delete_event_file(&file.id).await?;
+        let id = remote.reserve().await?;
+        remote
+            .create(&id, &publication.name, &publication.body)
+            .await?;
+        let keep: std::collections::HashSet<_> = publication
+            .parts
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let prefix = format!("{}{}-", stats_sync::PART_PREFIX, state.device.simple());
+        for file in files {
+            if cancel.is_cancelled() {
+                return Ok(());
+            }
+            let obsolete = stats_sync::parse(&file.name)
+                .is_some_and(|(device, old)| device == state.device && old < revision);
+            if obsolete || (file.name.starts_with(&prefix) && !keep.contains(file.name.as_str())) {
+                remote.delete_event_file(&file.id).await?;
+            }
         }
     }
     for (device, (_, file)) in latest {
@@ -154,11 +183,45 @@ async fn exchange_stats(
             continue;
         }
         let body = remote.read(&file.id).await?;
+
+        let name = file.name.clone();
+        if !name.starts_with(stats_sync::V2) {
+            let log = log.clone();
+            let account = account.to_owned();
+            catalogue
+                .run(move |_| log.stats_import(&account, &name, &body))
+                .await?;
+            continue;
+        }
+        let manifest = Arc::new(stats_sync::Manifest::read(&name, &body)?);
+        let missing = catalogue
+            .run({
+                let log = log.clone();
+                let manifest = manifest.clone();
+                move |_| log.missing_parts(&manifest)
+            })
+            .await?;
+        for part in missing {
+            if cancel.is_cancelled() {
+                return Ok(());
+            }
+            let id = parts
+                .get(part.as_str())
+                .ok_or("A statistics part is missing from Drive")?;
+            let body = remote.read(id).await?;
+            let log = log.clone();
+            let account = account.to_owned();
+            catalogue
+                .run(move |_| log.stage_part(&account, device, &part, &body))
+                .await?;
+        }
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         let log = log.clone();
         let account = account.to_owned();
-        let name = file.name.clone();
         catalogue
-            .run(move |_| log.stats_import(&account, &name, &body))
+            .run(move |_| log.commit_parts(&account, &name, &manifest))
             .await?;
     }
     Ok(())

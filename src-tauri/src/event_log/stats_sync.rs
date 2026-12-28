@@ -8,6 +8,9 @@ use std::{
     io::{Read, Write},
 };
 
+mod chunks;
+pub(crate) use chunks::{Manifest, PART_PREFIX, V2};
+
 const PREFIX: &str = "resonance-stats-v1-";
 const MAX_EXPANDED: usize = 64 * 1024 * 1024;
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -22,7 +25,10 @@ struct Snapshot {
 }
 
 pub(crate) fn parse(name: &str) -> Option<(Uuid, i64)> {
-    let (id, rest) = name.strip_prefix(PREFIX)?.split_once('-')?;
+    let (id, rest) = name
+        .strip_prefix(PREFIX)
+        .or_else(|| name.strip_prefix(V2))?
+        .split_once('-')?;
     let (rev, hash) = rest.split_once('-')?;
     if id.len() != 32
         || rev.len() != 20
@@ -80,6 +86,7 @@ impl EventLog {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS stats_parts(device TEXT NOT NULL, name TEXT PRIMARY KEY, body TEXT NOT NULL);").map_err(err)?;
         if !tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM peer_account WHERE account=?1)",
@@ -88,7 +95,7 @@ impl EventLog {
             )
             .map_err(err)?
         {
-            tx.execute_batch("DELETE FROM peer_account; DELETE FROM peer_snapshots; DELETE FROM peer_daily; DELETE FROM peer_lifetime;").map_err(err)?;
+            tx.execute_batch("DELETE FROM stats_parts; DELETE FROM peer_account; DELETE FROM peer_snapshots; DELETE FROM peer_daily; DELETE FROM peer_lifetime;").map_err(err)?;
             tx.execute("INSERT INTO peer_account VALUES(?1)", [account])
                 .map_err(err)?;
         }
@@ -118,7 +125,7 @@ impl EventLog {
         })
     }
 
-    pub(crate) fn stats_export(&self) -> Result<(String, String)> {
+    fn snapshot(&self) -> Result<Snapshot> {
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
         let snapshot = Snapshot {
@@ -136,6 +143,12 @@ impl EventLog {
             )?,
         };
         tx.commit().map_err(err)?;
+        Ok(snapshot)
+    }
+
+    #[cfg(test)]
+    fn stats_export(&self) -> Result<(String, String)> {
+        let snapshot = self.snapshot()?;
         let data = serde_json::to_vec(&snapshot).map_err(err)?;
         if data.len() > MAX_EXPANDED {
             return Err("Listening statistics exceed the snapshot limit".into());
@@ -169,6 +182,19 @@ impl EventLog {
         if snapshot.device != device || snapshot.revision != revision {
             return Err("Statistics identity mismatch".into());
         }
+
+        self.apply_stats(account, name, snapshot, None)
+    }
+
+    fn apply_stats(
+        &self,
+        account: &str,
+        name: &str,
+        snapshot: Snapshot,
+        keep: Option<&[String]>,
+    ) -> Result<()> {
+        let device = snapshot.device;
+        let revision = snapshot.revision;
         let mut db = self.connect()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -240,6 +266,11 @@ impl EventLog {
             params![id, revision, name],
         )
         .map_err(err)?;
+
+        if let Some(parts) = keep {
+            let names = serde_json::to_string(parts).map_err(err)?;
+            tx.execute("DELETE FROM stats_parts WHERE device=?1 AND name NOT IN (SELECT value FROM json_each(?2))", params![id, names]).map_err(err)?;
+        }
         tx.commit().map_err(err)
     }
 }
