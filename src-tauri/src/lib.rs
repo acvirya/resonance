@@ -283,6 +283,7 @@ pub fn run() {
             catalogue::commands::playlist_catalogue,
             catalogue::commands::playlist_mutate,
             catalogue::commands::library_query,
+            catalogue::commands::library_title_languages,
             catalogue::commands::automatic_download_candidates,
             media_storage::commands::available_audio_ids,
             catalogue::commands::library_action,

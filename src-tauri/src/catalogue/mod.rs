@@ -739,6 +739,22 @@ impl Catalogue {
         }
         Ok(track)
     }
+    pub fn title_languages(&self) -> Result<Vec<String>> {
+        let db = self.connect()?;
+        let mut statement = db
+            .prepare(
+                "SELECT DISTINCT trim(item.value->>'textLanguage') COLLATE NOCASE
+             FROM tracks, json_each(tracks.json, '$.metadata.titles') item
+             WHERE in_library=1 AND removed=0 AND trim(item.value->>'textLanguage') <> ''
+             ORDER BY 1",
+            )
+            .map_err(err)?;
+        statement
+            .query_map([], |row| row.get(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)
+    }
     pub fn query(&self, q: Query) -> Result<Page> {
         let mut bindings = Vec::<String>::new();
         let scope = if let Some(id) = q.playlist_id.as_ref() {
@@ -1028,4 +1044,28 @@ pub struct Playlist {
     pub pinned: Option<bool>,
     pub cover: Option<serde_json::Value>,
     pub tracks: Vec<Track>,
+}
+
+#[cfg(test)]
+#[test]
+fn title_languages_cover_the_collection_without_duplicates() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let db = catalogue.connect().unwrap();
+    for (id, member, language) in [
+        ("one", true, "Japanese"),
+        ("two", true, " japanese "),
+        ("three", true, "Latin"),
+        ("four", false, "Arabic"),
+        ("five", true, ""),
+    ] {
+        let json = serde_json::json!({"metadata":{"titles":[{"textLanguage":language}]}});
+        db.execute(
+            "INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library)
+             VALUES(?1,?2,'','','',0,?3)",
+            rusqlite::params![id, json.to_string(), member],
+        )
+        .unwrap();
+    }
+    assert_eq!(catalogue.title_languages().unwrap(), ["Japanese", "Latin"]);
 }

@@ -468,7 +468,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
 test('reviews titles extracted from one video and uses the saved fallback language', async ({
   page,
 }) => {
-  await installTauriFixture(page, { platform: 'windows', metadataReady: true });
+  await installTauriFixture(page, { platform: 'windows', metadataReady: true, additionalTitleLanguages: ['Latin', 'latin'] });
   await page.goto('/settings/metadata?filter=confirmation');
   await page.getByText('Review suggested metadata').click();
   await expect(page.getByLabel('Release title')).toHaveCount(0);
@@ -479,8 +479,11 @@ test('reviews titles extracted from one video and uses the saved fallback langua
   await expect(page.getByText('There are no suggestions to review.')).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('link', { name: 'General' }).click();
-  await page.getByLabel('Preferred language').fill('Latin');
-  await page.getByLabel('Preferred language').press('Tab');
+  await page.getByRole('button', { name: 'Preferred language' }).click();
+  await expect(page.getByRole('option', { name: 'Latin' })).toHaveCount(1);
+  await page.getByRole('option', { name: 'Latin' }).click();
+  await page.getByRole('button', { name: 'Fallback language' }).click();
+  await page.getByRole('option', { name: 'English' }).click();
   await page.getByRole('link', { name: 'Library', exact: true }).click();
   await page.getByRole('link', { name: 'Collections', exact: true }).click();
   const row = page.getByRole('row', { name: 'Play Localized fixture title', exact: true });

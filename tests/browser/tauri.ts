@@ -21,6 +21,7 @@ export async function installTauriFixture(
     metadataArtist?: string;
     metadataRetryAt?: number;
     metadataReady?: boolean;
+    additionalTitleLanguages?: string[];
     metadataListCount?: number;
     metadataBatch?: boolean;
     remoteCoverUrl?: string;
@@ -105,6 +106,7 @@ export async function installTauriFixture(
       metadataArtist,
       metadataRetryAt,
       metadataReady,
+      additionalTitleLanguages,
       metadataListCount,
       metadataBatch,
       remoteCoverUrl,
@@ -1122,6 +1124,9 @@ export async function installTauriFixture(
                   tracks: [...new Set(tracks.map((track) => track.id))].map((id) => db.records[id]),
                 };
               }
+              case 'library_title_languages':
+                return additionalTitleLanguages.concat(all().filter(track => track.inLibrary)
+                  .flatMap(track => track.metadata?.titles?.map(title => title.textLanguage) ?? []));
               case 'library_query': {
                 if (scanDelay) await new Promise((resolve) => setTimeout(resolve, scanDelay));
                 const q = args.query as any;
@@ -1518,6 +1523,7 @@ export async function installTauriFixture(
       metadataArtist: options.metadataArtist,
       metadataRetryAt: options.metadataRetryAt,
       metadataReady: options.metadataReady ?? false,
+      additionalTitleLanguages: options.additionalTitleLanguages ?? [],
       metadataListCount: options.metadataListCount ?? 0,
       metadataBatch: options.metadataBatch ?? false,
       remoteCoverUrl: options.remoteCoverUrl,

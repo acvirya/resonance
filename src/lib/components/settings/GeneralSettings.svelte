@@ -13,13 +13,35 @@
   import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
   import { preferences } from '$lib/stores/preferences.svelte';
   import { Undo2 } from 'lucide-svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { onMount } from 'svelte';
+  import { normalizeTitleLanguage } from '$lib/services/track-titles';
+  import { invoke, isTauri } from '@tauri-apps/api/core';
   import { player } from '$lib/playback/player.svelte';
   import { undo } from '$lib/stores/undo.svelte';
   import { updates } from '$lib/stores/app-updates.svelte';
   import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
   import AppUpdates from '$lib/components/AppUpdates.svelte';
   import { getUiPlatform } from '$lib/platform';
+
+  let languages = $state<string[]>([]);
+  const languageOptions = $derived.by(() => {
+    const options = new Map([['original', 'Catalogue title']]);
+    for (const name of [...languages, preferences.value.titleLanguage, preferences.value.titleFallbackLanguage]) {
+      const value = normalizeTitleLanguage(name);
+      if (value && !options.has(value)) {
+        options.set(value, value === 'unknown' ? 'Unknown' : name.trim());
+      }
+    }
+    return Array.from(options, ([value, label]) => ({ value, label }));
+  });
+  onMount(async () => {
+    if (!isTauri()) return;
+    try {
+      languages = await invoke<string[]>('library_title_languages');
+    } catch (error) {
+      toasts.show(error);
+    }
+  });
 
   const mobile = getUiPlatform() === 'mobile';
   async function exportDiagnostics() {
@@ -110,29 +132,17 @@
     </SettingsSection>
   {/if}
   <SettingsSection target="language" title="Track title language"
-    description="Use “original” for the catalogue title.">
-    <datalist id="track-title-languages">
-      {#each ['original', 'English', 'Indonesian', 'Japanese', 'Chinese', 'Korean', 'Arabic', 'Latin', 'unknown'] as language (language)}
-        <option value={language}>{language === 'original' ? 'Catalogue title' : language}</option>
-      {/each}
-    </datalist>
+    description="Choose from languages in your Collections. Catalogue title uses the saved title.">
     {#each [
       { label: 'Preferred language', description: 'Show a track title in this language when available.', key: 'titleLanguage' },
       { label: 'Fallback language', description: 'Try this language when the preferred title is unavailable.', key: 'titleFallbackLanguage' },
     ] as const as { label, description, key } (key)}
       <SettingField {label} {description}>
         {#snippet children(id, descriptionId)}
-          <input
-            {id}
-            aria-describedby={descriptionId}
-            class="field text-sm"
-            list="track-title-languages"
-            maxlength="60"
+          <SelectField {id} {descriptionId} {label}
+            options={languageOptions}
             value={preferences.value[key]}
-            onchange={(event) => {
-              preferences.update({ [key]: event.currentTarget.value });
-              event.currentTarget.value = preferences.value[key];
-            }}
+            onchange={(value) => preferences.update({ [key]: value })}
           />
         {/snippet}
       </SettingField>
