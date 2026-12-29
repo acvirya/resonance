@@ -64,9 +64,14 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(first).toBeVisible();
     await expect(main.getByText('Your collection', { exact: true })).toHaveCount(0);
     await expect(main.getByText('220 tracks found in collection')).toHaveCount(0);
-    await expect(columns.getByRole('button', { name: /Title & Artists/ })).toBeVisible();
-    await expect(columns.getByRole('button', { name: 'Sort by Album' })).toBeVisible();
-    await expect(columns.getByRole('button', { name: 'Sort by Duration' })).toBeVisible();
+    if (width < 1024) {
+      await expect(columns.getByRole('combobox', { name: 'Sort tracks by' })).toHaveValue('title');
+    } else {
+      await expect(columns.getByRole('button', { name: /Title, sorted/ })).toBeVisible();
+      await expect(columns.getByRole('button', { name: 'Sort by Artist' })).toBeVisible();
+      await expect(columns.getByRole('button', { name: 'Sort by Album' })).toBeVisible();
+      await expect(columns.getByRole('button', { name: 'Sort by Duration' })).toBeVisible();
+    }
 
     const headingY = (await heading.boundingBox())!.y;
     const searchY = (await search.boundingBox())!.y;

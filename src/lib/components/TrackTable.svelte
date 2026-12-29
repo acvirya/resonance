@@ -40,7 +40,7 @@
     onRemove?: (track: Track) => void;
     onDownload?: (track: Track) => void;
     controls?: Snippet;
-    sorting?: { field: SortField; order: SortOrder; change: (column: 'title' | 'album' | 'duration') => void };
+    sorting?: { field: SortField; order: SortOrder; change: (column: SortField) => void };
 
   } = $props();
 
@@ -367,19 +367,17 @@
   }
 </script>
 
-{#snippet sortButton(column: 'title' | 'album' | 'duration', label: string, alignment = '')}
+{#snippet sortButton(column: SortField, label: string, alignment = '')}
   {#if sorting}
-    {@const active = column === sorting.field || (column === 'title' && sorting.field === 'artist')}
+    {@const active = column === sorting.field}
     {@const direction = sorting.order === 'asc' ? 'ascending' : 'descending'}
-    {@const activeField = sorting.field === 'artist' ? 'Artists' : column === 'title' ? 'Title' : label}
     <button type="button"
       class="inline-flex min-h-8 min-w-0 items-center gap-1 text-left hover:text-white focus-visible:text-white {alignment}"
       class:text-emerald-300={active}
-      aria-label={active ? `${label}, sorted by ${activeField} ${direction}` : `Sort by ${label}`}
+      aria-label={active ? `${label}, sorted by ${label} ${direction}` : `Sort by ${label}`}
       onclick={() => sorting?.change(column)}>
       <span>{label}</span>
       {#if active}
-        {#if column === 'title'}<span class="text-[9px]" aria-hidden="true">{sorting.field === 'artist' ? 'A' : 'T'}</span>{/if}
         {#if sorting.order === 'asc'}<ArrowUp class="size-3 shrink-0" aria-hidden="true" />
         {:else}<ArrowDown class="size-3 shrink-0" aria-hidden="true" />{/if}
       {/if}
@@ -415,9 +413,26 @@
             class="track-grid min-h-8 items-center px-2 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase sm:px-3"
           >
             {#if sorting}
-              <div class="col-span-full flex flex-wrap items-center justify-between gap-x-2 lg:contents">
+              <div class="col-span-full flex items-center lg:hidden">
+                <select aria-label="Sort tracks by" class="min-h-9 bg-zinc-950 text-emerald-300"
+                  value={sorting.field} onchange={event => sorting?.change(event.currentTarget.value as SortField)}>
+                  <option value="title">Title</option>
+                  <option value="artist">Artist</option>
+                  <option value="album">Album</option>
+                  <option value="duration">Duration</option>
+                </select>
+                <button class="flex size-9 items-center justify-center text-emerald-300"
+                  aria-label={sorting.order === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'}
+                  onclick={() => sorting?.change(sorting.field)}>
+                  {#if sorting.order === 'asc'}<ArrowUp class="size-4" />{:else}<ArrowDown class="size-4" />{/if}
+                </button>
+              </div>
+              <div class="hidden lg:contents">
                 <span class="hidden text-center lg:block">#</span>
-                {@render sortButton('title', 'Title & Artists')}
+                <div class="flex items-center gap-4">
+                  {@render sortButton('title', 'Title')}
+                  {@render sortButton('artist', 'Artist')}
+                </div>
                 {@render sortButton('album', 'Album')}
                 {@render sortButton('duration', 'Duration', desktop ? 'lg:justify-end lg:pr-14' : 'lg:justify-end')}
               </div>

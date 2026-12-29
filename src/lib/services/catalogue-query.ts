@@ -45,12 +45,6 @@ export async function lookupAvailableAudio(sources: Iterable<string>): Promise<S
   return available;
 }
 
-export function nextCollectionSort(sort: SortField, order: SortOrder, column: 'title' | 'album' | 'duration') {
-  if (column === 'title') {
-    if (sort === 'title' && order === 'asc') return { sortField: 'title', sortOrder: 'desc' } as const;
-    if (sort === 'title') return { sortField: 'artist', sortOrder: 'asc' } as const;
-    if (sort === 'artist' && order === 'asc') return { sortField: 'artist', sortOrder: 'desc' } as const;
-    return { sortField: 'title', sortOrder: 'asc' } as const;
-  }
+export function nextCollectionSort(sort: SortField, order: SortOrder, column: SortField) {
   return { sortField: column, sortOrder: sort === column && order === 'asc' ? 'desc' : 'asc' } as const;
 }

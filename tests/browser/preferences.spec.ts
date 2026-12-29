@@ -57,13 +57,11 @@ for (const width of [320, 1440]) {
 test('Collections sorting cycles in the table and persists across reloads', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', trackCount: 3 });
   await page.goto('/collections');
-  for (const [current, next] of [
-    ['Title ascending', 'Title descending'], ['Title descending', 'Artists ascending'],
-    ['Artists ascending', 'Artists descending'], ['Artists descending', 'Title ascending'],
-  ]) {
-    await page.getByRole('button', { name: 'Title & Artists, sorted by ' + current }).click();
-    await expect(page.getByRole('button', { name: 'Title & Artists, sorted by ' + next })).toBeVisible();
-  }
+  await page.getByRole('button', { name: 'Title, sorted by Title ascending' }).click();
+  await expect(page.getByRole('button', { name: 'Title, sorted by Title descending' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sort by Artist' }).click();
+  await page.getByRole('button', { name: 'Artist, sorted by Artist ascending' }).click();
+  await expect(page.getByRole('button', { name: 'Artist, sorted by Artist descending' })).toBeVisible();
   await page.getByRole('button', { name: 'Sort by Album' }).click();
   await page.getByRole('button', { name: 'Album, sorted by Album ascending' }).click();
   await page.reload();
@@ -82,7 +80,7 @@ test('Favorites sorting persists independently of Collections', async ({ page })
   await page.reload();
   await expect(page.getByRole('button', { name: 'Duration, sorted by Duration ascending' })).toBeVisible();
   await page.goto('/collections');
-  await expect(page.getByRole('button', { name: 'Title & Artists, sorted by Title ascending' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Title, sorted by Title ascending' })).toBeVisible();
 });
 
 test('managed cache preferences persist and stay out of Explore', async ({ page }) => {
@@ -278,4 +276,16 @@ test('Settings volume updates the player immediately, stays synchronized and sur
   await page.reload();
   await expect(slider).toHaveValue('35');
   await expect(footer.getByRole('slider', { name: 'Volume', exact: true })).toHaveValue('35');
+});
+
+test('compact sorting picks a field and reverses it independently', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await installTauriFixture(page, { trackCount: 3 });
+  await page.goto('/collections');
+  const selector = page.getByRole('combobox', { name: 'Sort tracks by' });
+  await selector.selectOption('artist');
+  await page.getByRole('button', { name: /Ascending, switch/ }).click();
+  await page.reload();
+  await expect(selector).toHaveValue('artist');
+  await expect(page.getByRole('button', { name: /Descending, switch/ })).toBeVisible();
 });
