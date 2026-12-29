@@ -53,7 +53,7 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
 
     await player.getByRole('button', { name: 'Open full player' }).tap();
     await expect(fullPlayer).toBeVisible();
-    expect((await fullPlayer.boundingBox())!.y).toBe(0);
+    await expect.poll(async () => (await fullPlayer.boundingBox())?.y).toBe(0);
     await page.setViewportSize({ width: 1100, height: 800 });
     await expect(fullPlayer).toBeVisible();
     await fullPlayer.getByRole('button', { name: 'Toggle Queue' }).tap();

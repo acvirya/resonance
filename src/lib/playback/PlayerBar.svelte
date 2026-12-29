@@ -26,6 +26,8 @@
   import TrackAvailability from '$lib/components/TrackAvailability.svelte';
   import ArtworkImage from '$lib/components/ArtworkImage.svelte';
   import { tick } from 'svelte';
+  import { fly } from 'svelte/transition';
+  import { overlayMotion } from '$lib/components/overlay-motion';
   import { verticalSwipe } from '$lib/services/vertical-swipe';
   import { trackMenu } from '$lib/services/track-actions';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
@@ -369,30 +371,32 @@
     <span class="w-8 shrink-0 font-mono text-[10px] text-zinc-500">{formatTime(duration)}</span>
   </div>
 {/snippet}
+{#snippet playerPanel(full: boolean)}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <footer
   bind:this={panel}
-  role={expanded ? 'dialog' : undefined}
-  aria-modal={expanded ? true : undefined}
-  aria-label={expanded ? 'Now playing' : 'Music player'}
+  role={full ? 'dialog' : undefined}
+  aria-modal={full ? true : undefined}
+  aria-label={full ? 'Now playing' : 'Music player'}
+  transition:fly|global={full ? overlayMotion('player') : { duration: 0 }}
   onkeydown={panelKeydown}
   use:verticalSwipe={{
     enabled: compact,
-    onUp: expanded
+    onUp: full
       ? undefined
       : () => {
           if (queue.currentTrack) onopen();
         },
-    onDown: expanded ? () => void onclose() : undefined,
+    onDown: full ? () => void onclose() : undefined,
     atStart: () => panel.scrollTop <= 0,
   }}
   onscroll={() => contextMenu.closeIfAnchorMoved()}
   class:compact
   class:mobile
-  class:expanded
+  class:expanded={full}
   class="player-bar shrink-0 border-t border-zinc-800 bg-zinc-900 px-3 py-2 select-none sm:px-5"
 >
-  {#if expanded}
+  {#if full}
     <div class="player-heading">
       <button class="icon-button" aria-label="Close full player" onclick={() => void onclose()}
         ><ChevronDown class="h-6 w-6" /></button
@@ -402,7 +406,7 @@
     </div>
   {/if}
   <div class="player-info flex min-w-0 items-center gap-3">
-    {#if expanded}
+    {#if full}
       {@render artwork()}
       {@render trackTitle()}
     {:else}
@@ -421,7 +425,7 @@
         {@render trackTitle()}
       </div>
     {/if}
-    {#if expanded}
+    {#if full}
       <div class="player-track-actions flex items-center">
         {@render favoriteButton()}
         {@render queueButton()}
@@ -430,14 +434,14 @@
       {@render favoriteButton()}
     {/if}
   </div>
-  {#if expanded}
+  {#if full}
     {@render seekbar()}
     {@render playbackControls()}
   {:else}
     {@render playbackControls()}
     {@render seekbar()}
   {/if}
-  {#if !expanded}
+  {#if !full}
     <div class="player-options flex min-w-0 items-center justify-end">
       <button
         onclick={toggleMute}
@@ -464,6 +468,13 @@
     </div>
   {/if}
 </footer>
+{/snippet}
+
+{#if expanded}
+  {@render playerPanel(true)}
+{:else}
+  {@render playerPanel(false)}
+{/if}
 
 <style>
   .player-bar {

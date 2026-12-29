@@ -39,3 +39,19 @@ test('the side drawer animates both ways when its parent toggles it', async ({ p
   await checkMotion(page, page.getByRole('button', { name: 'Toggle Queue' }),
     page.getByRole('dialog', { name: 'Playing tracks' }));
 });
+
+test('Now Playing and the mobile queue animate independently', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await recordMotion(page);
+  await installTauriFixture(page, { platform: 'android' });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  const opener = page.getByRole('button', { name: 'Open full player' });
+  const player = page.getByRole('dialog', { name: 'Now playing' });
+  await checkMotion(page, opener, player);
+  await opener.click();
+  await expect(page.locator('body')).toHaveAttribute('data-motion', 'introend');
+  await checkMotion(page, player.getByRole('button', { name: 'Toggle Queue' }),
+    page.getByRole('dialog', { name: 'Playing tracks' }));
+  await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+});
