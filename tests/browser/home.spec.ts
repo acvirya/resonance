@@ -8,6 +8,23 @@ test('Home offers Explore for a new profile', async ({ page }) => {
   await expect(page).toHaveURL(/\/explore$/);
 });
 
+test('keyboard focus outlines the whole Home card and then the actions button', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 3 });
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'Recently Added' }).getByRole('listitem').first();
+  const play = card.getByRole('button', { name: /Play/ });
+  const actions = card.getByRole('button', { name: /Actions for/ });
+  await actions.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(play).toBeFocused();
+  await expect(card).toHaveCSS('outline-style', 'solid');
+  await expect(play).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Tab');
+  await expect(actions).toBeFocused();
+  await expect(actions).toHaveCSS('outline-style', 'solid');
+  await expect(card).toHaveCSS('outline-style', 'none');
+});
+
 test('Home suggests saved tracks without changing playback until a track is chosen', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 3 });
   await page.goto('/');

@@ -314,7 +314,13 @@ test('desktop Subscription News shows duration and opens actions by right click'
   const news = page.getByRole('region', { name: 'Subscription News' });
   await expect(news).toContainText('0:30');
   await expect(news.getByRole('button', { name: /Actions for/ })).toHaveCount(0);
-  await news.getByRole('button', { name: 'Play New subscription upload' }).click({ button: 'right' });
+  const play = news.getByRole('button', { name: 'Play New subscription upload' });
+  await play.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(play).toBeFocused();
+  await expect(news.getByRole('listitem').first()).toHaveCSS('outline-style', 'solid');
+  await play.click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: /Open in YouTube/i })).toBeVisible();
 });
 

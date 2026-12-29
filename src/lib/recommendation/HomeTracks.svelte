@@ -33,9 +33,9 @@
         {#each items as { track, reason, date } (track.id)}
           {@const current = library.snapshot(track)}
           {@const title = preferences.displayTitle(current)}
-          <li class="relative flex min-w-0 items-center {artwork ? 'items-start' : 'rounded-lg hover:bg-zinc-900'}">
+          <li class="relative flex min-w-0 items-center {artwork ? 'items-start rounded-xl' : 'rounded-lg hover:bg-zinc-900'}">
             <button
-              type="button" class="flex min-w-0 flex-1 gap-3 text-left {artwork ? 'flex-col' : 'items-center py-2'}"
+              type="button" class="play-track flex min-w-0 flex-1 gap-3 text-left {artwork ? 'flex-col' : 'items-center py-2'}"
               aria-label={`Play ${title}`} onclick={() => void queue.playTrackSolo(current)}
               oncontextmenu={(event) => trackMenu(event, current)}
             >
@@ -73,3 +73,13 @@
     {@render footer?.()}
   </section>
 {/if}
+
+<style>
+  li:has(> .play-track:focus-visible) {
+    outline: 2px solid #34d399;
+    outline-offset: -2px;
+  }
+  .play-track:focus-visible {
+    outline: none;
+  }
+</style>
