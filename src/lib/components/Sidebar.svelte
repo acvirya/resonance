@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { asset } from '$app/paths';
+  import PlaylistCover from './PlaylistCover.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { page } from '$app/state';
   import { primaryNavigation, isNavigationActive } from '$lib/navigation';
@@ -7,15 +7,8 @@
 
 <aside
   aria-label="Navigation"
-  class="hidden h-full min-h-0 w-20 shrink-0 flex-col overflow-y-auto overscroll-none border-r border-zinc-800 bg-zinc-950 p-3 md:flex lg:w-60"
+  class="hidden h-full min-h-0 w-16 shrink-0 flex-col overflow-y-auto overscroll-none border-r border-zinc-800 bg-zinc-950 px-2 py-4 md:flex lg:w-52 lg:px-3"
 >
-  <div class="mb-6 flex h-12 shrink-0 items-center gap-3 px-2">
-    <img src={asset('/favicon.png')} alt="" width="40" height="40" class="shrink-0" />
-    <div class="hidden min-w-0 lg:block">
-      <h1 class="text-base font-bold tracking-tight">Resonance</h1>
-      <p class="text-[11px] text-zinc-500">Your music, everywhere.</p>
-    </div>
-  </div>
   <nav aria-label="Main navigation" class="shrink-0 space-y-1">
     {#each primaryNavigation as link}
       {@const active = isNavigationActive(page.url.pathname, link.href)}
@@ -24,7 +17,7 @@
         aria-label={link.name}
         aria-current={active ? 'page' : undefined}
         title={link.name}
-        class="flex min-h-12 items-center gap-3 rounded-xl px-4 text-sm font-medium transition-colors {active
+        class="flex min-h-12 items-center justify-center gap-3 rounded-lg px-3 lg:justify-start text-sm font-medium transition-colors {active
           ? 'bg-emerald-400/10 text-emerald-300'
           : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'}"
       >
@@ -35,16 +28,16 @@
   <div class="mt-6 hidden min-h-0 flex-1 overflow-y-auto border-t border-zinc-800 pt-5 lg:block">
     <a
       href="/playlists"
-      class="mb-2 flex min-h-11 items-center px-4 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase"
+      class="mb-2 flex min-h-11 items-center px-3 text-[11px] font-semibold tracking-widest text-zinc-500 uppercase"
       >Pinned Playlists</a
     >
     {#each playlists.items.filter((p) => p.pinned) as playlist (playlist.id)}
       <a
         href={`/playlists/${encodeURIComponent(playlist.id)}`}
-        class="block truncate rounded-lg px-4 py-3 text-sm text-zinc-400 hover:bg-zinc-900 hover:text-white"
-        >{playlist.name}</a
+        class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-400 hover:bg-zinc-900 hover:text-white"
+        ><PlaylistCover {playlist} size={28} /><span class="truncate">{playlist.name}</span></a
       >
-    {:else}<p class="px-4 text-xs leading-relaxed text-zinc-600">
+    {:else}<p class="px-3 text-xs leading-relaxed text-zinc-400">
         Pin a playlist for quick access.
       </p>{/each}
   </div>
