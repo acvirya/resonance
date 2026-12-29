@@ -18,7 +18,6 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { player } from '$lib/playback/player.svelte';
   import { undo } from '$lib/stores/undo.svelte';
-  import { updates } from '$lib/stores/app-updates.svelte';
   import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
   import AppUpdates from '$lib/components/AppUpdates.svelte';
   import { getUiPlatform } from '$lib/platform';
@@ -183,7 +182,7 @@
 
 
 
-  {#if !mobile || updates.android}<AppUpdates />{/if}
+  <AppUpdates />
 
 <style>
   .settings-volume {

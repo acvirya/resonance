@@ -11,13 +11,15 @@ test('builds without a release trust key cannot check or install updates', async
   ).toBeDisabled();
   await expect(updates).toContainText('Signed updates are unavailable');
 });
-test('About Resonance checks for updates and reopens an offer after cancellation', async ({ page }) => {
+test('General checks for updates and reopens an offer after cancellation', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', updateConfigured: true });
-  await page.goto('/settings/about');
+  await page.goto('/settings/general');
+  await page.locator('#updates summary').click();
+  await expect(page.getByText('0.1.2-rc.3', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Check for updates', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Application update', exact: true });
   await review.getByRole('button', { name: 'Close dialog', exact: true }).click();
-  await page.getByRole('button', { name: 'Update 0.2.0', exact: true }).click();
+  await page.getByRole('button', { name: 'Review 0.2.0', exact: true }).click();
   await review.getByRole('button', { name: 'Verify and install', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__installedOffer)).toBe('reviewed-release');
 });

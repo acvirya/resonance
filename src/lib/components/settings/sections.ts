@@ -1,7 +1,7 @@
-import { Activity, AudioLines, Bell, CircleAlert, Info, Database, History, Settings, Sparkles } from 'lucide-svelte';
+import { Activity, AudioLines, Bell, CircleAlert, Database, History, Settings, Sparkles } from 'lucide-svelte';
 
 export const settingsSections = [
-  { id: 'general', group: 'Preferences', description: 'Playback, language and downloads', name: 'General', icon: Settings },
+  { id: 'general', group: 'Preferences', description: 'Playback, language, downloads and updates', name: 'General', icon: Settings },
   { id: 'storage', group: 'Data & automation', description: 'Local files, Google Drive and backups', name: 'Storage & Sync', icon: Database },
   { id: 'subscriptions', group: 'Preferences', description: 'Channels and news filters', name: 'Subscriptions', icon: Bell, native: true },
   { id: 'recommendation', group: 'Data & automation', description: 'Offline mixes and audio analysis', name: 'Recommendation System', icon: AudioLines, native: true },
@@ -9,7 +9,6 @@ export const settingsSections = [
   { id: 'tasks', group: 'Activity & diagnostics', description: 'Running and recent work', name: 'Background Tasks', icon: Activity, native: true },
   { id: 'events', group: 'Activity & diagnostics', description: 'Listening and catalogue activity', name: 'Events Log', icon: History, native: true },
   { id: 'errors', group: 'Activity & diagnostics', description: 'Playback and application errors', name: 'Error Log', icon: CircleAlert, native: true },
-  { id: 'about', group: 'App', description: 'Version, updates and license', name: 'About Resonance', icon: Info },
 ] as const;
 
 type Category = (typeof settingsSections)[number];
@@ -23,6 +22,7 @@ const entries: Record<Category['id'], Entry[]> = {
     ['downloads', 'Automatic downloads', 'favorites collections', 'native'],
     ['undo', 'Undo changes', 'revert'],
     ['tools', 'YouTube tools', 'yt-dlp newpipe ffmpeg diagnostics'],
+    ['updates', 'Application updates', 'version platform license upgrade beta about resonance'],
     ['updates', 'Check rollback', 'previous version', 'desktop'],
   ],
   subscriptions: [
@@ -68,10 +68,6 @@ const entries: Record<Category['id'], Entry[]> = {
   ],
   errors: [
     ['errors', 'Error Log', 'diagnostics crash'],
-  ],
-  about: [
-    ['version', 'App version', 'platform license'],
-    ['updates', 'Check for updates', 'upgrade beta'],
   ],
 };
 
