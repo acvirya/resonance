@@ -14,3 +14,22 @@ export function dismissTopOverlay(): boolean {
   dismiss();
   return true;
 }
+
+// Exiting surfaces remain in the DOM until the animation ends, but must stop consuming Back.
+export function overlayBack(surface: HTMLElement, dismiss: () => void) {
+  let release = registerOverlayBack(dismiss);
+  function resume() {
+    release();
+    release = registerOverlayBack(dismiss);
+  }
+  const suspend = () => release();
+  surface.addEventListener('introstart', resume);
+  surface.addEventListener('outrostart', suspend);
+  return {
+    destroy() {
+      surface.removeEventListener('introstart', resume);
+      surface.removeEventListener('outrostart', suspend);
+      release();
+    },
+  };
+}

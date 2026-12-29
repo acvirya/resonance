@@ -6,7 +6,7 @@
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
   import { backdropMotion, overlayMotion } from './overlay-motion';
   import { getUiPlatform } from '$lib/platform';
-  import { registerOverlayBack } from '$lib/services/overlay-back';
+  import { overlayBack } from '$lib/services/overlay-back';
 
   let {
     label,
@@ -28,11 +28,9 @@
   const platform = getUiPlatform();
   const sheet = $derived(platform === 'mobile' || width < 768);
   onMount(() => {
-    const releaseBack = registerOverlayBack(dismiss);
     const previous = document.activeElement;
     surface.focus({ preventScroll: true });
     return () => {
-      releaseBack();
       contextMenu.closeWithin(surface);
       void tick().then(() => {
         if (
@@ -96,6 +94,7 @@
   ></button>
   <div
     bind:this={surface}
+    use:overlayBack={dismiss}
     role="dialog"
     aria-modal="true"
     aria-label={label}

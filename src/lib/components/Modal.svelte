@@ -3,7 +3,7 @@
   import { onMount, type Snippet } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import { backdropMotion, overlayMotion } from './overlay-motion';
-  import { registerOverlayBack } from '$lib/services/overlay-back';
+  import { overlayBack } from '$lib/services/overlay-back';
 
   let {
     title,
@@ -26,11 +26,9 @@
   let dialog: HTMLDivElement;
 
   onMount(() => {
-    const releaseBack = registerOverlayBack(dismiss);
     const previous = document.activeElement;
     (dialog.querySelector<HTMLElement>('[data-initial-focus]:not(input, textarea, select)') ?? dialog).focus({ preventScroll: true });
     return () => {
-      releaseBack();
       if (previous instanceof HTMLElement && previous.isConnected)
         previous.focus({ preventScroll: true });
     };
@@ -78,6 +76,7 @@
   ></button>
   <div
     bind:this={dialog}
+    use:overlayBack={dismiss}
     role={descriptionId ? 'alertdialog' : 'dialog'}
     aria-modal="true"
     aria-labelledby={titleId}
