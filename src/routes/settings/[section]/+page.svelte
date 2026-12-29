@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { afterNavigate } from '$app/navigation';
+  import { onDestroy, tick } from 'svelte';
   import { page } from '$app/state';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { isTauri, invoke } from '@tauri-apps/api/core';
@@ -22,14 +24,39 @@
     entry.id === page.params.section &&
     (!('desktop' in entry) || platform === 'desktop') &&
     (!('native' in entry) || isTauri())));
+
+  let content: HTMLDivElement;
+  let observer: MutationObserver | undefined;
+  onDestroy(() => observer?.disconnect());
+  afterNavigate(async ({ to }) => {
+    observer?.disconnect();
+    const hash = to?.url.hash.slice(1);
+    if (!hash) return;
+    await tick();
+    if (!content || page.url.hash.slice(1) !== hash) return;
+    const reveal = () => {
+      const target = document.getElementById(hash);
+      if (!target || !content.contains(target)) return;
+      observer?.disconnect();
+      const details = target.querySelector('details');
+      if (details) details.open = true;
+      target.scrollIntoView({ block: 'start' });
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        target.animate([{ outline: '2px solid #34d399' }, { outline: '2px solid transparent' }], 1300);
+      }
+    };
+    observer = new MutationObserver(reveal);
+    observer.observe(content, { childList: true, subtree: true });
+    reveal();
+  });
 </script>
 
-<div class="page-content">
+<div class="page-content settings-page" bind:this={content}>
   <PageHeader title={section?.name ?? 'Settings'} back="Settings" />
   {#if section?.id === 'general'}
     <GeneralSettings />
   {:else if section?.id === 'about'}
-    <SettingsSection title="Resonance Music Player">
+    <SettingsSection target="version" title="Resonance Music Player">
       <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
         <dt class="text-zinc-400">Version</dt>
         <dd class="select-text font-mono">{#await detectAppVersion()}?{:then version}{version}{:catch}Unavailable{/await}</dd>
@@ -47,10 +74,8 @@
   {:else if section?.id === 'recommendation'}
     <RecommendationSettings />
   {:else if section?.id === 'metadata'}
-    <div id="ai-metadata-settings" class="scroll-mt-16">
-      <MetadataSettings />
-    </div>
-    <MetadataManager />
+    <MetadataSettings />
+    <div id="manager"><MetadataManager /></div>
   {:else if section?.id === 'tasks'}
     <BackgroundTasks />
   {:else if section?.id === 'events'}
@@ -61,3 +86,8 @@
     <p class="text-sm text-zinc-400">This settings page is unavailable on this device.</p>
   {/if}
 </div>
+
+<style>
+  .settings-page { max-width: 52rem; }
+  .settings-page :global([id]) { scroll-margin-top: calc(var(--page-header-height, 0px) + 8px); }
+</style>
