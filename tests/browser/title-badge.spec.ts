@@ -47,11 +47,13 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       );
       if (width < 768) {
         await footer.getByRole('button', { name: 'Open full player', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'Now playing' });
         await expectTitleBadge(
-          footer.getByRole('img', { name: 'In Collections', exact: true }),
+          dialog.getByRole('img', { name: 'In Collections', exact: true }),
           i === 1,
         );
         await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
       }
       if (i === 1) {
         await testInfo.attach(`title-badge-${width}`, {
@@ -70,6 +72,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
         await page.keyboard.press('Escape');
         if (width < 768) {
           await footer.getByRole('button', { name: 'Close full player', exact: true }).click();
+          await expect(footer).toHaveCount(1);
           await expect(footer.getByRole('button', { name: 'Open full player' })).toBeVisible();
         }
         await item.getByRole('button', { name: `Actions for ${titles[i]}`, exact: true }).click();
