@@ -62,7 +62,8 @@
   const dateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
   const items = $derived((news?.uploads ?? []).map(({ track, channelName, publishedAt }) => ({
     track,
-    reason: channelName + ' \u2022 ' + dateFormat.format(publishedAt),
+    reason: channelName,
+    date: dateFormat.format(publishedAt),
   })));
 </script>
 
@@ -71,7 +72,7 @@
     <HomeTracks title="Subscription News" {items} subscription />
   {:else}
     <section aria-label="Subscription News" class="space-y-1.5">
-      <h3 class="text-lg font-semibold">Subscription News</h3>
+      <h3 class="text-xl font-semibold tracking-tight">Subscription News</h3>
       {#if !error}
         <p role="status" class="text-sm text-zinc-400">
           {news?.checking ? 'Checking for new uploads\u2026' : news?.unavailable

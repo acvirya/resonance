@@ -74,9 +74,10 @@
 
 <div class="page-content">
   <PageHeader title="Home" />
-  <div class="space-y-6 pb-4">
+  <div class="space-y-8 pb-4">
+    <HomeMixes key={mixKey} {timestamp} mixes={shelves.mixes} />
     {#if pinned.length}
-      <ul aria-label="Pinned playlists" class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2">
+      <ul aria-label="Pinned playlists" class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2 lg:hidden">
         {#each pinned as playlist (playlist.id)}
           <li class="min-w-0">
             <a href={`/playlists/${encodeURIComponent(playlist.id)}`} class="flex items-center gap-3 rounded-lg border border-zinc-800 p-2.5 hover:bg-zinc-900">
@@ -87,11 +88,11 @@
         {/each}
       </ul>
     {/if}
-    <SubscriptionNews bind:subscribed />
     <HomeTracks title="Jump back in" items={shelves.recent} />
-    <HomeTracks title="On Repeat" items={shelves.onRepeat} />
+    <HomeTracks artwork title="On Repeat" items={shelves.onRepeat} />
+    <SubscriptionNews bind:subscribed />
     {#if discovery.length || homeDiscovery.hasMore || homeDiscovery.pending || homeDiscovery.error}
-      <HomeTracks title="You Might Like These" items={discovery}>
+      <HomeTracks artwork title="You Might Like These" items={discovery}>
         {#snippet footer()}
           {#if homeDiscovery.pending}
             <p role="status" class="text-sm text-zinc-400">Finding tracks on YouTube Music…</p>
@@ -114,7 +115,6 @@
       </HomeTracks>
     {/if}
     <HomeTracks title="Rediscover Your Collection" items={shelves.rediscover} />
-    <HomeMixes key={mixKey} {timestamp} mixes={shelves.mixes} />
     <HomeTracks title="Recently Added" items={shelves.added} />
     {#if loaded && !subscribed && !pinned.length && ![shelves.recent, shelves.onRepeat, discovery, shelves.rediscover, shelves.added, shelves.mixes].some((shelf) => shelf.length)}
       <section aria-label="Find music" class="panel flex flex-col items-start gap-3">

@@ -38,6 +38,7 @@ interface HomeTaste {
 export interface HomeTrack {
   track: Track;
   reason?: string;
+  date?: string;
 }
 
 export interface HomeMix {
