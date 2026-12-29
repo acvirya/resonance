@@ -1,6 +1,6 @@
 <script lang="ts">
   import { isTauri } from '@tauri-apps/api/core';
-  import { ChevronRight, Play } from 'lucide-svelte';
+  import { ArrowUpRight, ChevronLeft, ChevronRight, Play } from 'lucide-svelte';
   import Modal from '$lib/components/Modal.svelte';
   import TrackCover from '$lib/components/TrackCover.svelte';
   import { eventHistory } from '$lib/events/history';
@@ -14,6 +14,34 @@
   let { key, mixes, timestamp }: { key: string | null; mixes: HomeMix[]; timestamp: number } = $props();
   const heading = $props.id();
   let chosen = $state.raw<{ id: string; key: string }>();
+  let rail = $state<HTMLUListElement>();
+  let canScrollBack = $state(false);
+  let canScrollForward = $state(false);
+
+  function measureRail(node: HTMLUListElement) {
+    const update = () => {
+      canScrollBack = node.scrollLeft > 1;
+      canScrollForward = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+    };
+    const resize = new ResizeObserver(update);
+    const changes = new MutationObserver(update);
+    changes.observe(node, { childList: true });
+    resize.observe(node);
+    node.addEventListener('scroll', update);
+    return { destroy() {
+      resize.disconnect();
+      changes.disconnect();
+      node.removeEventListener('scroll', update);
+    } };
+  }
+
+  function slide(direction: number) {
+    if (!rail || rail.children.length < 2) return;
+    const distance = rail.children[1].getBoundingClientRect().left - rail.children[0].getBoundingClientRect().left;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    rail.scrollBy({ left: distance * direction, behavior: reducedMotion ? 'instant' : 'smooth' });
+  }
+
   let busy = $state(false);
   const current = $derived(chosen?.key === key ? mixes.find(({ id }) => id === chosen?.id) : undefined);
 
@@ -67,21 +95,42 @@
 </script>
 
 {#if mixes.length}
-  <section aria-labelledby={heading} class="space-y-2">
-    <h3 id={heading} class="text-lg font-semibold">Made for You</h3>
-    <ul class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-2">
-      {#each mixes as mix (mix.id)}
-        {@const title = mix.theme ?? reason(mix)}
-        <li class="min-w-0">
-          <button type="button" onclick={() => openMix(mix)}
-            class="flex w-full min-w-0 items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/55 p-3 text-left hover:bg-zinc-800/70">
-            <TrackCover track={mix.anchors[0] ?? mix.tracks[0]} thumbnailWithoutSource />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-sm font-semibold">{title}</span>
-              {#if mix.theme}<span class="block truncate text-xs text-zinc-400">{reason(mix)}</span>{/if}
-              <span class="block text-xs text-zinc-400">{mix.tracks.length} {mix.tracks.length === 1 ? 'track' : 'tracks'}</span>
+  <section aria-labelledby={heading} class="@container">
+    <div class="mb-3 flex min-h-9 items-center justify-between">
+      <h3 id={heading} class="text-xl font-semibold tracking-tight">Made for You</h3>
+      {#if canScrollBack || canScrollForward}
+        <div class="flex gap-1">
+          <button class="icon-button" aria-label="Previous mix" disabled={!canScrollBack} onclick={() => slide(-1)}>
+            <ChevronLeft class="size-5" />
+          </button>
+          <button class="icon-button" aria-label="Next mix" disabled={!canScrollForward} onclick={() => slide(1)}>
+            <ChevronRight class="size-5" />
+          </button>
+        </div>
+      {/if}
+    </div>
+    <ul class="mix-rail" bind:this={rail} use:measureRail>
+      {#each mixes as mix, index (mix.id)}
+        {@const covers = [...mix.anchors, ...mix.tracks].slice(0, 3)}
+        <li class="min-w-0 snap-start">
+          <button type="button" onclick={() => openMix(mix)} class="mix-card" data-tone={index % 3}>
+            <span class="artwork" aria-hidden="true">
+              {#each covers as track, position}
+                <span class="sleeve" data-position={position}>
+                  <TrackCover track={library.snapshot(track)} size="fill" thumbnailWithoutSource />
+                </span>
+              {/each}
             </span>
-            <ChevronRight class="size-4 shrink-0 text-zinc-400" />
+            <span class="flex min-w-0 flex-col items-start gap-2">
+              <span class="line-clamp-2 text-2xl leading-tight font-bold tracking-tight @min-[58rem]:text-3xl">
+                {mix.theme ?? reason(mix)}
+              </span>
+              {#if mix.theme}<span class="line-clamp-2 text-sm text-white/80">{reason(mix)}</span>{/if}
+              <span class="mt-2 flex items-center gap-2 text-sm font-medium">
+                {mix.tracks.length} {mix.tracks.length === 1 ? 'track' : 'tracks'}
+                <ArrowUpRight class="size-4" aria-hidden="true" />
+              </span>
+            </span>
           </button>
         </li>
       {/each}
@@ -111,3 +160,59 @@
     </ol>
   </Modal>
 {/if}
+
+<style>
+  .mix-rail {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 100%;
+    gap: 1rem;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  @container (min-width: 42rem) {
+    .mix-rail:has(li:nth-child(2)) { grid-auto-columns: calc(50% - 0.5rem); }
+  }
+  @container (min-width: 74rem) {
+    .mix-rail:has(li:nth-child(3)) { grid-auto-columns: calc((100% - 2rem) / 3); }
+  }
+  .mix-card {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 100%;
+    min-height: 12rem;
+    padding: 1.25rem 42% 1.25rem 1.25rem;
+    overflow: hidden;
+    text-align: left;
+    border-radius: 1rem;
+    background: linear-gradient(115deg, #211d3b 12%, #493574 64%, #8869b1);
+  }
+  .mix-card[data-tone="1"] { background: linear-gradient(115deg, #0b292b 12%, #19554e 64%, #4ba497); }
+  .mix-card[data-tone="2"] { background: linear-gradient(115deg, #391e2a 12%, #843e42 64%, #d88462); }
+  .mix-card:focus-visible { outline-offset: -3px; }
+  .artwork {
+    position: absolute;
+    right: 5%;
+    width: min(34%, 10.5rem);
+    aspect-ratio: 1;
+    transition: transform 180ms ease;
+  }
+  .mix-card:hover .artwork { transform: translateY(-3px); }
+  .sleeve {
+    position: absolute;
+    inset: 10%;
+    border-radius: 0.6rem;
+    box-shadow: 0 6px 20px #0006;
+    transform: rotate(7deg);
+  }
+  .sleeve[data-position="1"] { transform: translate(-17%, -16%) rotate(-12deg); z-index: -1; }
+  .sleeve[data-position="2"] { transform: translate(22%, 16%) rotate(18deg); z-index: -2; }
+  @media (prefers-reduced-motion: reduce) {
+    .artwork { transition: none; }
+  }
+</style>

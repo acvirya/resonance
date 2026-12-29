@@ -271,3 +271,30 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(button).toBeFocused();
   });
 }
+
+test('mobile Home keeps multiple mixes in a single rail and opens the chosen mix', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await installTauriFixture(page, { platform: 'android', trackCount: 6, localRecommendations: true });
+  await page.addInitScript(() => {
+    const tracks = Array.from({ length: 6 }, (_, index) => {
+      const youtubeId = String(index).padStart(11, '0');
+      return { id: 'youtube:' + youtubeId, youtubeId, title: 'Song ' + index, artist: 'Artist' };
+    });
+    sessionStorage.setItem('fixture-home-mixes', JSON.stringify(['Pop', 'Folk', 'Rock'].map((theme, index) => ({
+      id: theme, theme, anchors: [tracks[index]], tracks: [tracks[index + 3]],
+    }))));
+  });
+  await page.goto('/');
+  const shelf = page.getByRole('region', { name: 'Made for You' });
+  const next = shelf.getByRole('button', { name: 'Next mix' });
+  const previous = shelf.getByRole('button', { name: 'Previous mix' });
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await expect(shelf.getByRole('button', { name: /Folk/ })).toBeInViewport({ ratio: 0.9 });
+  await next.click();
+  await expect(next).toBeDisabled();
+  await previous.click();
+  await expect(shelf.getByRole('button', { name: /Folk/ })).toBeInViewport({ ratio: 0.9 });
+  await shelf.getByRole('button', { name: /Folk/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Folk' })).toBeVisible();
+});

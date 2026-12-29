@@ -9,7 +9,7 @@
     thumbnailWithoutSource = false,
   }: {
     track: Track;
-    size?: 'sm' | 'md';
+    size?: 'sm' | 'md' | 'fill';
     thumbnailWithoutSource?: boolean;
   } = $props();
   let coverUrl = $state<string | null>();
@@ -48,7 +48,7 @@
   class="flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-linear-to-br from-zinc-800 to-zinc-900 text-zinc-500 shadow-xs {size ===
   'sm'
     ? 'h-8 w-8 text-xs'
-    : 'h-10 w-10 text-sm'}"
+    : size === 'fill' ? 'size-full text-2xl' : 'h-10 w-10 text-sm'}"
 >
   <ArtworkImage
     sources={[coverUrl, track.coverUrl]}

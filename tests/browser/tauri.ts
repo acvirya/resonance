@@ -793,6 +793,8 @@ export async function installTauriFixture(
                 return JSON.parse(sessionStorage.getItem('fixture-home-taste') ?? 'null');
               case 'home_mixes': {
                 if (homeMixDelay) await new Promise((resolve) => setTimeout(resolve, homeMixDelay));
+                const mixes = sessionStorage.getItem('fixture-home-mixes');
+                if (mixes) return JSON.parse(mixes);
                 if (!homeMixDelay) return [];
                 const [anchor, ...tracks] = all().slice(0, 4);
                 return [{ id: anchor.id, theme: 'Pop Rock Mix', anchors: [anchor], tracks }];
