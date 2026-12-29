@@ -169,8 +169,14 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(page.getByRole('list', { name: 'Download jobs' })).toHaveCount(0);
     await expectNoOverflow();
     await expect(page.getByRole('link', { name: 'Back to Library' })).toHaveAttribute('href', '/library');
-    await page.getByRole('button', { name: 'Sort by Duration' }).click();
-    await expect(page.getByRole('button', { name: 'Duration, sorted by Duration ascending' })).toBeVisible();
+    if (width < 1024) {
+      const sort = page.getByRole('combobox', { name: 'Sort tracks by' });
+      await sort.selectOption('duration');
+      await expect(sort).toHaveValue('duration');
+    } else {
+      await page.getByRole('button', { name: 'Sort by Duration' }).click();
+      await expect(page.getByRole('button', { name: 'Duration, sorted by Duration ascending' })).toBeVisible();
+    }
     await downloaded.focus();
     await page.keyboard.press('ArrowRight');
     await expect(history).toBeFocused();

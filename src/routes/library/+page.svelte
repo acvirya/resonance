@@ -11,27 +11,39 @@
 
   const view = pageMemory.get('/library:search');
   const query = $derived(view.search.trim().toLocaleLowerCase());
-  const matches = $derived(playlists.items.filter(item => item.name.toLocaleLowerCase().includes(query)));
+  const matches = $derived(
+    playlists.items.filter((item) => item.name.toLocaleLowerCase().includes(query)),
+  );
   let counts = $state<number[]>();
   $effect(() => {
     library.revision;
     if (!library.ready || query) return;
     let active = true;
-    void invoke<number[]>('library_counts').then(value => {
-      if (active) counts = value;
-    }).catch(() => { if (active) counts = undefined; });
-    return () => { active = false; };
+    void invoke<number[]>('library_counts')
+      .then((value) => {
+        if (active) counts = value;
+      })
+      .catch(() => {
+        if (active) counts = undefined;
+      });
+    return () => {
+      active = false;
+    };
   });
 
   function total(count: number | undefined, noun = 'track') {
-    return count === undefined ? '' : count.toLocaleString() + ' ' + noun + (count === 1 ? '' : 's');
+    return count === undefined
+      ? ''
+      : count.toLocaleString() + ' ' + noun + (count === 1 ? '' : 's');
   }
   const summaries = $derived<Record<string, string>>({
     '/recent': total(counts?.[0]),
     '/collections': total(counts?.[1]),
     '/favorites': total(counts?.[2]),
     '/playlists': total(playlists.items.length, 'playlist'),
-    '/downloads': downloads.activeCount ? downloads.activeCount + ' in progress' : total(counts?.[3]),
+    '/downloads': downloads.activeCount
+      ? downloads.activeCount + ' in progress'
+      : total(counts?.[3]),
   });
 </script>
 
@@ -51,7 +63,10 @@
         {/each}
       </section>
     {:else}
-      <nav aria-label="Library categories" class="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-900/35">
+      <nav
+        aria-label="Library categories"
+        class="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-900/35"
+      >
         {#each libraryNavigation as link}
           <a href={link.href} class="row" aria-label={link.name}>
             <link.icon class="size-5 shrink-0 text-emerald-300" />
@@ -66,6 +81,16 @@
 </CollectionPage>
 
 <style>
-  .row { display:flex; align-items:center; gap:0.875rem; padding:1rem; font-size:.9rem; font-weight:500; }
-  .row:hover, .row:focus-visible { background:#27272a80; }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    padding: 1rem;
+    font-size: 0.9rem;
+    font-weight: 500;
+  }
+  .row:hover,
+  .row:focus-visible {
+    background: #27272a80;
+  }
 </style>
