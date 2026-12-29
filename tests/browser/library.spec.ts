@@ -29,6 +29,7 @@ test('list and player switch a single status icon as a track is saved, downloade
     await expect(page.getByRole('dialog', { name: 'Playing tracks' })).toHaveCount(0);
     await expect(page.getByRole('dialog', { name: 'Now playing' })).toBeVisible();
     await footer.getByRole('button', { name: 'Close full player', exact: true }).click();
+    await expect(footer).toHaveCount(1);
     await expect(footer.getByRole('button', { name: 'Open full player' })).toBeVisible();
   }
   await row.getByRole('row').click();

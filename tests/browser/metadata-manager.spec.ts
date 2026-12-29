@@ -148,6 +148,7 @@ test('clears queued jobs after confirmation and keeps a submitted extraction vis
   await clear.click();
   await expect(modal).toContainText('Extractions in progress will continue');
   await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(modal).toHaveCount(0);
   await expect(page.getByText(/Waiting to retry/)).toBeVisible();
   await clear.click();
   await modal.getByRole('button', { name: 'Clear queue' }).click();
