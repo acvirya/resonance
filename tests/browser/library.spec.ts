@@ -293,3 +293,19 @@ test('creates, renames, restores and deletes a playlist through the UI', async (
   await expect(page.getByText('No playlists yet', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('Library searches tracks and playlists together and restores categories on clear', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 3 });
+  await page.goto('/playlists');
+  await page.getByRole('button', { name: 'New Playlist' }).click();
+  await page.getByLabel('Playlist name', {exact:true}).fill('Song mix');
+  await page.getByRole('button', { name: 'Create playlist', exact:true }).click();
+  await page.getByRole('link', { name: 'Open Song mix' }).waitFor();
+  await page.goto('/library');
+  await expect(page.getByRole('link', { name: 'Collections' })).toContainText('3 tracks');
+  await page.getByRole('searchbox', { name: 'Search library' }).fill('Song');
+  await expect(page.getByRole('row', { name: 'Play Song 00000' })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'Song mix' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(page.getByRole('navigation', { name: 'Library categories' })).toBeVisible();
+});

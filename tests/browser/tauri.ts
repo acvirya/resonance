@@ -1127,13 +1127,22 @@ export async function installTauriFixture(
               case 'library_title_languages':
                 return additionalTitleLanguages.concat(all().filter(track => track.inLibrary)
                   .flatMap(track => track.metadata?.titles?.map(title => title.textLanguage) ?? []));
+              case 'library_counts': {
+                const tracks = all();
+                return [
+                  tracks.filter(t => t.recent).length,
+                  tracks.filter(t => t.inLibrary).length,
+                  tracks.filter(t => t.isFavorite).length,
+                  tracks.filter(t => t.inLibrary && t.downloaded).length,
+                ];
+              }
               case 'library_query': {
                 if (scanDelay) await new Promise((resolve) => setTimeout(resolve, scanDelay));
                 const q = args.query as any;
                 let tracks: Song[] = q.playlistId
                   ? (db.playlists.find((p: any) => p.id === q.playlistId)?.tracks ?? []).map(get)
                   : all().filter((t) =>
-                      q.scope === 'favorites'
+                      q.scope === 'all' ? t.inLibrary || t.recent || t.isFavorite : q.scope === 'favorites'
                         ? t.isFavorite
                         : q.scope === 'recent'
                           ? t.recent

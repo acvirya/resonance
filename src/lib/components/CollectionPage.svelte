@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import { page } from '$app/state';
   import TrackTable from './TrackTable.svelte';
   import PageHeader from './PageHeader.svelte';
@@ -16,10 +16,11 @@
   import { nextCollectionSort } from '$lib/services/catalogue-query';
   import { resetPageScroll } from '$lib/services/page-scroll';
 
-  let { scope = 'library', embedded = false, enableSorting = scope !== 'recent' }: { scope?: CollectionScope; embedded?: boolean; enableSorting?: boolean } =
+  let { hub, scope = 'library', embedded = false, enableSorting = scope !== 'recent' }: { hub?: Snippet; scope?: CollectionScope; embedded?: boolean; enableSorting?: boolean } =
     $props();
   const collection = new CollectionStore();
-  const view = pageMemory.get(untrack(() => `collection:${scope}`));
+  const view = pageMemory.get(untrack(() => hub ? '/library:search' : `collection:${scope}`));
+  const searching = $derived(!hub || !!view.search.trim());
   const sortable = $derived(enableSorting && scope !== 'recent');
   const field = $derived(scope === 'favorites' ? preferences.value.favoriteSortField
     : scope === 'downloaded' ? preferences.value.downloadedSortField : preferences.value.sortField);
@@ -31,6 +32,10 @@
   );
   $effect(() => pageMemory.save(view));
   $effect(() => {
+    if (!searching) {
+      resultKey = '';
+      return;
+    }
     const ready = library.ready;
     library.revision;
     const search = view.search;
@@ -52,7 +57,7 @@
       view.sortKey = sortKey;
       collection.configure(
         {
-          scope: currentScope === 'downloaded' ? 'library' : currentScope,
+          scope: hub ? 'all' : currentScope === 'downloaded' ? 'library' : currentScope,
           search,
           sort,
           descending: sortOrder === 'desc',
@@ -70,18 +75,20 @@
 {#snippet search()}
   <SearchField
     bind:value={view.search}
-    label={scope === 'downloaded'
+    label={hub ? 'Search library' : scope === 'downloaded'
       ? 'Search downloaded tracks'
       : scope === 'recent' ? 'Search recents'
       : scope === 'favorites'
         ? 'Search favorites'
         : 'Search tracks'}
-    placeholder="Search by title, artist, or album…"
+    placeholder={hub ? 'Search tracks and playlists…' : 'Search by title, artist, or album…'}
   />
 {/snippet}
 
 <div class={embedded ? 'min-w-0 space-y-4' : 'page-content'}>
-  {#if !embedded}<PageHeader back="Library" {title}>{@render search()}</PageHeader>{/if}
+  {#if !embedded}<PageHeader back={hub ? undefined : "Library"} title={hub ? "Library" : title}>{@render search()}</PageHeader>{/if}
+  {#if searching}
+  {#if hub}<h3 class="mb-2 text-lg font-semibold">Tracks</h3>{/if}
   <TrackTable source={collection} resetKey={resultKey} controls={embedded ? search : undefined}
     sorting={sortable ? {
       field, order,
@@ -99,6 +106,8 @@
     <p role="status" class="text-sm text-zinc-400">
       {library.ready ? 'Loading collections…' : 'Preparing collections…'}
     </p>
+  {:else if hub && collection.total === 0}
+    <p class="py-3 text-sm text-zinc-400">No matching tracks</p>
   {:else if collection.total === 0}
     <EmptyState
       title={view.search
@@ -119,4 +128,6 @@
       <a class="button-secondary" href="/explore">Find music</a>
     </EmptyState>
   {/if}
+  {/if}
+  {@render hub?.()}
 </div>

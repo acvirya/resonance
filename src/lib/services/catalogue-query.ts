@@ -3,7 +3,7 @@ import type { Track } from '$lib/types/music';
 
 export type SortField = 'title' | 'artist' | 'album' | 'duration';
 export type SortOrder = 'asc' | 'desc';
-export type CatalogueScope = 'library' | 'favorites' | 'recent';
+export type CatalogueScope = 'all' | 'library' | 'favorites' | 'recent';
 
 export const cataloguePageSize = 200;
 

@@ -1,27 +1,71 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
   import { ChevronRight } from 'lucide-svelte';
   import { libraryNavigation } from '$lib/navigation';
-  import PageHeader from '$lib/components/PageHeader.svelte';
+  import { library } from '$lib/stores/library.svelte';
+  import { playlists } from '$lib/stores/playlists.svelte';
+  import { downloads } from '$lib/downloads/downloads.svelte';
+  import { pageMemory } from '$lib/stores/page-memory.svelte';
+  import CollectionPage from '$lib/components/CollectionPage.svelte';
+  import PlaylistCover from '$lib/components/PlaylistCover.svelte';
+
+  const view = pageMemory.get('/library:search');
+  const query = $derived(view.search.trim().toLocaleLowerCase());
+  const matches = $derived(playlists.items.filter(item => item.name.toLocaleLowerCase().includes(query)));
+  let counts = $state<number[]>();
+  $effect(() => {
+    library.revision;
+    if (!library.ready || query) return;
+    let active = true;
+    void invoke<number[]>('library_counts').then(value => {
+      if (active) counts = value;
+    }).catch(() => { if (active) counts = undefined; });
+    return () => { active = false; };
+  });
+
+  function total(count: number | undefined, noun = 'track') {
+    return count === undefined ? '' : count.toLocaleString() + ' ' + noun + (count === 1 ? '' : 's');
+  }
+  const summaries = $derived<Record<string, string>>({
+    '/recent': total(counts?.[0]),
+    '/collections': total(counts?.[1]),
+    '/favorites': total(counts?.[2]),
+    '/playlists': total(playlists.items.length, 'playlist'),
+    '/downloads': downloads.activeCount ? downloads.activeCount + ' in progress' : total(counts?.[3]),
+  });
 </script>
 
-<div class="page-content">
-  <PageHeader title="Library" />
-  <nav
-    aria-label="Library categories"
-    class="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/30"
-  >
-    {#each libraryNavigation as link}
-      <a
-        href={link.href}
-        class="group flex min-h-20 items-center gap-4 border-b border-zinc-800/70 px-5 text-sm font-medium transition-colors last:border-0 hover:bg-zinc-800/60"
-      >
-        <span
-          class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-800/70 text-emerald-300"
-          ><link.icon class="h-5 w-5" /></span
-        >
-        <span class="flex-1">{link.name}</span>
-        <ChevronRight class="h-4 w-4 text-zinc-500 group-hover:text-zinc-200" />
-      </a>
-    {/each}
-  </nav>
-</div>
+<CollectionPage>
+  {#snippet hub()}
+    {#if query}
+      <section class="mt-6">
+        <h3 class="mb-2 text-lg font-semibold">Playlists</h3>
+        {#each matches as item (item.id)}
+          <a href={'/playlists/' + encodeURIComponent(item.id)} class="row">
+            <PlaylistCover playlist={item} size={44} />
+            <span class="min-w-0 flex-1 truncate">{item.name}</span>
+            <ChevronRight class="size-4 shrink-0 text-zinc-500" />
+          </a>
+        {:else}
+          <p class="py-3 text-sm text-zinc-400">No matching playlists</p>
+        {/each}
+      </section>
+    {:else}
+      <nav aria-label="Library categories" class="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-900/35">
+        {#each libraryNavigation as link}
+          <a href={link.href} class="row" aria-label={link.name}>
+            <link.icon class="size-5 shrink-0 text-emerald-300" />
+            <span class="flex-1">{link.name}</span>
+            <span class="text-xs font-normal text-zinc-400">{summaries[link.href]}</span>
+            <ChevronRight class="size-4 shrink-0 text-zinc-500" />
+          </a>
+        {/each}
+      </nav>
+    {/if}
+  {/snippet}
+</CollectionPage>
+
+<style>
+  .row { display:flex; align-items:center; gap:0.875rem; padding:1rem; font-size:.9rem; font-weight:500; }
+  .row:hover, .row:focus-visible { background:#27272a80; }
+</style>

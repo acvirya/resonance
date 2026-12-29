@@ -25,6 +25,11 @@ pub async fn playlist_mutate(
         .await
 }
 #[tauri::command]
+pub async fn library_counts(state: tauri::State<'_, Catalogue>) -> Result<[i64; 4]> {
+    state.run(|db| db.library_counts()).await
+}
+
+#[tauri::command]
 pub async fn library_title_languages(state: tauri::State<'_, Catalogue>) -> Result<Vec<String>> {
     state.run(|db| db.title_languages()).await
 }

@@ -739,6 +739,21 @@ impl Catalogue {
         }
         Ok(track)
     }
+    pub fn library_counts(&self) -> Result<[i64; 4]> {
+        self.connect()?
+            .query_row(
+                "SELECT count(*) FILTER (WHERE recent>0),
+                        count(*) FILTER (WHERE in_library=1),
+                        count(*) FILTER (WHERE favorite=1),
+                        count(*) FILTER (WHERE in_library=1 AND youtube_id IN
+                            (SELECT youtube_id FROM assets WHERE pinned=1))
+                 FROM tracks",
+                [],
+                |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
+            )
+            .map_err(err)
+    }
+
     pub fn title_languages(&self) -> Result<Vec<String>> {
         let db = self.connect()?;
         let mut statement = db
@@ -765,6 +780,7 @@ impl Catalogue {
             match q.scope.as_deref() {
                 Some("favorites") => "favorite=1",
                 Some("recent") => "recent>0",
+                Some("all") => "(in_library=1 OR recent>0 OR favorite=1)",
                 _ => "in_library=1",
             }
             .to_string()
@@ -1068,4 +1084,17 @@ fn title_languages_cover_the_collection_without_duplicates() {
         .unwrap();
     }
     assert_eq!(catalogue.title_languages().unwrap(), ["Japanese", "Latin"]);
+}
+
+#[test]
+fn library_counts_include_recent_plays_outside_collections() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let db = catalogue.connect().unwrap();
+    db.execute_batch(
+        "INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library,recent,favorite)
+         VALUES ('one','{}','','','',0,1,0,1), ('two','{}','','','',0,0,1,0);",
+    )
+    .unwrap();
+    assert_eq!(catalogue.library_counts().unwrap(), [1, 1, 1, 0]);
 }
