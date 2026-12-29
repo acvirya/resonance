@@ -82,41 +82,35 @@
       onclick={() => void refresh()}>{busy ? 'Calculating…' : 'Refresh'}</button
     >
   </div>
-  <div class="grid min-w-0 gap-3 sm:grid-cols-2">
-    {#if usage}
-      <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-        <p class="text-xs text-zinc-500">Temporary cache</p>
-        <p class="mt-1 text-sm">
-          {size(usage.cacheBytes)} &middot; {usage.cacheTracks}
-          {usage.cacheTracks === 1 ? 'track' : 'tracks'}
-        </p>
-      </div>
-      <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-        <p class="text-xs text-zinc-500">Offline downloads</p>
-        <p class="mt-1 text-sm">
-          {size(usage.downloadBytes)} &middot; {usage.downloadTracks}
-          {usage.downloadTracks === 1 ? 'track' : 'tracks'}
-        </p>
-      </div>
-    {/if}
-    {#if usage}
-      {#each [['Undo storage', usage.undoBytes], ['Download staging', usage.stagingBytes], ['Database and journals', usage.databaseBytes], ['Artwork, manifests, and other assets', Math.max(0, usage.assetBytes - usage.cacheBytes - usage.downloadBytes)]] as [label, bytes]}
-        <div class="min-w-0 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-          <p class="text-xs text-zinc-500">{label}</p>
-          <p class="mt-1 text-sm">{size(Number(bytes))}</p>
+  {#if usage}
+    <dl class="divide-y divide-zinc-800 text-sm">
+      {#each [
+        ['Offline downloads', usage.downloadBytes, usage.downloadTracks],
+        ['Temporary cache', usage.cacheBytes, usage.cacheTracks],
+        ['Undo storage', usage.undoBytes],
+        ['Download staging', usage.stagingBytes],
+        ['Database and journals', usage.databaseBytes],
+        ['Artwork and other assets', Math.max(0, usage.assetBytes - usage.cacheBytes - usage.downloadBytes)],
+      ] as [label, bytes, tracks]}
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3 py-2">
+          <dt class="text-zinc-400">{label}</dt>
+          <dd class="tabular-nums">
+            {size(Number(bytes))}
+            {#if tracks !== undefined}
+              <span class="text-xs text-zinc-400">· {tracks} {tracks === 1 ? 'track' : 'tracks'}</span>
+            {/if}
+          </dd>
         </div>
       {/each}
-      <div class="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 sm:col-span-2">
-        <p class="text-xs text-zinc-500">Available disk space</p>
-        <p class="mt-1 text-sm">
-          {usage.freeBytes === null ? 'Unavailable' : size(usage.freeBytes)}{usage.diskBytes ===
-          null
-            ? ''
-            : ` / ${size(usage.diskBytes)}`}
-        </p>
+      <div class="flex flex-wrap justify-between gap-x-3 py-2 font-medium">
+        <dt>Available disk space</dt>
+        <dd class="tabular-nums">
+          {usage.freeBytes === null ? 'Unavailable' : size(usage.freeBytes)}
+          {#if usage.diskBytes !== null} / {size(usage.diskBytes)}{/if}
+        </dd>
       </div>
-    {/if}
-  </div>
+    </dl>
+  {/if}
   {#if usage?.lowDisk}<p
       role="alert"
       class="rounded-xl border border-amber-900 bg-amber-950/40 p-3 text-sm text-amber-300"
@@ -124,9 +118,12 @@
       Disk space is low. New downloads are paused until there is enough room to keep at least 256 MB
       free.
     </p>{/if}
-  <p class="text-xs leading-relaxed text-zinc-500">
+  <details class="text-xs leading-5 text-zinc-400">
+    <summary class="cursor-pointer">Undo storage limits</summary>
+    <p class="mt-2">
     Undo storage is limited to {size(usage?.undoLimitBytes ?? 1024 ** 3)}, 50 changes, or 24 hours.
     The oldest audio is removed when a limit is reached. Undo still restores Collections, favorites,
     and playlists. Removed audio can be downloaded again. File sizes may change during transfers.
-  </p>
+    </p>
+  </details>
 </div>

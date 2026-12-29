@@ -4,6 +4,7 @@ import { installTauriFixture } from './tauri';
 test('builds without a release trust key cannot check or install updates', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/general');
+  await page.locator('#updates summary').click();
   const updates = page.getByRole('region', { name: 'Application updates' });
   await expect(
     updates.getByRole('button', { name: 'Check for updates', exact: true }),
@@ -26,6 +27,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     await installTauriFixture(page, { platform: 'windows', updateConfigured: true });
     await page.goto('/settings/general');
+    await page.locator('#updates summary').click();
     await page.getByRole('button', { name: 'Check for updates', exact: true }).click();
     const review = page.getByRole('dialog', { name: 'Application update', exact: true });
     await expect(review).toContainText('Update Resonance 0.2.0');
@@ -51,6 +53,7 @@ test('rollback describes catalogue limits and failed verification retains the re
     updateInstallFailure: true,
   });
   await page.goto('/settings/general');
+  await page.locator('#updates summary').click();
   await page.getByRole('button', { name: 'Check rollback', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Application update', exact: true });
   await expect(review).toContainText('Rollback Resonance 0.0.9');
@@ -98,6 +101,7 @@ test('a background update can be reviewed from Home without interrupting playbac
   await expect(action).toHaveCount(0);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('link', { name: 'General', exact: true }).click();
+  await page.locator('#updates summary').click();
   await page.getByRole('button', { name: 'Review 0.2.0' }).click();
   await expect(review).toBeVisible();
   expect(await page.evaluate(() => (window as any).__installedOffer)).toBeUndefined();
@@ -109,6 +113,7 @@ test('Android offers the matching GitHub release without rollback or installer I
   await page.setViewportSize({ width: 320, height: 800 });
   await installTauriFixture(page, { platform: 'android', updateConfigured: true });
   await page.goto('/settings/general');
+  await page.locator('#updates summary').click();
   const settings = page.getByRole('region', { name: 'Application updates' });
   await settings.getByRole('button', { name: 'Check for updates' }).click();
   await expect(settings.getByRole('button', { name: 'Check rollback' })).toHaveCount(0);

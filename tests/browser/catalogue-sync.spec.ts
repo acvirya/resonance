@@ -62,6 +62,7 @@ test('previews both catalogues before enabling Google Drive sync and resolves me
 
   await connect.click();
   await preview.getByRole('button', { name: 'Merge and enable sync' }).click();
+  await page.locator('#devices summary').click();
   await expect(page.getByText('Same catalogue', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Song 00000' })).toBeVisible();
   await page.getByRole('button', { name: 'Keep Album B' }).click();

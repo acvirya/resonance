@@ -129,8 +129,12 @@
   let message = $derived(error || status?.blocked || (!connection && status?.error));
 </script>
 
-<SettingsSection title="Google Drive sync"
-  description="Keep Collections, favorites, playlists, and track metadata in sync between your devices. Sync includes 90 days of events, 18 months of daily statistics, and lifetime totals per track. Automatic sync runs once every 24 hours. Use Sync now for an immediate update. Audio stays on each device.">
+<SettingsSection target="sync" title="Google Drive sync"
+  description="Sync your catalogue and listening history every 24 hours. Audio stays on each device.">
+  <details class="text-xs text-zinc-400">
+    <summary class="cursor-pointer">What syncs?</summary>
+    <p class="mt-2 leading-5">Collections, favorites, playlists, metadata, 90 days of events, 18 months of daily statistics and lifetime track totals.</p>
+  </details>
   {#if !status && busy}
     <p class="text-sm text-zinc-400" role="status">Loading sync settings…</p>
   {:else if status && !status.available}
@@ -180,7 +184,7 @@
 </SettingsSection>
 
 {#if status?.enabled}
-  <SettingsSection title="Devices"
+  <SettingsSection target="devices" summary={status.peers.length ? status.peers.length + " connected · " + (status.peers.every(peer => peer.matches) ? "Catalogues match" : "Check revisions") : "No other devices"} title="Devices"
     description="Compare the latest revision confirmed by each device. A device must sync again to confirm newer changes.">
     <p class="text-sm text-zinc-400">This device <span class="font-mono text-zinc-200">{status.device.slice(0, 8)}</span>
       · revision {status.progress[status.device] ?? 0}</p>
@@ -199,7 +203,7 @@
     {/each}
   </SettingsSection>
 
-  <SettingsSection title="Metadata conflicts"
+  <SettingsSection target="conflicts" summary={conflicts.length ? conflicts.length + " unresolved" : "All resolved"} expanded={conflicts.length > 0} title="Metadata conflicts"
     description="Choose which value to keep when two devices edited the same field while offline. Your choice is shared on the next sync.">
     {#each conflicts as conflict (conflict.key.entity + conflict.field)}
       <div class="space-y-2 border-t border-zinc-800 pt-3">
@@ -218,6 +222,9 @@
       <p class="text-sm text-zinc-400">No unresolved metadata conflicts.</p>
     {/each}
   </SettingsSection>
+{:else if status}
+  <p id="devices" class="text-sm text-zinc-400">Connect Google Drive to see synced devices.</p>
+  <p id="conflicts" class="text-sm text-zinc-400">Connect Google Drive to review metadata conflicts.</p>
 {/if}
 
 {#if preview}

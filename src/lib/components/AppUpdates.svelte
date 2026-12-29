@@ -5,7 +5,7 @@
   const status = $derived(updates.status);
 </script>
 
-<SettingsSection
+<SettingsSection target="updates" summary={about ? undefined : "Check for updates or roll back"}
   title={updates.android ? 'Application updates' : 'Application & extractor updates'}
   label="Application updates"
   description={updates.android

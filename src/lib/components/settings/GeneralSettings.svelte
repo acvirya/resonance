@@ -17,6 +17,7 @@
   import { player } from '$lib/playback/player.svelte';
   import { undo } from '$lib/stores/undo.svelte';
   import { updates } from '$lib/stores/app-updates.svelte';
+  import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
   import AppUpdates from '$lib/components/AppUpdates.svelte';
   import { getUiPlatform } from '$lib/platform';
 
@@ -54,7 +55,30 @@
   }
 </script>
 
-  <SettingsSection title="Undo changes"
+<SettingsSection target="playback" title="Audio playback" label="Audio preferences">
+  <SettingField label="Playback volume" description="Uses the default system audio device.">
+    {#snippet children(id, descriptionId)}
+      <div class="flex items-center gap-3">
+        <input
+          {id}
+          aria-describedby={descriptionId}
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          value={player.volume}
+          oninput={(event) => player.setVolume(Number(event.currentTarget.value))}
+          class="settings-volume min-w-0 flex-1"
+          style={`--volume: ${player.volume}%;`}
+        />
+        <output for={id} class="w-10 shrink-0 text-right font-mono text-xs text-zinc-400">{player.volume}%</output>
+      </div>
+    {/snippet}
+  </SettingField>
+</SettingsSection>
+
+  <AutomaticDownloadSettings />
+  <SettingsSection target="undo" summary={undo.latest?.label ?? "No recent changes"} title="Undo changes"
     description="Reverse up to 50 changes within 24 hours. Catalogue history survives a restart. Queue and settings history lasts for the session.">
     <button
       type="button"
@@ -68,9 +92,9 @@
   </SettingsSection>
 
   {#if !mobile}
-    <SettingsSection title="Application window" label="Window preferences">
+    <SettingsSection target="window" title="Application window" label="Window preferences">
       <SettingField label="Close behavior"
-        description="Choose whether closing the window keeps playback running in the system tray or quits Resonance and stops playback.">
+        description="Keep playing in the tray or quit when you close the window.">
         {#snippet children(id, descriptionId)}
           <SelectField {id} {descriptionId}
             label="Close behavior"
@@ -85,8 +109,8 @@
       </SettingField>
     </SettingsSection>
   {/if}
-  <SettingsSection title="Track title language"
-    description="Enter a language name such as English or Japanese. Enter “original” to use the catalogue title.">
+  <SettingsSection target="language" title="Track title language"
+    description="Use “original” for the catalogue title.">
     <datalist id="track-title-languages">
       {#each ['original', 'English', 'Indonesian', 'Japanese', 'Chinese', 'Korean', 'Arabic', 'Latin', 'unknown'] as language (language)}
         <option value={language}>{language === 'original' ? 'Catalogue title' : language}</option>
@@ -114,7 +138,8 @@
       </SettingField>
     {/each}
   </SettingsSection>
-  <SettingsSection title="YouTube tools"
+
+  <SettingsSection target="tools" summary="Check extractors or export diagnostics" title="YouTube tools"
     description="Check the bundled tools for search, playback, and downloads. Application updates also update these tools.">
     <div class="flex flex-wrap gap-2">
       <button onclick={() => void checkTools()} disabled={checking} class="button-secondary"
@@ -146,28 +171,7 @@
     {/if}
   </SettingsSection>
 
-  <SettingsSection title="Audio playback" label="Audio preferences"
-    description="Resonance plays through the default system audio device.">
-    <SettingField label="Playback volume" description="Set the volume for streaming and offline playback. This also updates the player bar.">
-      {#snippet children(id, descriptionId)}
-        <div class="flex items-center gap-3">
-          <input
-            {id}
-            aria-describedby={descriptionId}
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            value={player.volume}
-            oninput={(event) => player.setVolume(Number(event.currentTarget.value))}
-            class="settings-volume min-w-0 flex-1"
-            style={`--volume: ${player.volume}%;`}
-          />
-          <output for={id} class="w-10 shrink-0 text-right font-mono text-xs text-zinc-400">{player.volume}%</output>
-        </div>
-      {/snippet}
-    </SettingField>
-  </SettingsSection>
+
 
   {#if !mobile || updates.android}<AppUpdates />{/if}
 

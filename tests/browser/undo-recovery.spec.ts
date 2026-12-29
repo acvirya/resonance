@@ -36,6 +36,7 @@ test('duplicate queue entries retain one active row and share Undo between the t
     .click({ position: { x: 5, y: 5 } });
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('link', { name: 'General' }).click();
+  await page.locator('#undo summary').click();
   const undo = page.getByRole('region', { name: 'Undo changes' });
   await undo.getByRole('button', { name: 'Undo Clear queue', exact: true }).click();
   await expect(undo.getByRole('button', { name: 'Undo Clear queue', exact: true })).toHaveCount(0);

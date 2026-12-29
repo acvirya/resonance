@@ -22,6 +22,7 @@ for (const width of [320, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await installTauriFixture(page, { platform: width === 320 ? 'android' : 'windows' });
     await page.goto('/settings/storage');
+    await page.locator('#cache summary').click();
 
     const cache = page.getByRole('region', { name: 'Online audio cache' });
     const toggle = cache.getByRole('switch', { name: 'Enable online audio cache' });
@@ -43,6 +44,7 @@ for (const width of [320, 1440]) {
     const offline = page.getByRole('switch', { name: 'Enable Offline Recommendations' });
     await expect(offline).toHaveAccessibleDescription(/Home mixes and the Offline mode in Up Next/);
     if (width > 320) {
+      await page.locator('#resources summary').click();
       const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
       await expect(gpu).toHaveAccessibleDescription(/compatible GPU backends.*uses the CPU/);
       const gpuBounds = (await gpu.boundingBox())!;
@@ -87,11 +89,13 @@ test('managed cache preferences persist and stay out of Explore', async ({ page 
   await page.setViewportSize({ width: 375, height: 667 });
   await installTauriFixture(page);
   await page.goto('/settings/storage');
+  await page.locator('#cache summary').click();
   await expect(page.getByLabel('Enable online audio cache')).toBeChecked();
   await expect(page.getByLabel('Cached track limit')).toHaveValue('500');
   await page.getByLabel('Cached track limit').fill('0');
   await page.getByLabel('Enable online audio cache').uncheck();
   await page.reload();
+  await page.locator('#cache summary').click();
   await expect(page.getByLabel('Cached track limit')).toHaveValue('0');
   await expect(page.getByLabel('Enable online audio cache')).not.toBeChecked();
   await expect
@@ -130,6 +134,7 @@ test('clear cache reports progress and preserves downloaded tracks and playback'
   await expect(row.getByRole('img', { name: 'Available offline' })).toBeVisible();
   await navigate(page, 'Settings');
   await page.getByRole('link', { name: 'Storage & Sync' }).click();
+  await page.locator('#cache summary').click();
   const cache = page.getByRole('region', { name: 'Online audio cache' });
   await expect(cache.getByRole('status')).toContainText('3 tracks cached');
   const clear = cache.getByRole('button', { name: 'Clear audio cache' });
@@ -167,7 +172,7 @@ test('automatic downloads require confirmation, follow scope changes and persist
   await page.getByRole('button', { name: 'Add Song 00001 to favorites' }).click();
   await expect(page.getByRole('button', { name: 'Remove Song 00001 from favorites' })).toBeVisible();
   await navigate(page, 'Settings');
-  await page.getByRole('link', { name: 'Storage & Sync' }).click();
+  await page.getByRole('link', { name: 'General' }).click();
   const dropdown = page.getByRole('button', { name: 'Automatic downloads', exact: true });
   const choose = async (option: string) => {
     await dropdown.click();
@@ -193,7 +198,7 @@ test('automatic downloads require confirmation, follow scope changes and persist
   await expect(page.getByRole('img', { name: 'Available offline' })).toHaveCount(1);
 
   await navigate(page, 'Settings');
-  await page.getByRole('link', { name: 'Storage & Sync' }).click();
+  await page.getByRole('link', { name: 'General' }).click();
   await choose('All Collections');
   await expect(dialog).toContainText('tracks in Collections');
   await confirm();
@@ -213,8 +218,8 @@ test('automatic downloads require confirmation, follow scope changes and persist
   expect(await calls('download_track')).toHaveLength(2);
 
   await navigate(page, 'Settings');
-  await page.getByRole('link', { name: 'Storage & Sync' }).click();
-  await expect(page).toHaveURL(/\/settings\/storage$/);
+  await page.getByRole('link', { name: 'General' }).click();
+  await expect(page).toHaveURL(/\/settings\/general$/);
   await page.reload();
   await expect(dropdown).toHaveText('All Favorites');
   await navigate(page, 'Collections');
@@ -223,7 +228,7 @@ test('automatic downloads require confirmation, follow scope changes and persist
     { youtubeId: '00000000002', automaticScope: 'favorites' },
   ]);
   await navigate(page, 'Settings');
-  await page.getByRole('link', { name: 'Storage & Sync' }).click();
+  await page.getByRole('link', { name: 'General' }).click();
   await choose('Off');
   await expect(dropdown).toHaveText('Off');
   await finishTransfers();
@@ -234,6 +239,7 @@ test('clear cache errors use a toast and allow retry without clearing displayed 
 }) => {
   await installTauriFixture(page, { cacheTracks: 2, cacheClearFailures: 1 });
   await page.goto('/settings/storage');
+  await page.locator('#cache summary').click();
   const cache = page.getByRole('region', { name: 'Online audio cache' });
   await expect(cache.getByRole('status')).toContainText('2 tracks cached');
   const clear = cache.getByRole('button', { name: 'Clear audio cache' });

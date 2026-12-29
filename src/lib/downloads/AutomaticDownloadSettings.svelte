@@ -39,7 +39,7 @@
 </script>
 
 {#if native}
-  <SettingsSection title="Downloads">
+  <SettingsSection target="downloads" title="Downloads">
     <SettingField label="Automatic downloads"
       description="Choose which tracks to keep available offline. The selected rule includes tracks you add later.">
       {#snippet children(id, descriptionId)}

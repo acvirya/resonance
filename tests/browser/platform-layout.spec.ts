@@ -70,6 +70,7 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
     await expect(settingsTab).not.toHaveCSS('background-color', transparent);
     await expect(libraryTab).toHaveCSS('background-color', transparent);
     await page.getByRole('link', { name: 'General' }).tap();
+    await page.locator('#undo summary').click();
     const undo = page.getByRole('region', { name: 'Undo changes' });
     await undo.getByRole('button', { name: 'Undo Clear queue' }).tap();
     await expect(undo.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();

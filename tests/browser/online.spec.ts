@@ -262,6 +262,7 @@ test('surfaces online failures and tool diagnostics and permits retry', async ({
   await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('link', { name: 'General' }).click();
+  await page.locator('#tools summary').click();
   await page.getByRole('button', { name: 'Check online tools' }).click();
   await expect(page.getByText('fixture-version', { exact: false })).toBeVisible();
   await expect(page.getByText('FFmpeg missing', { exact: false })).toBeVisible();
@@ -340,6 +341,7 @@ test('subscribes from an artist page and filters Subscription News from Settings
   await expect(page.getByRole('region', { name: 'Subscription News' })).toContainText('New subscription upload');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('link', { name: 'Subscriptions', exact: true }).click();
+  await page.locator('#filters summary').click();
   const minimum = page.getByRole('spinbutton', { name: 'Minimum duration (seconds)' });
   const maximum = page.getByRole('spinbutton', { name: 'Maximum duration (seconds)' });
   await expect(minimum).toHaveValue('60');

@@ -15,10 +15,12 @@ test('size budget persists and deleting a download retains Collections and favor
   await page.getByRole('menuitem', { name: 'Download Online Fixture', exact: true }).click();
   await expect(page.getByRole('img', { name: 'Available offline' })).toBeVisible();
   await page.goto('/settings/storage');
+  await page.locator('#cache summary').click();
   const size = page.getByLabel('Cache size limit in GB');
   await size.fill('1.5');
   await size.press('Tab');
   await page.reload();
+  await page.locator('#cache summary').click();
   await expect(size).toHaveValue('1.5');
   await expect(page.getByLabel('Storage usage')).toContainText('Offline downloads');
   await expect(page.getByLabel('Storage usage')).toContainText('1 track');
