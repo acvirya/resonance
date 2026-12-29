@@ -17,6 +17,29 @@
   let rail = $state<HTMLUListElement>();
   let canScrollBack = $state(false);
   let canScrollForward = $state(false);
+  let drag: { id: number; x: number; y: number; captured: boolean } | undefined;
+
+  // Capture horizontal drags on the rail so release cannot activate a card.
+  // Vertical gestures still scroll the page and trackpads use native scrolling.
+  function startDrag(event: PointerEvent) {
+    if (!event.isPrimary || event.button !== 0 || (!canScrollBack && !canScrollForward)) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, captured: false };
+  }
+
+  function moveDrag(event: PointerEvent) {
+    if (!rail || !drag || drag.id !== event.pointerId || drag.captured || !(event.buttons & 1)) return;
+    const dx = Math.abs(event.clientX - drag.x);
+    if (dx < 8 || dx <= Math.abs(event.clientY - drag.y)) return;
+    rail.setPointerCapture(event.pointerId);
+    drag.captured = true;
+  }
+
+  function endDrag(event: PointerEvent) {
+    if (!drag || drag.id !== event.pointerId) return;
+    const distance = drag.x - event.clientX;
+    if (drag.captured && Math.abs(distance) >= 32) slide(Math.sign(distance));
+    drag = undefined;
+  }
 
   function measureRail(node: HTMLUListElement) {
     const update = () => {
@@ -39,7 +62,8 @@
     if (!rail || rail.children.length < 2) return;
     const distance = rail.children[1].getBoundingClientRect().left - rail.children[0].getBoundingClientRect().left;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    rail.scrollBy({ left: distance * direction, behavior: reducedMotion ? 'instant' : 'smooth' });
+    const index = Math.round(rail.scrollLeft / distance);
+    rail.scrollTo({ left: (index + direction) * distance, behavior: reducedMotion ? 'instant' : 'smooth' });
   }
 
   let busy = $state(false);
@@ -109,11 +133,21 @@
         </div>
       {/if}
     </div>
-    <ul class="mix-rail" bind:this={rail} use:measureRail>
+    <ul class="mix-rail" bind:this={rail} use:measureRail
+      onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={endDrag}
+      onpointercancel={() => { drag = undefined; }}
+    >
       {#each mixes as mix, index (mix.id)}
         {@const covers = [...mix.anchors, ...mix.tracks].slice(0, 3)}
         <li class="min-w-0 snap-start">
-          <button type="button" onclick={() => openMix(mix)} class="mix-card" data-tone={index % 3}>
+          <button type="button" class="mix-card" data-tone={index % 3}
+            onpointerup={(event) => {
+              // Chromium can omit the click immediately after a swipe. A drag
+              // releases on the rail, so only a tap reaches the card.
+              if (event.pointerType === 'touch' && event.isPrimary) void openMix(mix);
+            }}
+            onclick={() => { if (!chosen) void openMix(mix); }}
+          >
             <span class="artwork" aria-hidden="true">
               {#each covers as track, position}
                 <span class="sleeve" data-position={position}>
@@ -171,6 +205,8 @@
     scroll-snap-type: x mandatory;
     scrollbar-width: none;
     overscroll-behavior-x: contain;
+    user-select: none;
+    touch-action: pan-y pinch-zoom;
   }
   @container (min-width: 42rem) {
     .mix-rail:has(li:nth-child(2)) { grid-auto-columns: calc(50% - 0.5rem); }
@@ -196,6 +232,7 @@
   .mix-card[data-tone="2"] { background: linear-gradient(115deg, #391e2a 12%, #843e42 64%, #d88462); }
   .mix-card:focus-visible { outline-offset: -3px; }
   .artwork {
+    pointer-events: none;
     position: absolute;
     right: 5%;
     width: min(34%, 10.5rem);

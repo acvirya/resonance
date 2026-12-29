@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
 test('Home offers Explore for a new profile', async ({ page }) => {
@@ -272,7 +272,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   });
 }
 
-test('mobile Home keeps multiple mixes in a single rail and opens the chosen mix', async ({ page }) => {
+async function openMixRail(page: Page) {
   await page.setViewportSize({ width: 320, height: 640 });
   await installTauriFixture(page, { platform: 'android', trackCount: 6, localRecommendations: true });
   await page.addInitScript(() => {
@@ -285,7 +285,11 @@ test('mobile Home keeps multiple mixes in a single rail and opens the chosen mix
     }))));
   });
   await page.goto('/');
-  const shelf = page.getByRole('region', { name: 'Made for You' });
+  return page.getByRole('region', { name: 'Made for You' });
+}
+
+test('mobile Home keeps multiple mixes in a single rail and opens the chosen mix', async ({ page }) => {
+  const shelf = await openMixRail(page);
   const next = shelf.getByRole('button', { name: 'Next mix' });
   const previous = shelf.getByRole('button', { name: 'Previous mix' });
   await expect(previous).toBeDisabled();
@@ -297,4 +301,54 @@ test('mobile Home keeps multiple mixes in a single rail and opens the chosen mix
   await expect(shelf.getByRole('button', { name: /Folk/ })).toBeInViewport({ ratio: 0.9 });
   await shelf.getByRole('button', { name: /Folk/ }).click();
   await expect(page.getByRole('dialog', { name: 'Folk' })).toBeVisible();
+});
+
+test('dragging a mix moves one card without opening it', async ({ page }) => {
+  const shelf = await openMixRail(page);
+  const pop = shelf.getByRole('button', { name: /Pop/ });
+  const folk = shelf.getByRole('button', { name: /Folk/ });
+  await pop.hover();
+  const box = (await pop.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.down();
+  await page.mouse.move(box.x + 20, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(folk).toBeInViewport({ ratio: 0.99 });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 20, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(pop).toBeInViewport({ ratio: 0.99 });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test.describe('touch navigation', () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test('tap opens the mix', async ({ page }) => {
+    const shelf = await openMixRail(page);
+    await shelf.getByRole('button', { name: /Pop/ }).tap();
+    await expect(page.getByRole('dialog', { name: 'Pop' })).toBeVisible();
+  });
+
+  test('swipe to the next mix without opening it, then open it with one tap', async ({ page }) => {
+    const shelf = await openMixRail(page);
+    const pop = shelf.getByRole('button', { name: /Pop/ });
+    await expect(pop).toBeVisible();
+    const box = (await pop.boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    const y = box.y + box.height / 2;
+    for (let step = 0; step <= 10; step++) {
+      await session.send('Input.dispatchTouchEvent', {
+        type: step ? 'touchMove' : 'touchStart',
+        touchPoints: [{ x: box.x + box.width * (0.9 - step * 0.08), y }],
+      });
+    }
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const folk = shelf.getByRole('button', { name: /Folk/ });
+    await expect(folk).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await session.detach();
+    await folk.tap();
+    await expect(page.getByRole('dialog', { name: 'Folk' })).toBeVisible();
+  });
 });
