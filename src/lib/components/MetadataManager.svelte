@@ -226,10 +226,10 @@
   <div class="min-w-0 space-y-4">
     {#if settings}
       {#key settings.configuration.openAiAuth}
-        <MetadataModelSettings
+        <div id="model"><MetadataModelSettings
           configuration={settings.configuration}
           onsaved={() => void loadSettings()}
-        />
+        /></div>
       {/key}
       {#if connectionMessage}
         <div

@@ -10,6 +10,10 @@
   } from '$lib/services/error-log';
 
   let entries = $state.raw<ErrorLogEntry[]>([]);
+  let query = $state('');
+  const filtered = $derived(entries.filter(entry =>
+    [entry.area, entry.message, entry.context].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  ));
   let isLoading = $state(false);
   let hasOlder = $state(false);
   let error = $state('');
@@ -36,18 +40,25 @@
 </script>
 
 <SettingsSection
-  title="Error Log"
-  description="Playback, download, and application errors are stored on this device for 30 days."
+  target="errors" title="Error Log"
+  description="Errors stay on this device for 30 days."
 >
-  <button
-    type="button"
-    class="button-secondary self-start"
-    disabled={isLoading}
-    onclick={() => void load()}
-  >
-    <RefreshCw class="size-4" aria-hidden="true" />
-    Refresh
-  </button>
+  <div class="flex items-center gap-2">
+    <input type="search" class="field min-w-0 grow text-sm" aria-label="Filter loaded errors"
+      placeholder="Filter loaded errors" bind:value={query} />
+    <button
+      type="button"
+      class="button-secondary shrink-0"
+      disabled={isLoading}
+      onclick={() => void load()}
+    >
+      <RefreshCw class="size-4" aria-hidden="true" />
+      Refresh
+    </button>
+  </div>
+  {#if entries.length && !filtered.length}
+    <p role="status" class="text-sm text-zinc-400">No matching errors in the loaded history.</p>
+  {/if}
   {#if error}
     <p class="text-sm text-rose-300" role="alert">{error}</p>
   {:else if entries.length === 0}
@@ -55,7 +66,7 @@
   {/if}
   {#if entries.length}
     <ul class="divide-y divide-zinc-800" aria-label="Recorded errors">
-      {#each entries as entry (entry.id)}
+      {#each filtered as entry (entry.id)}
         <li class="py-3">
           <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
             <span class="font-medium text-zinc-100">{entry.area}</span>

@@ -59,10 +59,10 @@
   {/if}
 {/snippet}
 
-<SettingsSection title="Active tasks" description="Times update when a task changes state or reports progress.">
+<SettingsSection target="active" title="Active tasks" description="Times update when a task changes state or reports progress.">
   {@render rows(tasks.active)}
 </SettingsSection>
-<SettingsSection title="Recent tasks" description="Up to 200 tasks from this session. Ended means the task released its resources without reporting a result.">
+<SettingsSection target="recent" summary={history.length + " tasks this session"} title="Recent tasks" description="Up to 200 tasks from this session. Ended means the task released its resources without reporting a result.">
   {#if unavailable}<p role="alert">Could not read task history.</p>{/if}
   {@render rows(history)}
 </SettingsSection>

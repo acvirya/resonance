@@ -55,12 +55,14 @@ test('keeps the local recommendation toggle without a ranking version selector',
   await page.getByRole('link', { name: 'Recommendation System' }).click();
   await expect(page.getByRole('switch', { name: 'Enable Offline Recommendations' })).toBeVisible();
   await expect(page.getByLabel('Offline ranking', { exact: true })).toHaveCount(0);
+  await page.locator('#matching summary').click();
   const similarity = page.getByRole('spinbutton', { name: 'Minimum similarity' });
   await expect(similarity).toHaveValue('0.8');
   await similarity.fill('0.92');
   await similarity.press('Tab');
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('fixture-minimum-similarity'))).toBe('0.92');
   await page.reload();
+  await page.locator('#matching summary').click();
   await expect(similarity).toHaveValue('0.92');
 });
 
@@ -69,6 +71,7 @@ test('GPU extraction is preferred by default and a CPU override survives reload'
   await page.goto('/settings');
   const settings = page.getByRole('link', { name: 'Recommendation System' });
   await settings.click();
+  await page.locator('#resources summary').click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
   await expect(gpu).toHaveAccessibleDescription(/compatible GPU backends/);
   await expect(gpu).not.toHaveAccessibleDescription(new RegExp(device));
@@ -77,6 +80,7 @@ test('GPU extraction is preferred by default and a CPU override survives reload'
   await expect(gpu).not.toBeChecked();
 
   await page.reload();
+  await page.locator('#resources summary').click();
   await expect(gpu).not.toBeChecked();
   await gpu.click();
   await expect(gpu).toBeChecked();
@@ -86,6 +90,7 @@ test('the preference remains editable when the GPU model is unavailable', async 
   await installTauriFixture(page, { platform: 'windows', extractionGpu: { device, packageAvailable: false } });
   await page.goto('/settings');
   await page.getByRole('link', { name: 'Recommendation System' }).click();
+  await page.locator('#resources summary').click();
   const gpu = page.getByRole('checkbox', { name: 'Use GPU for extraction' });
   await expect(gpu).toBeEnabled();
   await expect(gpu).toHaveAccessibleDescription(/uses the CPU/);
@@ -98,6 +103,7 @@ test('CPU extraction remains available without a detected GPU', async ({ page })
   await page.goto('/settings');
   await page.getByRole('link', { name: 'Recommendation System' }).click();
   await expect(page.getByRole('switch', { name: 'Enable Audio Extraction' })).toBeEnabled();
+  await page.locator('#resources summary').click();
   await expect(page.getByRole('checkbox', { name: 'Use GPU for extraction' }))
     .toHaveAccessibleDescription(/uses the CPU/);
   await page.getByRole('switch', { name: 'Enable Audio Extraction' }).click();
@@ -113,6 +119,7 @@ test('an extraction can be cancelled during cooldown and manually restarted afte
   await page.getByRole('link', { name: 'Recommendation System' }).click();
   const run = page.getByRole('button', { name: 'Run now' });
   const cancel = page.getByRole('button', { name: 'Cancel current run' });
+  await page.locator('#resources summary').click();
   const benchmark = page.getByRole('button', { name: 'Benchmark Concurrent Chunks' });
   const worker = page.getByRole('status', { name: 'Extraction worker' });
   await expect(page.getByRole('switch', { name: 'Enable Audio Extraction' })).not.toBeChecked();
@@ -146,6 +153,7 @@ test('shows expiry for retained extractions and deletes one or all with confirma
     ]));
   }, expires);
   await page.getByRole('link', { name: 'Recommendation System' }).click();
+  await page.locator('#retained summary').click();
   const list = page.getByRole('region', { name: 'Extractions outside Collections' });
   await expect(list.locator('time').first()).toHaveAttribute('datetime', new Date(expires).toISOString());
   await list.getByRole('button', { name: 'Load more extractions' }).click();
@@ -170,7 +178,7 @@ test('MERT installation survives leaving recommendation settings', async ({ page
   await page.evaluate(() => sessionStorage.setItem('fixture-extraction-state', 'missing'));
   await page.getByRole('link', { name: 'Recommendation System' }).click();
   await page.getByRole('button', { name: 'Download MERT (864 MB)' }).click();
-  await expect(page.getByRole('button', { name: 'Downloading MERT?' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Downloading MERT…' })).toBeDisabled();
   await page.goBack();
   await page.goForward();
   await expect(page.getByText('MERT is installed.')).toBeVisible();

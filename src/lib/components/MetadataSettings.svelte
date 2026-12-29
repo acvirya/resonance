@@ -134,7 +134,7 @@
   </form>
 {/snippet}
 
-<SettingsSection title="AI metadata"
+<SettingsSection target="ai-metadata-settings" summary="Automation, API keys and account connection" title="AI metadata"
   description="Extract track titles and artists from the linked YouTube video title and description using your selected model service.">
   {#if !native}
     <p class="text-sm text-zinc-400">AI metadata settings are available in the desktop app.</p>

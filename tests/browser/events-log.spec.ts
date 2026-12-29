@@ -28,6 +28,7 @@ test('listening totals are available globally and for an individual track', asyn
 test('settings exports history and characteristics to separate SQLite files', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 3 });
   await page.goto('/settings/storage');
+  await page.locator('#snapshots summary').click();
   await page.getByRole('button', { name: 'Export listening history' }).click();
   await expect(page.getByText('Listening history exported.')).toBeVisible();
   await page.getByRole('button', { name: 'Export track characteristics' }).click();

@@ -155,7 +155,7 @@
 {/snippet}
 
 {#if current}
-  <SettingsSection title="Offline recommendations">
+  <SettingsSection target="offline" title="Offline recommendations">
     <SettingBoolean kind="switch" label="Enable Offline Recommendations"
       description="Use saved audio characteristics for Home mixes and the Offline mode in Up Next. Recommended tracks can stream when connected."
       checked={current.offlineEnabled} disabled={saving}
@@ -166,13 +166,15 @@
         else void save({ offlineEnabled: enabled });
       }}
     />
+  </SettingsSection>
+  <SettingsSection target="matching" title="Track matching" summary={`Similarity ≥ ${current.minimumSimilarity} · Arousal −${current.arousalBelow} / +${current.arousalAbove}`}>
     {@render numberInput('Arousal below current track', 'How far below the current track’s energy score the next recommendation batch can go.', current.arousalBelow, 0, 8, (value) => void save({ arousalBelow: value }), 0.1)}
     {@render numberInput('Arousal above current track', 'How far above the current track’s energy score the next recommendation batch can go.', current.arousalAbove, 0, 8, (value) => void save({ arousalAbove: value }), 0.1)}
     {@render numberInput('Minimum similarity', 'Require this audio similarity score (0–1) when generating Home mixes and Offline Up Next batches.', current.minimumSimilarity, 0, 1, (value) => void save({ minimumSimilarity: value }), 0.01)}
   </SettingsSection>
 
   {#if preferences.desktopExtractor}
-    <SettingsSection title="Audio extraction">
+    <SettingsSection target="extraction" title="Audio extraction">
       <SettingBoolean kind="switch" label="Enable Audio Extraction"
         description="Start audio analysis automatically according to the schedule. You can also start it manually with Run now."
         checked={current.extractionEnabled} disabled={saving || (!status?.available && !current.extractionEnabled)}
@@ -190,22 +192,50 @@
           {:else}
             <p class="text-sm text-zinc-400">Audio analysis needs the optional MERT package. Allow 2 GB of free space for installation.</p>
             <button class="button-secondary" disabled={installing} onclick={installMert}>
-              {installing ? "Downloading MERT?" : "Download MERT (864 MB)"}
+              {installing ? "Downloading MERT…" : "Download MERT (864 MB)"}
             </button>
           {/if}
         {:else}
-        <p class="text-sm text-amber-300">This installation needs the desktop MERT model package to analyse audio.</p>
+          <p class="text-sm text-amber-300">This installation needs the desktop MERT model package to analyse audio.</p>
         {/if}
       {/if}
-      <SettingBoolean kind="checkbox" label="Use GPU for extraction" description={gpuDescription}
-        checked={current.preferGpu} disabled={saving}
-        onchange={(event) => {
-          const enabled = event.currentTarget.checked;
-          event.currentTarget.checked = Boolean(preferences.value?.preferGpu);
-          void save({ preferGpu: enabled });
-        }}
-      />
-      <div class="space-y-5 border-t border-zinc-800 pt-5">
+    </SettingsSection>
+    <SettingsSection target="controls" title="Extraction controls">
+      {#if status}
+        <p class="text-sm text-zinc-400" aria-live="polite">
+          {status.counts.ready} ready · {status.counts.waiting} waiting for audio · {status.counts.extracted} analysed · {status.counts.failed} failed
+        </p>
+        <p class="text-sm text-zinc-400" role="status" aria-label="Extraction worker">
+          {status.counts.scanning ? 'Checking catalogue…' : status.worker.phase}
+          {#if status.worker.backend && status.worker.current} · {status.worker.backend}{/if}
+          {#if status.worker.completedChunks} · {status.worker.completedChunks} chunks{/if}
+          {#if status.worker.cooldownUntil}
+            · {status.controls.canCancel ? 'Resumes after' : 'Cooldown ends at'} {new Date(status.worker.cooldownUntil).toLocaleTimeString()}
+          {/if}
+          {#if current.extractionEnabled && status.nextRun && status.worker.phase === 'Waiting for schedule' && current.schedule.kind !== 'ready'}
+            · next run {new Date(status.nextRun).toLocaleString()}
+          {/if}
+        </p>
+        {#if current.preferGpu && status.worker.gpuFallback}
+          <p class="text-sm text-amber-300">The last analysis or benchmark used the CPU. GPU acceleration was unavailable.</p>
+        {/if}
+        {#if status.worker.error}<p class="break-words text-sm text-amber-300">{status.worker.error}</p>{/if}
+        {#if status.taggingError}
+          <p class="break-words text-sm text-amber-300">{status.taggingError}</p>
+        {:else if status.available && status.taggingAvailable === false}
+          <p class="text-sm text-zinc-400">Genre and mood tagging requires a MERT package with the mood probe.</p>
+        {/if}
+      {/if}
+      <div class="flex flex-wrap gap-2">
+        <button class="button-secondary" onclick={() => void action('check')} disabled={status?.counts.scanning}>Check extraction data</button>
+        {#if status?.controls.running || status?.controls.canCancel || pendingAction === 'run' || pendingAction === 'cancel'}
+          <button class="button-secondary" onclick={() => void action('cancel')} disabled={!status?.controls.canCancel || pendingAction !== null}>Cancel current run</button>
+        {:else}
+          <button class="button-primary" onclick={() => void action('run')} disabled={!status?.controls.canRun || benchmarking || pendingAction !== null}>Run now</button>
+        {/if}
+      </div>
+    </SettingsSection>
+    <SettingsSection target="schedule" title="Schedule" summary={current.schedule.kind === "hourly" ? "Every hour" : current.schedule.kind === "interval" ? "Every " + current.schedule.minutes + " minutes" : current.schedule.kind === "ready" ? current.schedule.count + " ready tracks" : "Daily"}>
         <SettingField label="Extraction schedule" description="Choose when the background worker starts processing ready tracks.">
           {#snippet children(id, descriptionId)}
             <SelectField {id} {descriptionId} label="Extraction schedule" value={current.schedule.kind}
@@ -234,8 +264,16 @@
             {/snippet}
           </SettingField>
         {/if}
-      </div>
-      <div class="space-y-5 border-t border-zinc-800 pt-5">
+    </SettingsSection>
+    <SettingsSection target="resources" title="Resource limits" summary={`${current.preferGpu ? "GPU preferred" : "CPU"} · ${current.concurrentChunks} concurrent chunks`}>
+      <SettingBoolean kind="checkbox" label="Use GPU for extraction" description={gpuDescription}
+        checked={current.preferGpu} disabled={saving}
+        onchange={(event) => {
+          const enabled = event.currentTarget.checked;
+          event.currentTarget.checked = Boolean(preferences.value?.preferGpu);
+          void save({ preferGpu: enabled });
+        }}
+      />
         <div class="flex flex-wrap items-end gap-3">
           <div class="min-w-44 flex-1">
           {@render numberInput('Concurrent chunks', 'Process up to this many audio segments at once. Higher values can use more memory.', current.concurrentChunks, 1, 4, (concurrentChunks) => void save({ concurrentChunks }))}
@@ -253,18 +291,6 @@
           {@render numberInput('Max inference time (seconds)', 'Limit continuous inference when the device cannot report its temperature.', current.maxInferenceSeconds, 10, 1800, (maxInferenceSeconds) => void save({ maxInferenceSeconds }))}
           {@render numberInput('Inference cooldown (seconds)', 'Wait this long after reaching the inference time limit before resuming.', current.inferenceCooldownSeconds, 5, 1800, (inferenceCooldownSeconds) => void save({ inferenceCooldownSeconds }))}
         {/if}
-      </div>
-    </SettingsSection>
-    <SettingsSection title="Extraction controls"
-      description="Scan Collections and cached tracks for missing data, start or stop a run, or measure how many chunks your device can process at once.">
-      <div class="flex flex-wrap gap-2">
-        <button class="button-secondary" onclick={() => void action('check')} disabled={status?.counts.scanning}>Check extraction data</button>
-        {#if status?.controls.running || status?.controls.canCancel || pendingAction === 'run' || pendingAction === 'cancel'}
-          <button class="button-secondary" onclick={() => void action('cancel')} disabled={!status?.controls.canCancel || pendingAction !== null}>Cancel current run</button>
-        {:else}
-          <button class="button-primary" onclick={() => void action('run')} disabled={!status?.controls.canRun || benchmarking || pendingAction !== null}>Run now</button>
-        {/if}
-      </div>
       {#if benchmark}
         <div class="space-y-2" aria-live="polite">
           <h3 class="text-sm font-semibold">{benchmark.backend} benchmark</h3>
@@ -286,31 +312,8 @@
       {/if}
     </SettingsSection>
     {#if status}
-      <SettingsSection title="Extraction queue"
+      <SettingsSection target="queue" summary={status.jobs.length + " tracks on this page"} title="Extraction queue"
         description="View analysis progress and prepare temporary audio for tracks waiting to be analysed.">
-        <p class="text-sm text-zinc-400" aria-live="polite">
-          {status.counts.ready} ready · {status.counts.waiting} waiting for audio · {status.counts.extracted} analysed · {status.counts.failed} failed
-        </p>
-        <p class="text-sm text-zinc-400" role="status" aria-label="Extraction worker">
-          {status.counts.scanning ? 'Checking catalogue…' : status.worker.phase}
-          {#if status.worker.backend && status.worker.current} · {status.worker.backend}{/if}
-          {#if status.worker.completedChunks} · {status.worker.completedChunks} chunks{/if}
-          {#if status.worker.cooldownUntil}
-            · {status.controls.canCancel ? 'Resumes after' : 'Cooldown ends at'} {new Date(status.worker.cooldownUntil).toLocaleTimeString()}
-          {/if}
-          {#if current.extractionEnabled && status.nextRun && status.worker.phase === 'Waiting for schedule' && current.schedule.kind !== 'ready'}
-            · next run {new Date(status.nextRun).toLocaleString()}
-          {/if}
-        </p>
-        {#if current.preferGpu && status.worker.gpuFallback}
-          <p class="text-sm text-amber-300">The last analysis or benchmark used the CPU. GPU acceleration was unavailable.</p>
-        {/if}
-        {#if status.worker.error}<p class="break-words text-sm text-amber-300">{status.worker.error}</p>{/if}
-        {#if status.taggingError}
-          <p class="break-words text-sm text-amber-300">{status.taggingError}</p>
-        {:else if status.available && status.taggingAvailable === false}
-          <p class="text-sm text-zinc-400">Genre and mood tagging requires a MERT package with the mood probe.</p>
-        {/if}
         <ul class="max-h-96 divide-y divide-zinc-800 overflow-y-auto">
           {#each status.jobs as job (job.id)}
             <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">

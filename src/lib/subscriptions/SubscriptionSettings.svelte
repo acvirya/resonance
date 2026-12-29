@@ -80,10 +80,10 @@
   onMount(() => { if (!saving) void load(); if (!removing) void loadChannels(); });
 </script>
 
-<SettingsSection title="Subscription News filters"
+<SettingsSection target="filters" summary={saved ? (saved.minDuration || 0) + "s minimum · " + (saved.maxDuration ? saved.maxDuration + "s maximum" : "No maximum") : "Duration and video type"} title="Subscription News filters"
   description="Resonance checks subscribed channels daily while the app is running. Home shows uploads from the last 30 days. Video entries identified as Shorts or live streams are excluded.">
   {#if saved}
-    <form class="space-y-4" onsubmit={(event) => { event.preventDefault(); void save(); }}>
+    <form class="grid gap-4 sm:grid-cols-2" onsubmit={(event) => { event.preventDefault(); void save(); }}>
       <SettingField label="Minimum duration (seconds)" description="Only show videos at least this long. Enter 0 to remove the minimum.">
         {#snippet children(id, descriptionId)}
           <input {id} aria-describedby={descriptionId} class="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-100"
@@ -99,7 +99,7 @@
       {#if invalidRange}
         <p role="status" class="text-sm text-amber-300">Maximum duration must be zero or at least the minimum duration.</p>
       {/if}
-      <button type="submit" class="button-primary" disabled={!changed || invalidRange || saving}>Save filters</button>
+      <button type="submit" class="button-primary sm:col-span-2" disabled={!changed || invalidRange || saving}>Save filters</button>
     </form>
   {:else if error}
     <p role="status" class="text-sm text-amber-300">{error}</p>
@@ -109,7 +109,7 @@
   {/if}
 </SettingsSection>
 
-<SettingsSection title="Subscribed channels" description="Manage the channels that appear in Subscription News.">
+<SettingsSection target="channels" title="Subscribed channels" >
   {#if channels?.length}
     <SettingField label="Sort subscribed channels" description="Order channels by name or most recent subscription.">
       {#snippet children(id, descriptionId)}

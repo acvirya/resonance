@@ -8,6 +8,10 @@
 
   const actionLimit = 30;
   let actions = $state.raw<EventAction[]>([]);
+  let query = $state('');
+  const filtered = $derived(actions.filter(action =>
+    [action.label, action.origin, action.actionId].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  ));
   let openId = $state<string | null>(null);
   let events = $state.raw<HistoryEvent[]>([]);
   let loading = $state(false);
@@ -79,22 +83,29 @@
   }
 </script>
 
-<SettingsSection title="Listening statistics" description="Listening totals across all tracks.">
+<SettingsSection target="statistics" title="Listening statistics" description="Listening totals across all tracks.">
   <ListeningStats />
 </SettingsSection>
 
 <SettingsSection
-  title="Events Log"
-  description="Inspect playback, queue, and catalogue changes grouped by action. Each action shows its events in recorded order."
+  target="events" title="Events Log"
+  description="Expand an action to see its events in order."
 >
-  <button
-    type="button"
-    class="button-secondary self-start"
-    disabled={loading}
-    onclick={() => void loadActions()}
-  >
-    <RefreshCw class="size-4" aria-hidden="true" /> Refresh
-  </button>
+  <div class="flex items-center gap-2">
+    <input type="search" class="field min-w-0 grow text-sm" aria-label="Filter loaded actions"
+      placeholder="Filter loaded actions" bind:value={query} />
+    <button
+      type="button"
+      class="button-secondary shrink-0"
+      disabled={loading}
+      onclick={() => void loadActions()}
+    >
+      <RefreshCw class="size-4" aria-hidden="true" /> Refresh
+    </button>
+  </div>
+  {#if actions.length && !filtered.length}
+    <p role="status" class="text-sm text-zinc-400">No matching actions in the loaded history.</p>
+  {/if}
 
   {#if error}<p role="alert" class="text-sm text-rose-400">{error}</p>{/if}
   {#if actions.length === 0 && !error}
@@ -104,7 +115,7 @@
   {/if}
 
   <div class="divide-y divide-zinc-800">
-    {#each actions as action (action.actionId)}
+    {#each filtered as action (action.actionId)}
       <section>
         <button
           type="button"
@@ -141,7 +152,7 @@
               {#each events as event (event.eventId)}
                 <li class="min-w-0 rounded-lg bg-zinc-900 p-3">
                   <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-                    <span class="text-xs text-zinc-400">{event.sourceDevice ? `Device ${event.sourceDevice.slice(0, 8)} ? #${event.sourceSequence}` : `This device ? #${event.sequence}`}</span>
+                    <span class="text-xs text-zinc-400">{event.sourceDevice ? `Device ${event.sourceDevice.slice(0, 8)} · #${event.sourceSequence}` : `This device · #${event.sequence}`}</span>
                     <span class="font-medium wrap-anywhere">{event.eventType}</span>
                     <time
                       class="text-xs text-zinc-400"

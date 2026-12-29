@@ -26,6 +26,13 @@ test('Error Log persists playback diagnostics and removes entries older than 30 
   await expect(entries).not.toContainText('token=hidden');
   await expect(entries).not.toContainText('user:pass');
 
+  const filter = page.getByRole('searchbox', { name: 'Filter loaded errors' });
+  await filter.fill('unrelated message');
+  await expect(page.getByText('No matching errors in the loaded history.')).toBeVisible();
+  await filter.fill('PLAYBACK');
+  await expect(entries).toContainText('Fixture playback failure');
+  await filter.clear();
+
   const old = await page.evaluate(async () => {
     const request = indexedDB.open('resonance-error-log');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {

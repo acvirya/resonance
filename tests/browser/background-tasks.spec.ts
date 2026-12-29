@@ -9,6 +9,7 @@ test('shows a task outcome, parent and waiting reason in settings', async ({ pag
     startedAt: 123, elapsedMs: 5500, waitMs: 5000,
   }])));
   await page.goto('/settings/tasks');
+  await page.locator('#recent summary').click();
   const row = page.getByRole('region', { name: 'Recent tasks' }).getByRole('listitem');
   await expect(row).toContainText('#9 youtube.download');
   await expect(row).toContainText('Parent #7');

@@ -124,6 +124,7 @@ test('removes a queued extraction through the queue action', async ({ page }) =>
 test('persists the auto-confirm preference without enabling automatic extraction', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/metadata');
+  await page.locator('#ai-metadata-settings summary').click();
   const autoConfirm = page.getByRole('switch', { name: 'Auto-confirm extracted metadata' });
   const autoExtract = page.getByRole('switch', { name: 'Auto-extract metadata' });
   await expect(autoConfirm).not.toBeChecked();
@@ -131,6 +132,7 @@ test('persists the auto-confirm preference without enabling automatic extraction
   await expect(autoConfirm).toBeChecked();
   await expect(autoExtract).not.toBeChecked();
   await page.reload();
+  await page.locator('#ai-metadata-settings summary').click();
   await expect(autoConfirm).toBeChecked();
   await expect(autoExtract).not.toBeChecked();
   await autoConfirm.click();
@@ -237,6 +239,7 @@ test('keeps OpenAI connection modes and model catalogues separate across reloads
 }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/metadata');
+  await page.locator('#ai-metadata-settings summary').click();
   const connection = page.getByRole('button', { name: 'OpenAI connection' });
   const key = page.getByLabel('OpenAI API key', { exact: true });
   await expect(key).toBeVisible();
@@ -249,6 +252,7 @@ test('keeps OpenAI connection modes and model catalogues separate across reloads
   await welcome.getByRole('button', { name: 'Got it' }).click();
   await expect(page.getByText('Signed in as resonance@example.test')).toBeVisible();
   await page.reload();
+  await page.locator('#ai-metadata-settings summary').click();
   await expect(connection).toHaveText('ChatGPT sign-in');
   await expect(key).toHaveCount(0);
 
@@ -267,6 +271,7 @@ test('keeps OpenAI connection modes and model catalogues separate across reloads
   await expect(model).toHaveText('GPT-6.2 Sol');
 
   await page.goto('/settings/metadata');
+  await page.locator('#ai-metadata-settings summary').click();
   await connection.click();
   await page.getByRole('option', { name: 'API key', exact: true }).click();
   await expect(key).toBeVisible();
@@ -281,6 +286,7 @@ test('confirms both scan scopes and retains override when automatic extraction i
   await page.setViewportSize({ width: 320, height: 640 });
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/metadata');
+  await page.locator('#ai-metadata-settings summary').click();
   const settings = page.getByRole('region', { name: 'AI metadata' });
   const auto = settings.getByRole('switch', { name: /auto-extract metadata/i });
   const override = settings.getByRole('checkbox', { name: /override youtube music metadata/i });
@@ -335,6 +341,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
 }) => {
   await installTauriFixture(page, { platform: 'windows' });
   await page.goto('/settings/metadata');
+  await page.locator('#ai-metadata-settings summary').click();
   const settings = page.getByRole('region', { name: 'AI metadata' });
   const auto = settings.getByRole('switch', { name: /auto-extract metadata/i });
   const override = settings.getByRole('checkbox', { name: /override youtube music metadata/i });
@@ -361,6 +368,7 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
     await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
   ).not.toContain('synthetic-credential-only');
   await page.reload();
+  await page.locator('#ai-metadata-settings summary').click();
   await expect(auto).toBeChecked();
   await expect(override).toBeChecked();
 
@@ -519,6 +527,7 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     );
     await page.keyboard.press('Escape');
     await page.goto('/settings/metadata');
+    await page.locator('#ai-metadata-settings summary').click();
     const settings = main.getByRole('region', { name: 'AI metadata' });
     await expect(settings.getByLabel('OpenRouter API key')).toBeVisible();
     expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(

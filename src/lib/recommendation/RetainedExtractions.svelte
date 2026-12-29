@@ -60,7 +60,7 @@
   }
 </script>
 
-<SettingsSection title="Extractions outside Collections"
+<SettingsSection target="retained" summary={items.length + " tracks"} title="Extractions outside Collections"
   description="See when these audio characteristics expire or delete them early.">
   <div class="flex flex-wrap gap-2">
     <button class="button-secondary" disabled={loading || deleting} onclick={() => void load()}>Refresh</button>
