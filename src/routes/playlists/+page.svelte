@@ -38,7 +38,7 @@
 <div class="page-content">
   <PageHeader back="Library" title="Playlists">
     {#snippet trailing()}
-      <button type="button" class="button-secondary shrink-0 !min-h-8 !py-1 !px-2" onclick={() => open = true}>
+      <button type="button" class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-zinc-800/70 px-2.5 text-xs font-medium hover:bg-zinc-800 sm:text-sm" onclick={() => open = true}>
         <Plus class="size-4" />New Playlist
       </button>
     {/snippet}
