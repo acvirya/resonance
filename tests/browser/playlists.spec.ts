@@ -8,7 +8,8 @@ test('keeps the creation draft and restores the saved name when playlist writes 
   await page.goto('/playlists');
   await page.evaluate(() => sessionStorage.setItem('fixture:reject-playlist-mutation', 'create'));
   const draft = page.getByRole('textbox', { name: 'Playlist name', exact: true });
-  const create = page.getByRole('button', { name: 'New Playlist', exact: true });
+  await page.getByRole('button', { name: 'New Playlist', exact: true }).click();
+  const create = page.getByRole('button', { name: 'Create playlist', exact: true });
   const playlist = page.getByRole('link', { name: 'Open Retained draft', exact: true });
   await draft.fill('Retained draft');
   await create.click();
@@ -16,7 +17,7 @@ test('keeps the creation draft and restores the saved name when playlist writes 
   await expect(draft).toHaveValue('Retained draft');
   await expect(playlist).toHaveCount(0);
   await create.click();
-  await expect(draft).toHaveValue('');
+  await expect(draft).toHaveCount(0);
   await playlist.click();
 
   await page.evaluate(() => sessionStorage.setItem('fixture:reject-playlist-mutation', 'rename'));

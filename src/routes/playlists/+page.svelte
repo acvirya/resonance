@@ -3,6 +3,7 @@
   import { toasts } from '$lib/stores/toasts.svelte';
   import { playlistMenu, playlistDuration } from '$lib/services/playlist-actions';
   import { MoreHorizontal, Pin, Plus } from 'lucide-svelte';
+  import Modal from '$lib/components/Modal.svelte';
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import SearchField from '$lib/components/SearchField.svelte';
@@ -10,6 +11,7 @@
   import { pageMemory } from '$lib/stores/page-memory.svelte';
   const view = pageMemory.get('/playlists');
   $effect(() => pageMemory.save(view));
+  let open = $state(false);
   let name = $state('');
   let creating = $state(false);
   const filtered = $derived(
@@ -23,6 +25,8 @@
     try {
       await playlists.create(name);
       name = '';
+      view.search = '';
+      open = false;
     } catch (error) {
       toasts.show(error);
     } finally {
@@ -33,14 +37,21 @@
 
 <div class="page-content">
   <PageHeader back="Library" title="Playlists">
+    {#snippet trailing()}
+      <button type="button" class="button-secondary shrink-0" onclick={() => open = true}>
+        <Plus class="size-4" />New Playlist
+      </button>
+    {/snippet}
     <SearchField
       bind:value={view.search}
       label="Search playlists"
       placeholder="Search by playlist name…"
     />
   </PageHeader>
+  {#if open}
+  <Modal title="New Playlist" busy={creating} onclose={() => { open = false; name = ''; }}>
   <form
-    class="flex flex-col gap-3 sm:flex-row"
+    class="flex flex-col gap-3"
     onsubmit={(e) => {
       e.preventDefault();
       void create();
@@ -55,12 +66,14 @@
       disabled={creating}
       maxlength="200"
     />
-    <button class="button-primary" disabled={creating}><Plus class="h-4 w-4" />New Playlist</button>
+    <button class="button-primary self-end" disabled={creating || !name.trim()}>Create playlist</button>
   </form>
-  <div class="space-y-2" aria-label="Playlist collection">
+  </Modal>
+  {/if}
+  <div class="divide-y divide-zinc-800/70" aria-label="Playlist collection">
     {#each filtered as playlist (playlist.id)}
       <div
-        class="flex min-w-0 items-center gap-3 rounded-2xl border border-zinc-800/70 bg-zinc-900/40 p-3 hover:bg-zinc-900/80"
+        class="flex min-w-0 items-center gap-3 py-3 hover:bg-zinc-900/60"
         oncontextmenu={(e) => playlistMenu(e, playlist)}
         role="group"
         aria-label={playlist.name}
@@ -69,7 +82,7 @@
           class="shrink-0 rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400"
           aria-label={`Play ${playlist.name}`}
           disabled={!(playlist.trackCount ?? playlist.tracks.length)}
-          onclick={() => void playlists.play(playlist.id)}><PlaylistCover {playlist} /></button
+          onclick={() => void playlists.play(playlist.id)}><PlaylistCover {playlist} size={48} /></button
         >
         <a
           href={`/playlists/${encodeURIComponent(playlist.id)}`}

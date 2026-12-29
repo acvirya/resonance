@@ -42,8 +42,9 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       expect(await geometry(), path).toEqual(home);
     }
 
-    await page.getByRole('textbox', { name: 'Playlist name' }).fill('Alignment check');
     await page.getByRole('button', { name: 'New Playlist' }).click();
+    await page.getByRole('textbox', { name: 'Playlist name' }).fill('Alignment check');
+    await page.getByRole('button', { name: 'Create playlist' }).click();
     await page.getByRole('link', { name: 'Open Alignment check' }).click();
     await expect(page.getByRole('heading', { name: 'Alignment check', exact: true })).toBeVisible();
     expect(await geometry(), 'playlist detail').toEqual(home);

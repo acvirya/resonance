@@ -278,8 +278,9 @@ test('creates, renames, restores and deletes a playlist through the UI', async (
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/playlists');
-  await page.getByLabel('Playlist name', { exact: true }).fill('Road Trip');
   await page.locator('main').getByRole('button', { name: 'New Playlist' }).click();
+  await page.getByLabel('Playlist name', { exact: true }).fill('Road Trip');
+  await page.locator('main').getByRole('button', { name: 'Create playlist' }).click();
   await page.getByRole('link', { name: 'Open Road Trip', exact: true }).click();
   await expect(page.getByLabel('Rename playlist')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Available offline', exact: true })).toHaveCount(0);
