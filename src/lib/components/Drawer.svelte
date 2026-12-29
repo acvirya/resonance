@@ -4,7 +4,7 @@
   import { X } from 'lucide-svelte';
   import { verticalSwipe } from '$lib/services/vertical-swipe';
   import { contextMenu } from '$lib/stores/contextMenu.svelte';
-  import { browser } from '$app/environment';
+  import { backdropMotion, overlayMotion } from './overlay-motion';
   import { getUiPlatform } from '$lib/platform';
   import { registerOverlayBack } from '$lib/services/overlay-back';
 
@@ -25,7 +25,6 @@
   } = $props();
   let width = $state(1280);
   let surface: HTMLElement;
-  const reducedMotion = browser && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const platform = getUiPlatform();
   const sheet = $derived(platform === 'mobile' || width < 768);
   onMount(() => {
@@ -93,7 +92,7 @@
     class="absolute inset-0 bg-black/55 backdrop-blur-sm"
     disabled={busy}
     onclick={dismiss}
-    transition:fade={{ duration: reducedMotion ? 0 : 140 }}
+    transition:fade|global={backdropMotion()}
   ></button>
   <div
     bind:this={surface}
@@ -105,7 +104,7 @@
     class="relative flex min-h-0 flex-col overflow-hidden border border-zinc-800 bg-zinc-950 shadow-2xl {sheet
       ? 'drawer-sheet w-full rounded-t-3xl'
       : 'h-full w-96 border-y-0 border-r-0'}"
-    transition:fly={{ x: sheet ? 0 : 32, y: sheet ? 32 : 0, duration: reducedMotion ? 0 : 160 }}
+    transition:fly|global={overlayMotion(sheet ? 'sheet' : 'drawer')}
   >
     {#if sheet}
       <div class="shrink-0" use:verticalSwipe={{ enabled: !busy, onDown: dismiss }}>

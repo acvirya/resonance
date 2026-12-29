@@ -1,6 +1,8 @@
 <script lang="ts">
   import { X } from 'lucide-svelte';
   import { onMount, type Snippet } from 'svelte';
+  import { fade, fly } from 'svelte/transition';
+  import { backdropMotion, overlayMotion } from './overlay-motion';
   import { registerOverlayBack } from '$lib/services/overlay-back';
 
   let {
@@ -72,6 +74,7 @@
     tabindex="-1"
     disabled={busy}
     onclick={dismiss}
+    transition:fade|global={backdropMotion()}
   ></button>
   <div
     bind:this={dialog}
@@ -81,6 +84,7 @@
     aria-describedby={descriptionId}
     tabindex="-1"
     onkeydown={keydown}
+    transition:fly|global={overlayMotion('modal')}
     class="relative flex max-h-full w-full min-w-0 flex-col rounded-2xl border border-zinc-700 bg-zinc-900 {width ===
     'md'
       ? 'max-w-md'
