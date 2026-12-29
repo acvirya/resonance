@@ -27,3 +27,23 @@ test('mobile search skips desktop features and opens backup controls', async ({ 
   await page.getByRole('link', { name: /Catalogue backup/ }).click();
   await expect(page.getByRole('button', { name: 'Export catalogue' })).toBeVisible();
 });
+
+test('Settings uses the Home width and a single column on wide screens', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/');
+  const content = page.locator('.page-content');
+  await expect(content).toBeVisible();
+  const homeWidth = await content.evaluate(element => element.clientWidth);
+  await page.goto('/settings');
+  const categories = page.getByRole('navigation', { name: 'Settings categories' });
+  await expect(categories.getByRole('link', { name: 'General' })).toBeVisible();
+  await expect(categories.getByRole('link', { name: 'About Resonance' })).toHaveCount(0);
+  const rows = await categories.getByRole('link').evaluateAll(links =>
+    links.map(link => link.getBoundingClientRect().left));
+  expect(new Set(rows).size).toBe(1);
+  expect(await content.evaluate(element => element.clientWidth)).toBe(homeWidth);
+  await categories.getByRole('link', { name: 'General' }).click();
+  await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
+  expect(await content.evaluate(element => element.clientWidth)).toBe(homeWidth);
+});

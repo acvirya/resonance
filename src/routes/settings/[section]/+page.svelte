@@ -4,7 +4,6 @@
   import { page } from '$app/state';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { isTauri } from '@tauri-apps/api/core';
-  import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
   import GeneralSettings from '$lib/components/settings/GeneralSettings.svelte';
   import StorageSettings from '$lib/components/settings/StorageSettings.svelte';
   import SubscriptionSettings from '$lib/subscriptions/SubscriptionSettings.svelte';
@@ -74,6 +73,5 @@
 </div>
 
 <style>
-  .settings-page { max-width: 52rem; }
   .settings-page :global([id]) { scroll-margin-top: calc(var(--page-header-height, 0px) + 8px); }
 </style>

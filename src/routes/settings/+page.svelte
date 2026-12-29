@@ -29,7 +29,7 @@
   }
 </script>
 
-<div class="page-content settings-index">
+<div class="page-content">
   <PageHeader title="Settings">
     <div class="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 focus-within:border-emerald-400">
       <Search class="size-4 shrink-0 text-zinc-400" aria-hidden="true" />
@@ -74,11 +74,7 @@
 </div>
 
 <style>
-  .settings-index { container-type: inline-size; max-width: 64rem; }
   .groups { display: grid; gap: 1.25rem; }
-  @container (min-width: 740px) {
-    .groups { grid-template-columns: 1fr 1fr; }
-  }
   .row { display: flex; align-items: center; gap: 0.875rem; padding: 0.875rem 1rem; font-size: .9rem; font-weight: 500; }
   .row:hover, .row:focus-visible { background: #27272a80; }
   small { display: block; font-size: .78rem; color: #a1a1aa; margin-top: .15rem; font-weight: 400; }
