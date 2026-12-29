@@ -1,19 +1,45 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { online } from '$lib/stores/online.svelte';
   import { artistSearch } from '$lib/stores/artist-search.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import SearchField from '$lib/components/SearchField.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
-  import ArtworkImage from '$lib/components/ArtworkImage.svelte';
-  import { ChevronRight, LoaderCircle, Search, UserRound } from 'lucide-svelte';
+  import ArtistResults from './ArtistResults.svelte';
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import type { OnlineArtist } from '$lib/stores/artist-search.svelte';
+  import { History, LoaderCircle, Search, X } from 'lucide-svelte';
   import LoadMore from '$lib/components/LoadMore.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
   import { resetPageScroll } from '$lib/services/page-scroll';
+
+  const historyKey = 'resonance.explore.history';
+  let history = $state<string[]>([]);
+  let channels = $state<OnlineArtist[]>([]);
+  const subscribed = $derived(new Set(channels.map(channel => channel.id)));
+  onMount(() => {
+    try {
+      const data = JSON.parse(localStorage.getItem(historyKey) ?? '[]');
+      if (Array.isArray(data)) history = data.filter(item => typeof item === 'string' && item.trim()).slice(0, 8);
+    } catch { /* Storage may be unavailable. */ }
+    if (isTauri()) {
+      void invoke<{ channelId: string; name: string }[]>('subscription_channels').then(items => {
+        channels = items.map(({ channelId: id, name }) => ({
+          id, name, avatarUrl: artistSearch.results.find(item => item.id === id)?.avatarUrl ?? null, source: 'youtube',
+        }));
+      }).catch(() => {});
+    }
+  });
+
+  function saveHistory(items: string[]) {
+    history = items;
+    try { localStorage.setItem(historyKey, JSON.stringify(items)); }
+    catch { /* Keep the current session usable. */ }
+  }
 
   const tabs = ['tracks', 'artists'] as const;
   type Tab = (typeof tabs)[number];
@@ -62,6 +88,7 @@
   function submit() {
     const query = view.search.trim();
     if (!query) return;
+    saveHistory([query, ...history.filter(item => item.toLowerCase() !== query.toLowerCase())].slice(0, 8));
     resetPageScroll(page.url);
     if (query === submitted.search) void active.search(query);
     else {
@@ -83,6 +110,8 @@
     >
       <SearchField
         bind:value={view.search}
+        compact
+        onclear={() => { submitted.search = ''; resetPageScroll(page.url); }}
         label="Search online"
         placeholder="Search tracks or artists…"
         maxlength={500}
@@ -96,7 +125,7 @@
         >{#if active.loading}<LoaderCircle
             class="h-4 w-4 animate-spin"
             aria-hidden="true"
-          />{:else}<Search class="h-4 w-4" aria-hidden="true" />{/if}<span class="hidden sm:inline"
+          />{:else}<Search class="h-4 w-4 sm:hidden" aria-hidden="true" />{/if}<span class="hidden sm:inline"
           >Search</span
         ></button
       >
@@ -112,9 +141,9 @@
           tabindex={tab === item ? 0 : -1}
           onkeydown={tabKey}
           onclick={() => selectTab(item)}
-          class="inline-flex min-h-11 items-center rounded-full border px-4 text-sm font-medium transition-colors {tab ===
+          class="inline-flex min-h-11 items-center rounded-lg border px-4 text-sm font-medium transition-colors {tab ===
           item
-            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
+            ? 'border-emerald-400/20 bg-emerald-400/15 text-emerald-300'
             : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-600 hover:text-white'}"
           >{item === 'tracks' ? 'Tracks' : 'Artists'}</button
         >
@@ -126,38 +155,33 @@
   </PageHeader>
   <div id="explore-results" role="tabpanel" aria-labelledby={`explore-tab-${tab}`} tabindex="0">
     {#if !submitted.search}
-      <EmptyState title="Explore music" description="Enter a track title or artist name." />
+      {#if history.length}
+        <section class="mb-6">
+          <h3 class="mb-2 text-xl font-semibold tracking-tight">Recent searches</h3>
+          {#each history as item (item)}
+            <div class="flex items-center border-b border-zinc-800/70 hover:bg-zinc-900/60">
+              <button class="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left text-sm"
+                onclick={() => { view.search = item; submit(); }}>
+                <History class="size-4 shrink-0 text-zinc-400" />
+                <span class="truncate">{item}</span>
+              </button>
+              <button class="icon-button" aria-label={'Remove search ' + item}
+                onclick={() => saveHistory(history.filter(value => value !== item))}><X class="size-4" /></button>
+            </div>
+          {/each}
+        </section>
+      {/if}
+      {#if channels.length}
+        <h3 class="mb-2 text-xl font-semibold tracking-tight">Subscriptions</h3>
+        <ArtistResults artists={channels.slice(0, 6)} {subscribed} />
+      {:else if !history.length}
+        <p class="py-4 text-sm text-zinc-400">Search YouTube and YouTube Music by title, artist, or video link.</p>
+      {/if}
     {:else if active.query === submitted.search}
       {#if tab === 'tracks' && online.results.length}
         <TrackTable tracks={online.results} resetKey={online.resultVersion} />
       {:else if tab === 'artists' && artistSearch.results.length}
-        <ul class="grid min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-3">
-          {#each artistSearch.results as artist (artist.id)}
-            <li class="min-w-0">
-              <a
-                href={`/explore/artist/${artist.id}${artist.source === 'youtubeMusic' ? '?source=music' : ''}`}
-                class="flex min-w-0 items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 hover:border-zinc-600 hover:bg-zinc-900"
-              >
-                <span
-                  class="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800 text-zinc-400"
-                >
-                  <ArtworkImage sources={[artist.avatarUrl]} alt="">
-                    <UserRound class="size-5" aria-hidden="true" />
-                  </ArtworkImage>
-                </span>
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm font-medium" title={artist.name}
-                    >{artist.name}</span
-                  >
-                  <span class="block text-xs text-zinc-400"
-                    >{artist.source === 'youtubeMusic' ? 'YouTube Music' : 'YouTube'}</span
-                  >
-                </span>
-                <ChevronRight class="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
-              </a>
-            </li>
-          {/each}
-        </ul>
+        <ArtistResults artists={artistSearch.results} {subscribed} />
       {:else if !active.loading && active.error}
         <EmptyState title="Search failed" description="Try loading the results again.">
           <button

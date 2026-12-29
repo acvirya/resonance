@@ -394,3 +394,24 @@ test('refreshing subscription news keeps all loaded pages in the latest order', 
   await expect(items).toHaveCount(48);
   await expect(items.last()).toContainText('Subscription upload 47');
 });
+
+test('Explore restores recent searches and subscriptions without fetching results on launch', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('subscribed-at:UC1234567890123456789012', '123');
+    sessionStorage.setItem('subscription:UC1234567890123456789012', 'Fixture Artist');
+  });
+  await page.goto('/explore');
+  await expect(page.getByRole('link', { name: /Fixture Artist.*Subscribed/ })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Search online' });
+  await search.fill('fixture artist');
+  await search.press('Enter');
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'fixture artist', exact: true }).click();
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await page.getByRole('button', { name: 'Remove search fixture artist' }).click();
+  await expect(page.getByText('Recent searches')).toHaveCount(0);
+});

@@ -4,7 +4,8 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { untrack } from 'svelte';
-  import { ArrowLeft, Bell, BellRing, LoaderCircle, Search } from 'lucide-svelte';
+  import { ArrowLeft, Bell, BellRing, LoaderCircle, Search, UserRound } from 'lucide-svelte';
+  import ArtworkImage from '$lib/components/ArtworkImage.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import LoadMore from '$lib/components/LoadMore.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
@@ -91,6 +92,9 @@
       >
         <ArrowLeft class="size-4" />
       </a>
+      <span class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800 text-zinc-400">
+        <ArtworkImage sources={[artist?.avatarUrl]} alt=""><UserRound class="size-5" /></ArtworkImage>
+      </span>
     {/snippet}
     {#snippet trailing()}
       {#if subscribable}
@@ -111,6 +115,7 @@
       }}
     >
       <SearchField
+        compact
         bind:value={draft}
         label="Search artist tracks"
         placeholder="Search tracks by this artist…"
@@ -125,7 +130,7 @@
         aria-label="Search"
         disabled={!draft.trim() && !query}
       >
-        <Search class="size-4" aria-hidden="true" />
+        <Search class="size-4 sm:hidden" aria-hidden="true" />
         <span class="hidden sm:inline">Search</span>
       </button>
     </form>

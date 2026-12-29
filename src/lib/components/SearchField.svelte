@@ -6,11 +6,13 @@
     placeholder = 'Title, artist, or album',
     maxlength,
     onclear,
+    compact = false,
   }: {
     value?: string;
     label: string;
     placeholder?: string;
     maxlength?: number;
+    compact?: boolean;
     onclear?: () => void;
   } = $props();
   let input: HTMLInputElement;
@@ -21,7 +23,7 @@
 >
   <Search
     aria-hidden="true"
-    class="pointer-events-none absolute top-3.5 left-3.5 h-5 w-5 text-zinc-500"
+    class="pointer-events-none absolute top-3.5 left-3.5 h-5 w-5 text-zinc-500 {compact ? 'hidden sm:block' : ''}"
   />
   <input
     bind:this={input}
@@ -30,7 +32,7 @@
     aria-label={label}
     {placeholder}
     {maxlength}
-    class="h-12 w-full min-w-0 rounded-xl bg-transparent pr-12 pl-11 text-sm text-white outline-none placeholder:text-zinc-500 focus-visible:outline-none [&::-webkit-search-cancel-button]:appearance-none"
+    class="h-12 w-full min-w-0 rounded-xl bg-transparent pr-12 {compact ? 'pl-4 sm:pl-11' : 'pl-11'} text-sm text-white outline-none placeholder:text-zinc-500 focus-visible:outline-none [&::-webkit-search-cancel-button]:appearance-none"
   />
   {#if value}
     <button
