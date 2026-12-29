@@ -225,7 +225,7 @@
 <svelte:window bind:innerWidth={width} />
 {#snippet artwork()}
   <div
-    class="player-art flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-linear-to-br from-emerald-700 to-zinc-900 text-emerald-200"
+    class="player-art flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-linear-to-br from-emerald-700 to-zinc-900 text-emerald-200"
   >
     <ArtworkImage
       sources={[localCoverUrl, displayTrack?.coverUrl]}
@@ -245,7 +245,7 @@
       >
       {#if queue.currentTrack}<TrackAvailability track={queue.currentTrack} />{/if}
     </h3>
-    <p class="mt-1 truncate text-xs text-zinc-500">
+    <p class="mt-0.5 truncate text-xs text-zinc-400">
       {displayTrack
         ? displayTrack.artist?.trim() || 'Unknown Artist'
         : 'Select a track to play'}
@@ -390,7 +390,7 @@
   class:compact
   class:mobile
   class:expanded
-  class="player-bar shrink-0 border-t border-zinc-800 bg-zinc-950 px-3 py-2 select-none sm:px-5"
+  class="player-bar shrink-0 border-t border-zinc-800 bg-zinc-900 px-3 py-2 select-none sm:px-5"
 >
   {#if expanded}
     <div class="player-heading">
@@ -509,6 +509,10 @@
       grid-template-areas: 'info controls options' 'info progress options';
       column-gap: 24px;
     }
+  }
+  .player-bar:not(.compact, .expanded) .player-art {
+    width: 3.25rem;
+    height: 3.25rem;
   }
   .compact:not(.expanded) {
     grid-template-columns: minmax(0, 1fr) 44px;

@@ -246,7 +246,7 @@
   <VirtualList
     items={tracks}
     getKey={key}
-    rowHeight={54}
+    rowHeight={60}
     label={playing ? 'Playing queue' : 'Up Next'}
     scrollContainer="[data-queue-scroll]"
     scrollToIndex={initialIndex}
@@ -266,7 +266,7 @@
         oncontextmenu={(event) => openMenu(event, item)}
         data-selected={selected}
         data-playing={current}
-        class="track-row relative isolate flex h-full min-w-0 select-none items-center gap-2 px-2.5 text-xs"
+        class="track-row relative isolate flex h-full min-w-0 select-none items-center gap-3 px-2.5 text-[13px]"
         class:opacity-40={moveFrom === index}
       >
         <button
@@ -299,7 +299,7 @@
         <div class="pointer-events-none relative z-10 shrink-0">
           <TrackCover
             {track}
-            size="sm"
+            size="md"
             thumbnailWithoutSource={playing && track.inLibrary !== undefined}
           />
         </div>
@@ -307,9 +307,9 @@
           <p class="flex min-w-0 items-start gap-1 font-semibold {current ? 'text-emerald-300' : 'text-zinc-200'}">
             <span class="track-row-title truncate">{name}</span><TrackAvailability {track} />
           </p>
-          <p class="truncate text-[11px] text-zinc-400">{track.artist?.trim() || 'Unknown Artist'}</p>
+          <p class="truncate text-xs text-zinc-400">{track.artist?.trim() || 'Unknown Artist'}</p>
         </div>
-        <span class="pointer-events-none relative z-10 font-mono text-[11px] text-zinc-500 tabular-nums">{duration(track.duration)}</span>
+        <span class="pointer-events-none relative z-10 text-xs text-zinc-400 tabular-nums">{duration(track.duration)}</span>
         {#if !desktop}
           <button type="button" class="icon-button relative z-10 shrink-0" aria-label={`Actions for ${name}`}
             aria-haspopup="menu" onclick={(event) => openMenu(event, item, true)}><MoreHorizontal class="size-5" /></button>

@@ -73,7 +73,7 @@
     class="relative min-h-0 flex-1 overflow-y-auto overscroll-none [scrollbar-gutter:stable]"
     onscrollcapture={() => contextMenu.closeIfAnchorMoved()}
   >
-    <div bind:this={top} bind:clientHeight={topHeight} class="sticky top-0 z-30 bg-zinc-950 px-3 pt-3">
+    <div bind:this={top} bind:clientHeight={topHeight} class="sticky top-0 z-30 bg-zinc-950 px-4 pt-4">
       <SearchField bind:value={search} label="Search queue" placeholder="Search the queue…" />
       {#if query}
         <p role="status" class="px-1 pt-2 text-xs text-zinc-500">
@@ -84,7 +84,7 @@
       <div class="flex min-h-12 items-center justify-between gap-2 border-b border-zinc-800/75">
         <h2 class="min-w-0">
           <button type="button" onclick={() => jump(false)} title="Jump to Playing Tracks"
-            class="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-2 text-sm font-semibold hover:bg-zinc-900">
+            class="flex min-w-0 items-center gap-2 rounded-lg py-2 text-base font-semibold hover:bg-zinc-900">
             <ListMusic class="size-4 shrink-0 text-emerald-400" aria-hidden="true" />
             <span>Playing Tracks</span>
             <span class="text-xs font-normal tabular-nums text-zinc-400">{query ? playing.length : queue.queue.length}</span>
@@ -108,10 +108,10 @@
 
     <div bind:this={upNextStart} aria-hidden="true"></div>
     <div bind:this={upNext} bind:clientHeight={upNextHeight} style:top={`${upNextInset}px`}
-      class="sticky bottom-0 z-20 flex min-h-12 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-y border-zinc-800/75 bg-zinc-950 px-3 py-1">
+      class="sticky bottom-0 z-20 flex min-h-12 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-y border-zinc-800/75 bg-zinc-950 px-4 py-2">
       <h2 class="min-w-0">
         <button type="button" data-up-next-jump onclick={() => jump(true)} title="Jump to Up Next"
-          class="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-2 text-sm font-semibold hover:bg-zinc-900">
+          class="flex min-w-0 items-center gap-1.5 rounded-lg py-2 text-base font-semibold hover:bg-zinc-900">
           <span>Up Next</span>
           <span class="text-xs font-normal tabular-nums text-zinc-400">{suggestions.length}</span>
           <ChevronDown class="size-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
@@ -170,7 +170,7 @@
 {/snippet}
 
 {#if docked}
-  <aside data-queue-docked aria-label="Queue" class="flex min-h-0 w-[22rem] shrink-0 flex-col border-l border-zinc-800 bg-zinc-950">
+  <aside data-queue-docked aria-label="Queue" class="flex min-h-0 w-[21rem] 2xl:w-[23rem] shrink-0 flex-col border-l border-zinc-800 bg-zinc-950">
     {@render content()}
   </aside>
 {:else}
