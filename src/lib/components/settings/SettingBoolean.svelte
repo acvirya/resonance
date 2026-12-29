@@ -25,7 +25,7 @@
 >
   <span class="space-y-1">
     <span id={labelId} class="block text-sm font-medium text-zinc-100">{label}</span>
-    <span id={descriptionId} class="block text-sm leading-relaxed text-zinc-400">{description}</span
+    <span id={descriptionId} class="block text-xs leading-5 text-zinc-400">{description}</span
     >
   </span>
   {#if kind === 'switch'}
