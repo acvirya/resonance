@@ -17,9 +17,9 @@
       aria-label={link.name}
       aria-current={active ? 'page' : undefined}
       class="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-medium transition-colors {active
-        ? 'text-emerald-300'
+        ? 'bg-emerald-400/15 text-emerald-300'
         : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'}"
-      ><span class="rounded-full px-4 py-1 {active ? 'bg-emerald-400/15' : ''}"><link.icon class="size-5" /></span><span>{link.name}</span></a
+      ><span class="py-1"><link.icon class="size-5" /></span><span>{link.name}</span></a
     >
   {/each}
 </nav>

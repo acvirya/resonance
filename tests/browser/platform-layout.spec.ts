@@ -31,6 +31,12 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
     const player = page.getByRole('contentinfo', { name: 'Music player' });
     const fullPlayer = page.getByRole('dialog', { name: 'Now playing' });
     await expect(navigation.getByRole('link')).toHaveCount(4);
+    const libraryTab = navigation.getByRole('link', { name: 'Library' });
+    const settingsTab = navigation.getByRole('link', { name: 'Settings' });
+    const transparent = 'rgba(0, 0, 0, 0)';
+    await expect(libraryTab).not.toHaveCSS('background-color', transparent);
+    await expect(libraryTab.locator('span').first()).toHaveCSS('background-color', transparent);
+    await expect(settingsTab).toHaveCSS('background-color', transparent);
     await expect(navigation.getByRole('link', { name: 'Library' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -59,7 +65,10 @@ for (const [platform, width] of [['android', 320], ['ios', 1024]] as const) {
     await expect(drawer.getByText(/The queue is empty/)).toBeVisible();
     await swipe(page, handle, 0, 120);
     await expect(drawer).toHaveCount(0);
-    await navigation.getByRole('link', { name: 'Settings' }).tap();
+    await settingsTab.tap();
+    await expect(settingsTab).toHaveAttribute('aria-current', 'page');
+    await expect(settingsTab).not.toHaveCSS('background-color', transparent);
+    await expect(libraryTab).toHaveCSS('background-color', transparent);
     await page.getByRole('link', { name: 'General' }).tap();
     const undo = page.getByRole('region', { name: 'Undo changes' });
     await undo.getByRole('button', { name: 'Undo Clear queue' }).tap();
