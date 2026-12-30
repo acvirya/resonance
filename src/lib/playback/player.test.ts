@@ -12,6 +12,21 @@ const song = {
   duration: 10,
 };
 
+it.each(['stop', 'dispose'] as const)('returns to idle after %s following a failed load', async (method) => {
+  const store = new PlayerStore();
+  store.restorePosition(4);
+  vi.mocked(invoke).mockReset().mockRejectedValue(new Error('Private video'));
+  expect(await store.loadTrack(song)).toBe(false);
+  expect(store.playbackState).toBe('error');
+  expect(store.failureTrackIdentity).toBe(trackIdentity(song));
+  await store[method]();
+  expect(store.playbackState).toBe('idle');
+  expect(store.currentTime).toBe(0);
+  expect(store.error).toBeNull();
+  expect(store.failure).toBeNull();
+  expect(store.failureTrackIdentity).toBeNull();
+});
+
 it.each([32, 0])('starts at the requested volume (%s) and restored position', async (volume) => {
   const store = new PlayerStore();
   const starts: { volume: number; position: number }[] = [];

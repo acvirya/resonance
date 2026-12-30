@@ -164,18 +164,31 @@ export class PlayerStore {
     }
   }
 
-  dispose(): void {
+  private cancelSession(): void {
     this.cancelPendingLoad();
     this.cancelPreparation();
     if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
     this.loadRevision = Symbol();
-    this.onTrackEnd = null;
-    this.onTrackFailure = null;
+    this.wantsPlayback = false;
+    this.error = null;
+    this.failure = null;
+    this.failureTrackIdentity = null;
+  }
+
+  private resetAudio(): void {
     this.releaseOnline();
     this.loadedPath = null;
     this.isPlaying = false;
     this.ended = false;
+    this.currentTime = 0;
     this.duration = 0;
+  }
+
+  dispose(): void {
+    this.cancelSession();
+    this.onTrackEnd = null;
+    this.onTrackFailure = null;
+    this.resetAudio();
   }
 
   setOnTrackEnd(callback: ((filePath: string) => void) | null): void {
@@ -657,19 +670,10 @@ export class PlayerStore {
   }
 
   stop(): Promise<void> {
-    this.cancelPendingLoad();
-    this.cancelPreparation();
-    if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
-    this.loadRevision = Symbol();
-    this.wantsPlayback = false;
+    this.cancelSession();
     return this.enqueue(async () => {
       try {
-        this.releaseOnline();
-        this.loadedPath = null;
-        this.isPlaying = false;
-        this.ended = false;
-        this.currentTime = 0;
-        this.duration = 0;
+        this.resetAudio();
       } catch (error) {
         this.reportError('Could not stop audio', error);
       }
@@ -714,6 +718,7 @@ export class PlayerStore {
         this.resumeSampling(this.onlineAudio);
         this.ended = false;
         this.error = null;
+        this.failure = null;
         return true;
       } catch (error) {
         this.currentTime = previousTime;
