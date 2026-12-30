@@ -1,6 +1,7 @@
 <script module lang="ts">
   import type { MetadataConfiguration } from '$lib/types/metadata-ai';
-  let draft = $state<MetadataConfiguration>();
+  type ModelDraft = Pick<MetadataConfiguration, 'service' | 'model' | 'provider' | 'reasoning'>;
+  let draft = $state.raw<ModelDraft>();
   let saving = $state(false);
   let saveError = $state('');
   let saveRequest = 0;
@@ -51,7 +52,7 @@
   let visibleModels = $state(20);
   let modelChooser = $state<HTMLButtonElement>();
   let chooser = $state<HTMLElement>();
-  let selection = $derived(draft ?? configuration);
+  let selection = $derived({ ...configuration, ...draft });
   let selectedId = $derived(metadataModelId(selection));
   let selected = $derived(catalogue[selection.service]?.find((item) => item.id === selectedId));
   let modelRoutes = $derived(routes?.model === selectedId ? routes.items : []);
@@ -100,7 +101,7 @@
   }
 
   onMount(() => {
-    service = configuration.service;
+    service = selection.service;
     void loadModels();
   });
 
@@ -172,9 +173,14 @@
     modelChooser?.focus();
   }
 
+  function modelDraft({ service, model, provider, reasoning }: MetadataConfiguration): ModelDraft {
+    return { service, model, provider, reasoning };
+  }
+
   async function save(next: MetadataConfiguration) {
     const request = ++saveRequest;
-    draft = next;
+    const submitted = modelDraft(next);
+    draft = submitted;
     saving = true;
     saveError = '';
     try {
@@ -183,14 +189,14 @@
         provider: next.provider,
         reasoning: next.reasoning,
       });
-      if (request === saveRequest) onsaved();
+      if (request === saveRequest) {
+        if (draft === submitted) draft = undefined;
+        onsaved();
+      }
     } catch (error) {
       if (request === saveRequest) saveError = String(error);
     } finally {
-      if (request === saveRequest) {
-        saving = false;
-        draft = undefined;
-      }
+      if (request === saveRequest) saving = false;
     }
   }
 </script>
@@ -257,7 +263,7 @@
             step="1"
             value={tokens}
             oninput={(event) => {
-              draft = { ...selection, reasoning: `budget:${event.currentTarget.value}` };
+              draft = { ...modelDraft(selection), reasoning: `budget:${event.currentTarget.value}` };
             }}
             onchange={(event) => {
               const tokens = event.currentTarget.valueAsNumber;
@@ -401,6 +407,10 @@
           class="button-secondary"
           disabled={budgetMode && !validEffort}
           onclick={() => void save(selection)}>Retry saving model</button
+        >
+        <button
+          class="button-secondary"
+          onclick={() => { draft = undefined; saveError = ''; }}>Discard changes</button
         >
       {/if}
       <button

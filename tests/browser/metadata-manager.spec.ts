@@ -176,6 +176,34 @@ test('confirms suggestions across search results and shows the updated track as 
   await expect(page.getByText('Canonical fixture title', { exact: true })).toBeVisible();
 });
 
+test('retries the selected model after a failed save', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings/metadata');
+  const model = page.getByRole('button', { name: 'Choose extraction model' });
+  await model.click();
+  await page.evaluate(() => {
+    const { __TAURI_INTERNALS__: api } = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<unknown> };
+    };
+    const invoke = api.invoke;
+    api.invoke = async (command, args) => {
+      if (command !== 'metadata_set_model') return invoke(command, args);
+      api.invoke = invoke;
+      throw new Error('Transient write error');
+    };
+  });
+  await page.getByRole('searchbox', { name: 'Search OpenRouter models' }).fill('gpt-oss-20b');
+  await page.getByRole('button', { name: /GPT OSS 20B/ }).click();
+  const retry = page.getByRole('button', { name: 'Retry saving model' });
+  await expect(retry).toBeVisible();
+  await expect(model).toHaveText('GPT OSS 20B');
+  await retry.click();
+  await expect(retry).toBeHidden();
+  await expect(page.getByText('Saving model settings…')).toBeHidden();
+  await page.reload();
+  await expect(model).toHaveText('GPT OSS 20B');
+});
+
 test('saves model, provider and valid reasoning automatically across tabs and reloads', async ({
   page,
 }) => {
