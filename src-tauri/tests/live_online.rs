@@ -34,7 +34,18 @@ async fn searches_artists_and_opens_real_channel_and_music_topic_catalogues() {
         let artist = artists.iter().find(|artist| artist.id == id).unwrap();
         assert_eq!(artist.source, source);
         let first = tools.artist_tracks(id, 0, source).await.unwrap();
-        assert_eq!(first.source, source);
+        let operation = match source {
+            ArtistSource::YoutubeMusic => "artist-catalogue",
+            ArtistSource::Youtube => "channel-videos",
+        };
+        assert_eq!(
+            first.source,
+            source,
+            "Unexpected artist catalogue fallback for {id}. Last preferred request {:?}",
+            tauri_app_lib::diagnostics::events()
+                .iter()
+                .rfind(|event| event.operation == operation)
+        );
         assert_eq!(first.tracks.len(), 30);
         let next = tools
             .artist_tracks(id, first.next_offset.unwrap(), source)
