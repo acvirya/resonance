@@ -11,8 +11,8 @@ export class ToastStore {
   items = $state.raw<Toast[]>([]);
   private nextId = 0;
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
-  show(message: unknown, kind: Toast['kind'] = 'error', actions?: Toast['actions'], log = true): void {
-    untrack(() => {
+  show(message: unknown, kind: Toast['kind'] = 'error', actions?: Toast['actions'], log = true): number | undefined {
+    return untrack(() => {
       const detail = message instanceof Error ? message.message : String(message ?? '');
       const text = kind === 'error' ? redactErrorText(detail) : detail;
       if (!text.trim() || this.items.some((item) => item.message === text)) return;
@@ -24,6 +24,7 @@ export class ToastStore {
         id,
         setTimeout(() => this.dismiss(id), actions?.length ? 20_000 : 8000),
       );
+      return id;
     });
   }
   dismiss(id: number): void {

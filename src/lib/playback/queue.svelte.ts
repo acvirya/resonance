@@ -111,6 +111,8 @@ export class QueueStore {
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
   private generation = 0;
+  private failureNotice?: { id: number; entryId?: string };
+  private reportedFailure?: unknown;
   private replacingGeneration: number | null = null;
   private shuffleChanged = false;
   private repeatChanged = false;
@@ -169,7 +171,7 @@ export class QueueStore {
   }
 
   stop(): Promise<void> {
-    ++this.generation;
+    this.invalidateNavigation();
     return this.stopSession(this.events.history.action('Stop playback'));
   }
 
@@ -181,7 +183,7 @@ export class QueueStore {
     const position = player.currentTime;
     undo.record(label, async () => {
       const action = this.events.history.action(`Undo ${label.toLowerCase()}`, 'undo');
-      this.generation++;
+      this.invalidateNavigation();
       const interrupted = this.loadingEntry !== null;
       const activePosition = player.currentTime;
       // Cancel a resolving source before restoring the snapshot. It must not start
@@ -237,7 +239,19 @@ export class QueueStore {
       !this.unavailableSources.has(trackIdentity(track))
     );
   }
+  private dismissFailure(): void {
+    if (!this.failureNotice) return;
+    toasts.dismiss(this.failureNotice.id);
+    this.failureNotice = undefined;
+  }
+  private invalidateNavigation(): void {
+    this.generation++;
+    this.dismissFailure();
+  }
   reportFailure(track: Track, error: unknown, retryReplacement?: () => Promise<boolean>, advance = false): void {
+    if (error && typeof error === 'object' && this.reportedFailure === error) return;
+    this.reportedFailure = error;
+    this.dismissFailure();
     const failure = sourceFailure(error);
     if (!retryReplacement) {
       this.failedEntries.add(track.queueEntryId!);
@@ -249,30 +263,24 @@ export class QueueStore {
       return;
     }
     const message = `${track.title}: ${failure.message}`;
-    if (retryReplacement) {
-      toasts.show(message, 'error', [{ label: 'Retry', run: retryReplacement }], false);
-      return;
-    }
-    toasts.show(message, 'error', [
-      {
-        label: 'Retry',
-        run: async () => {
-          this.failedEntries.delete(track.queueEntryId!);
-          this.unavailableSources.delete(trackIdentity(track));
-          await this.playTrack(track, this.events.history.action('Retry playback'), 'retry');
-        },
-      },
-      {
-        label: 'Skip',
-        run: () =>
-          this.serialize(async () => {
-            const action = this.events.history.action('Skip unavailable track');
-            this.events.skip(action, this.queueId, track, 'source_unavailable');
-            if (!(await this.refreshOffline([track, ...this.radio.suggestions]))) return false;
-            return this.advance(track, true, action);
-          }),
-      },
-    ], false);
+    const retry = retryReplacement ??
+      (() => this.playTrack(track, this.events.history.action('Retry playback'), 'retry'));
+    const skip = () => this.serialize(async () => {
+      const action = this.events.history.action('Skip unavailable track');
+      this.events.skip(action, this.queueId, track, 'source_unavailable');
+      if (!(await this.refreshOffline([track, ...this.radio.suggestions]))) return false;
+      return this.advance(track, true, action);
+    });
+    // A click may already be queued when the notification is dismissed.
+    const guard = (run: () => Promise<boolean>) => () => {
+      if (id === undefined || this.failureNotice?.id !== id) return;
+      this.dismissFailure();
+      return run();
+    };
+    const actions = [{ label: 'Retry', run: guard(retry) }];
+    if (!retryReplacement) actions.push({ label: 'Skip', run: guard(skip) });
+    const id = toasts.show(message, 'error', actions, false);
+    if (id !== undefined) this.failureNotice = { id, entryId: track.queueEntryId };
   }
   private async refreshOffline(extra: (Track | null)[] = [], tracks = this.queue): Promise<boolean> {
     if (connectivity.online) return true;
@@ -389,7 +397,7 @@ export class QueueStore {
     player.cancelPendingResume();
     const seed = isPlayable(startTrack) ? startTrack : tracks.find(isPlayable);
     const action = this.events.history.action('Replace queue');
-    this.generation += 1;
+    this.invalidateNavigation();
     if (this.loadingEntry) void this.stopSession(action, 'direct_play');
     this.replaceQueue(tracks.map(newEntry), action, 'direct_play', seed?.youtubeId ?? null);
     if (startTrack) void this.playTrack(startTrack, action);
@@ -410,7 +418,7 @@ export class QueueStore {
 
   private prepareReplacement(tracks: Track[], action: Action, source: QueueSource, seed?: string | null) {
     player.cancelPendingResume();
-    this.generation += 1;
+    this.invalidateNavigation();
     if (this.loadingEntry) player.cancelPendingLoad();
     if (this.currentTrack) return (first: Track) =>
       this.replaceQueue(tracks, action, source, first.youtubeId);
@@ -563,9 +571,10 @@ export class QueueStore {
     const loading = this.loadingEntry;
     const isCurrent = current && removed(current);
     const isLoading = loading && removed(loading);
+    if (this.failureNotice?.entryId && selected.has(this.failureNotice.entryId)) this.dismissFailure();
     // Removing an unrelated occurrence must not invalidate an in-flight Next.
     if (isCurrent || isLoading) {
-      this.generation += 1;
+      this.invalidateNavigation();
       if (!isCurrent) player.cancelPendingLoad();
     }
 
@@ -592,7 +601,7 @@ export class QueueStore {
     const action = this.events.history.action('Clear queue');
     if (this.queue.length) this.rememberChange('Clear queue');
     this.resetIdentity(action, 'cleared');
-    this.generation += 1;
+    this.invalidateNavigation();
     this.radio.reset(null);
     this.queue = [];
     this.currentTrack = null;
@@ -728,6 +737,7 @@ export class QueueStore {
     skipReason?: SkipReason, replacement?: QueueReplacement,
   ): Promise<boolean> {
     if (!isPlayable(track)) return false;
+    this.dismissFailure();
     const generation = this.generation;
     const downloaded = library.snapshot(track).downloaded;
     if (!connectivity.online && !downloaded) {

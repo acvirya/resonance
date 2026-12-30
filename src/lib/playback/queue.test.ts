@@ -292,6 +292,38 @@ it('offers retry/skip and excludes permanent failures even across repeated queue
   await queue.playNext();
   expect(queue.currentTrack?.id).toBe('c');
 });
+it.each(['remove', 'clear', 'replace', 'play'] as const)('retires failure actions after %s', async (change) => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(queue.queue[0]);
+  Reflect.set(player, 'error', 'Private video');
+  vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
+  await queue.playTrack(queue.queue[1]);
+  const notice = toasts.items.at(-1)!;
+  expect(notice.actions).toHaveLength(2);
+  Reflect.set(player, 'error', null);
+  if (change === 'remove') queue.removeFromQueue(1);
+  if (change === 'clear') queue.clearQueue();
+  if (change === 'replace') await queue.playTrackSolo(tracks[2]);
+  if (change === 'play') await queue.playTrack(queue.queue[2]);
+  vi.mocked(player.loadTrack).mockClear();
+  for (const action of notice.actions!) await action.run();
+  expect(player.loadTrack).not.toHaveBeenCalled();
+  expect(toasts.items).not.toContain(notice);
+});
+
+it('binds identical replacement errors to the most recent request', async () => {
+  const queue = new QueueStore();
+  await queue.playTrackSolo(tracks[0]);
+  Reflect.set(player, 'error', 'Private video');
+  vi.mocked(player.loadTrack).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+  await queue.playTrackSolo(tracks[1]);
+  await queue.playTrackSolo({ ...tracks[2], title: tracks[1].title });
+  expect(toasts.items).toHaveLength(1);
+  await toasts.items[0].actions![0].run();
+  expect(queue.currentTrack?.id).toBe('c');
+});
+
 it('skips a paid track during queue navigation without requesting its metadata', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);

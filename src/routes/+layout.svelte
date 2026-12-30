@@ -110,14 +110,19 @@
       void untrack(() => downloads.configureAutomatic(scope)).catch((error) => toasts.show(error));
   });
   $effect(() => {
-    if (
-      player.error &&
-      player.failure &&
-      queue.currentTrack &&
-      player.failureTrackIdentity === trackIdentity(queue.currentTrack)
-    )
-      queue.reportFailure(queue.currentTrack, player.failure);
-    else if (player.error && !player.failure) toasts.show(player.error);
+    const failure = player.failure;
+    if (!player.error) return;
+    if (!failure) {
+      toasts.show(player.error);
+      return;
+    }
+    // Queue loads report their own failure for the requested occurrence. A later
+    // catalogue refresh must not reissue a dismissed playback notification.
+    untrack(() => {
+      const current = queue.currentTrack;
+      if (!queue.loadingTrack && current && player.failureTrackIdentity === trackIdentity(current))
+        queue.reportFailure(current, failure);
+    });
   });
   $effect(() => {
     if (desktop.error) toasts.show(desktop.error);
