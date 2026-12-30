@@ -108,10 +108,27 @@ impl AudioCache {
             .unwrap_or_default())
     }
     fn status_sync(storage: &MediaStorage) -> Result<CacheStatus, String> {
-        let db = storage.connect()?;
+        let mut connection = storage.connect()?;
+        let db = connection.transaction().map_err(|e| e.to_string())?;
         let options = Self::options(&db)?;
-        let (tracks,bytes)=db.query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=0",[],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,i64>(1)? as u64))).map_err(|e|e.to_string())?;
-        let (download_tracks, download_bytes) = db.query_row("SELECT count(*),COALESCE(sum(json_extract(json,'$.bytes')),0) FROM assets WHERE pinned=1", [], |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as u64))).map_err(|e| e.to_string())?;
+        let (tracks, bytes, download_tracks, download_bytes) = db
+            .query_row(
+                "SELECT count(*) FILTER (WHERE pinned=0),
+                        COALESCE(sum(json_extract(json,'$.bytes')) FILTER (WHERE pinned=0),0),
+                        count(*) FILTER (WHERE pinned=1),
+                        COALESCE(sum(json_extract(json,'$.bytes')) FILTER (WHERE pinned=1),0)
+                 FROM assets",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)? as usize,
+                        r.get::<_, i64>(1)? as u64,
+                        r.get::<_, i64>(2)? as usize,
+                        r.get::<_, i64>(3)? as u64,
+                    ))
+                },
+            )
+            .map_err(|e| e.to_string())?;
         Ok(CacheStatus {
             enabled: options.enabled,
             limit: options.limit,
