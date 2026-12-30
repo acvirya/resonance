@@ -2,9 +2,17 @@ import { persistedTrack } from '$lib/services/persisted-track';
 import { FORBIDDEN_COOLDOWN_MS, MAX_FORBIDDEN_RETRIES, type DownloadJob } from './download-job';
 import { storageFailure } from './storage-failure';
 
+/** Kept in the Undo command while the corresponding entry is absent from IndexedDB. */
+export interface HistoryPosition {
+  order?: number;
+}
 export interface DownloadRepository {
   read(): Promise<DownloadJob[]>;
-  apply(changes: { upsert: DownloadJob[]; remove: string[] }): Promise<void>;
+  apply(changes: {
+    upsert: DownloadJob[];
+    remove: string[];
+    positions?: ReadonlyMap<string, HistoryPosition>;
+  }): Promise<void>;
 }
 
 /** Version 2 atomically migrates the last published v1 snapshot into ordered per-job records. */
@@ -195,13 +203,22 @@ export const downloadRepository: DownloadRepository = {
       db.close();
     }
   },
-  async apply({ upsert, remove }) {
+  async apply({ upsert, remove, positions }) {
     if (!upsert.length && !remove.length) return;
     const db = await openDownloads();
     try {
       const tx = db.transaction(['entries', 'state'], 'readwrite', { durability: 'strict' });
       const entries = tx.objectStore('entries');
-      for (const id of remove) entries.delete(id);
+      for (const id of remove) {
+        const position = positions?.get(id);
+        if (position) {
+          const entry = entries.get(id);
+          entry.onsuccess = () => {
+            if (entry.result) position.order = entry.result.order;
+          };
+        }
+        entries.delete(id);
+      }
       const state = tx.objectStore('state');
       const counter = state.get('nextOrder');
       counter.onsuccess = () => {
@@ -211,7 +228,8 @@ export const downloadRepository: DownloadRepository = {
         for (const job of upsert) {
           const existing = entries.get(job.jobId);
           existing.onsuccess = () => {
-            const order = existing.result?.order ?? next++;
+            // nextOrder is monotonic, so a cleared entry's old slot remains available.
+            const order = existing.result?.order ?? positions?.get(job.jobId)?.order ?? next++;
             if (--remaining === 0 && next !== first) state.put(next, 'nextOrder');
             entries.put({
               jobId: job.jobId,

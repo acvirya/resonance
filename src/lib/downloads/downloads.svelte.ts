@@ -9,7 +9,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { library, type TrackBatchResult } from '$lib/stores/library.svelte';
 import type { Track } from '$lib/types/music';
-import { downloadRepository, type DownloadRepository } from './download-session';
+import { downloadRepository, type DownloadRepository, type HistoryPosition } from './download-session';
 import { undo } from '$lib/stores/undo.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connectivity } from '$lib/stores/connectivity.svelte';
@@ -118,6 +118,7 @@ export class DownloadStore {
   private interrupted = $state(0);
   private dirty = new Map<string, DownloadJob>();
   private removed = new Set<string>();
+  private historyPositions = new Map<string, HistoryPosition>();
   private progress = new Map<string, DownloadProgress>();
   private progressTimer?: ReturnType<typeof setTimeout>;
   private saveTimer?: ReturnType<typeof setTimeout>;
@@ -257,14 +258,14 @@ export class DownloadStore {
   private restored = false;
   private persistence: Promise<void> = Promise.resolve();
   constructor(private repository?: DownloadRepository) {}
-  private rememberChange(label: string, jobs: DownloadJob[] = [], order?: string[]): DownloadChange {
+  private rememberChange(label: string, jobs: DownloadJob[] = []): DownloadChange {
     const change: DownloadChange = {
       undone: false,
       previous: new Map(jobs.map((job) => [job.jobId, job])),
     };
     undo.record(label, async () => {
       change.undone = true;
-      await this.restoreChange(change.previous, order);
+      await this.restoreChange(change.previous);
       await this.persist();
     });
     return change;
@@ -379,10 +380,16 @@ export class DownloadStore {
         const upsert = [...this.dirty.values()];
         const remove = [...this.removed];
         if (!upsert.length && !remove.length) return;
-        await this.repository!.apply({ upsert, remove });
-        for (const job of upsert)
+        const positions = this.historyPositions.size ? new Map(this.historyPositions) : undefined;
+        await this.repository!.apply({ upsert, remove, positions });
+        for (const job of upsert) {
           if (this.dirty.get(job.jobId) === job) this.dirty.delete(job.jobId);
-        for (const id of remove) this.removed.delete(id);
+          if (!this.removed.has(job.jobId)) this.historyPositions.delete(job.jobId);
+        }
+        for (const id of remove) {
+          this.removed.delete(id);
+          if (!this.dirty.has(id)) this.historyPositions.delete(id);
+        }
       })
       .catch((error) => {
         const failure = storageFailure(error);
@@ -899,8 +906,21 @@ export class DownloadStore {
   clearHistory(): void {
     // Jobs retained for a catalogue undo are still recoverable until that change expires.
     if (!this.history.size) return;
-    const history = this.jobs.filter((job) => this.history.has(job.jobId));
-    this.rememberChange('Clear download history', history, this.order);
+    const order = this.order;
+    const history = new Map([...this.history].map((id) => [id, this.index.get(id)!]));
+    const positions = new Map<string, HistoryPosition>();
+    if (this.repository) {
+      for (const id of history.keys()) {
+        const slot = {};
+        positions.set(id, slot);
+        this.historyPositions.set(id, slot);
+      }
+    }
+    undo.record('Clear download history', async () => {
+      for (const [id, slot] of positions) this.historyPositions.set(id, slot);
+      await this.restoreChange(history, order);
+      await this.persist();
+    });
     this.jobs = this.jobs.filter((job) => !this.history.has(job.jobId));
     void this.persist().catch((error) => toasts.show(error));
   }

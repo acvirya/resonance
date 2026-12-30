@@ -98,6 +98,38 @@ test('HTTP 403 shows a cooldown and resumes the same download', async ({ page })
   await expect(jobs.getByRole('listitem')).toHaveCount(1);
 });
 
+test('undoing Clear history keeps recovered downloads in order across reloads', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/downloads?tab=history');
+  await page.evaluate(async () => {
+    const modulePath = '/src/lib/downloads/download-session.ts';
+    const { downloadRepository } = await import(modulePath);
+    await downloadRepository.apply({
+      upsert: ['failed', 'interrupted', 'cancelled'].map((stage, index) => {
+        const youtubeId = `History000${index}`;
+        return {
+          jobId: `history-${index}`, stage, percent: null,
+          track: { id: `youtube:${youtubeId}`, youtubeId, title: `Job ${index}`, source: 'youtube', duration: 30 },
+        };
+      }),
+      remove: [],
+    });
+  });
+  await page.reload();
+  const jobs = page.getByRole('list', { name: 'Download jobs' }).getByRole('listitem');
+  const clear = page.getByRole('button', { name: 'Clear download history' });
+  await expect(jobs).toHaveCount(3);
+  await clear.click();
+  await expect(jobs).toHaveCount(1);
+  await expect(clear).toBeDisabled();
+  await page.getByRole('button', { name: 'Resonance menu', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Undo Clear download history' }).click();
+  await expect(jobs).toContainText(['Job 0', 'Job 1', 'Job 2']);
+  await expect(page.getByText('Undo Clear download history', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(jobs).toContainText(['Job 0', 'Job 1', 'Job 2']);
+});
+
 test('a completed download from a missing catalogue row can be retried after reload', async ({
   page,
 }) => {
