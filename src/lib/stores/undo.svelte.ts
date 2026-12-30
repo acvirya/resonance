@@ -57,11 +57,11 @@ export class UndoStore {
       await this.refresh();
       if (!change.undo) {
         const { refreshCatalogue } = await import('$lib/services/catalogue');
-          // The inverse is already committed. A failed view read must not leave
-          // automatic downloads following the old collection membership.
-          await refreshCatalogue().catch((error) => {
-            toasts.show(`Could not refresh catalogue after Undo: ${String(error)}`);
-          });
+        // The inverse is already committed. A failed view read must not leave
+        // automatic downloads following the old collection membership.
+        await refreshCatalogue().catch((error) => {
+          toasts.show(`Could not refresh catalogue after Undo: ${String(error)}`);
+        });
         if (membershipChanged) {
           const { downloads } = await import('$lib/downloads/downloads.svelte');
           await downloads.refreshAutomaticMembership({ resumeInterrupted: false });
