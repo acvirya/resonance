@@ -1154,6 +1154,31 @@ fn repairs_truncated_assets_without_publishing_a_second_audio_file() {
     );
 }
 
+#[tokio::test]
+async fn first_play_replaces_cache_placeholder_before_music_lookup_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
+    let id = "YjzQm_34aVw";
+    let cache = db.audio_cache();
+    let mut writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
+    let mut result = track(id, "今世 壊");
+    result.artist = Some("Gawr Gura".into());
+    let recent = db.remember(result.clone(), "recent").unwrap();
+    assert_eq!(recent.title, result.title);
+    assert_eq!(recent.raw_title.as_deref(), Some(result.title.as_str()));
+    assert_eq!(recent.artist, result.artist);
+    writer.write(b"data").await.unwrap();
+    writer.finish().await.unwrap();
+    let stored = db.get(id).unwrap().unwrap();
+    assert_eq!(stored.title, result.title);
+    assert!(stored.file_path.is_some());
+    let mut music = track(id, "Music title");
+    music.music_metadata = true;
+    music.music_metadata_resolved = true;
+    db.remember(music, "remember").unwrap();
+    assert_eq!(db.remember(result, "recent").unwrap().title, "Music title");
+}
+
 #[test]
 fn music_enrichment_preserves_raw_title_and_personal_edits_across_stale_actions() {
     let dir = tempfile::tempdir().unwrap();

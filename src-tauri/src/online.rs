@@ -98,7 +98,11 @@ async fn with_saved_tracks(library: &Catalogue, tracks: Vec<Track>) -> Result<Ve
             Ok(tracks
                 .into_iter()
                 .zip(saved)
-                .map(|(track, saved)| saved.unwrap_or(track))
+                .map(|(track, saved)| {
+                    saved
+                        .filter(|item| !item.is_cache_placeholder())
+                        .unwrap_or(track)
+                })
                 .collect())
         })
         .await
@@ -193,6 +197,21 @@ pub async fn diagnostics_export(
 mod tests {
     use super::*;
     use crate::youtube_resolver::Tools;
+
+    #[tokio::test]
+    async fn explore_keeps_search_titles_while_cache_registration_precedes_playback() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(dir.path()).unwrap();
+        let id = "abcdefghijk";
+        let cache = catalogue.audio_cache();
+        let _writer = cache.begin(id, "audio/mp4", 4).await.unwrap();
+        let results = crate::youtube_resolver::parse_search(
+            r#"{"entries":[{"id":"abcdefghijk","title":"Search title"}]}"#,
+        )
+        .unwrap();
+        let tracks = with_saved_tracks(&catalogue, results).await.unwrap();
+        assert_eq!(tracks[0].title, "Search title");
+    }
 
     #[tokio::test]
     async fn exact_source_and_applied_ai_metadata_are_reused_before_requesting_youtube_music() {

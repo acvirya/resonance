@@ -29,6 +29,16 @@ pub(crate) fn search_terms(query: &str) -> String {
         .join(" AND ")
 }
 
+impl Track {
+    /// Streaming can reserve a cache entry before playback records the search result.
+    pub(crate) fn is_cache_placeholder(&self) -> bool {
+        self.metadata.is_none()
+            && !self.music_metadata
+            && self.youtube_id.as_deref() == Some(self.title.as_str())
+            && self.raw_title.as_deref() == Some(self.title.as_str())
+    }
+}
+
 pub fn canonical(mut track: Track) -> Result<Track> {
     let id = track
         .youtube_id
@@ -480,9 +490,10 @@ impl Catalogue {
             .map_err(err)?;
         if let Some(json) = previous {
             let mut saved: Track = serde_json::from_str(&json).map_err(err)?;
-            let upgrade = track.music_metadata
-                && !saved.has_extracted_metadata()
-                && ((!saved.music_metadata_resolved && refresh) || !saved.music_metadata);
+            let upgrade = (saved.is_cache_placeholder() && !track.is_cache_placeholder())
+                || (track.music_metadata
+                    && !saved.has_extracted_metadata()
+                    && ((!saved.music_metadata_resolved && refresh) || !saved.music_metadata));
             if upgrade {
                 metadata::refresh_source(&mut track, &mut saved);
             } else {
@@ -491,8 +502,7 @@ impl Catalogue {
                 track.album = saved.album;
                 track.metadata = saved.metadata;
             }
-            // Only a Music lookup may upgrade the source title. Stale UI snapshots
-            // and personal edits must never overwrite it (including after an edit).
+            // Once a source title exists, only a Music lookup may upgrade it.
             if !upgrade {
                 track.raw_title = saved.raw_title;
                 track.music_metadata = saved.music_metadata;
