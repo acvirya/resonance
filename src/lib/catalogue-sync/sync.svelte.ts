@@ -50,7 +50,9 @@ class CatalogueSync {
   #statusRequest = 0;
 
   async refresh() {
-    if (this.#run) await this.#run;
+    // The run's caller receives its failure. The settings read still needs the
+    // native status, including any recovery or consent state left by that run.
+    if (this.#run) await this.#run.catch(() => {});
     const request = ++this.#statusRequest;
     const status = await invoke<SyncStatus>('catalogue_sync_status');
     if (request === this.#statusRequest) this.status = status;

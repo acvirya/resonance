@@ -1,6 +1,18 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+for (const initialSyncRead of ['busy', 'error'] as const) {
+  test(`recovers from an initial ${initialSyncRead} sync status without leaving Settings`, async ({ page }) => {
+    await installTauriFixture(page, { platform: 'windows', initialSyncRead });
+    await page.goto('/settings/storage');
+    if (initialSyncRead === 'error') {
+      await expect(page.getByRole('alert')).toContainText('Sync status unavailable');
+      await page.getByRole('button', { name: 'Refresh sync status' }).click();
+    }
+    await expect(page.getByRole('button', { name: 'Connect Google Drive' })).toBeEnabled();
+  });
+}
+
 test('shows catalogue preview progress after Google sign-in', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', holdSyncPreview: true });
   await page.goto('/settings');

@@ -61,6 +61,18 @@ it('retries busy and failed runs and respects the last successful sync', async (
   expect(catalogueSync.status).toMatchObject({ busy: false, lastSync });
 });
 
+it('still reads status when a concurrent run rejects', async () => {
+  const run = Promise.withResolvers<unknown>();
+  vi.mocked(invoke)
+    .mockReturnValueOnce(run.promise)
+    .mockResolvedValueOnce({ enabled: true, busy: false, error: 'Connection lost' });
+  const failed = expect(catalogueSync.run(true)).rejects.toThrow('Connection lost');
+  const refresh = catalogueSync.refresh();
+  run.reject(new Error('Connection lost'));
+  await Promise.all([failed, refresh]);
+  expect(catalogueSync.status).toMatchObject({ enabled: true, busy: false, error: 'Connection lost' });
+});
+
 it('reads current status after a concurrent run returns a busy snapshot', async () => {
   const run = Promise.withResolvers<unknown>();
   vi.mocked(invoke)

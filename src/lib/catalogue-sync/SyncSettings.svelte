@@ -59,7 +59,11 @@
     }
   }
 
-  onMount(() => { if (!busy && !sync.running) void action(() => sync.refresh()); });
+  function refreshStatus() {
+    void action(() => sync.refresh());
+  }
+
+  onMount(refreshStatus);
 
   $effect(() => {
     const status = sync.status;
@@ -127,6 +131,14 @@
   let transferring = $derived(tasks.isRunning('sync.transfer'));
   let locked = $derived(busy || transferring || sync.running || !!sync.status?.busy);
   let message = $derived(error || status?.blocked || (!connection && status?.error));
+
+  // A snapshot can observe the native lock during sign-in or another operation.
+  // Only poll while this page is visible and the local operation has settled.
+  $effect(() => {
+    if (!status?.busy || busy || transferring || sync.running || error) return;
+    const retry = setTimeout(refreshStatus, 1500);
+    return () => clearTimeout(retry);
+  });
 </script>
 
 <SettingsSection target="sync" title="Google Drive sync"
@@ -180,6 +192,11 @@
 
   {#if message}
     <p role="alert" class="rounded-lg border border-amber-700/50 bg-amber-950/40 p-3 text-sm text-amber-100">{message}</p>
+    {#if error && (!status || status.busy)}
+      <button type="button" class="button-secondary" disabled={busy || sync.running} onclick={refreshStatus}>
+        Refresh sync status
+      </button>
+    {/if}
   {/if}
 </SettingsSection>
 

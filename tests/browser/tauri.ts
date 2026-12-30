@@ -46,6 +46,7 @@ export async function installTauriFixture(
     homeMixDelay?: number;
     extractionGpu?: { device: string; packageAvailable: boolean };
     holdSyncPreview?: boolean;
+    initialSyncRead?: 'busy' | 'error';
     emptySyncProject?: boolean;
   } = {},
 ) {
@@ -132,6 +133,7 @@ export async function installTauriFixture(
       homeMixDelay,
       extractionGpu,
       holdSyncPreview,
+      initialSyncRead,
       emptySyncProject,
     }) => {
       let cancelAudit: (() => void) | undefined;
@@ -344,6 +346,12 @@ export async function installTauriFixture(
               case 'task_history': return JSON.parse(sessionStorage.getItem('fixture-task-history') ?? '[]');
               case 'task_snapshot': return { revision: 0, active: [] };
               case 'catalogue_sync_status':
+                if (initialSyncRead) {
+                  const first = initialSyncRead;
+                  initialSyncRead = undefined;
+                  if (first === 'error') throw new Error('Sync status unavailable');
+                  return { ...structuredClone(syncStatus), busy: true };
+                }
                 return structuredClone(syncStatus);
               case 'catalogue_sync_run':
                 if (readingSyncPreview) return { ...structuredClone(syncStatus), busy: true };
@@ -1532,6 +1540,7 @@ export async function installTauriFixture(
       homeMixDelay: options.homeMixDelay ?? 0,
       extractionGpu: options.extractionGpu ?? null,
       holdSyncPreview: options.holdSyncPreview ?? false,
+      initialSyncRead: options.initialSyncRead,
       emptySyncProject: options.emptySyncProject ?? false,
       platform: options.platform,
       trackCount: options.trackCount ?? 1,
