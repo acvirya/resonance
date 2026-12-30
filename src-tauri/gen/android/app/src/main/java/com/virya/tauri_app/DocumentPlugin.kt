@@ -52,18 +52,23 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.reject("Select a document from the Android file picker.")
                 return@Thread
             }
-            try {
-                copy(uri, File(args.path), args)
-                invoke.resolve(JSObject())
-            } catch (_: DocumentTooLarge) {
-                invoke.reject("The catalogue backup exceeds 512 MiB.")
-            } catch (_: IOException) {
-                invoke.reject("Could not $operation the selected document. Check that it is available and there is enough storage.")
-            } catch (_: SecurityException) {
-                invoke.reject("Access to the selected document expired. Select it again.")
-            }
+            val error = transferDocument(operation) { copy(uri, File(args.path), args) }
+            if (error == null) invoke.resolve(JSObject()) else invoke.reject(error)
         }, "resonance-document-$operation").start()
     }
+}
+
+// Providers can also throw runtime exceptions when a document disappears.
+// Keep those failures on the command boundary and avoid exposing provider paths.
+internal fun transferDocument(operation: String, copy: () -> Unit): String? = try {
+    copy()
+    null
+} catch (_: DocumentTooLarge) {
+    "The catalogue backup exceeds 512 MiB."
+} catch (_: SecurityException) {
+    "Access to the selected document expired. Select it again."
+} catch (_: Exception) {
+    "Could not $operation the selected document. Check that it is available and there is enough storage."
 }
 
 internal class DocumentTooLarge : IOException()
