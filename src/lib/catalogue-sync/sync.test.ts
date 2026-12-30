@@ -33,7 +33,9 @@ it('waits for the catalogue listener before starting automatic sync', async () =
 
 it('recovers a failed listener before permitting automatic sync', async () => {
   const stop = vi.fn();
-  vi.mocked(listen).mockRejectedValueOnce(new Error('Bridge unavailable')).mockResolvedValueOnce(stop);
+  vi.mocked(listen)
+    .mockRejectedValueOnce(new Error('Bridge unavailable'))
+    .mockResolvedValueOnce(stop);
   vi.mocked(invoke).mockResolvedValue({ enabled: true, busy: false });
   vi.useFakeTimers();
   const disconnect = catalogueSync.connect();

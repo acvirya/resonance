@@ -56,18 +56,21 @@ export const desktop = new (class {
   async connect(): Promise<() => void> {
     if (!isTauri()) return () => {};
     this.error = '';
-    const onError = (error: unknown) => { this.error = String(error); };
+    const onError = (error: unknown) => {
+      this.error = String(error);
+    };
     const refresh = () => void this.syncWindow.refresh().catch(onError);
     const stopMedia = subscribeWithRetry(
-      () => listen<string>('media-control', ({ payload }) => {
-        void handleMediaAction(payload).catch(onError);
-      }),
+      () =>
+        listen<string>('media-control', ({ payload }) => {
+          void handleMediaAction(payload).catch(onError);
+        }),
       { onError },
     );
-    const stopResize = subscribeWithRetry(
-      () => getCurrentWindow().onResized(refresh),
-      { onReady: refresh, onError },
-    );
+    const stopResize = subscribeWithRetry(() => getCurrentWindow().onResized(refresh), {
+      onReady: refresh,
+      onError,
+    });
     const revision = this.modeRevision;
     try {
       const status = await invoke<{ mini: boolean; shortcutErrors: string[] }>('desktop_status');

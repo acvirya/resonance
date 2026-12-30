@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { subscribeWithRetry } from './subscribe-with-retry';
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it('backs off repeated failures, reports once and stops retrying on disposal', async () => {
   vi.useFakeTimers();

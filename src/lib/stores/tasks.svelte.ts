@@ -57,8 +57,8 @@ export class TaskStore {
     };
 
     const stop = subscribeWithRetry(
-      () => listen<number>('tasks-changed', event => void refresh(event.payload)),
-      { onReady: () => void refresh(0), onError: error => recordError('Task status', error) },
+      () => listen<number>('tasks-changed', (event) => void refresh(event.payload)),
+      { onReady: () => void refresh(0), onError: (error) => recordError('Task status', error) },
     );
 
     return () => {

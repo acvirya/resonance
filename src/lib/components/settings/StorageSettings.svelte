@@ -332,8 +332,7 @@
     <button
       class="button-secondary"
       disabled={!selectedBackup || catalogueBusy}
-      onclick={() => void backup('preview')}
-      >Preview restore</button
+      onclick={() => void backup('preview')}>Preview restore</button
     >
   {/if}
 </SettingsSection>

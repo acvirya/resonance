@@ -29,16 +29,26 @@ test('retries startup without losing offers or subscribing twice', async ({ page
   await page.locator('#updates summary').click();
   const retry = page.getByRole('button', { name: 'Retry update status' });
   await expect(retry).toBeVisible();
-  await page.evaluate(() => (window as any).__emitNative('update-available', {
-    id: 'scheduled-release', version: '0.2.1', notes: '', rollback: false,
-  }));
+  await page.evaluate(() =>
+    (window as any).__emitNative('update-available', {
+      id: 'scheduled-release',
+      version: '0.2.1',
+      notes: '',
+      rollback: false,
+    }),
+  );
   await retry.click();
   await expect(page.getByRole('button', { name: 'Review 0.2.1' })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Check for updates' })).toBeEnabled();
-  expect(await page.evaluate(() => (window as any).__calls.filter(
-    (call: { command: string; args: { event?: string } }) =>
-      call.command === 'plugin:event|listen' && call.args.event === 'update-available',
-  ).length)).toBe(1);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).__calls.filter(
+          (call: { command: string; args: { event?: string } }) =>
+            call.command === 'plugin:event|listen' && call.args.event === 'update-available',
+        ).length,
+    ),
+  ).toBe(1);
 });
 
 test('General checks for updates and reopens an offer after cancellation', async ({ page }) => {

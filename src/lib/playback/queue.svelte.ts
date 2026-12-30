@@ -827,10 +827,14 @@ export class QueueStore {
     return true;
   }
 
-  playTrack(selected: Track, action = this.events.history.action('Play track'),
-    trigger: PlaybackTrigger = 'direct_play', skipReason: SkipReason = 'direct_play'): Promise<boolean> {
-    const entryId = selected.queueEntryId ??
-      this.queue.find((item) => sameTrack(item, selected))?.queueEntryId;
+  playTrack(
+    selected: Track,
+    action = this.events.history.action('Play track'),
+    trigger: PlaybackTrigger = 'direct_play',
+    skipReason: SkipReason = 'direct_play',
+  ): Promise<boolean> {
+    const entryId =
+      selected.queueEntryId ?? this.queue.find((item) => sameTrack(item, selected))?.queueEntryId;
     if (!entryId) return Promise.resolve(false);
     player.cancelPendingResume();
     return this.serialize(async () => {

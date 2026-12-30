@@ -51,7 +51,9 @@
   onMount(() => {
     if (!isTauri()) return;
     let active = true;
-    const reload = () => { if (active) void refresh(); };
+    const reload = () => {
+      if (active) void refresh();
+    };
     const stop = subscribeWithRetry(() => listen('subscription-news-updated', reload), {
       onReady: reload,
       onError: (error) => {

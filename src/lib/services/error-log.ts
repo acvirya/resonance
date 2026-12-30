@@ -119,10 +119,11 @@ export function connectErrorLog(): () => void {
   window.addEventListener('unhandledrejection', captureRejection);
   const native = isTauri()
     ? subscribeWithRetry(
-        () => listen<{ area: string; message: string; context?: string | null }>(
-          'diagnostic-error',
-          ({ payload }) => recordError(payload.area, payload.message, payload.context ?? ''),
-        ),
+        () =>
+          listen<{ area: string; message: string; context?: string | null }>(
+            'diagnostic-error',
+            ({ payload }) => recordError(payload.area, payload.message, payload.context ?? ''),
+          ),
         { onError: (cause) => recordError('Error Log', cause, 'Subscribe to native errors') },
       )
     : undefined;

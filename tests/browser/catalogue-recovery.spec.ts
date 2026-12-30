@@ -12,7 +12,9 @@ test('diagnostics can be exported from settings', async ({ page }) => {
   );
 });
 
-test('keeps the selected backup and other catalogue actions locked while reading a preview', async ({ page }) => {
+test('keeps the selected backup and other catalogue actions locked while reading a preview', async ({
+  page,
+}) => {
   await installTauriFixture(page);
   await page.goto('/settings/storage');
   await page.locator('#backup summary').click();
@@ -21,7 +23,9 @@ test('keeps the selected backup and other catalogue actions locked while reading
     const invoke = app.__TAURI_INTERNALS__.invoke;
     app.__TAURI_INTERNALS__.invoke = async (command: string, args: unknown) => {
       if (command === 'catalogue_preview')
-        await new Promise<void>((resolve) => { app.finishPreview = resolve; });
+        await new Promise<void>((resolve) => {
+          app.finishPreview = resolve;
+        });
       return invoke(command, args);
     };
   });
@@ -97,7 +101,9 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   });
 }
 
-test('reloads the catalogue and Undo after a partially committed repair fails', async ({ page }) => {
+test('reloads the catalogue and Undo after a partially committed repair fails', async ({
+  page,
+}) => {
   await installTauriFixture(page);
   await page.goto('/settings/storage');
   await page.locator('#integrity summary').click();
@@ -120,9 +126,11 @@ test('reloads the catalogue and Undo after a partially committed repair fails', 
   await expect(page.getByText('Repair interrupted', { exact: true })).toBeVisible();
   await expect(check).toBeEnabled();
   await expect(storage.getByText(/Storage check complete/)).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).__calls.map(
-    ({ command }: { command: string }) => command,
-  ))).toEqual(expect.arrayContaining(['undo_history', 'playlist_catalogue']));
+  expect(
+    await page.evaluate(() =>
+      (window as any).__calls.map(({ command }: { command: string }) => command),
+    ),
+  ).toEqual(expect.arrayContaining(['undo_history', 'playlist_catalogue']));
 });
 
 test('cancelling while the audit listener connects prevents the native job', async ({ page }) => {
@@ -134,7 +142,9 @@ test('cancelling while the audit listener connects prevents the native job', asy
     const invoke = app.__TAURI_INTERNALS__.invoke;
     app.__TAURI_INTERNALS__.invoke = async (command: string, args: { event?: string }) => {
       if (command === 'plugin:event|listen' && args.event === 'catalogue-audit-progress')
-        await new Promise<void>((resolve) => { app.connectAudit = resolve; });
+        await new Promise<void>((resolve) => {
+          app.connectAudit = resolve;
+        });
       return invoke(command, args);
     };
   });
@@ -143,9 +153,13 @@ test('cancelling while the audit listener connects prevents the native job', asy
   await page.getByRole('button', { name: 'Cancel storage audit' }).click();
   await page.evaluate(() => (window as any).connectAudit());
   await expect(check).toBeEnabled();
-  expect(await page.evaluate(() => (window as any).__calls.some(
-    ({ command }: { command: string }) => command.endsWith('catalogue_audit'),
-  ))).toBe(false);
+  expect(
+    await page.evaluate(() =>
+      (window as any).__calls.some(({ command }: { command: string }) =>
+        command.endsWith('catalogue_audit'),
+      ),
+    ),
+  ).toBe(false);
 });
 
 test('audit exposes progress and cancellation while the settings page remains usable', async ({

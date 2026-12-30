@@ -140,12 +140,16 @@
     void androidBack?.catch((error) => recordError('Android navigation', error));
     const releaseErrors = connectErrorLog();
     const metadataError = (error: unknown) => recordError('Metadata catalogue refresh', error);
-    const releaseMetadata = isTauri() && !mobile ? subscribeWithRetry(
-      () => listen<string>('metadata-track-updated', ({ payload }) => {
-        if (payload) void refreshMetadataTrack(payload).catch(metadataError);
-      }),
-      { onError: metadataError },
-    ) : undefined;
+    const releaseMetadata =
+      isTauri() && !mobile
+        ? subscribeWithRetry(
+            () =>
+              listen<string>('metadata-track-updated', ({ payload }) => {
+                if (payload) void refreshMetadataTrack(payload).catch(metadataError);
+              }),
+            { onError: metadataError },
+          )
+        : undefined;
     let releaseCatalogueSync: (() => void) | undefined;
     const releaseConnectivity = connectivity.connect();
     let releaseHomeDiscovery: (() => void) | undefined;

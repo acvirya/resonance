@@ -96,7 +96,9 @@ class HomeData {
   );
   private listeningReader = coalescedRefresh(
     () => invoke<HomeListening | null>('home_listening'),
-    (data) => { this.listening = data; },
+    (data) => {
+      this.listening = data;
+    },
   );
   private tastePending: Promise<void> | undefined;
   private tasteCheckedAt = 0;
@@ -106,7 +108,9 @@ class HomeData {
   }
 
   refreshListening(): Promise<void> {
-    return this.listeningReader.refresh().catch(() => { this.listening = null; });
+    return this.listeningReader.refresh().catch(() => {
+      this.listening = null;
+    });
   }
 
   refreshTaste(): Promise<void> | undefined {

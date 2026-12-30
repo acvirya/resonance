@@ -17,10 +17,22 @@ afterEach(() => {
 });
 
 it('refreshes artist and discovery results outside the library cache after a restore', async () => {
-  const song = { id: 'youtube:restore0001', youtubeId: 'restore0001', source: 'youtube' as const,
-    title: 'Song', duration: 5, inLibrary: false };
-  const removed = { ...song, id: 'youtube:restore0002', youtubeId: 'restore0002',
-    inLibrary: true, downloaded: true, filePath: 'old.opus' };
+  const song = {
+    id: 'youtube:restore0001',
+    youtubeId: 'restore0001',
+    source: 'youtube' as const,
+    title: 'Song',
+    duration: 5,
+    inLibrary: false,
+  };
+  const removed = {
+    ...song,
+    id: 'youtube:restore0002',
+    youtubeId: 'restore0002',
+    inLibrary: true,
+    downloaded: true,
+    filePath: 'old.opus',
+  };
   const artist = artistCatalogue('artist', 'youtube', '');
   artist.results = [removed];
   homeDiscovery.tracks = [song];
@@ -34,7 +46,9 @@ it('refreshes artist and discovery results outside the library cache after a res
     ids: expect.arrayContaining([song.youtubeId, removed.youtubeId]),
   });
   expect(homeDiscovery.tracks).toMatchObject([restored]);
-  expect(artist.results).toMatchObject([{ downloaded: false, inLibrary: false, filePath: undefined }]);
+  expect(artist.results).toMatchObject([
+    { downloaded: false, inLibrary: false, filePath: undefined },
+  ]);
 });
 
 it('does not roll back a newer catalogue mutation when a metadata read finishes', async () => {
