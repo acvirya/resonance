@@ -362,7 +362,8 @@ export class QueueStore {
         this.currentTrack = entry;
       }
     }
-    this.history = entries(saved.history);
+    // Visits can repeat the same occurrence. Only the queue needs unique IDs.
+    this.history = saved.history.slice(-HISTORY_LIMIT);
     if (!this.shuffleChanged) this.isShuffled = saved.isShuffled;
     if (!this.repeatChanged) this.repeatMode = saved.repeatMode;
     if (this.queue.length && saved.radio) this.radio.restore(saved.radio, this.currentTrack);
@@ -994,7 +995,10 @@ export class QueueStore {
       const repeat = this.repeatMode !== 'off';
       if (this.isShuffled) {
         const active = new Map(tracks.map((track) => [track.queueEntryId, track]));
-        const trail = this.history.map((track) => active.get(track.queueEntryId) ?? null);
+        const trail = this.history.map((track) => {
+          const occurrence = active.get(track.queueEntryId);
+          return occurrence && sameTrack(track, occurrence) ? occurrence : null;
+        });
         const historyIndex = trail.findLastIndex((track) =>
           track !== null && !sameEntry(track, current) && this.allowed(track));
         const previous = trail[historyIndex] ?? (repeat

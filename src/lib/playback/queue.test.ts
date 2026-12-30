@@ -424,6 +424,25 @@ it.each(['off', 'one', 'queue'] as const)('mirrors Next at the queue boundary wi
   expect(player.seek).not.toHaveBeenCalled();
 });
 
+it('preserves repeated visits in shuffle history and rejects IDs reused by another song', async () => {
+  const queue = new QueueStore();
+  const [a, b, c] = tracks.map((track) => ({ ...track, queueEntryId: track.id }));
+  queue.restoreSession([a, b, c], {
+    currentTrack: c,
+    currentTime: 0,
+    volume: 80,
+    isShuffled: true,
+    repeatMode: 'off',
+    history: [a, b, a, { ...a, queueEntryId: b.queueEntryId }],
+    wasPlaying: false,
+  });
+  for (const expected of [a, b, a]) {
+    expect(await queue.playPrevious()).toBe(true);
+    expect(queue.currentTrack?.queueEntryId).toBe(expected.queueEntryId);
+  }
+  expect(await queue.playPrevious()).toBe(false);
+});
+
 it('walks back through active shuffle history and queues the departed entry for Next', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);
