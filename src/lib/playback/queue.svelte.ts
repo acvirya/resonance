@@ -469,9 +469,12 @@ export class QueueStore {
     return true;
   }
 
-  private insertionAnchor(): Track | null {
-    // The first play can still be resolving when the user queues another song.
-    return this.loadingEntry ?? this.currentTrack ?? (this.isNavigating ? this.queue[0] : null);
+  private nextInsertionIndex(): number {
+    // A pending first play is an anchor. An idle queue still has upcoming tracks.
+    const anchor = this.loadingEntry ?? this.currentTrack ?? (this.isNavigating ? this.queue[0] : null);
+    if (!anchor) return 0;
+    const index = this.queue.findIndex((track) => sameEntry(track, anchor));
+    return index < 0 ? this.queue.length : index + 1;
   }
 
   queueMany(tracks: Track[], position: 'next' | 'last', kind: 'playlist' | 'mix' = 'playlist'): void {
@@ -482,13 +485,11 @@ export class QueueStore {
     this.rememberChange(`Add ${kind} to queue`);
     const action = this.events.history.action(`Queue ${kind} ${position}`);
     const source = position === 'next' ? 'queue_next' : 'queue_last';
-    const anchor = this.insertionAnchor();
-    if (!this.queue.length || !anchor) {
+    if (!this.queue.length) {
       this.playAll(playable, action, source);
       return;
     }
-    const index = this.queue.findIndex((t) => sameEntry(t, anchor));
-    const insertAt = position === 'next' && index >= 0 ? index + 1 : this.queue.length;
+    const insertAt = position === 'next' ? this.nextInsertionIndex() : this.queue.length;
     this.queue = [...this.queue.slice(0, insertAt), ...playable, ...this.queue.slice(insertAt)];
     this.recordAdded(action, playable, insertAt, source);
     // Rebuild the remaining shuffle cycle to include newly queued tracks.
@@ -517,14 +518,12 @@ export class QueueStore {
     const action = this.events.history.action('Queue next');
     track = newEntry(track);
 
-    const anchor = this.insertionAnchor();
-    if (!this.queue.length || !anchor) {
+    if (!this.queue.length) {
       void this.playTrackSolo(track, action, 'queue_next');
       return;
     }
 
-    const currentIndex = this.queue.findIndex((t) => sameEntry(t, anchor));
-    const insertAt = currentIndex >= 0 ? currentIndex + 1 : this.queue.length;
+    const insertAt = this.nextInsertionIndex();
 
     const updated = [...this.queue];
     updated.splice(insertAt, 0, track);
@@ -543,7 +542,7 @@ export class QueueStore {
     const action = this.events.history.action('Queue last');
     track = newEntry(track);
 
-    if (!this.queue.length || !this.insertionAnchor()) {
+    if (!this.queue.length) {
       void this.playTrackSolo(track, action, 'queue_last');
       return;
     }

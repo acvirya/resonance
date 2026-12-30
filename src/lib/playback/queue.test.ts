@@ -251,6 +251,24 @@ it('stops the removed current track even when the next source cannot start', asy
   expect(queue.currentTrack).toBeNull();
   expect(queue.queue.map((track) => track.id)).toEqual(['b']);
 });
+it.each(['next', 'last'] as const)('preserves an idle queue when adding songs %s after a failed start', async (position) => {
+  const queue = new QueueStore();
+  Reflect.set(player, 'error', 'Private video');
+  vi.mocked(player.loadTrack).mockResolvedValueOnce(false);
+  expect(await queue.playAll(tracks.slice(0, 2))).toBe(false);
+  const original = queue.queue;
+  if (position === 'next') queue.queueNext(tracks[2]);
+  else queue.queueLast(tracks[2]);
+  expect(queue.queue.map(({ id }) => id)).toEqual(position === 'next' ? ['c', 'a', 'b'] : ['a', 'b', 'c']);
+  queue.queueMany([tracks[2], tracks[1]], position);
+  expect(queue.queue.map(({ id }) => id)).toEqual(
+    position === 'next' ? ['c', 'b', 'c', 'a', 'b'] : ['a', 'b', 'c', 'c', 'b'],
+  );
+  expect(queue.queue).toEqual(expect.arrayContaining(original));
+  expect(queue.currentTrack).toBeNull();
+  expect(player.loadTrack).toHaveBeenCalledOnce();
+});
+
 it('keeps the first song and subsequent insertions while the first audio load is pending', async () => {
   const queue = new QueueStore();
   let finish!: (success: boolean) => void;
