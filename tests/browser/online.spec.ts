@@ -2,6 +2,20 @@ import { navigate } from './navigation';
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('Explore recovers usable entries from malformed search history', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('resonance.explore.history', JSON.stringify([
+      null, '  Jazz ', 'jazz', 1, 'Jazz', 'Jazz', ' ', 'a'.repeat(501), 'Piano',
+    ]));
+  });
+  await page.goto('/explore');
+  const entries = page.getByRole('button', { name: /^Remove search / });
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toHaveAccessibleName('Remove search Jazz');
+  await expect(entries.last()).toHaveAccessibleName('Remove search Piano');
+});
+
 test('clearing Explore allows immediately repeating a pending search', async ({ page }) => {
   await installTauriFixture(page);
   await page.goto('/explore');

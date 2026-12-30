@@ -19,13 +19,27 @@
   import { resetPageScroll } from '$lib/services/page-scroll';
 
   const historyKey = 'resonance.explore.history';
+  const queryLimit = 500;
+  function recentSearches(items: unknown): string[] {
+    if (!Array.isArray(items)) return [];
+    const unique = new Map<string, string>();
+    for (const item of items) {
+      if (typeof item !== 'string') continue;
+      const query = item.trim();
+      if (!query || query.length > queryLimit) continue;
+      const key = query.toLowerCase();
+      if (!unique.has(key)) unique.set(key, query);
+      if (unique.size === 8) break;
+    }
+    return [...unique.values()];
+  }
   let history = $state<string[]>([]);
   let channels = $state<OnlineArtist[]>([]);
   const subscribed = $derived(new Set(channels.map(channel => channel.id)));
   onMount(() => {
     try {
       const data = JSON.parse(localStorage.getItem(historyKey) ?? '[]');
-      if (Array.isArray(data)) history = data.filter(item => typeof item === 'string' && item.trim()).slice(0, 8);
+      history = recentSearches(data);
     } catch { /* Storage may be unavailable. */ }
     if (isTauri()) {
       void invoke<{ channelId: string; name: string }[]>('subscription_channels').then(items => {
@@ -37,8 +51,8 @@
   });
 
   function saveHistory(items: string[]) {
-    history = items;
-    try { localStorage.setItem(historyKey, JSON.stringify(items)); }
+    history = recentSearches(items);
+    try { localStorage.setItem(historyKey, JSON.stringify(history)); }
     catch { /* Keep the current session usable. */ }
   }
 
@@ -84,7 +98,7 @@
   function submit() {
     const query = view.search.trim();
     if (!query) return;
-    saveHistory([query, ...history.filter(item => item.toLowerCase() !== query.toLowerCase())].slice(0, 8));
+    saveHistory([query, ...history]);
     resetPageScroll(page.url);
     if (query === submitted.search) void active.search(query);
     else {
@@ -110,7 +124,7 @@
         onclear={clearSearch}
         label="Search online"
         placeholder="Search tracks or artists…"
-        maxlength={500}
+        maxlength={queryLimit}
       />
       <button
         type="submit"
