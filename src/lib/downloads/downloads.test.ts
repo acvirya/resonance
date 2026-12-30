@@ -132,6 +132,34 @@ it('discards stale scan results and deduplicates current and restored jobs acros
   }
 });
 
+it('restarts storage checks when Undo restores a cancelled low-disk job after recovery', async () => {
+  undo.entries = [];
+  connectivity.online = true;
+  const store = new DownloadStore({
+    read: async () => [{
+      jobId: 'disk', title: track.title, track, stage: 'interrupted', percent: null,
+      storageBlocked: true, error: 'Disk space is low. Required free space: 300000000 bytes.',
+    }],
+    apply: vi.fn(),
+  });
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'storage_can_resume') return true;
+    if (command === 'download_track') return { ...track, downloaded: true };
+    return [track];
+  });
+  await store.initialize();
+  await store.cancel('disk');
+  await store.resumeInterrupted();
+  expect(store.storagePaused).toBe(false);
+  await undo.undo();
+  expect(store.storagePaused).toBe(true);
+  vi.mocked(invoke).mockClear();
+  await store.resumeInterrupted();
+  expect(invoke).toHaveBeenCalledWith('storage_can_resume', { requiredBytes: 300000000 });
+  await vi.waitFor(() => expect(store.getJob('disk').stage).toBe('completed'));
+});
+
 it('automatically resumes low-disk transfers with the same IDs after the disk has enough room', async () => {
   const favorite = { ...track, inLibrary: true, isFavorite: true };
   const other = {

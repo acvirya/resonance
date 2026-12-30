@@ -174,8 +174,11 @@ export class DownloadStore {
     } else this.connectionWaiting.delete(job.jobId);
     if (job.stage === 'cooldown') this.forbiddenJobId = job.jobId;
     else if (this.forbiddenJobId === job.jobId) this.forbiddenJobId = undefined;
-    if (job.stage === 'interrupted' && job.storageBlocked) this.storageWaiting.add(job.jobId);
-    else this.storageWaiting.delete(job.jobId);
+    if (job.stage === 'interrupted' && job.storageBlocked) {
+      this.storageWaiting.add(job.jobId);
+      // Undo can restore a blocked job after a successful probe cleared the pause.
+      this.pauseForStorage();
+    } else this.storageWaiting.delete(job.jobId);
     this.indexHistory(job);
     if (dirty) this.dirty.set(job.jobId, job);
     this.removed.delete(job.jobId);
@@ -323,7 +326,6 @@ export class DownloadStore {
         for (const job of this.jobs) merged.set(job.jobId, job);
         this.replace([...merged.values()], true);
         this.restored = true;
-        if (this.storageWaiting.size) this.pauseForStorage();
       }
       await this.reconcile();
       if (
@@ -1094,7 +1096,6 @@ export class DownloadStore {
           retryAt: undefined,
           percent: null,
         });
-        this.pauseForStorage();
       } else if (
         forbidden &&
         forbiddenRetries < MAX_FORBIDDEN_RETRIES &&
