@@ -497,6 +497,8 @@ it('expires retained cancellation plans without scanning other jobs or requiring
       { jobId: 'other', track, title: track.title, stage: 'interrupted', percent: null },
     ];
     const other = store.getJob('other');
+    store.clearHistory();
+    expect(store.getJob('cancelled').cancelledByChange?.id).toBe(id);
     await vi.advanceTimersByTimeAsync(86_400_000);
     expect(store.getJob('cancelled').cancelledByChange).toBeUndefined();
     expect(store.getJob('other')).toBe(other);

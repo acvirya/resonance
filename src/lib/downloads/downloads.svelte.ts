@@ -886,11 +886,11 @@ export class DownloadStore {
     await promise;
   }
   clearHistory(): void {
-    const isHistory = (job: DownloadJob) => this.terminal(job) && job.stage !== 'interrupted';
-    const history = this.jobs.filter(isHistory);
-    if (!history.length) return;
+    // Jobs retained for a catalogue undo are still recoverable until that change expires.
+    if (!this.history.size) return;
+    const history = this.jobs.filter((job) => this.history.has(job.jobId));
     this.rememberChange('Clear download history', history, this.order);
-    this.jobs = this.jobs.filter((job) => !isHistory(job));
+    this.jobs = this.jobs.filter((job) => !this.history.has(job.jobId));
     void this.persist().catch((error) => toasts.show(error));
   }
   private pump(): void {
