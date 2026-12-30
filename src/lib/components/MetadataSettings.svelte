@@ -2,6 +2,7 @@
   import type { MetadataSettings } from '$lib/types/metadata-ai';
   type ScanSetting = 'autoExtract' | 'overrideYoutubeMusic';
   let settings = $state<MetadataSettings>();
+  let settingsRequest = 0;
   let busy = $state(false);
   let connecting = $state(false);
   let planWelcome = $state(false);
@@ -27,16 +28,25 @@
   const native = isTauri();
 
   async function load() {
-    settings = await metadataAi.settings();
+    const request = ++settingsRequest;
+    error = '';
+    try {
+      const result = await metadataAi.settings();
+      if (request === settingsRequest) settings = result;
+    } catch (failure) {
+      if (request === settingsRequest) error = String(failure);
+    }
   }
 
   onMount(() => {
-    if (native && !busy) void load().catch((failure) => (error = String(failure)));
+    if (native && !busy) void load();
   });
 
   async function change(write: () => Promise<void>) {
     if (busy) return;
     busy = true;
+    // The module outlives each settings page, including its pending reads.
+    settingsRequest++;
     error = '';
     try {
       await write();
@@ -223,6 +233,11 @@
   {/if}
   {#if settings?.credentialError || error}
     <p role="status" class="text-sm text-amber-300">{error || settings?.credentialError}</p>
+    {#if error}
+      <button type="button" class="button-secondary" disabled={busy} onclick={() => void load()}>
+        Reload AI settings
+      </button>
+    {/if}
   {/if}
 </SettingsSection>
 

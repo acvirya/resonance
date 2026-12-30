@@ -566,3 +566,34 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     );
   });
 }
+
+test('an old settings read cannot undo the displayed auto-confirm choice', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings');
+  await page.getByRole('link', { name: 'Metadata Manager', exact: true }).click();
+  const expand = page.locator('#ai-metadata-settings summary');
+  const toggle = page.getByRole('switch', { name: 'Auto-confirm extracted metadata' });
+  await expand.click();
+  await expect(toggle).toBeVisible();
+  await page.goBack();
+  await page.evaluate(() => {
+    const app = window as any;
+    const api = app.__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    let writing = false;
+    const held = new Promise<void>((resolve) => { app.releaseSettings = resolve; });
+    api.invoke = async (command: string, args: unknown) => {
+      if (command === 'metadata_set_auto') writing = true;
+      const result = await invoke(command, args);
+      if (command === 'metadata_settings' && !writing) await held;
+      return result;
+    };
+  });
+  await page.goForward();
+  await expand.click();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeEnabled();
+  await page.evaluate(() => (window as any).releaseSettings());
+  await expect(toggle).toBeChecked();
+});
