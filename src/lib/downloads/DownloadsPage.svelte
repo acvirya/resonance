@@ -107,7 +107,7 @@
         >
         <button
           class="button-secondary"
-          disabled={!downloads.jobIds.length}
+          disabled={!downloads.canClearHistory}
           onclick={() => downloads.clearHistory()}>Clear download history</button
         >
         </div>

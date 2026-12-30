@@ -106,7 +106,7 @@ export class DownloadStore {
       this.scheduleWake();
     }
   }
-  private history = new Set<string>();
+  private history = new SvelteSet<string>();
   private cancellationRetention = new Map<
     string,
     {
@@ -126,6 +126,9 @@ export class DownloadStore {
   }
   get hasInterrupted(): boolean {
     return this.interrupted > 0;
+  }
+  get canClearHistory(): boolean {
+    return this.history.size > 0;
   }
   getJob(id: string): DownloadJob {
     return this.index.get(id)!;
