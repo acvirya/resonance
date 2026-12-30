@@ -82,6 +82,9 @@ export class LibraryStore {
   rememberedTracks(): Track[] {
     return [...this.known.values()];
   }
+  rememberedTrack(id: string): Track | undefined {
+    return this.known.get(id);
+  }
   isInLibrary(track: Track): boolean {
     return (this.known.get(track.id) ?? track).inLibrary === true;
   }

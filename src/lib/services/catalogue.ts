@@ -4,7 +4,7 @@ import { queue } from '$lib/playback/queue.svelte';
 import { online } from '$lib/stores/online.svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
 import type { Track } from '$lib/types/music';
-import { cataloguePageSize } from './catalogue-query';
+import { cataloguePageSize, lookupCatalogue } from './catalogue-query';
 import { homeMixes } from '$lib/recommendation/home.svelte';
 
 export function removeOfflineCandidates(tracks: Track[]): void {
@@ -19,6 +19,23 @@ export function replaceCatalogueTrack(track: Track): void {
   online.replaceTrack(track);
   playlists.replaceTrack(track);
   queue.refreshTracks((item) => (item.id === track.id ? track : item));
+}
+
+const metadataReads = new Map<string, symbol>();
+
+export async function refreshMetadataTrack(youtubeId: string): Promise<void> {
+  const id = `youtube:${youtubeId}`;
+  const before = library.rememberedTrack(id);
+  const request = Symbol();
+  metadataReads.set(id, request);
+  try {
+    const [track] = await lookupCatalogue([youtubeId]);
+    // Both later metadata events and explicit catalogue mutations take precedence.
+    if (metadataReads.get(id) !== request || library.rememberedTrack(id) !== before) return;
+    if (track?.id === id) replaceCatalogueTrack(track);
+  } finally {
+    if (metadataReads.get(id) === request) metadataReads.delete(id);
+  }
 }
 
 /** Refresh only materialized views; never load the complete native catalogue into the UI. */

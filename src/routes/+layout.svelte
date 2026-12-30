@@ -32,8 +32,7 @@
   import { desktop } from '$lib/stores/desktop.svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
-  import { lookupCatalogue } from '$lib/services/catalogue-query';
-  import { removeOfflineCandidates, replaceCatalogueTrack } from '$lib/services/catalogue';
+  import { refreshMetadataTrack, removeOfflineCandidates } from '$lib/services/catalogue';
   import { onBackButtonPress } from '@tauri-apps/api/app';
   import { player } from '$lib/playback/player.svelte';
   import { queue } from '$lib/playback/queue.svelte';
@@ -141,7 +140,7 @@
     const releaseErrors = connectErrorLog();
     const metadataListener = isTauri() && !mobile ? listen<string>('metadata-track-updated', ({ payload }) => {
       if (!payload) return;
-      void lookupCatalogue([payload]).then((tracks) => tracks.forEach(replaceCatalogueTrack))
+      void refreshMetadataTrack(payload)
         .catch((error) => recordError('Metadata catalogue refresh', error));
     }) : undefined;
     void metadataListener?.catch((error) => recordError('Metadata catalogue refresh', error));
