@@ -212,7 +212,8 @@ impl AudioCache {
             bytes = bytes.saturating_sub(size);
         }
         db.commit().map_err(|e| e.to_string())?;
-        storage.retry_cleanup(&guard)
+        storage.cleanup_after_commit(&guard);
+        Ok(())
     }
     pub async fn status(&self) -> Result<CacheStatus, String> {
         self.storage

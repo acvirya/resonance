@@ -332,6 +332,14 @@ impl MediaStorage {
             })
     }
 
+    // Once the catalogue transaction commits, callers must see its result even
+    // if the cleanup journal is busy. Maintenance retries outstanding entries.
+    pub(crate) fn cleanup_after_commit(&self, guard: &MutexGuard<'_, ()>) {
+        if self.retry_cleanup(guard).is_err() {
+            eprintln!("Media cleanup deferred until the next maintenance pass");
+        }
+    }
+
     pub(crate) fn retry_cleanup(&self, _asset_guard: &MutexGuard<'_, ()>) -> Result<()> {
         self.recover_pending_undo()?;
         let db = self.connect()?;

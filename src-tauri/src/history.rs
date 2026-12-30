@@ -350,7 +350,7 @@ impl Catalogue {
         let effects = result.inspect_err(|_| {
             let _ = self.storage().recover_pending_undo();
         })?;
-        self.storage().retry_cleanup(&guard)?;
+        self.storage().cleanup_after_commit(&guard);
         Ok(effects)
     }
 }

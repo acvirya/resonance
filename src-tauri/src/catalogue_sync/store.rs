@@ -695,7 +695,7 @@ pub(super) fn apply_ready(
     if changed {
         // The durable cleanup journal is retried by Catalogue maintenance as well.
         let guard = catalogue.storage().lock_assets()?;
-        catalogue.storage().retry_cleanup(&guard)?;
+        catalogue.storage().cleanup_after_commit(&guard);
     }
     Ok(())
 }

@@ -204,7 +204,7 @@ impl Catalogue {
         history::finish(&tx)?;
         tx.commit().map_err(|e| e.to_string())?;
         if ["remove", "delete-download"].contains(&action) {
-            self.storage().retry_cleanup(&guard)?;
+            self.storage().cleanup_after_commit(&guard);
         }
         Ok(TrackBatchResult {
             change_id: event,

@@ -216,3 +216,36 @@ fn asynchronous_download_publications_join_one_intent_and_cannot_publish_after_u
             .is_err()
     );
 }
+
+#[test]
+fn cleanup_errors_do_not_hide_committed_batches_or_undo() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    db.track_batch(vec![track(0)], "add", None).unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER defer_cleanup BEFORE DELETE ON cleanup
+         BEGIN SELECT RAISE(ABORT, 'cleanup busy'); END;",
+    )
+    .unwrap();
+
+    let result = db.track_batch(vec![track(0)], "remove", None).unwrap();
+    assert_eq!(db.query(Query::default()).unwrap().total, 0);
+    assert_eq!(db.undo_history().unwrap()[0].id, result.change_id);
+    // Undo an independent edit while the previous cleanup is still pending.
+    db.playlist_mutate("mix", "create", Some("Daily".into()), None)
+        .unwrap();
+    db.undo_change(&db.undo_history().unwrap()[0].id).unwrap();
+    assert!(db.playlist_catalogue().unwrap().is_empty());
+    let pending = || {
+        sql.query_row("SELECT count(*) FROM cleanup", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(pending(), 1);
+    sql.execute_batch("DROP TRIGGER defer_cleanup").unwrap();
+    drop(db);
+    let db = Catalogue::new(root.path()).unwrap();
+    assert_eq!(pending(), 0);
+    db.undo_change(&result.change_id).unwrap();
+    assert_eq!(db.query(Query::default()).unwrap().total, 1);
+}
