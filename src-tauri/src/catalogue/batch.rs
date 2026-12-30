@@ -195,7 +195,7 @@ impl Catalogue {
             };
             match action {
                 "add" | "download" => {
-                    tx.execute("UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END WHERE youtube_id=?1", params![id, now()]).map_err(|e| e.to_string())?;
+                    tx.execute("UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN in_library=0 OR removed=1 OR added=0 THEN ?2 ELSE added END WHERE youtube_id=?1", params![id, now()]).map_err(|e| e.to_string())?;
                 }
                 "playlist-add" => {
                     Self::admit_to_collection(&tx, &id)?;

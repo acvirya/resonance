@@ -35,6 +35,8 @@ pub struct SavedTrack {
     pub favorite: bool,
     pub edited: bool,
     pub added: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorite_added: Option<i64>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -108,19 +110,26 @@ impl Catalogue {
         let mut db = self.connect()?;
         crate::recovery_test::limit_database(&db)?;
         let tx = db.transaction().map_err(err)?;
-        let mut statement = tx.prepare("SELECT json,favorite,edited,added FROM tracks WHERE in_library=1 ORDER BY youtube_id").map_err(err)?;
+        let mut statement = tx.prepare("SELECT json,favorite,edited,added,favorite_added FROM tracks WHERE in_library=1 ORDER BY youtube_id").map_err(err)?;
         let tracks = statement
             .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                ))
             })
             .map_err(err)?
             .map(|row| {
-                let (json, favorite, edited, added) = row.map_err(err)?;
+                let (json, favorite, edited, added, favorite_added) = row.map_err(err)?;
                 Ok(SavedTrack {
                     track: portable(serde_json::from_str(&json).map_err(err)?)?,
                     favorite,
                     edited,
                     added,
+                    favorite_added: favorite.then_some(favorite_added),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -238,7 +247,7 @@ impl Catalogue {
         crate::recovery_test::disk_failure("import-write")?;
         for item in &backup.tracks {
             let t = &item.track;
-            tx.execute("INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library,favorite,added,edited) VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8,?9) ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,in_library=1,removed=0,favorite=excluded.favorite,added=excluded.added,edited=excluded.edited,generation=generation+1",params![t.youtube_id,serde_json::to_string(t).map_err(err)?,t.title,t.artist.as_deref().unwrap_or(""),t.album.as_deref().unwrap_or(""),t.duration,item.favorite,item.added,item.edited]).map_err(err)?;
+            tx.execute("INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library,favorite,added,edited,favorite_added) VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8,?9,?10) ON CONFLICT(youtube_id) DO UPDATE SET json=excluded.json,title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,in_library=1,removed=0,favorite=excluded.favorite,favorite_added=excluded.favorite_added,added=excluded.added,edited=excluded.edited,generation=generation+1",params![t.youtube_id,serde_json::to_string(t).map_err(err)?,t.title,t.artist.as_deref().unwrap_or(""),t.album.as_deref().unwrap_or(""),t.duration,item.favorite,item.added,item.edited,if item.favorite { item.favorite_added.unwrap_or(item.added) } else { 0 }]).map_err(err)?;
         }
         crate::recovery_test::checkpoint("import-written");
         for p in &backup.playlists {
@@ -340,6 +349,7 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
         if item.track.file_path.is_some()
             || item.track.title.len() > 100_000
             || item.added < 0
+            || item.favorite_added.is_some_and(|value| value < 0)
             || !item.track.duration.is_finite()
             || item.track.duration < 0.
         {

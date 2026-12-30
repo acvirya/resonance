@@ -140,6 +140,38 @@ pub struct ImportTrack {
     pub recent: Option<i64>,
 }
 
+fn install_membership_dates(db: &mut Connection) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let exists: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tracks') WHERE name='favorite_added')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if !exists {
+        tx.execute_batch(
+            "ALTER TABLE tracks ADD COLUMN favorite_added INTEGER NOT NULL DEFAULT 0;
+            UPDATE tracks SET favorite_added=added WHERE favorite=1;",
+        )
+        .map_err(err)?;
+    }
+    // Membership can also change through imports, bulk actions and sync.
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS favorites_latest ON tracks(favorite_added DESC,youtube_id) WHERE favorite=1;
+        CREATE TRIGGER IF NOT EXISTS favorite_date_insert AFTER INSERT ON tracks
+        WHEN new.favorite=1 AND new.favorite_added=0 BEGIN
+            UPDATE tracks SET favorite_added=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE youtube_id=new.youtube_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS favorite_date_update AFTER UPDATE OF favorite ON tracks
+        WHEN old.favorite<>new.favorite AND (new.favorite=0 OR new.favorite_added=0) BEGIN
+            UPDATE tracks SET favorite_added=CASE WHEN new.favorite=1 THEN CAST(unixepoch('subsec')*1000 AS INTEGER) ELSE 0 END
+            WHERE youtube_id=new.youtube_id;
+        END;").map_err(err)?;
+    tx.commit().map_err(err)
+}
+
 impl Catalogue {
     pub fn new(root: &Path) -> Result<Self> {
         fs::create_dir_all(root.join("data")).map_err(err)?;
@@ -192,19 +224,19 @@ impl Catalogue {
             db.execute_batch(
                 "BEGIN IMMEDIATE;
               UPDATE tracks SET in_library=1,removed=0,
-                added=CASE WHEN added=0 THEN unixepoch()*1000 ELSE added END
+                added=CASE WHEN in_library=0 OR removed=1 OR added=0 THEN CAST(unixepoch('subsec')*1000 AS INTEGER) ELSE added END
                 WHERE in_library=0 AND (favorite=1
                   OR youtube_id IN (SELECT youtube_id FROM playlist_tracks)
                   OR youtube_id IN (SELECT youtube_id FROM assets WHERE pinned=1));
               CREATE TRIGGER favorite_library AFTER UPDATE OF favorite ON tracks
                 WHEN new.favorite=1 AND (new.in_library=0 OR new.removed=1) BEGIN
                 UPDATE tracks SET in_library=1,removed=0,
-                  added=CASE WHEN added=0 THEN unixepoch()*1000 ELSE added END
+                  added=CASE WHEN in_library=0 OR removed=1 OR added=0 THEN CAST(unixepoch('subsec')*1000 AS INTEGER) ELSE added END
                   WHERE youtube_id=new.youtube_id;
               END;
               CREATE TRIGGER playlist_library AFTER INSERT ON playlist_tracks BEGIN
                 UPDATE tracks SET in_library=1,removed=0,
-                  added=CASE WHEN added=0 THEN unixepoch()*1000 ELSE added END
+                  added=CASE WHEN in_library=0 OR removed=1 OR added=0 THEN CAST(unixepoch('subsec')*1000 AS INTEGER) ELSE added END
                   WHERE youtube_id=new.youtube_id AND (in_library=0 OR removed=1);
               END;
               PRAGMA user_version=2;
@@ -223,6 +255,7 @@ impl Catalogue {
               PRAGMA user_version=3;
               COMMIT;").map_err(err)?;
         }
+        install_membership_dates(&mut db)?;
         crate::history::install(&mut db)?;
         crate::persistence::migrate_metadata(&mut db)?;
         crate::audio_features::install(&mut db)?;
@@ -572,7 +605,7 @@ impl Catalogue {
         let id = track.youtube_id.as_deref().unwrap();
         match action {
             "add" => {
-                tx.execute("UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END WHERE youtube_id=?1",params![id,now()]).map_err(err)?;
+                tx.execute("UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN in_library=0 OR removed=1 OR added=0 THEN ?2 ELSE added END WHERE youtube_id=?1",params![id,now()]).map_err(err)?;
             }
             "favorite" => {
                 Self::admit_to_collection(&tx, id)?;
@@ -604,7 +637,7 @@ impl Catalogue {
     }
     pub(crate) fn admit_to_collection(db: &Connection, id: &str) -> Result<()> {
         db.execute(
-            "UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN added=0 THEN ?2 ELSE added END
+            "UPDATE tracks SET in_library=1,removed=0,added=CASE WHEN in_library=0 OR removed=1 OR added=0 THEN ?2 ELSE added END
              WHERE youtube_id=?1 AND (in_library=0 OR removed=1)", params![id,now()],
         ).map_err(err)?;
         Ok(())
@@ -654,7 +687,7 @@ impl Catalogue {
                 }
             }
             let track = Self::upsert(&tx, track, false)?;
-            tx.execute("UPDATE tracks SET in_library=MAX(in_library,?2),favorite=MAX(favorite,?3),recent=MAX(recent,?4),added=CASE WHEN added=0 THEN ?5 ELSE added END WHERE youtube_id=?1",
+            tx.execute("UPDATE tracks SET in_library=MAX(in_library,?2),favorite=MAX(favorite,?3),recent=MAX(recent,?4),added=CASE WHEN in_library=0 AND (?2 OR ?3) THEN ?5 ELSE added END WHERE youtube_id=?1",
               params![track.youtube_id,item.library || item.favorite,item.favorite,item.recent.unwrap_or(0),now()]).map_err(err)?;
         }
         crate::event_log::finish(&tx)?;
@@ -806,6 +839,11 @@ impl Catalogue {
             "recent"
         } else {
             match q.sort.as_deref() {
+                Some("added") if q.offline_only == Some(true) => {
+                    "(SELECT accessed FROM assets WHERE assets.youtube_id=tracks.youtube_id)"
+                }
+                Some("added") if q.scope.as_deref() == Some("favorites") => "favorite_added",
+                Some("added") => "added",
                 Some("artist") => "artist COLLATE NOCASE",
                 Some("album") => "album COLLATE NOCASE",
                 Some("duration") => "duration",
@@ -1086,6 +1124,73 @@ fn title_languages_cover_the_collection_without_duplicates() {
     assert_eq!(catalogue.title_languages().unwrap(), ["Japanese", "Latin"]);
 }
 
+#[cfg(test)]
+#[test]
+fn membership_dates_migrate_once_and_follow_favorite_changes() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE tracks(youtube_id TEXT PRIMARY KEY, added INTEGER, favorite INTEGER);
+        INSERT INTO tracks VALUES('old',42,1);",
+    )
+    .unwrap();
+    install_membership_dates(&mut db).unwrap();
+    let date = |db: &Connection| {
+        db.query_row("SELECT favorite_added FROM tracks", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(date(&db), 42);
+    db.execute("UPDATE tracks SET favorite=0", []).unwrap();
+    assert_eq!(date(&db), 0);
+    db.execute("UPDATE tracks SET favorite=1", []).unwrap();
+    let marked = date(&db);
+    assert!(marked > 42);
+    db.execute("UPDATE tracks SET favorite=1", []).unwrap();
+    install_membership_dates(&mut db).unwrap();
+    assert_eq!(date(&db), marked);
+}
+
+#[cfg(test)]
+#[test]
+fn date_sort_uses_membership_favorite_or_offline_publication_time() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let db = catalogue.connect().unwrap();
+    for (id, added, favorite, downloaded) in [
+        ("abcdefghijk", 1, 3, 2),
+        ("abcdefghijl", 2, 1, 3),
+        ("abcdefghijm", 3, 2, 1),
+    ] {
+        let json = serde_json::json!({"id":format!("youtube:{id}"),"youtubeId":id,"title":id,"duration":1,"source":"youtube"});
+        db.execute("INSERT INTO tracks(youtube_id,json,title,artist,album,duration,in_library,favorite,added,favorite_added)
+            VALUES(?1,?2,?1,'','',1,1,1,?3,?4)", params![id,json.to_string(),added,favorite]).unwrap();
+        db.execute(
+            "INSERT INTO assets VALUES(?1,'{}',?2,1)",
+            params![id, downloaded],
+        )
+        .unwrap();
+    }
+    for (scope, offline, expected) in [
+        ("library", false, "abcdefghijm"),
+        ("favorites", false, "abcdefghijk"),
+        ("library", true, "abcdefghijl"),
+    ] {
+        let page = catalogue
+            .query(Query {
+                scope: Some(scope.into()),
+                sort: Some("added".into()),
+                descending: Some(true),
+                offline_only: Some(offline),
+                limit: Some(1),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page.tracks[0].title, expected);
+    }
+}
+
+#[cfg(test)]
 #[test]
 fn library_counts_include_recent_plays_outside_collections() {
     let root = tempfile::tempdir().unwrap();

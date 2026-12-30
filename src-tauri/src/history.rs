@@ -73,6 +73,7 @@ fn install_schema(db: &Connection) -> Result<()> {
                 "duration",
                 "in_library",
                 "favorite",
+                "favorite_added",
                 "added",
                 "removed",
                 "edited",

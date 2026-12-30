@@ -12,7 +12,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 type Result<T> = std::result::Result<T, String>;
-pub(crate) const SCHEMA_VERSION: i64 = 20;
+pub(crate) const SCHEMA_VERSION: i64 = 21;
 
 pub(crate) fn migrate_batch_recovery(db: &mut Connection) -> Result<()> {
     let tx = db
@@ -25,6 +25,9 @@ pub(crate) fn migrate_batch_recovery(db: &mut Connection) -> Result<()> {
         tx.execute_batch(crate::llm_metadata::ELIGIBILITY_TRIGGERS)
             .map_err(err)?;
         tx.pragma_update(None, "user_version", 20).map_err(err)?;
+    }
+    if version < 21 {
+        tx.pragma_update(None, "user_version", 21).map_err(err)?;
     }
     tx.commit().map_err(err)
 }
