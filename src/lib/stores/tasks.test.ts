@@ -26,6 +26,26 @@ it('reconciles task changes during a pending snapshot and ignores old notificati
   expect(unlisten).toHaveBeenCalledOnce();
 });
 
+it('processes changes received during a failed read without polling a stale snapshot', async () => {
+  const first = Promise.withResolvers<unknown>();
+  vi.mocked(listen).mockResolvedValueOnce(vi.fn());
+  vi.mocked(invoke).mockClear()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce({ revision: 2, active: [] })
+    .mockResolvedValueOnce({ revision: 3, active: [] });
+  const store = new TaskStore();
+  const stop = store.connect();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  const notify = vi.mocked(listen).mock.calls.at(-1)![1];
+  notify({ event: 'tasks-changed', id: 1, payload: 3 });
+  first.reject(new Error('temporary failure'));
+  await vi.waitFor(() => expect(store.revision).toBe(2));
+  expect(invoke).toHaveBeenCalledTimes(2);
+  notify({ event: 'tasks-changed', id: 1, payload: 3 });
+  await vi.waitFor(() => expect(store.revision).toBe(3));
+  stop();
+});
+
 it('shows a paused transfer until the same task resumes', async () => {
   vi.mocked(listen).mockResolvedValueOnce(vi.fn());
   const task = { id: 1, kind: 'youtube.download', state: 'waiting', reason: 'higher_priority' };

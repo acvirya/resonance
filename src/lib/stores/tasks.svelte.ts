@@ -43,16 +43,17 @@ export class TaskStore {
       requested = Math.max(requested, revision);
       if (disposed || pending || requested <= this.snapshot.revision) return;
       pending = true;
+      const target = requested;
       try {
         const snapshot = await invoke<Snapshot>('task_snapshot');
         if (!disposed && snapshot.revision > this.snapshot.revision) this.snapshot = snapshot;
       } catch (error) {
         recordError('Task status', error);
-        return;
       } finally {
         pending = false;
       }
-      if (requested > this.snapshot.revision) void refresh(requested);
+      // Only a newer notification warrants another read, even if this one failed.
+      if (requested > target) void refresh(requested);
     };
 
     void listen<number>('tasks-changed', event => void refresh(event.payload)).then(unlisten => {
