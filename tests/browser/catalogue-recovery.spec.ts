@@ -97,6 +97,29 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   });
 }
 
+test('cancelling while the audit listener connects prevents the native job', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/settings/storage');
+  await page.locator('#integrity summary').click();
+  await page.evaluate(() => {
+    const app = window as any;
+    const invoke = app.__TAURI_INTERNALS__.invoke;
+    app.__TAURI_INTERNALS__.invoke = async (command: string, args: { event?: string }) => {
+      if (command === 'plugin:event|listen' && args.event === 'catalogue-audit-progress')
+        await new Promise<void>((resolve) => { app.connectAudit = resolve; });
+      return invoke(command, args);
+    };
+  });
+  const check = page.getByRole('button', { name: 'Check storage', exact: true });
+  await check.click();
+  await page.getByRole('button', { name: 'Cancel storage audit' }).click();
+  await page.evaluate(() => (window as any).connectAudit());
+  await expect(check).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).__calls.some(
+    ({ command }: { command: string }) => command.endsWith('catalogue_audit'),
+  ))).toBe(false);
+});
+
 test('audit exposes progress and cancellation while the settings page remains usable', async ({
   page,
 }) => {

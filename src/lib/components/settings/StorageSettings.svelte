@@ -160,15 +160,20 @@
     catalogueBusy = true;
     const jobId = crypto.randomUUID();
     auditId = jobId;
-    auditProgress = { checked: 0, total: 0, bytes: 0, phase: 'scanning' };
+    auditProgress = null;
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await listen<{ jobId: string; progress: NonNullable<typeof auditProgress> }>(
         'catalogue-audit-progress',
         ({ payload }) => {
-          if (payload.jobId === auditId) auditProgress = payload.progress;
+          if (payload.jobId !== auditId) return;
+          // The first event confirms the native cancellation token is registered.
+          const pendingCancel = !auditProgress && cancellingAudit;
+          auditProgress = payload.progress;
+          if (pendingCancel) void sendAuditCancellation(jobId);
         },
       );
+      if (cancellingAudit) return;
       audit = await invoke('catalogue_audit', { repair, jobId });
       if (repair) {
         await undo.refresh();
@@ -183,12 +188,16 @@
       catalogueBusy = false;
     }
   }
-  async function cancelAudit() {
+  function cancelAudit() {
     if (!auditId || cancellingAudit) return;
     cancellingAudit = true;
+    if (auditProgress) void sendAuditCancellation(auditId);
+  }
+  async function sendAuditCancellation(jobId: string) {
     try {
-      await invoke('cancel_catalogue_audit', { jobId: auditId });
+      await invoke('cancel_catalogue_audit', { jobId });
     } catch (error) {
+      if (auditId !== jobId) return;
       cancellingAudit = false;
       toasts.show(error);
     }
@@ -351,7 +360,7 @@
     {#if auditId}<button
         class="button-secondary"
         disabled={cancellingAudit}
-        onclick={() => void cancelAudit()}
+        onclick={cancelAudit}
         aria-label="Cancel storage audit">{cancellingAudit ? 'Cancelling…' : 'Cancel'}</button
       >{/if}
   </div>
