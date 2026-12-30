@@ -28,7 +28,11 @@ export function playlistMenu(event: MouseEvent, playlist: Playlist): void {
     },
   ]);
 }
-export function playlistDuration(playlist: Playlist): string {
+export function playlistSummary(playlist: Playlist): string {
+  const count = playlist.trackCount ?? playlist.tracks.length;
+  return `${count} ${count === 1 ? 'track' : 'tracks'} · ${playlistDuration(playlist)}`;
+}
+function playlistDuration(playlist: Playlist): string {
   const seconds = Math.floor(
     playlist.totalDuration ??
       playlist.tracks.reduce((total, t) => total + Math.max(0, t.duration || 0), 0),
@@ -36,6 +40,6 @@ export function playlistDuration(playlist: Playlist): string {
   const hours = Math.floor(seconds / 3600),
     minutes = Math.floor((seconds % 3600) / 60);
   return hours
-    ? `${hours} jam ${minutes} menit`
+    ? `${hours}h ${minutes}m`
     : `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 }

@@ -6,8 +6,9 @@
   import { onDestroy } from 'svelte';
   import { library } from '$lib/stores/library.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
-  import { playlistDuration, playlistMenu } from '$lib/services/playlist-actions';
+  import { playlistSummary, playlistMenu } from '$lib/services/playlist-actions';
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
+  import Modal from '$lib/components/Modal.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
@@ -18,7 +19,7 @@
     Play,
     Pin,
     MoreHorizontal,
-    Palette,
+    Pencil,
     Music,
     Heart,
     Star,
@@ -59,7 +60,24 @@
     sun: Sun,
     flame: Flame,
   };
+  const count = $derived(playlist?.trackCount ?? playlist?.tracks.length ?? 0);
   let editCover = $state(false);
+  let editingName = $state(false);
+  let name = $state('');
+  let saving = $state(false);
+  async function rename() {
+    if (!playlist || saving || !name.trim()) return;
+    saving = true;
+    try {
+      await playlists.rename(playlist.id, name);
+      editingName = false;
+    } catch (error) {
+      toasts.show(error);
+      name = playlist.name;
+    } finally {
+      saving = false;
+    }
+  }
   function cover(icon: string, color: string) {
     if (playlist) {
       try {
@@ -83,93 +101,82 @@
         <ArrowLeft class="h-4 w-4" />
       </a>
     {/snippet}
+    {#snippet trailing()}
+      {#if playlist}
+        <button class="icon-button size-8" aria-label="Rename playlist" title="Rename playlist"
+          onclick={() => { name = playlist.name; editingName = true; }}>
+          <Pencil class="size-4" />
+        </button>
+        <button class="icon-button size-8" aria-label="Playlist actions"
+          onclick={(e) => playlistMenu(e, playlist)}><MoreHorizontal class="size-5" /></button>
+      {/if}
+    {/snippet}
   </PageHeader>
   {#if playlist}
-    <div class="flex min-w-0 items-end gap-4">
-      <button
-        class="self-start rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400"
-        aria-label="Customize playlist cover"
-        onclick={() => (editCover = !editCover)}><PlaylistCover {playlist} size={112} /></button
-      >
-      <p class="text-sm text-zinc-400">
-        {playlist.trackCount ?? playlist.tracks.length} tracks &middot; {playlistDuration(playlist)}
-      </p>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <button
-        class="button-secondary"
-        disabled={!(playlist.trackCount ?? playlist.tracks.length)}
-        onclick={() => void playlists.download(playlist.id)}
-        ><Download class="h-4 w-4" />Download playlist</button
-      >
-      <button
-        class="button-primary"
-        disabled={!(playlist.trackCount ?? playlist.tracks.length)}
-        onclick={() => void playlists.play(playlist.id)}><Play class="h-4 w-4" />Play all</button
-      >
-      <button
-        class="button-secondary"
-        aria-pressed={!!playlist.pinned}
-        onclick={() => playlists.pin(playlist.id)}
-        ><Pin class="h-4 w-4" />{playlist.pinned ? 'Unpin playlist' : 'Pin playlist'}</button
-      >
-      <button
-        class="button-secondary"
-        aria-expanded={editCover}
-        onclick={() => (editCover = !editCover)}><Palette class="h-4 w-4" />Edit cover</button
-      >
-      <button
-        class="icon-button"
-        aria-label="Playlist actions"
-        onclick={(e) => playlistMenu(e, playlist)}><MoreHorizontal class="h-5 w-5" /></button
-      >
-    </div>
-    <label class="max-w-lg space-y-2 text-xs text-zinc-400"
-      >Playlist name<input
-        class="field"
-        aria-label="Rename playlist"
-        value={playlist.name}
-        maxlength="200"
-        onchange={async (e) => {
-          const input = e.currentTarget;
-          const name = input.value;
-          try {
-            await playlists.rename(playlist.id, name);
-          } catch (error) {
-            toasts.show(error);
-            if (input.value === name) input.value = playlist.name;
-          }
-        }}
-      /></label
-    >
-    {#if editCover}
-      <section class="panel space-y-4" aria-label="Playlist cover options">
+    <div class="mb-4 flex min-w-0 items-center gap-3 sm:gap-5">
+      <button class="group relative shrink-0 rounded-xl" aria-label="Customize playlist cover"
+        onclick={() => editCover = true}>
+        <PlaylistCover {playlist} size={80} />
+        <span class="absolute right-1 bottom-1 rounded-md bg-black/70 p-1 text-white">
+          <Pencil class="size-3.5" />
+        </span>
+      </button>
+      <div class="min-w-0 space-y-2">
         <p class="text-sm text-zinc-400">
-          Choose an icon and color, or use the artwork from the first track that has it.
+          {playlistSummary(playlist)}
         </p>
-        <div class="flex flex-wrap gap-2">
-          {#each playlistIcons as icon}{@const Icon = icons[icon]}<button
-              class="icon-button border border-zinc-700"
-              aria-label={`Cover icon ${icon}`}
-              aria-pressed={playlist.cover?.icon === icon}
-              onclick={() => cover(icon, playlist.cover?.color ?? playlistColors[0])}
-              ><Icon class="h-5 w-5" /></button
-            >{/each}
+        <div class="flex items-center gap-1 sm:gap-2">
+          <button class="button-primary !px-2 sm:!px-3" disabled={!count}
+            onclick={() => void playlists.play(playlist.id)}><Play class="size-4" />Play all</button>
+          <button class="icon-button !size-9 sm:!size-11" disabled={!count} aria-label="Download playlist" title="Download playlist"
+            onclick={() => void playlists.download(playlist.id)}><Download class="size-5" /></button>
+          <button class="icon-button !size-9 sm:!size-11" aria-pressed={!!playlist.pinned}
+            aria-label={playlist.pinned ? 'Unpin playlist' : 'Pin playlist'}
+            title={playlist.pinned ? 'Unpin playlist' : 'Pin playlist'}
+            onclick={() => playlists.pin(playlist.id)}>
+            <Pin class="size-5 {playlist.pinned ? 'fill-emerald-400 text-emerald-400' : ''}" />
+          </button>
         </div>
-        <div class="flex flex-wrap gap-2">
-          {#each playlistColors as color}<button
-              class="h-11 w-11 rounded-full border-2"
-              style:background={color}
-              style:border-color={playlist.cover?.color === color ? '#fff' : 'transparent'}
-              aria-label={`Cover color ${color}`}
-              aria-pressed={playlist.cover?.color === color}
-              onclick={() => cover(playlist.cover?.icon ?? 'music', color)}
-            ></button>{/each}
-        </div>
-        <button class="button-secondary" onclick={() => playlists.setCover(playlist.id, null)}
-          >Use track artwork</button
-        >
-      </section>
+      </div>
+    </div>
+    {#if editingName}
+      <Modal title="Rename playlist" busy={saving} onclose={() => editingName = false}>
+        <form class="space-y-3" onsubmit={(event) => { event.preventDefault(); void rename(); }}>
+          <input class="field" aria-label="Playlist name" bind:value={name} maxlength="200" disabled={saving} required />
+          <button class="button-primary" disabled={saving || !name.trim()}>Save name</button>
+        </form>
+      </Modal>
+    {/if}
+    {#if editCover}
+      <Modal title="Edit cover" onclose={() => editCover = false}>
+        <section class="space-y-4" aria-label="Playlist cover options">
+          <p class="text-sm text-zinc-400">
+            Choose an icon and color, or use the artwork from the first track that has it.
+          </p>
+          <div class="flex flex-wrap gap-2">
+            {#each playlistIcons as icon}{@const Icon = icons[icon]}<button
+                class="icon-button border border-zinc-700"
+                aria-label={`Cover icon ${icon}`}
+                aria-pressed={playlist.cover?.icon === icon}
+                onclick={() => cover(icon, playlist.cover?.color ?? playlistColors[0])}
+                ><Icon class="h-5 w-5" /></button
+              >{/each}
+          </div>
+          <div class="flex flex-wrap gap-2">
+            {#each playlistColors as color}<button
+                class="h-11 w-11 rounded-full border-2"
+                style:background={color}
+                style:border-color={playlist.cover?.color === color ? '#fff' : 'transparent'}
+                aria-label={`Cover color ${color}`}
+                aria-pressed={playlist.cover?.color === color}
+                onclick={() => cover(playlist.cover?.icon ?? 'music', color)}
+              ></button>{/each}
+          </div>
+          <button class="button-secondary" onclick={() => playlists.setCover(playlist.id, null)}
+            >Use track artwork</button
+          >
+        </section>
+      </Modal>
     {/if}
     {#if !native || resultKey === playlist.id}
       {@const playlistId = playlist.id}

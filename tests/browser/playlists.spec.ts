@@ -21,9 +21,10 @@ test('keeps the creation draft and restores the saved name when playlist writes 
   await playlist.click();
 
   await page.evaluate(() => sessionStorage.setItem('fixture:reject-playlist-mutation', 'rename'));
-  const rename = page.getByRole('textbox', { name: 'Rename playlist', exact: true });
+  await page.getByRole('button', { name: 'Rename playlist' }).click();
+  const rename = page.getByRole('textbox', { name: 'Playlist name', exact: true });
   await rename.fill('Rejected name');
-  await rename.blur();
+  await page.getByRole('button', { name: 'Save name' }).click();
   await expect(rename).toHaveValue('Retained draft');
 });
 
@@ -83,12 +84,12 @@ for (const width of [320, 375, 768, 1024, 1920]) {
       page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Pin playlist', exact: true }).click();
-    await page.getByRole('button', { name: 'Edit cover', exact: true }).click();
+    await page.getByRole('button', { name: 'Customize playlist cover', exact: true }).click();
     await page.getByRole('button', { name: 'Cover icon heart' }).click();
     await page.getByRole('button', { name: 'Cover color #831843' }).click();
     await page.reload();
     await expect(page.getByRole('button', { name: 'Unpin playlist', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Edit cover', exact: true }).click();
+    await page.getByRole('button', { name: 'Customize playlist cover', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Cover icon heart' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -173,7 +174,7 @@ test('playlist artwork selects the first available cover and can be overridden a
   await playlist.getByRole('button', { name: 'Play Covers', exact: true }).click();
   await expect(page.locator('footer')).toContainText('No artwork');
   await playlist.getByRole('link', { name: 'Open Covers', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit cover', exact: true }).click();
+  await page.getByRole('button', { name: 'Customize playlist cover', exact: true }).click();
   const cover = page.getByRole('button', { name: 'Customize playlist cover', exact: true });
   await page.getByRole('button', { name: 'Cover icon star', exact: true }).click();
   await expect(cover.getByRole('img')).toHaveCount(0);

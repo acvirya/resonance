@@ -282,12 +282,13 @@ test('creates, renames, restores and deletes a playlist through the UI', async (
   await page.getByLabel('Playlist name', { exact: true }).fill('Road Trip');
   await page.locator('main').getByRole('button', { name: 'Create playlist' }).click();
   await page.getByRole('link', { name: 'Open Road Trip', exact: true }).click();
-  await expect(page.getByLabel('Rename playlist')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Available offline', exact: true })).toHaveCount(0);
-  await page.getByLabel('Rename playlist').fill('Travel');
-  await page.getByRole('button', { name: 'Edit cover', exact: true }).focus();
+  await page.getByRole('button', { name: 'Rename playlist' }).click();
+  await page.getByLabel('Playlist name').fill('Travel');
+  await page.getByRole('button', { name: 'Save name' }).click();
+  await expect(page.getByRole('heading', { name: 'Travel' })).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel('Rename playlist')).toHaveValue('Travel');
+  await expect(page.getByRole('heading', { name: 'Travel' })).toBeVisible();
   await page.getByRole('button', { name: 'Playlist actions' }).click();
   await page.getByRole('menuitem', { name: 'Delete playlist' }).click();
   await page.getByRole('link', { name: 'All playlists', exact: true }).click();

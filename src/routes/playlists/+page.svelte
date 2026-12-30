@@ -1,7 +1,7 @@
 <script lang="ts">
   import { playlists } from '$lib/stores/playlists.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
-  import { playlistMenu, playlistDuration } from '$lib/services/playlist-actions';
+  import { playlistMenu, playlistSummary } from '$lib/services/playlist-actions';
   import { MoreHorizontal, Pin, Plus } from 'lucide-svelte';
   import Modal from '$lib/components/Modal.svelte';
   import PlaylistCover from '$lib/components/PlaylistCover.svelte';
@@ -95,9 +95,7 @@
               />{/if}
           </p>
           <p class="mt-1 text-xs text-zinc-400">
-            {playlist.trackCount ?? playlist.tracks.length} tracks &middot; {playlistDuration(
-              playlist,
-            )}
+            {playlistSummary(playlist)}
           </p>
         </a>
         <button
