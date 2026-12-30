@@ -93,8 +93,11 @@
   }
 
   function closePreview() {
-    preview = undefined;
-    void invoke('catalogue_sync_cancel_preview').catch((failure) => { error = String(failure); });
+    void action(async () => {
+      preview = undefined;
+      // Native cancellation clears the pending preview for the whole app.
+      await invoke('catalogue_sync_cancel_preview');
+    });
   }
 
   function confirm() {

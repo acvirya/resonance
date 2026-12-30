@@ -135,3 +135,29 @@ test('reconnection with a hidden window triggers sync only after the daily inter
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(count).toBe(1);
 });
+
+test('waits for preview cancellation before allowing a second connection', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings/storage');
+  const connect = page.getByRole('button', { name: 'Connect Google Drive' });
+  await connect.click();
+  const preview = page.getByRole('dialog', { name: 'Review catalogue merge' });
+  await expect(preview).toBeVisible();
+  await page.evaluate(() => {
+    const app = window as any;
+    const api = app.__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = async (command: string, args: unknown) => {
+      if (command === 'catalogue_sync_cancel_preview') {
+        await new Promise<void>((resolve) => { app.finishCancellation = resolve; });
+      }
+      return invoke(command, args);
+    };
+  });
+  await preview.getByRole('button', { name: 'Cancel' }).click();
+  await expect(preview).toBeHidden();
+  await expect(connect).toBeDisabled();
+  await page.evaluate(() => (window as any).finishCancellation());
+  await connect.click();
+  await expect(preview).toBeVisible();
+});
