@@ -49,10 +49,27 @@ it('uses native minimize, maximize and close requests and surfaces window failur
   expect(desktop.error).toContain('Window unavailable');
 });
 
+it('keeps window controls active while retrying a failed media subscription', async () => {
+  vi.useFakeTimers();
+  vi.mocked(listen).mockRejectedValueOnce(new Error('Media unavailable'));
+  vi.mocked(invoke).mockResolvedValueOnce({ mini: true, shortcutErrors: [] });
+  const disconnect = await desktop.connect();
+  try {
+    expect(desktop.mini).toBe(true);
+    expect(desktop.error).toContain('Media unavailable');
+    expect(native.onResized).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(listen).toHaveBeenCalledTimes(2);
+  } finally {
+    disconnect();
+    vi.useRealTimers();
+  }
+});
+
 it('synchronizes OS resize state and releases native listeners on disconnect', async () => {
   vi.mocked(invoke).mockResolvedValueOnce({ mini: false, shortcutErrors: [] });
   const disconnect = await desktop.connect();
-  expect(desktop.maximized).toBe(true);
+  await vi.waitFor(() => expect(desktop.maximized).toBe(true));
   native.isMaximized.mockResolvedValueOnce(false);
   native.onResized.mock.calls.at(-1)![0]();
   await vi.waitFor(() => expect(desktop.maximized).toBe(false));
