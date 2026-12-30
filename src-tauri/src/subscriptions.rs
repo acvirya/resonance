@@ -363,11 +363,12 @@ fn news(
         .map_err(err)?;
     let limit = limit as usize;
     let has_more = rows.len() > limit;
+    let saved = catalogue.lookup_on(&tx, rows.iter().take(limit).map(|row| row.3.as_str()))?;
     let uploads = rows
         .into_iter()
-        .take(limit)
-        .map(|(json, channel_name, published_at, id)| {
-            let track = match catalogue.get_on(&tx, &id)? {
+        .zip(saved)
+        .map(|((json, channel_name, published_at, _), stored)| {
+            let track = match stored {
                 Some(track) => track,
                 None => serde_json::from_str(&json).map_err(err)?,
             };
@@ -534,6 +535,9 @@ mod tests {
             START + COOLDOWN,
         )
         .unwrap();
+        let mut saved = upload("aaaaaaaaaaa", START - DAY, 70.0).track;
+        saved.title = "My title".into();
+        cat.remember(saved, "add").unwrap();
         let reopened = Catalogue::new(dir.path()).unwrap();
         Subscriptions::install(&reopened).unwrap();
         let result = news(&reopened, 0, PAGE_SIZE, START + COOLDOWN).unwrap();
@@ -541,6 +545,7 @@ mod tests {
         assert_eq!(result.uploads.len(), 2);
         assert_eq!(result.uploads[0].track.title, "eeeeeeeeeee");
         assert_eq!(result.uploads[1].channel_name, "First");
+        assert_eq!(result.uploads[1].track.title, "My title");
         let first_page = news(&reopened, 0, 1, START + COOLDOWN).unwrap();
         assert!(first_page.has_more);
         assert_eq!(first_page.uploads.len(), 1);

@@ -736,9 +736,16 @@ impl Catalogue {
         &self,
         ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<Vec<Option<Track>>> {
+        self.lookup_on(&self.connect()?, ids)
+    }
+
+    pub(crate) fn lookup_on<'a>(
+        &self,
+        db: &Connection,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<Option<Track>>> {
         // Online results are zipped with these rows. Keep duplicates and missing IDs in place.
         let ids = ids.into_iter().collect::<Vec<_>>();
-        let db = self.connect()?;
         let mut statement = db
             .prepare(&format!(
                 "SELECT {TRACK_COLUMNS} FROM json_each(?1) requested
