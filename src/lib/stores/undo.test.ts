@@ -69,6 +69,27 @@ it('restores persisted preferences and playlist data, without recording playback
   expect(playlists.items).toEqual([]);
 });
 
+it('rechecks automatic downloads after native Undo even if a view fails to refresh', async () => {
+  const history = new UndoStore();
+  history.entries = [{ id: 'change', label: 'Remove from Collections', created: Date.now() }];
+  const catalogue = await import('$lib/services/catalogue');
+  const { downloads } = await import('$lib/downloads/downloads.svelte');
+  const initialize = vi.spyOn(downloads, 'initialize').mockResolvedValue();
+  const refresh = vi.spyOn(catalogue, 'refreshCatalogue').mockRejectedValue(new Error('Cache busy'));
+  const scan = vi.spyOn(downloads, 'refreshAutomaticMembership').mockResolvedValue();
+  vi.mocked(invoke).mockResolvedValueOnce({ membershipChanged: true });
+  try {
+    await history.undo();
+    expect(invoke).toHaveBeenCalledWith('undo_change', { id: 'change' });
+    expect(history.latest).toBeUndefined();
+    expect(scan).toHaveBeenCalledWith({ resumeInterrupted: false });
+  } finally {
+    initialize.mockRestore();
+    refresh.mockRestore();
+    scan.mockRestore();
+  }
+});
+
 it('keeps the newest native history and session changes when refreshes finish out of order', async () => {
   const history = new UndoStore();
   const native = { id: 'native', label: 'Remove from Collections', created: Date.now() };
