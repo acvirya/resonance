@@ -91,6 +91,11 @@ class ArtistCatalogue extends AppendResults<Track, ArtistTrackCursor, string> {
 }
 
 const catalogues = new Map<string, ArtistCatalogue>();
+
+export function cachedArtistCatalogues(): ArtistCatalogue[] {
+  return [...catalogues.values()];
+}
+
 export function artistCatalogue(id: string, source: ArtistSource, query: string): ArtistCatalogue {
   const key = JSON.stringify([id, source, query]);
   const existing = catalogues.get(key);

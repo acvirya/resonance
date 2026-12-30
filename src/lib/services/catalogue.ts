@@ -2,6 +2,8 @@ import { library } from '$lib/stores/library.svelte';
 import { playlists } from '$lib/stores/playlists.svelte';
 import { queue } from '$lib/playback/queue.svelte';
 import { online } from '$lib/stores/online.svelte';
+import { cachedArtistCatalogues } from '$lib/stores/artist-search.svelte';
+import { homeDiscovery } from '$lib/recommendation/home-discovery.svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
 import type { Track } from '$lib/types/music';
 import { cataloguePageSize, lookupCatalogue } from './catalogue-query';
@@ -18,7 +20,14 @@ export function replaceCatalogueTrack(track: Track): void {
   library.applyTrack(track);
   online.replaceTrack(track);
   playlists.replaceTrack(track);
-  queue.refreshTracks((item) => (item.id === track.id ? track : item));
+  refreshSessionTracks((item) => (item.id === track.id ? track : item));
+}
+
+function refreshSessionTracks(project: (track: Track) => Track): void {
+  queue.refreshTracks(project);
+  homeDiscovery.tracks = homeDiscovery.tracks.map(project);
+  for (const catalogue of cachedArtistCatalogues())
+    catalogue.results = catalogue.results.map(project);
 }
 
 const metadataReads = new Map<string, symbol>();
@@ -67,6 +76,8 @@ async function refreshTrackViews(changed: Track[] | undefined, reconcileDownload
       ...queue.sessionHistory,
       ...queue.radio.suggestions,
       ...online.results,
+      ...homeDiscovery.tracks,
+      ...cachedArtistCatalogues().flatMap((catalogue) => catalogue.results),
       ...(queue.currentTrack ? [queue.currentTrack] : []),
     ];
     const unique = [...new Map(visible.map((track) => [track.id, track])).values()];
@@ -85,7 +96,7 @@ async function refreshTrackViews(changed: Track[] | undefined, reconcileDownload
       : track;
   };
   library.recentTracks = library.recentTracks.map(replace);
-  queue.refreshTracks(replace);
+  refreshSessionTracks(replace);
   online.results = online.results.map(replace);
   // Intentional removal leaves a completed history entry, even after deleting its file.
   if (!reconcileDownloads) return;

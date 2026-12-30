@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { downloads } from '$lib/downloads/downloads.svelte';
 import { online } from '$lib/stores/online.svelte';
+import { artistCatalogue, cachedArtistCatalogues } from '$lib/stores/artist-search.svelte';
+import { homeDiscovery } from '$lib/recommendation/home-discovery.svelte';
 import { playlists } from '$lib/stores/playlists.svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
 import { library } from '$lib/stores/library.svelte';
@@ -10,6 +12,29 @@ import { refreshCatalogue, refreshMetadataTrack, replaceCatalogueTrack } from '.
 afterEach(() => {
   vi.restoreAllMocks();
   online.results = [];
+  homeDiscovery.tracks = [];
+  for (const catalogue of cachedArtistCatalogues()) catalogue.results = [];
+});
+
+it('refreshes artist and discovery results outside the library cache after a restore', async () => {
+  const song = { id: 'youtube:restore0001', youtubeId: 'restore0001', source: 'youtube' as const,
+    title: 'Song', duration: 5, inLibrary: false };
+  const removed = { ...song, id: 'youtube:restore0002', youtubeId: 'restore0002',
+    inLibrary: true, downloaded: true, filePath: 'old.opus' };
+  const artist = artistCatalogue('artist', 'youtube', '');
+  artist.results = [removed];
+  homeDiscovery.tracks = [song];
+  vi.spyOn(playlists, 'hydrate').mockResolvedValue();
+  vi.spyOn(preferences, 'refreshCacheStatus').mockResolvedValue();
+  vi.spyOn(downloads, 'reconcile').mockResolvedValue();
+  const restored = { ...song, inLibrary: true };
+  vi.mocked(invoke).mockResolvedValueOnce([restored]);
+  await refreshCatalogue();
+  expect(invoke).toHaveBeenCalledWith('library_tracks', {
+    ids: expect.arrayContaining([song.youtubeId, removed.youtubeId]),
+  });
+  expect(homeDiscovery.tracks).toMatchObject([restored]);
+  expect(artist.results).toMatchObject([{ downloaded: false, inLibrary: false, filePath: undefined }]);
 });
 
 it('does not roll back a newer catalogue mutation when a metadata read finishes', async () => {
