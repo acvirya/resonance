@@ -346,8 +346,7 @@ impl Catalogue {
     pub fn migrate_playlist(&self, playlist: Playlist, offset: usize) -> Result<()> {
         if playlist.id.is_empty()
             || playlist.id.len() > 200
-            || playlist.name.trim().is_empty()
-            || playlist.name.len() > 800
+            || !backup::valid_playlist_name(&playlist.name)
         {
             return Err("Invalid legacy playlist".into());
         }

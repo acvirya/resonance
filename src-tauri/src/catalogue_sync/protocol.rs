@@ -82,7 +82,10 @@ impl Field {
             ("track", "extraction") => self.value.is_null() || text(&self.value, 160),
             ("track", "favorite") | ("playlist", "pinned") => self.value.is_boolean(),
             ("track", "added") => self.value.as_i64().is_some_and(|n| n >= 0),
-            ("playlist", "name") => text(&self.value, 1024),
+            ("playlist", "name") => self
+                .value
+                .as_str()
+                .is_some_and(crate::catalogue::backup::valid_playlist_name),
             ("playlist", "cover") => crate::catalogue::backup::valid_cover(
                 (!self.value.is_null()).then_some(&self.value),
             ),
@@ -231,6 +234,14 @@ mod tests {
             seen,
             patches: vec![],
         }
+    }
+
+    #[test]
+    fn playlist_names_must_be_portable() {
+        let key = Entity::new("playlist", "p", "");
+        assert!(!Field::new(json!("  ")).valid_value(&key, "name"));
+        assert!(Field::new(json!("🎵".repeat(1024))).valid_value(&key, "name"));
+        assert!(!Field::new(json!("a".repeat(1025))).valid_value(&key, "name"));
     }
 
     #[test]

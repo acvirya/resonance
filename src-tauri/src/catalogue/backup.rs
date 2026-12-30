@@ -70,6 +70,11 @@ pub(crate) fn portable(track: Track) -> Result<Track> {
     });
     Ok(track)
 }
+// Preserve names accepted by older sync clients, including multi-byte characters.
+pub(crate) fn valid_playlist_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 1024
+}
+
 pub(crate) fn valid_cover(cover: Option<&serde_json::Value>) -> bool {
     cover.is_none_or(|v| {
         let icons = [
@@ -369,8 +374,7 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
         if p.id.is_empty()
             || p.id.len() > 200
             || !playlist_ids.insert(&p.id)
-            || p.name.trim().is_empty()
-            || p.name.len() > 800
+            || !valid_playlist_name(&p.name)
             || !valid_cover(p.cover.as_ref())
         {
             return Err("Invalid playlist in the backup".into());
@@ -430,6 +434,31 @@ pub async fn catalogue_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backup_round_trips_a_multibyte_playlist_at_the_sync_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Catalogue::new(&dir.path().join("source")).unwrap();
+        let target = Catalogue::new(&dir.path().join("target")).unwrap();
+        let name = "🎵".repeat(1024);
+        source
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO playlists(id,name,pinned) VALUES('p',?1,0)",
+                [&name],
+            )
+            .unwrap();
+        let path = dir.path().join("backup.json");
+        source.export_catalogue(&path).unwrap();
+        target.import_catalogue(&path).unwrap();
+        let restored: String = target
+            .connect()
+            .unwrap()
+            .query_row("SELECT name FROM playlists WHERE id='p'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(restored, name);
+    }
 
     #[test]
     fn an_oversized_export_preserves_the_previous_backup() {
