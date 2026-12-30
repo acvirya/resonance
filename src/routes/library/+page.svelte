@@ -70,8 +70,10 @@
         {#each libraryNavigation as link}
           <a href={link.href} class="row" aria-label={link.name}>
             <link.icon class="size-5 shrink-0 text-emerald-300" />
-            <span class="flex-1">{link.name}</span>
-            <span class="text-xs font-normal text-zinc-400">{summaries[link.href]}</span>
+            <span class="grow">
+              {link.name}
+              <small>{summaries[link.href]}</small>
+            </span>
             <ChevronRight class="size-4 shrink-0 text-zinc-500" />
           </a>
         {/each}
@@ -85,9 +87,17 @@
     display: flex;
     align-items: center;
     gap: 0.875rem;
-    padding: 1rem;
+    padding: 0.875rem 1rem;
     font-size: 0.9rem;
     font-weight: 500;
+  }
+  small {
+    display: block;
+    min-height: 1.17rem;
+    font-size: 0.78rem;
+    color: #a1a1aa;
+    margin-top: 0.15rem;
+    font-weight: 400;
   }
   .row:hover,
   .row:focus-visible {

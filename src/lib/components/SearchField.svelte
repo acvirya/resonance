@@ -23,7 +23,7 @@
 >
   <Search
     aria-hidden="true"
-    class="pointer-events-none absolute top-3.5 left-3.5 h-5 w-5 text-zinc-500 {compact ? 'hidden sm:block' : ''}"
+    class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-zinc-400 {compact ? 'hidden sm:block' : ''}"
   />
   <input
     bind:this={input}
