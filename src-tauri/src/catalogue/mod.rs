@@ -1012,42 +1012,56 @@ pub struct PlaylistSummary {
 }
 impl Catalogue {
     pub fn playlist_catalogue(&self) -> Result<Vec<PlaylistSummary>> {
-        Self::playlist_catalogue_on(&self.connect()?)
+        self.playlist_catalogue_on(&self.connect()?)
     }
 
-    fn playlist_catalogue_on(db: &Connection) -> Result<Vec<PlaylistSummary>> {
-        let mut statement=db.prepare("SELECT p.id,p.name,p.pinned,p.cover,count(t.youtube_id),COALESCE(sum(t.duration),0),
-          (SELECT t2.json FROM playlist_tracks r2 JOIN tracks t2 USING(youtube_id) WHERE r2.playlist_id=p.id AND json_extract(t2.json,'$.coverUrl') IS NOT NULL ORDER BY r2.position LIMIT 1)
-          FROM playlists p LEFT JOIN playlist_tracks r ON r.playlist_id=p.id LEFT JOIN tracks t USING(youtube_id) GROUP BY p.id ORDER BY p.rowid").map_err(err)?;
-        let rows = statement
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, bool>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, f64>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                ))
-            })
+    fn playlist_catalogue_on(&self, db: &Connection) -> Result<Vec<PlaylistSummary>> {
+        // Pick the same first occurrence as playlist_tracks_snapshot, including
+        // ties introduced by sync. Hydrate only that track, in the same read.
+        let mut statement = db
+            .prepare(&format!(
+                "WITH summaries AS (
+                    SELECT p.rowid AS seq,p.id,p.name,p.pinned,p.cover,
+                           count(t.youtube_id) AS size,coalesce(sum(t.duration),0) AS duration,
+                           (SELECT r2.youtube_id FROM playlist_tracks r2
+                            JOIN tracks t2 USING(youtube_id)
+                            LEFT JOIN assets a USING(youtube_id)
+                            WHERE r2.playlist_id=p.id AND (
+                                nullif(json_extract(t2.json,'$.coverUrl'),'') IS NOT NULL OR
+                                CASE WHEN json_valid(a.json) THEN
+                                    json_extract(a.json,'$.cover') IN ('cover.jpg','cover.png') END
+                            )
+                            ORDER BY r2.position,r2.youtube_id LIMIT 1) AS artwork_id
+                    FROM playlists p
+                    LEFT JOIN playlist_tracks r ON r.playlist_id=p.id
+                    LEFT JOIN tracks t USING(youtube_id)
+                    GROUP BY p.id
+                )
+                SELECT {TRACK_COLUMNS},s.id,s.name,s.pinned,s.cover,s.size,s.duration
+                FROM summaries s
+                LEFT JOIN tracks ON tracks.youtube_id=s.artwork_id
+                LEFT JOIN assets USING(youtube_id)
+                ORDER BY s.seq"
+            ))
             .map_err(err)?;
-        rows.map(|row| {
-            let (id, name, pinned, cover, track_count, total_duration, artwork) =
-                row.map_err(err)?;
-            Ok(PlaylistSummary {
-                id,
-                name,
-                pinned,
+        let mut rows = statement.query([]).map_err(err)?;
+        let mut summaries = Vec::new();
+        while let Some(row) = rows.next().map_err(err)? {
+            let cover: Option<String> = row.get(8).map_err(err)?;
+            summaries.push(PlaylistSummary {
+                id: row.get(5).map_err(err)?,
+                name: row.get(6).map_err(err)?,
+                pinned: row.get(7).map_err(err)?,
                 cover: backup::read_cover(cover.as_deref()),
                 tracks: vec![],
-                track_count,
-                total_duration,
-                artwork: artwork.and_then(|s| serde_json::from_str(&s).ok()),
-            })
-        })
-        .collect()
+                track_count: row.get(9).map_err(err)?,
+                total_duration: row.get(10).map_err(err)?,
+                artwork: self.read_track(row)?,
+            });
+        }
+        Ok(summaries)
     }
+
     pub fn playlist_mutate(
         &self,
         id: &str,
@@ -1110,7 +1124,7 @@ impl Catalogue {
             return Err("Playlist not found".into());
         }
         crate::history::finish(&tx)?;
-        let summary = Self::playlist_catalogue_on(&tx)?;
+        let summary = self.playlist_catalogue_on(&tx)?;
         tx.commit().map_err(err)?;
         Ok(summary)
     }

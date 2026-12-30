@@ -7,6 +7,49 @@ fn track(n: u8) -> Track {
     serde_json::from_value(serde_json::json!({"id":format!("youtube:abcdefghij{n}"),"youtubeId":format!("abcdefghij{n}"),"source":"youtube","title":format!("Song {n}"),"duration":30})).unwrap()
 }
 #[test]
+fn playlist_artwork_uses_local_assets_and_snapshot_order_for_tied_positions() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    db.playlist_mutate("p", "create", Some("Playlist".into()), None)
+        .unwrap();
+    let mut online = track(1);
+    online.cover_url = Some("https://i.ytimg.com/vi/abcdefghij1/default.jpg".into());
+    db.track_batch(vec![online, track(0)], "playlist-add", Some("p"))
+        .unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute("UPDATE playlist_tracks SET position=0", [])
+        .unwrap();
+    let artwork = || {
+        let playlists = serde_json::to_value(db.playlist_catalogue().unwrap()).unwrap();
+        playlists[0]["artwork"].clone()
+    };
+    assert_eq!(artwork()["youtubeId"], "abcdefghij1");
+
+    let audio = root.path().join("staging/source");
+    std::fs::write(&audio, b"immutable audio bytes").unwrap();
+    let id = "abcdefghij0";
+    db.storage()
+        .publish(
+            id,
+            &audio,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.storage().generation(id).unwrap().unwrap(),
+            Some(b"cover"),
+        )
+        .unwrap();
+    let first = &db.playlist_tracks_snapshot("p").unwrap()[0];
+    let selected = artwork();
+    assert_eq!(selected["youtubeId"], id);
+    assert_eq!(
+        selected["filePath"],
+        first.file_path.as_ref().unwrap().as_str()
+    );
+    assert_eq!(selected["downloaded"], true);
+}
+
+#[test]
 fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();
