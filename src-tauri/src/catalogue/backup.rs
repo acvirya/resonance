@@ -176,6 +176,7 @@ impl Catalogue {
             tracks,
             playlists,
         };
+        validate_backup(&backup)?;
         let parent = path
             .parent()
             .filter(|p| p.is_dir())
@@ -349,23 +350,39 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
         }
     }
     let mut backup: Backup = serde_json::from_value(document).map_err(err)?;
-    let mut ids = HashSet::new();
     for item in &mut backup.tracks {
+        // Reject invalid input before canonicalization drops paths and normalizes durations.
         if item.track.file_path.is_some()
-            || item.track.title.len() > 100_000
-            || item.added < 0
-            || item.favorite_added.is_some_and(|value| value < 0)
             || !item.track.duration.is_finite()
             || item.track.duration < 0.
         {
             return Err("Invalid metadata in the backup".into());
         }
         item.track = portable(item.track.clone())?;
+        item.edited = item.track.metadata_edit_state() == super::metadata::MetadataEditState::User;
+    }
+    validate_backup(&backup)?;
+    Ok((backup, digest))
+}
+
+fn validate_backup(backup: &Backup) -> Result<()> {
+    let mut ids = HashSet::new();
+    for item in &backup.tracks {
+        if item.track.title.len() > 100_000
+            || item.added < 0
+            || item.favorite_added.is_some_and(|value| value < 0)
+        {
+            return Err("Invalid metadata in the backup".into());
+        }
         if !crate::catalogue_sync::validate_track_metadata(&item.track) {
             return Err("Track metadata exceeds catalogue sync limits".into());
         }
-        item.edited = item.track.metadata_edit_state() == super::metadata::MetadataEditState::User;
-        if !ids.insert(item.track.youtube_id.clone().unwrap()) {
+        let id = item
+            .track
+            .youtube_id
+            .as_ref()
+            .ok_or("Missing backup track ID")?;
+        if !ids.insert(id) {
             return Err("The backup contains a duplicate track ID".into());
         }
     }
@@ -387,7 +404,7 @@ fn read_backup(path: &Path) -> Result<(Backup, String)> {
             return Err("The backup contains an invalid playlist track reference".into());
         }
     }
-    Ok((backup, digest))
+    Ok(())
 }
 
 #[tauri::command]
@@ -458,6 +475,26 @@ mod tests {
             .query_row("SELECT name FROM playlists WHERE id='p'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(restored, name);
+    }
+
+    #[test]
+    fn invalid_catalogue_keeps_the_last_restorable_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Catalogue::new(&dir.path().join("profile")).unwrap();
+        let path = dir.path().join("backup.json");
+        source.export_catalogue(&path).unwrap();
+        let previous = fs::read(&path).unwrap();
+        source
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO playlists(id,name,pinned) VALUES('p','  ',0)",
+                [],
+            )
+            .unwrap();
+        assert!(source.export_catalogue(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        assert!(source.preview_catalogue(&path).is_ok());
     }
 
     #[test]
