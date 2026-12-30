@@ -190,7 +190,7 @@ Radio YouTube Music mengisi Up Next dari lagu pembuka antrean lewat satu halaman
 
 Up Next hanya dikonsumsi otomatis ketika Playing Tracks habis sesuai urutan atau siklus shuffle dan repeat mati. Memilih saran langsung menambahkannya ke akhir Playing Tracks dengan `queueEntryId` baru dan memutarnya. Mode offline membatasi saran yang bisa diputar ke aset setempat. Saran menunggu disimpan selama sesi radio. Setelah dipindahkan, trek mengikuti mekanisme checkpoint antrean biasa. [Rujukan protokol radio ytmusicapi](https://github.com/sigma67/ytmusicapi/discussions/891)
 
-Command player diserialisasi dan memakai generation guard. Sumber baru disiapkan dengan volume nol sebelum sumber sebelumnya dihentikan; kegagalan persiapan mempertahankan playback lama. Stop membatalkan load tertunda. Seek tetap tersedia setelah queue selesai. Error memakai toast; persiapan audio memakai spinner tombol Play.
+Command player diserialisasi dan memakai generation guard. Sumber pengganti mulai diputar pada volume pengguna agar Chromium dapat memutar audio di latar belakang. Jika pergantian lagu atau playlist gagal, audio dan antrean sebelumnya tetap aktif. Toast menyediakan Retry untuk pergantian yang gagal dan juga Skip untuk lagu dalam antrean. Stop membatalkan load tertunda. Seek tetap tersedia setelah queue selesai. Spinner tombol Play menandai persiapan audio.
 
 Perubahan metadata katalog memperbarui setiap kemunculan lagu di antrean, lagu aktif, riwayat Previous, dan kandidat shuffle dengan mempertahankan `queueEntryId`. Jika pemeriksaan audio offline gagal, pemutar mempertahankan pilihan aktif sehingga pengguna bisa mencoba lagi.
 

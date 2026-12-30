@@ -248,20 +248,24 @@ export class QueueStore {
       toasts.show(`Skipped ${track.title}: ${failure.message}`, 'error');
       return;
     }
-    toasts.show(`${track.title}: ${failure.message}`, 'error', [
+    const message = `${track.title}: ${failure.message}`;
+    if (retryReplacement) {
+      toasts.show(message, 'error', [{ label: 'Retry', run: retryReplacement }], false);
+      return;
+    }
+    toasts.show(message, 'error', [
       {
         label: 'Retry',
         run: async () => {
           this.failedEntries.delete(track.queueEntryId!);
           this.unavailableSources.delete(trackIdentity(track));
-          if (retryReplacement) await retryReplacement();
-          else await this.playTrack(track, this.events.history.action('Retry playback'), 'retry');
+          await this.playTrack(track, this.events.history.action('Retry playback'), 'retry');
         },
       },
       {
         label: 'Skip',
         run: () =>
-          retryReplacement ? undefined : this.serialize(async () => {
+          this.serialize(async () => {
             const action = this.events.history.action('Skip unavailable track');
             this.events.skip(action, this.queueId, track, 'source_unavailable');
             if (!(await this.refreshOffline([track, ...this.radio.suggestions]))) return false;
@@ -784,7 +788,7 @@ export class QueueStore {
     }
     if (!loaded && generation === this.generation && player.error && this.pendingActions <= 1) {
       this.reportFailure(track, player.failure ?? player.error, replacement?.retry, automatic);
-      if (!automatic && player.isPlaying) await player.pause();
+      if (!replacement && !automatic && player.isPlaying) await player.pause();
     }
     if (!loaded || generation !== this.generation) return false;
     if (!switched) commit(previousSample);

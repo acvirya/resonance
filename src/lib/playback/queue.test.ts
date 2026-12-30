@@ -677,6 +677,8 @@ it.each(['track', 'playlist'] as const)('keeps the active queue when a replaceme
   expect(queue.queueId).toBe(queueId);
   expect(queue.currentTrack).toBe(original[0]);
   expect(player.stop).not.toHaveBeenCalled();
+  expect(player.pause).not.toHaveBeenCalled();
+  expect(toasts.items.at(-1)?.actions?.map(({ label }) => label)).toEqual(['Retry']);
   const retry = toasts.items.at(-1)?.actions?.find(({ label }) => label === 'Retry');
   expect(retry).toBeDefined();
   await retry?.run();
