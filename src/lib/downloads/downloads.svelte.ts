@@ -43,6 +43,7 @@ export class DownloadStore {
   private sources = new Map<string, Set<string>>();
   private automaticScope?: AutomaticDownloadMode;
   private automaticRevision = 0;
+  private checkingAutomatic = false;
   private automaticScan: Promise<void> = Promise.resolve();
   storagePaused = $state(false);
   private storageWaiting = new SvelteSet<string>();
@@ -540,7 +541,6 @@ export class DownloadStore {
     if (scope === this.automaticScope) return Promise.resolve();
     this.automaticScope = scope;
     if (!scope || scope === 'off') this.pruneAutomatic();
-    this.pump();
     return this.scanAutomatic();
   }
   refreshAutomaticMembership(options?: { resumeInterrupted?: boolean }): Promise<void> {
@@ -550,6 +550,8 @@ export class DownloadStore {
   scanAutomatic({ resumeInterrupted = true } = {}): Promise<void> {
     const scope = this.automaticScope;
     const revision = ++this.automaticRevision;
+    // Connectivity and cooldown timers can wake the queue during membership checks.
+    this.checkingAutomatic = true;
     const scan = this.automaticScan
       .catch(() => {})
       .then(async () => {
@@ -575,6 +577,9 @@ export class DownloadStore {
           return;
         }
         await this.persist();
+        if (revision !== this.automaticRevision) return;
+        this.checkingAutomatic = false;
+        this.pump();
         if (!scope || scope === 'off') return;
         let after: string | undefined;
         while (revision === this.automaticRevision && !this.storagePaused) {
@@ -593,7 +598,11 @@ export class DownloadStore {
         if (revision === this.automaticRevision) this.automaticRescan = this.storagePaused;
       })
       .catch((error) => {
-        if (revision === this.automaticRevision && this.deferAutomatic(error)) return;
+        if (revision === this.automaticRevision) {
+          this.checkingAutomatic = false;
+          if (this.deferAutomatic(error)) return;
+          this.pump();
+        }
         throw error;
       });
     this.automaticScan = scan;
@@ -973,18 +982,18 @@ export class DownloadStore {
       }
       return;
     }
+    const scope = !this.checkingAutomatic && this.automaticScope !== 'off'
+      ? this.automaticScope
+      : undefined;
     if (this.forbiddenJobId && connectivity.online) {
       const job = this.index.get(this.forbiddenJobId)!;
-      const scope =
-        job.automatic && this.automaticScope !== 'off' ? this.automaticScope : undefined;
       if ((!job.automatic || scope) && !this.blockedSources.has(job.track.youtubeId!)) {
-        this.beginTransfer(job, scope);
+        this.beginTransfer(job, job.automatic ? scope : undefined);
         return;
       }
     }
     this.pumpWaiting(this.waiting);
-    if (this.automaticScope && this.automaticScope !== 'off')
-      this.pumpWaiting(this.automaticWaiting, this.automaticScope);
+    if (scope) this.pumpWaiting(this.automaticWaiting, scope);
   }
   private pumpWaiting(waiting: Set<string>, scope?: AutomaticDownloadScope): void {
     if (this.running.size) return;
@@ -1207,6 +1216,7 @@ export class DownloadStore {
     if (jobs.length) this.rememberChange('Cancel all downloads', jobs);
     this.batchRevision++;
     this.automaticRevision++;
+    this.checkingAutomatic = false;
     this.automaticRescan = false;
     this.suspended = true;
     try {

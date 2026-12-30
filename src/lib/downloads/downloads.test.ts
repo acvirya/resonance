@@ -61,6 +61,44 @@ it('prunes obsolete jobs after undo without restarting restored transfers', asyn
   expect(store.getJob('restored').stage).toBe('interrupted');
 });
 
+it('checks pending automatic jobs before starting a transfer under a new policy', async () => {
+  const stale = { ...track, inLibrary: true, isFavorite: true };
+  const store = new DownloadStore();
+  store.jobs = [{
+    jobId: 'old', title: track.title, track: stale, stage: 'queued', percent: null, automatic: true,
+  }];
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'library_tracks') return [{ ...stale, isFavorite: false }];
+    return [];
+  });
+  const scan = store.configureAutomatic('favorites');
+  const disconnect = store.connectConnectivity();
+  try {
+    await scan;
+    expect(store.jobIds).toEqual([]);
+    expect(invoke).not.toHaveBeenCalledWith('download_track', expect.anything());
+  } finally {
+    disconnect();
+  }
+});
+
+it('wakes saved automatic jobs even when the candidate page is empty', async () => {
+  const favorite = { ...track, inLibrary: true, isFavorite: true };
+  const store = new DownloadStore({ read: async () => [], apply: vi.fn() });
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'library_tracks') return [favorite];
+    if (command === 'download_track') return { ...favorite, downloaded: true };
+    return [];
+  });
+  store.jobs = [{
+    jobId: 'saved', title: track.title, track: favorite, stage: 'queued', percent: null, automatic: true,
+  }];
+  await store.configureAutomatic('favorites');
+  await vi.waitFor(() => expect(store.getJob('saved').stage).toBe('completed'));
+});
+
 it('rechecks restored automatic jobs and uses fresh candidates over stale membership', async () => {
   const old = { ...track, inLibrary: true, isFavorite: true };
   const fresh = { ...old, id: 'youtube:12345678901', youtubeId: '12345678901' };
