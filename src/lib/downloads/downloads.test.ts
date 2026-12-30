@@ -676,6 +676,48 @@ it('preserves a job changed while reconciliation waits on the catalogue', async 
   await checking;
   expect(store.jobs).toEqual([restarted]);
 });
+it('undoes history and cancellation without rewinding unrelated transfers or later additions', async () => {
+  undo.entries = [];
+  const store = new DownloadStore();
+  const active = { jobId: 'active', title: track.title, track, stage: 'downloading', percent: 10 };
+  const failed = { ...active, jobId: 'failed', stage: 'failed' };
+  const queued = { ...active, jobId: 'queued', stage: 'queued' };
+  const added = { ...active, jobId: 'new', stage: 'waiting' };
+  const progressed = { ...active, percent: 80 };
+  store.jobs = [queued, failed, active];
+  store.clearHistory();
+  store.jobs = [queued, progressed, added];
+  await undo.undo();
+  expect(store.jobs).toEqual([queued, failed, progressed, added]);
+  await store.cancel('queued');
+  await undo.undo();
+  expect(store.getJob('queued').stage).toBe('interrupted');
+  expect(store.getJob('active')).toBe(progressed);
+  expect(store.getJob('new')).toBe(added);
+  expect(store.activeCount).toBe(2);
+});
+
+it('stops adding playlist chunks on undo and leaves the previous queue intact', async () => {
+  undo.entries = [];
+  const store = new DownloadStore();
+  const waiting = { jobId: 'old', title: track.title, track, stage: 'waiting', percent: null };
+  store.jobs = [waiting];
+  const songs = Array.from({ length: 250 }, (_, i) => ({
+    ...track, id: `youtube:${String(i).padStart(11, '0')}`, youtubeId: String(i).padStart(11, '0'),
+  }));
+  connectivity.online = false;
+  try {
+    const batch = store.startMany(songs);
+    expect(store.jobIds).toHaveLength(101);
+    await undo.undo();
+    await batch;
+    expect(store.jobs).toEqual([waiting]);
+    expect(store.activeCount).toBe(1);
+  } finally {
+    connectivity.online = true;
+  }
+});
+
 it('undoes clearing history and cancelling a recovered job without silently restarting transfers', async () => {
   undo.entries = [];
   const store = new DownloadStore();

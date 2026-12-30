@@ -24,6 +24,12 @@ import {
 
 const TRANSFER_GAP_MS = 5_000;
 
+interface DownloadChange {
+  undone: boolean;
+  // A missing previous value means this operation created the job.
+  previous: Map<string, DownloadJob | undefined>;
+}
+
 function isForbiddenResponse(message: string): boolean {
   return /\b(?:HTTP(?:\s+error)?|status(?:\s+code)?)[\s:]+403\b|\b403\s+Forbidden\b/i.test(message);
 }
@@ -248,18 +254,48 @@ export class DownloadStore {
   private restored = false;
   private persistence: Promise<void> = Promise.resolve();
   constructor(private repository?: DownloadRepository) {}
-  private rememberChange(label: string): void {
-    const saved = this.jobs;
+  private rememberChange(label: string, jobs: DownloadJob[] = [], order?: string[]): DownloadChange {
+    const change: DownloadChange = {
+      undone: false,
+      previous: new Map(jobs.map((job) => [job.jobId, job])),
+    };
     undo.record(label, async () => {
-      await this.cancelAll();
-      await Promise.all([...this.completions.values()].map((item) => item.promise));
-      // Queue recovery intentionally restarts transfers; it never reuses expiring URLs/partial bytes.
-      this.jobs = saved.map((job) =>
-        this.terminal(job) ? job : { ...job, stage: 'interrupted', percent: null },
-      );
-      await this.reconcile();
+      change.undone = true;
+      await this.restoreChange(change.previous, order);
       await this.persist();
     });
+    return change;
+  }
+  private async restoreChange(previous: DownloadChange['previous'], order?: string[]): Promise<void> {
+    const pending: Promise<void>[] = [];
+    for (const id of previous.keys()) {
+      const current = this.index.get(id);
+      if (!current || this.terminal(current)) continue;
+      const completion = this.completions.get(id);
+      if (completion) pending.push(completion.promise);
+      if (current.stage !== 'cancelling') this.cancelTransfer(current, pending);
+    }
+    if (pending.length) await Promise.all(pending);
+
+    const restored: DownloadJob[] = [];
+    const missing: string[] = [];
+    let removed = false;
+    for (const [id, job] of previous) {
+      if (!job) {
+        this.drop(id);
+        removed = true;
+        continue;
+      }
+      if (!this.index.has(id)) missing.push(id);
+      // Partial audio and expiring URLs cannot be reused after cancellation.
+      this.put(this.terminal(job) ? job : { ...job, stage: 'interrupted', percent: null });
+      if (job.stage === 'completed') restored.push(job);
+    }
+    if (order || missing.length || removed) {
+      const ids = new Set([...(order ?? []), ...this.order, ...missing]);
+      this.order = [...ids].filter((id) => this.index.has(id));
+    }
+    if (restored.length) await this.reconcileCompleted(restored);
   }
   initialize(): Promise<void> {
     if (this.initialization) return this.initialization;
@@ -304,8 +340,15 @@ export class DownloadStore {
       (job) => job.stage === 'completed' && (!updated || updated.has(job.track.id)),
     );
     if (!completed.length) return;
-    for (let offset = 0; offset < completed.length; offset += 200) {
-      const jobs = completed.slice(offset, offset + 200);
+    await this.reconcileCompleted(completed, updated);
+    await this.persist();
+  }
+  private async reconcileCompleted(
+    jobsToCheck: DownloadJob[],
+    updated?: ReadonlyMap<string, Track>,
+  ): Promise<void> {
+    for (let offset = 0; offset < jobsToCheck.length; offset += 200) {
+      const jobs = jobsToCheck.slice(offset, offset + 200);
       const saved = updated
         ? jobs.map((job) => library.snapshot(updated.get(job.track.id)!))
         : await library.hydrate(jobs.map((job) => job.track));
@@ -324,7 +367,6 @@ export class DownloadStore {
       }
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    await this.persist();
   }
   private persist(): Promise<void> {
     if (!this.repository) return Promise.resolve();
@@ -406,17 +448,22 @@ export class DownloadStore {
     if (this.repository) await this.initialize();
     this.pruneAutomatic();
     const jobs = this.jobs.filter((job) => job.stage === 'interrupted' && !job.storageBlocked);
-    if (jobs.length) this.rememberChange('Resume downloads');
-    await this.resumeJobs(jobs);
+    await this.resumeJobs(jobs, true);
   }
-  private async resumeJobs(jobs: DownloadJob[]): Promise<void> {
+  private async resumeJobs(jobs: DownloadJob[], record = false): Promise<void> {
+    let change: DownloadChange | undefined;
     const revision = this.batchRevision;
     for (let offset = 0; offset < jobs.length && revision === this.batchRevision; offset += 100) {
+      if (change?.undone) break;
       const batch: DownloadJob[] = [];
       for (const previous of jobs.slice(offset, offset + 100)) {
         const job = this.index.get(previous.jobId);
         if (!job || job.stage !== 'interrupted') continue;
         if (this.queueRetry(job, true, job.automatic)) batch.push(this.index.get(job.jobId)!);
+        if (record && this.index.get(job.jobId) !== job) {
+          change ??= this.rememberChange('Resume downloads');
+          change.previous.set(job.jobId, job);
+        }
       }
       await this.persistQueued(batch);
       this.pump();
@@ -645,7 +692,7 @@ export class DownloadStore {
     const batch: DownloadJob[] = [];
     const completion = this.enqueue(track, batch);
     if (batch.length) {
-      if (record) this.rememberChange('Add download');
+      if (record) this.rememberChange('Add download').previous.set(batch[0].jobId, undefined);
       this.append(batch);
     }
     if (this.repository) await this.persistQueued(batch);
@@ -749,11 +796,12 @@ export class DownloadStore {
   }
   async startMany(tracks: Track[], record = true, undoGroupId?: string): Promise<void> {
     if (this.repository) await this.initialize();
-    let recorded = false;
+    let change: DownloadChange | undefined;
     const revision = this.batchRevision;
     for (
       let offset = 0;
       offset < tracks.length &&
+      !change?.undone &&
       revision === this.batchRevision &&
       (!undoGroupId || !this.undoneGroups.has(undoGroupId));
       offset += 100
@@ -762,8 +810,10 @@ export class DownloadStore {
       for (const track of tracks.slice(offset, offset + 100))
         this.enqueue(track, batch, undoGroupId);
       if (batch.length) {
-        if (record && !recorded) this.rememberChange('Download playlist');
-        recorded = true;
+        if (record) {
+          change ??= this.rememberChange('Download playlist');
+          for (const job of batch) change.previous.set(job.jobId, undefined);
+        }
         this.append(batch);
       }
       if (this.repository) await this.persistQueued(batch);
@@ -778,7 +828,6 @@ export class DownloadStore {
       return;
     }
     if (job && ['failed', 'cancelled', 'interrupted'].includes(job.stage)) {
-      this.rememberChange('Retry download');
       void this.restart(job).catch((error) => toasts.show(error));
     }
   }
@@ -831,13 +880,16 @@ export class DownloadStore {
     if (this.repository) await this.initialize();
     if (this.index.get(job.jobId) !== job) return;
     const promise = this.queueRetry(job);
+    if (this.index.get(job.jobId) !== job) this.rememberChange('Retry download', [job]);
     if (this.repository) await this.persistQueued(promise ? [this.index.get(job.jobId)!] : []);
     this.pump();
     await promise;
   }
   clearHistory(): void {
     const isHistory = (job: DownloadJob) => this.terminal(job) && job.stage !== 'interrupted';
-    if (this.jobs.some(isHistory)) this.rememberChange('Clear download history');
+    const history = this.jobs.filter(isHistory);
+    if (!history.length) return;
+    this.rememberChange('Clear download history', history, this.order);
     this.jobs = this.jobs.filter((job) => !isHistory(job));
     void this.persist().catch((error) => toasts.show(error));
   }
@@ -1060,41 +1112,38 @@ export class DownloadStore {
       });
     }, 1000);
   }
-  async cancel(jobId: string, record = true): Promise<void> {
-    const job = this.index.get(jobId);
-    if (!job || (this.terminal(job) && job.stage !== 'interrupted')) return;
-    if (record) this.rememberChange('Cancel download');
-    this.cancelled.add(jobId);
+  private cancelTransfer(job: DownloadJob, pending: Promise<void>[]): void {
+    const { jobId } = job;
     if (!this.running.has(jobId)) {
       this.update(jobId, { stage: 'cancelled', storageBlocked: undefined });
       this.releaseJob(job);
-      this.cancelled.delete(jobId);
-      await this.persist().catch((error) => toasts.show(error));
       return;
     }
+    this.cancelled.add(jobId);
     this.update(jobId, { stage: 'cancelling' });
-    if (!this.started.has(jobId)) return;
-    await this.sendCancel(jobId);
+    if (this.started.has(jobId)) pending.push(this.sendCancel(jobId));
+  }
+  async cancel(jobId: string, record = true): Promise<void> {
+    const job = this.index.get(jobId);
+    if (!job || (this.terminal(job) && job.stage !== 'interrupted')) return;
+    if (record) this.rememberChange('Cancel download', [job]);
+    const pending: Promise<void>[] = [];
+    this.cancelTransfer(job, pending);
+    if (this.running.has(jobId)) await Promise.all(pending);
+    else await this.persist().catch((error) => toasts.show(error));
   }
   async cancelAll(): Promise<void> {
-    if (this.canCancel) this.rememberChange('Cancel all downloads');
+    const jobs = this.jobs.filter((job) =>
+      !this.terminal(job) || (job.stage === 'interrupted' && job.storageBlocked),
+    );
+    if (jobs.length) this.rememberChange('Cancel all downloads', jobs);
     this.batchRevision++;
     this.automaticRevision++;
     this.automaticRescan = false;
     this.suspended = true;
     try {
       const cancellations: Promise<void>[] = [];
-      // Publish one list update, even when thousands of waiting jobs are cancelled.
-      this.jobs = this.jobs.map((job) => {
-        if (this.terminal(job) && !(job.stage === 'interrupted' && job.storageBlocked)) return job;
-        if (this.running.has(job.jobId)) {
-          this.cancelled.add(job.jobId);
-          if (this.started.has(job.jobId)) cancellations.push(this.sendCancel(job.jobId));
-          return { ...job, stage: 'cancelling' };
-        }
-        this.releaseJob(job);
-        return { ...job, stage: 'cancelled', storageBlocked: undefined };
-      });
+      for (const job of jobs) this.cancelTransfer(job, cancellations);
       await Promise.all(cancellations);
       await this.persist().catch((error) => toasts.show(error));
     } finally {
