@@ -12,16 +12,27 @@ const lifetime = 24 * 60 * 60 * 1000;
 export class UndoStore {
   entries = $state.raw<Change[]>([]);
   busy = $state(false);
+  private invokingInverse = false;
   private refreshRevision = 0;
   get latest(): Change | undefined {
     return this.entries.find((entry) => entry.created >= Date.now() - lifetime);
   }
   record(label: string, action: Change['undo']): void {
-    if (this.busy) return;
+    if (this.invokingInverse) return;
     this.entries = [
       { id: crypto.randomUUID(), label, created: Date.now(), undo: action },
       ...this.entries,
     ].slice(0, 50);
+  }
+  private runInverse(action: NonNullable<Change['undo']>) {
+    // Suppress recursive commands on this call stack. User input can resume
+    // while the returned promise, native writes or view refreshes are pending.
+    this.invokingInverse = true;
+    try {
+      return action();
+    } finally {
+      this.invokingInverse = false;
+    }
   }
   async refresh(): Promise<void> {
     if (!isTauri()) return;
@@ -44,7 +55,7 @@ export class UndoStore {
     this.busy = true;
     try {
       let membershipChanged = false;
-      if (change.undo) await change.undo();
+      if (change.undo) await this.runInverse(change.undo);
       else {
         const { downloads } = await import('$lib/downloads/downloads.svelte');
         const effects = await downloads.undoSelection(change.id, () =>

@@ -11,7 +11,7 @@ beforeEach(() => {
   localStorage.clear();
   undo.entries = [];
 });
-it('undoes commands in reverse order, excludes new history during undo, and serializes clicks', async () => {
+it('undoes commands in reverse order, excludes recursive commands, and serializes clicks', async () => {
   const history = new UndoStore();
   const calls: string[] = [];
   let release!: () => void;
@@ -34,6 +34,23 @@ it('undoes commands in reverse order, excludes new history during undo, and seri
   expect(calls).toEqual(['second', 'first']);
   expect(history.latest).toBeUndefined();
 });
+it('keeps a new user command while the previous inverse is awaiting I/O', async () => {
+  const history = new UndoStore();
+  const pending = Promise.withResolvers<void>();
+  const restore = vi.fn();
+  history.record('Async change', () => pending.promise);
+  const undoing = history.undo();
+  history.record('Change settings', restore);
+  await history.undo();
+  expect(restore).not.toHaveBeenCalled();
+  pending.resolve();
+  await undoing;
+  expect(history.latest?.label).toBe('Change settings');
+  await history.undo();
+  expect(restore).toHaveBeenCalledOnce();
+  expect(history.latest).toBeUndefined();
+});
+
 it('retains a failed command for retry and bounds steps and age', async () => {
   const history = new UndoStore();
   for (let i = 0; i < 60; i++) history.record(String(i), () => {});
