@@ -162,6 +162,7 @@
     auditId = jobId;
     auditProgress = null;
     let unlisten: (() => void) | undefined;
+    let repairStarted = false;
     try {
       unlisten = await listen<{ jobId: string; progress: NonNullable<typeof auditProgress> }>(
         'catalogue-audit-progress',
@@ -174,17 +175,21 @@
         },
       );
       if (cancellingAudit) return;
+      audit = null;
+      repairStarted = repair;
       audit = await invoke('catalogue_audit', { repair, jobId });
-      if (repair) {
-        await undo.refresh();
-        await refreshCatalogue();
-      }
     } catch (error) {
       toasts.show(error);
     } finally {
       unlisten?.();
       auditId = null;
       cancellingAudit = false;
+      // Repair commits independently undoable batches, even if a later batch fails.
+      if (repairStarted) {
+        await Promise.all([undo.refresh(), refreshCatalogue()]).catch((error) =>
+          toasts.show(`Could not refresh the catalogue after storage repair: ${String(error)}`),
+        );
+      }
       catalogueBusy = false;
     }
   }

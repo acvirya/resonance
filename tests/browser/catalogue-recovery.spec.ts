@@ -97,6 +97,34 @@ for (const width of [320, 375, 768, 1024, 1920]) {
   });
 }
 
+test('reloads the catalogue and Undo after a partially committed repair fails', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/settings/storage');
+  await page.locator('#integrity summary').click();
+  const storage = page.getByRole('region', { name: 'Storage consistency' });
+  const check = storage.getByRole('button', { name: 'Check storage', exact: true });
+  await check.click();
+  await expect(storage.getByText(/Storage check complete/)).toBeVisible();
+  await page.evaluate(() => {
+    const app = window as any;
+    const invoke = app.__TAURI_INTERNALS__.invoke;
+    app.__TAURI_INTERNALS__.invoke = (command: string, args: { repair?: boolean }) => {
+      if (command === 'catalogue_audit' && args.repair) {
+        app.__calls.length = 0;
+        return Promise.reject('Repair interrupted');
+      }
+      return invoke(command, args);
+    };
+  });
+  await storage.getByRole('button', { name: 'Repair storage' }).click();
+  await expect(page.getByText('Repair interrupted', { exact: true })).toBeVisible();
+  await expect(check).toBeEnabled();
+  await expect(storage.getByText(/Storage check complete/)).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__calls.map(
+    ({ command }: { command: string }) => command,
+  ))).toEqual(expect.arrayContaining(['undo_history', 'playlist_catalogue']));
+});
+
 test('cancelling while the audit listener connects prevents the native job', async ({ page }) => {
   await installTauriFixture(page);
   await page.goto('/settings/storage');
