@@ -846,9 +846,15 @@ export class QueueStore {
     player.cancelPendingResume();
     return this.serialize(async () => {
       // A previous navigation or an edit may have replaced this occurrence.
-      const track = this.queue.find((item) => item.queueEntryId === entryId);
+      const offlineRemoval = skipReason === 'queue_removed' && !connectivity.online;
+      if (offlineRemoval && !(await this.refreshOffline())) return false;
+      const index = this.queue.findIndex((item) => item.queueEntryId === entryId);
+      if (index < 0) return false;
+      const track = offlineRemoval
+        ? this.firstAllowed(this.queue.slice(index).filter(isPlayable), action)
+        : this.queue[index];
       if (!track) return false;
-      this.failedEntries.delete(entryId);
+      this.failedEntries.delete(track.queueEntryId!);
       this.unavailableSources.delete(trackIdentity(track));
       const loaded = await this.loadAndCommit(track, action, trigger, true, 0, skipReason);
       if (!loaded && skipReason === 'queue_removed' && player.error && this.pendingActions <= 1) {

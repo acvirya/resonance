@@ -262,6 +262,21 @@ it('undoes duplicate removal, clear and reorder with stable IDs, while play/next
   expect(player.restorePosition).toHaveBeenCalled();
 });
 
+it('skips online-only successors when the active track is removed offline', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(queue.queue[0]);
+  const [current, , last] = queue.queue;
+  connectivity.online = false;
+  mockRecommendationAvailability([last.youtubeId]);
+  vi.mocked(player.loadTrack).mockClear();
+
+  queue.removeFromQueue(current.queueEntryId!);
+  await vi.waitFor(() => expect(queue.isNavigating).toBe(false));
+  expect(queue.currentTrack).toBe(last);
+  expect(player.loadTrack).toHaveBeenCalledTimes(1);
+});
+
 it('stops the removed current track even when the next source cannot start', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks.slice(0, 2));
