@@ -435,6 +435,38 @@ test('refreshing subscription news keeps all loaded pages in the latest order', 
   await expect(items.last()).toContainText('Subscription upload 47');
 });
 
+test('Explore waits for an in-flight subscription and lets the user retry a failed read', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/explore/artist/UC1234567890123456789012?source=music');
+  await expect(page.getByRole('button', { name: 'Subscribe', exact: true })).toBeEnabled();
+  await page.evaluate(() => {
+    const { __TAURI_INTERNALS__: api } = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<unknown> };
+    };
+    const invoke = api.invoke.bind(api);
+    const gate = Promise.withResolvers<void>();
+    Object.assign(window, { finishSubscription: gate.resolve });
+    let failOnce = true;
+    api.invoke = async (command, args) => {
+      if (command === 'subscription_set') await gate.promise;
+      if (command === 'subscription_channels' && failOnce) {
+        failOnce = false;
+        throw new Error('Catalogue busy');
+      }
+      return invoke(command, args);
+    };
+  });
+  await page.getByRole('button', { name: 'Subscribe', exact: true }).click();
+  await page.getByRole('link', { name: 'Back to artists' }).click();
+  await expect(page.getByRole('searchbox', { name: 'Search online' })).toBeVisible();
+  const retry = page.getByRole('button', { name: 'Retry subscriptions' });
+  await expect(retry).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { finishSubscription(): void }).finishSubscription());
+  await retry.click();
+  await expect(page.getByRole('link', { name: /Fixture Artist.*Subscribed/ })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+});
+
 test('Explore restores recent searches and subscriptions without fetching results on launch', async ({ page }) => {
   await installTauriFixture(page);
   await page.addInitScript(() => {

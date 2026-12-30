@@ -8,7 +8,8 @@
   import SearchField from '$lib/components/SearchField.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import ArtistResults from './ArtistResults.svelte';
-  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { isTauri } from '@tauri-apps/api/core';
+  import { subscribedChannels } from '$lib/subscriptions/subscriptions';
   import type { OnlineArtist } from '$lib/stores/artist-search.svelte';
   import { History, LoaderCircle, Search, X } from 'lucide-svelte';
   import LoadMore from '$lib/components/LoadMore.svelte';
@@ -36,18 +37,25 @@
   let history = $state<string[]>([]);
   let channels = $state<OnlineArtist[]>([]);
   const subscribed = $derived(new Set(channels.map(channel => channel.id)));
+  let subscriptionsFailed = $state(false);
+
+  async function loadSubscriptions() {
+    subscriptionsFailed = false;
+    try {
+      const items = await subscribedChannels();
+      channels = items.map(({ channelId: id, name }) => ({
+        id, name, avatarUrl: artistSearch.results.find(item => item.id === id)?.avatarUrl ?? null, source: 'youtube',
+      }));
+    } catch {
+      subscriptionsFailed = true;
+    }
+  }
   onMount(() => {
     try {
       const data = JSON.parse(localStorage.getItem(historyKey) ?? '[]');
       history = recentSearches(data);
     } catch { /* Storage may be unavailable. */ }
-    if (isTauri()) {
-      void invoke<{ channelId: string; name: string }[]>('subscription_channels').then(items => {
-        channels = items.map(({ channelId: id, name }) => ({
-          id, name, avatarUrl: artistSearch.results.find(item => item.id === id)?.avatarUrl ?? null, source: 'youtube',
-        }));
-      }).catch(() => {});
-    }
+    if (isTauri()) void loadSubscriptions();
   });
 
   function saveHistory(items: string[]) {
@@ -153,6 +161,12 @@
     </p>
   </PageHeader>
   <div id="explore-results" role="tabpanel" aria-labelledby={`explore-tab-${tab}`} tabindex="0">
+    {#if subscriptionsFailed && (!submitted.search || tab === 'artists')}
+      <div class="mb-3 flex flex-wrap items-center gap-3 text-sm" role="status">
+        Could not load subscriptions.
+        <button class="button-secondary" onclick={loadSubscriptions}>Retry subscriptions</button>
+      </div>
+    {/if}
     {#if !submitted.search}
       {#if history.length}
         <section class="mb-6">
