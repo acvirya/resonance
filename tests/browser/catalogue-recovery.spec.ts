@@ -12,6 +12,32 @@ test('diagnostics can be exported from settings', async ({ page }) => {
   );
 });
 
+test('keeps the selected backup and other catalogue actions locked while reading a preview', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/settings/storage');
+  await page.locator('#backup summary').click();
+  await page.evaluate(() => {
+    const app = window as any;
+    const invoke = app.__TAURI_INTERNALS__.invoke;
+    app.__TAURI_INTERNALS__.invoke = async (command: string, args: unknown) => {
+      if (command === 'catalogue_preview')
+        await new Promise<void>((resolve) => { app.finishPreview = resolve; });
+      return invoke(command, args);
+    };
+  });
+  const section = page.getByRole('region', { name: 'Catalogue backup and recovery' });
+  const picker = section.getByRole('button', { name: 'Automatic backup' });
+  await picker.click();
+  await page.getByRole('option', { name: /daily/ }).click();
+  const preview = section.getByRole('button', { name: 'Preview restore' });
+  await preview.click();
+  await expect(preview).toBeDisabled();
+  await expect(picker).toBeDisabled();
+  await expect(section.getByRole('button', { name: 'Import catalogue' })).toBeDisabled();
+  await page.evaluate(() => (window as any).finishPreview());
+  await expect(page.getByRole('dialog', { name: 'Restore catalogue' })).toBeVisible();
+});
+
 test('automatic backup restore requires a preview and explicit confirmation', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 640 });
   await installTauriFixture(page);

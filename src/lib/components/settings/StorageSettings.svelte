@@ -61,7 +61,9 @@
   let selectedBackup = $state('');
   async function loadBackups() {
     try {
-      localBackups = await invoke('catalogue_backups');
+      const backups = await invoke<typeof localBackups>('catalogue_backups');
+      localBackups = backups.filter((backup) => backup.name.endsWith('.json'));
+      if (!localBackups.some((backup) => backup.path === selectedBackup)) selectedBackup = '';
     } catch (error) {
       toasts.show(error);
     }
@@ -101,10 +103,14 @@
       catalogueBusy = false;
     }
   }
-  async function backup(action: 'export' | 'import') {
-    if (catalogueBusy) return;
+  async function backup(action: 'export' | 'import' | 'preview') {
+    if (catalogueBusy || restore) return;
     catalogueBusy = true;
     try {
+      if (action === 'preview') {
+        if (selectedBackup) await previewRestore(selectedBackup);
+        return;
+      }
       const filters = [{ name: 'Resonance catalogue', extensions: ['json'] }];
       const path =
         action === 'export'
@@ -296,16 +302,15 @@
         <SelectField
           {id} {descriptionId}
           label="Automatic backup"
+          disabled={catalogueBusy}
           value={selectedBackup}
           onchange={(value) => (selectedBackup = value)}
           options={[
             { value: '', label: 'Choose a backup' },
-            ...localBackups
-              .filter((b) => b.name.endsWith('.json'))
-              .map((b) => ({
-                value: b.path,
-                label: `${new Date(b.created * 1000).toLocaleString('en-US')} · ${b.kind}`,
-              })),
+            ...localBackups.map((b) => ({
+              value: b.path,
+              label: `${new Date(b.created * 1000).toLocaleString('en-US')} · ${b.kind}`,
+            })),
           ]}
         />
       {/snippet}
@@ -313,7 +318,7 @@
     <button
       class="button-secondary"
       disabled={!selectedBackup || catalogueBusy}
-      onclick={() => void previewRestore(selectedBackup).catch((error) => toasts.show(error))}
+      onclick={() => void backup('preview')}
       >Preview restore</button
     >
   {/if}
