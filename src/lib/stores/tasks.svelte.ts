@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { recordError } from '$lib/services/error-log';
+import { subscribeWithRetry } from '$lib/services/subscribe-with-retry';
 
 export interface Task {
   parentId: number | null;
@@ -37,7 +38,6 @@ export class TaskStore {
     let disposed = false;
     let pending = false;
     let requested = 0;
-    let stop: (() => void) | undefined;
 
     const refresh = async (revision: number) => {
       requested = Math.max(requested, revision);
@@ -56,15 +56,14 @@ export class TaskStore {
       if (requested > target) void refresh(requested);
     };
 
-    void listen<number>('tasks-changed', event => void refresh(event.payload)).then(unlisten => {
-      if (disposed) return unlisten();
-      stop = unlisten;
-      void refresh(0);
-    }).catch(error => recordError('Task status', error));
+    const stop = subscribeWithRetry(
+      () => listen<number>('tasks-changed', event => void refresh(event.payload)),
+      { onReady: () => void refresh(0), onError: error => recordError('Task status', error) },
+    );
 
     return () => {
       disposed = true;
-      stop?.();
+      stop();
       this.snapshot = { revision: -1, active: [] };
     };
   }

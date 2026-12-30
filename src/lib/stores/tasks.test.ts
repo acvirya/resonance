@@ -46,6 +46,22 @@ it('processes changes received during a failed read without polling a stale snap
   stop();
 });
 
+it('reads the current snapshot once a failed subscription recovers', async () => {
+  vi.useFakeTimers();
+  vi.mocked(listen).mockRejectedValueOnce(new Error('Not ready')).mockResolvedValueOnce(vi.fn());
+  vi.mocked(invoke).mockResolvedValueOnce({ revision: 9, active: [] });
+  const store = new TaskStore();
+  const stop = store.connect();
+  try {
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.revision).toBe(9);
+    expect(invoke).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
 it('shows a paused transfer until the same task resumes', async () => {
   vi.mocked(listen).mockResolvedValueOnce(vi.fn());
   const task = { id: 1, kind: 'youtube.download', state: 'waiting', reason: 'higher_priority' };
