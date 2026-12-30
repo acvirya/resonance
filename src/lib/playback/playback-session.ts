@@ -27,6 +27,7 @@ interface QueueRevision {
 
 export interface SavedQueue extends QueueRevision {
   tracks: Track[];
+  needsRebuild?: boolean;
 }
 
 export interface PlaybackSnapshot extends SavedQueue {
@@ -202,7 +203,9 @@ export async function savePlaybackQueue(
   latestCheckpoint: () => PlaybackCheckpoint,
   previous?: SavedQueue | null,
 ): Promise<SavedQueue> {
-  const changed = previous ? changedPlaybackChunks(previous.tracks, tracks) : null;
+  const changed = previous && !previous.needsRebuild
+    ? changedPlaybackChunks(previous.tracks, tracks)
+    : null;
   if (previous && changed?.length === 0) return { ...previous, tracks };
   const db = await open();
   const revision = crypto.randomUUID();
@@ -270,15 +273,22 @@ export async function readPlaybackSnapshot(): Promise<PlaybackSnapshot | null> {
     if (request.result === undefined) return null;
     if (!revision || result.length !== chunkCount) throw new Error('Invalid playback snapshot');
     const tracks: Track[] = [];
-    for (const chunk of result) {
+    let needsRebuild = false;
+    for (const [index, chunk] of result.entries()) {
       if (!chunk) throw new Error('Missing playback queue chunk');
+      const start = tracks.length;
       for (const value of chunk) {
         const track = persistedTrack(value);
         if (track) tracks.push(track);
       }
+      // A partial recovery can shift every subsequent chunk boundary. The next
+      // edit must replace the snapshot in one transaction, never patch those offsets.
+      const count = tracks.length - start;
+      if (count !== chunk.length || !count || count > CHUNK_SIZE ||
+          (index < chunkCount - 1 && count !== CHUNK_SIZE)) needsRebuild = true;
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    return { tracks, revision, metadataRevision, checkpoint };
+    return { tracks, revision, metadataRevision, checkpoint, needsRebuild };
   } finally {
     db.close();
   }

@@ -366,6 +366,38 @@ test('concurrent full queue saves publish a complete revision', async ({ page })
   expect(complete).toBe(true);
 });
 
+test('rebuilds shifted queue chunks before applying metadata edits', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 0 });
+  await page.goto('/');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('resonance.v1.playback')))
+    .toContain('queueRevision');
+  const result = await page.evaluate(async () => {
+    const path = '/src/lib/playback/playback-session.ts';
+    const { savePlaybackQueue, readPlaybackSnapshot } = await import(/* @vite-ignore */ path);
+    const tracks = Array.from({ length: 202 }, (_, index) => ({
+      id: 'youtube:abcdefghijk', source: 'youtube', youtubeId: 'abcdefghijk',
+      title: index === 1 ? null : 'Original', duration: 60, queueEntryId: String(index),
+    }));
+    const checkpoint = () => ({
+      currentTrack: tracks[0], currentTime: 0, history: [], wasPlaying: false,
+      isShuffled: false, repeatMode: 'off', volume: 35,
+    });
+    // Emulate an old session where the first chunk contains only 199 valid entries.
+    await savePlaybackQueue(tracks, checkpoint);
+    const recovered = await readPlaybackSnapshot();
+    const edited = [...recovered.tracks];
+    edited[0] = { ...edited[0], title: 'Edited' };
+    await savePlaybackQueue(edited, checkpoint, recovered);
+    const { tracks: saved } = await readPlaybackSnapshot();
+    return {
+      count: saved.length,
+      title: saved[0].title,
+      tail: saved.slice(-3).map((track: { queueEntryId: string }) => track.queueEntryId),
+    };
+  });
+  expect(result).toEqual({ count: 201, title: 'Edited', tail: ['199', '200', '201'] });
+});
+
 test('commits only affected chunks and recovers the old snapshot after an aborted metadata write', async ({
   page,
 }) => {
