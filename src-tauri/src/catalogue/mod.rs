@@ -739,6 +739,15 @@ impl Catalogue {
         self.lookup_on(&self.connect()?, ids)
     }
 
+    /// Resolve a ranked list while dropping missing tracks without changing its order.
+    pub(crate) fn existing_tracks_on<'a>(
+        &self,
+        db: &Connection,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<Track>> {
+        Ok(self.lookup_on(db, ids)?.into_iter().flatten().collect())
+    }
+
     pub(crate) fn lookup_on<'a>(
         &self,
         db: &Connection,
@@ -746,8 +755,11 @@ impl Catalogue {
     ) -> Result<Vec<Option<Track>>> {
         // Online results are zipped with these rows. Keep duplicates and missing IDs in place.
         let ids = ids.into_iter().collect::<Vec<_>>();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut statement = db
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "SELECT {TRACK_COLUMNS} FROM json_each(?1) requested
              LEFT JOIN tracks ON tracks.youtube_id=requested.value
              LEFT JOIN assets ON assets.youtube_id=tracks.youtube_id
@@ -1125,13 +1137,24 @@ fn batch_lookup_keeps_input_order_duplicates_and_missing_tracks() {
         .unwrap();
         catalogue.remember(track, "add").unwrap();
     }
-    let found = catalogue.lookup([ids[1], ids[2], ids[0], ids[1]]).unwrap();
+    let requested = [ids[1], ids[2], ids[0], ids[1]];
+    let found = catalogue.lookup(requested).unwrap();
     let sources = found
         .iter()
         .map(|item| item.as_ref().and_then(|t| t.youtube_id.as_deref()))
         .collect::<Vec<_>>();
     assert_eq!(sources, [Some(ids[1]), None, Some(ids[0]), Some(ids[1])]);
     assert!(catalogue.lookup([]).unwrap().is_empty());
+    let existing = catalogue
+        .existing_tracks_on(&catalogue.connect().unwrap(), requested)
+        .unwrap();
+    assert_eq!(
+        existing
+            .iter()
+            .map(|track| track.title.as_str())
+            .collect::<Vec<_>>(),
+        [ids[1], ids[0], ids[1]]
+    );
 }
 
 #[cfg(test)]

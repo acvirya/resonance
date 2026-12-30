@@ -305,12 +305,13 @@ fn rank_snapshot(
             .then(a.distance.total_cmp(&b.distance))
             .then(a.id.cmp(&b.id))
     });
-    let mut tracks = Vec::new();
-    for entry in ranked.into_iter().take(RESULTS_LIMIT) {
-        if let Some(track) = cat.get_on(db, &entry.id)? {
-            tracks.push(track);
-        }
-    }
+    let tracks = cat.existing_tracks_on(
+        db,
+        ranked
+            .iter()
+            .take(RESULTS_LIMIT)
+            .map(|entry| entry.id.as_str()),
+    )?;
     if tracks.is_empty() {
         return Ok(LocalResponse::empty(if online {
             "noCandidates"

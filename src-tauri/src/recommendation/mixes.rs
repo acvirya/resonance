@@ -67,13 +67,9 @@ fn playable_mix_tracks(
         return Ok(Vec::new());
     }
     let eligible = filter_candidates(&snapshot, ids, timestamp)?;
-    let mut tracks = Vec::new();
-    for id in eligible {
-        if let Some(track) = cat.get_on(&snapshot, &id)?
-            && (online || track.file_path.is_some())
-        {
-            tracks.push(track);
-        }
+    let mut tracks = cat.existing_tracks_on(&snapshot, eligible.iter().map(String::as_str))?;
+    if !online {
+        tracks.retain(|track| track.file_path.is_some());
     }
     Ok(tracks)
 }
@@ -450,19 +446,14 @@ fn mixes(cat: &Catalogue, online: bool, timestamp: i64) -> Result<Vec<Mix>> {
         } else {
             Some(format!("{} Mix", supported.join(" ")))
         };
-        let mut tracks = Vec::new();
-        for candidate in chosen {
-            if let Some(track) = cat.get_on(&snapshot, &candidate.id)? {
-                tracks.push(track);
-            }
-        }
-        let anchors = selected[index]
-            .iter()
-            .map(|anchor| cat.get_on(&snapshot, &anchor.audio.id))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect();
+        let tracks =
+            cat.existing_tracks_on(&snapshot, chosen.iter().map(|item| item.id.as_str()))?;
+        let anchors = cat.existing_tracks_on(
+            &snapshot,
+            selected[index]
+                .iter()
+                .map(|anchor| anchor.audio.id.as_str()),
+        )?;
         output.push(Mix {
             id,
             theme,

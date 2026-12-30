@@ -1,7 +1,6 @@
 //! Bounded reads for Home. Each request owns its read snapshot.
 use super::{Catalogue, Result, Track, err, now};
 use crate::event_log::home as history;
-use rusqlite::Connection;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -41,11 +40,8 @@ fn catalogue_snapshot(cat: &Catalogue) -> Result<HomeCatalogue> {
         let ids = query
             .query_map([], |r| r.get::<_, String>(0))
             .map_err(err)?;
-        load_tracks(
-            cat,
-            &snapshot,
-            ids.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?,
-        )
+        let ids = ids.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        cat.existing_tracks_on(&snapshot, ids.iter().map(String::as_str))
     };
     Ok(HomeCatalogue {
         recent: tracks(
@@ -90,20 +86,20 @@ fn listening_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeList
     if !crate::event_log::projection_verified(&snapshot)? {
         return Ok(None);
     }
-    let on_repeat = load_tracks(
-        cat,
-        &snapshot,
-        history::repeat_tracks(&snapshot, timestamp)?,
-    )?;
-    let mut rediscover = Vec::new();
-    for (id, last_played) in history::rediscover(&snapshot, timestamp)? {
-        if let Some(track) = cat.get_on(&snapshot, &id)? {
-            rediscover.push(RediscoveredTrack {
-                track,
+    let repeat = history::repeat_tracks(&snapshot, timestamp)?;
+    let on_repeat = cat.existing_tracks_on(&snapshot, repeat.iter().map(String::as_str))?;
+    let candidates = history::rediscover(&snapshot, timestamp)?;
+    let tracks = cat.lookup_on(&snapshot, candidates.iter().map(|(id, _)| id.as_str()))?;
+    let rediscover = candidates
+        .into_iter()
+        .zip(tracks)
+        .filter_map(|((_, last_played), track)| {
+            Some(RediscoveredTrack {
+                track: track?,
                 last_played_at: (last_played > 0).then_some(last_played),
-            });
-        }
-    }
+            })
+        })
+        .collect();
     Ok(Some(HomeListening {
         on_repeat,
         rediscover,
@@ -111,20 +107,12 @@ fn listening_snapshot(cat: &Catalogue, timestamp: i64) -> Result<Option<HomeList
     }))
 }
 
-fn load_tracks(cat: &Catalogue, db: &Connection, ids: Vec<String>) -> Result<Vec<Track>> {
-    let tracks = ids
-        .iter()
-        .map(|id| cat.get_on(db, id))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(tracks.into_iter().flatten().collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::event_log::EventLog;
     use chrono::{Local, TimeZone};
-    use rusqlite::params;
+    use rusqlite::{Connection, params};
 
     fn add_event(db: &Connection, id: &str, kind: &str, at: i64) {
         db.execute(

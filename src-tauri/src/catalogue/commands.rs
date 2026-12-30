@@ -71,13 +71,7 @@ pub async fn library_tracks(
         return Err("Too many IDs".into());
     }
     state
-        .run(move |db| {
-            Ok(db
-                .lookup(ids.iter().map(String::as_str))?
-                .into_iter()
-                .flatten()
-                .collect())
-        })
+        .run(move |db| db.existing_tracks_on(&db.connect()?, ids.iter().map(String::as_str)))
         .await
 }
 #[tauri::command]
