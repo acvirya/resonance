@@ -73,7 +73,7 @@ Implementasi desktop sampai Phase 3 tersedia. Persyaratan library terbaru mengga
 
 - Operasi database, hashing, filesystem dan pembacaan cover berjalan di blocking pool atau I/O async; tidak memuat seluruh katalog ke frontend.
 - Sesi playback mempertahankan antrean, posisi, volume, shuffle/repeat dan riwayat Previous setelah reload. Reload melanjutkan sesi aktif. Pembukaan aplikasi baru memulihkan sesi paused. Antrean besar disimpan asinkron di IndexedDB dan dipulihkan bersama checkpoint pada revisi yang sama, tanpa URL sementara atau path privat.
-- Collections/Downloaded/Favorites/detail playlist mengambil maksimal 200 track per halaman; riwayat 100 terbaru. Play/queue seluruh playlist mengambil batch bertahap ketika diminta pengguna.
+- Collections/Downloaded/Favorites/detail playlist mengambil maksimal 200 track per halaman; riwayat 100 terbaru. Saat pengguna memutar atau mengantrekan seluruh playlist, aplikasi membaca semua track dalam satu snapshot sesuai urutan playlist.
 - Halaman yang sudah tampil dipertahankan selama query berikutnya. Respons lama diabaikan setelah query atau halaman berubah. Edit/favorit/download mempertahankan scroll di seluruh daftar; hanya pencarian, sorting dan perpindahan halaman meresetnya.
 - Breakpoint uji: 320, 375, 768, 1024 dan 1920 px. Minimum full 320 x 480, mini 320 x 260; ukuran awal mini 520 x 280.
 - Audio immutable; metadata disimpan di SQLite. Nama direktori sumber harus aman untuk ID YouTube yang berbeda kapitalisasinya di Windows.

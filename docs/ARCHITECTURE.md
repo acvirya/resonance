@@ -86,7 +86,7 @@ Operasi sinkron database/hash/filesystem dipanggil melalui `spawn_blocking`. Que
 
 Artwork di daftar track, playlist, queue dan semua mode player memakai komponen yang sama. Urutannya adalah sidecar lokal jika tersedia, cover metadata YouTube Music, lalu thumbnail video dengan ID yang sama jika cover gagal dimuat. Jika semua sumber gagal (termasuk byte gambar rusak), ikon placeholder menggantikan elemen gambar. Setiap URL dicoba sekali per set sumber; perubahan judul/status tidak mengulang URL gagal, sedangkan perubahan sumber/track mengizinkan percobaan baru. Gambar remote tidak mengirim Referer dan decoding berjalan asinkron; daftar tetap memakai lazy loading.
 
-Play/queue seluruh playlist merupakan aksi eksplisit: frontend mengambil beberapa halaman dengan yield antarbatch, lalu memasukkan satu batch ke queue agar Queue Next/Last mempertahankan urutan. Ini tetap membutuhkan memori sesuai panjang queue yang diminta pengguna.
+Saat pengguna memutar atau mengantrekan seluruh playlist, frontend memanggil `playlist_tracks_snapshot` sekali. SQLite membaca track dan informasi aset dalam satu kueri menurut posisi di playlist. Queue Next dan Queue Last menerima seluruh hasil sekaligus sehingga urutannya tetap terjaga. Kebutuhan memori sebanding dengan panjang playlist.
 
 ## Penyimpanan aset
 
