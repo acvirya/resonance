@@ -1204,3 +1204,22 @@ it('does not resurrect an old snapshot after clearing the queue', () => {
   expect(queue.queue).toEqual([]);
   expect(queue.currentTrack).toBeNull();
 });
+
+it.each([true, false])('never redirects a restored entry ID to a different source (present=%s)', (present) => {
+  const queue = new QueueStore();
+  const other = { ...tracks[0], queueEntryId: 'reused' };
+  const current = { ...tracks[1], queueEntryId: 'reused' };
+  queue.restoreSession(present ? [other, current] : [other], {
+    currentTrack: current,
+    currentTime: 2,
+    volume: 80,
+    isShuffled: false,
+    repeatMode: 'off',
+    history: [],
+    wasPlaying: false,
+  });
+  expect(queue.queue).toHaveLength(2);
+  expect(queue.currentTrack).toBe(queue.queue[1]);
+  expect(queue.currentTrack?.id).toBe(current.id);
+  expect(queue.currentTrack?.queueEntryId).not.toBe('reused');
+});

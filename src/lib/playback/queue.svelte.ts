@@ -347,18 +347,25 @@ export class QueueStore {
           sameTrack(item, current) ? { ...item, ...current, queueEntryId: item.queueEntryId } : item,
         )
       : restored;
-    if (
-      current &&
-      !this.queue.some((track) =>
-        current.queueEntryId ? sameEntry(track, current) : sameTrack(track, current),
-      )
-    )
-      this.queue = [...this.queue, current];
-    this.currentTrack = current;
+    if (current) {
+      const occurrence = this.queue.find((track) => sameEntry(track, current));
+      // An ID reused by a different source must not redirect playback to it.
+      const conflict = occurrence && !sameTrack(occurrence, current);
+      const active = conflict || !current.queueEntryId
+        ? this.queue.find((track) => sameTrack(track, current))
+        : occurrence;
+      if (active) {
+        this.currentTrack = active;
+      } else {
+        const entry = conflict ? newEntry(current) : current;
+        this.queue = [...this.queue, entry];
+        this.currentTrack = entry;
+      }
+    }
     this.history = entries(saved.history);
     if (!this.shuffleChanged) this.isShuffled = saved.isShuffled;
     if (!this.repeatChanged) this.repeatMode = saved.repeatMode;
-    if (this.queue.length && saved.radio) this.radio.restore(saved.radio, current);
+    if (this.queue.length && saved.radio) this.radio.restore(saved.radio, this.currentTrack);
     player.restoreVolume(saved.volume);
     const duration = saved.currentTrack?.duration ?? 0;
     player.restorePosition(
