@@ -14,6 +14,7 @@ import { undo } from '$lib/stores/undo.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sourceFailure } from '$lib/services/source-failure';
+import { releaseListener } from '$lib/services/subscribe-with-retry';
 import { recordError } from '$lib/services/error-log';
 import { storageFailure } from './storage-failure';
 import {
@@ -1014,6 +1015,7 @@ export class DownloadStore {
   private async transfer(job: DownloadJob, automaticScope?: AutomaticDownloadScope): Promise<void> {
     const { jobId, track } = job;
     let unlisten: (() => void) | undefined;
+    let acceptingProgress = true;
     try {
       // Commit queued/preparing identities before starting external work.
       if (this.repository) {
@@ -1035,7 +1037,7 @@ export class DownloadStore {
         return;
       }
       unlisten = await listen<DownloadProgress>('download-progress', ({ payload }) => {
-        if (payload.jobId !== jobId) return;
+        if (!acceptingProgress || payload.jobId !== jobId) return;
         if (this.cancelled.has(jobId)) void this.sendCancel(jobId);
         else {
           if (payload.stage === 'downloading') connectivity.succeeded();
@@ -1135,8 +1137,11 @@ export class DownloadStore {
         });
       }
     } finally {
+      acceptingProgress = false;
       this.progress.delete(jobId);
-      unlisten?.();
+      if (unlisten) {
+        void releaseListener(unlisten, (error) => recordError('Downloads', error, 'Stop progress'));
+      }
       this.started.delete(jobId);
       this.cancelled.delete(jobId);
       this.running.delete(jobId);

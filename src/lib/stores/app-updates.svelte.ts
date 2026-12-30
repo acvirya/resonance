@@ -1,4 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { releaseListener } from '$lib/services/subscribe-with-retry';
+import { recordError } from '$lib/services/error-log';
 import { listen } from '@tauri-apps/api/event';
 import { toasts } from './toasts.svelte';
 
@@ -46,8 +48,10 @@ class AppUpdates {
     let earlyOffer: Offer | undefined;
     let watchingOffers = false;
     const cleanup: (() => void)[] = [];
+    const release = (stop: () => void) =>
+      void releaseListener(stop, (error) => recordError('Updates', error, 'Stop listener'));
     const register = (stop: () => void) => {
-      if (disposed) stop();
+      if (disposed) release(stop);
       else cleanup.push(stop);
     };
     const watchOffers = async () => {
@@ -99,7 +103,7 @@ class AppUpdates {
     return () => {
       disposed = true;
       this.retry = null;
-      cleanup.forEach((stop) => stop());
+      cleanup.forEach(release);
     };
   }
 

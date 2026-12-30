@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { subscribeWithRetry } from './subscribe-with-retry';
+import { releaseListener, subscribeWithRetry } from './subscribe-with-retry';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -31,4 +31,11 @@ it('releases an in-flight registration once and skips initialization after dispo
   stop();
   expect(onReady).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledOnce();
+});
+
+it('reports asynchronous listener cleanup failures', async () => {
+  const error = new Error('Disconnected');
+  const report = vi.fn();
+  await releaseListener(() => Promise.reject(error), report);
+  expect(report).toHaveBeenCalledWith(error);
 });

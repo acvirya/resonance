@@ -1290,3 +1290,13 @@ it('loads persisted download groups before undoing their plan after restart', as
   expect(apply).toHaveBeenCalledWith({ upsert: [], remove: ['restored'] });
   expect(invoke).not.toHaveBeenCalled();
 });
+
+it('finishes a transfer even when listener cleanup throws', async () => {
+  const stop = vi.fn(() => { throw new Error('Listener already gone'); });
+  vi.mocked(listen).mockResolvedValueOnce(stop);
+  vi.mocked(invoke).mockResolvedValue({ ...track, downloaded: true, inLibrary: true });
+  const store = new DownloadStore();
+  await store.start(track);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(store.jobs[0].stage).toBe('completed');
+});

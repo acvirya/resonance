@@ -1,5 +1,14 @@
 type Unsubscribe = () => void;
 
+// Tauri types unlisten as void, but the runtime can return a rejected promise.
+export async function releaseListener(stop: Unsubscribe, onError: (error: unknown) => void) {
+  try {
+    await stop();
+  } catch (error) {
+    onError(error);
+  }
+}
+
 /** Retry long-lived native listeners without overlapping registrations or leaking a late one. */
 export function subscribeWithRetry(
   subscribe: () => Promise<Unsubscribe>,
@@ -9,14 +18,6 @@ export function subscribeWithRetry(
   let unsubscribe: Unsubscribe | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
-
-  async function release(stop: Unsubscribe) {
-    try {
-      await stop();
-    } catch (error) {
-      hooks.onError(error);
-    }
-  }
 
   async function connect() {
     let stop: Unsubscribe;
@@ -29,7 +30,7 @@ export function subscribeWithRetry(
       delay = Math.min(60_000, delay * 2);
       return;
     }
-    if (disposed) return release(stop);
+    if (disposed) return releaseListener(stop, hooks.onError);
     unsubscribe = stop;
     hooks.onReady?.();
   }
@@ -39,6 +40,6 @@ export function subscribeWithRetry(
     if (disposed) return;
     disposed = true;
     clearTimeout(timer);
-    if (unsubscribe) void release(unsubscribe);
+    if (unsubscribe) void releaseListener(unsubscribe, hooks.onError);
   };
 }

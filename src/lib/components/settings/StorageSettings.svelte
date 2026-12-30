@@ -51,6 +51,8 @@
   import { undo } from '$lib/stores/undo.svelte';
   import { downloads } from '$lib/downloads/downloads.svelte';
   import { refreshCatalogue } from '$lib/services/catalogue';
+  import { releaseListener } from '$lib/services/subscribe-with-retry';
+  import { recordError } from '$lib/services/error-log';
   import { listen } from '@tauri-apps/api/event';
   import Drawer from '$lib/components/Drawer.svelte';
   import { eventHistory } from '$lib/events/history';
@@ -181,8 +183,10 @@
     } catch (error) {
       toasts.show(error);
     } finally {
-      unlisten?.();
       auditId = null;
+      if (unlisten) {
+        void releaseListener(unlisten, (error) => recordError('Storage', error, 'Stop audit progress'));
+      }
       cancellingAudit = false;
       // Repair commits independently undoable batches, even if a later batch fails.
       if (repairStarted) {
