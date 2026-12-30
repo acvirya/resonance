@@ -115,6 +115,49 @@ it.each(['offline', 'downloaded'])('prefers saved audio to a speculative stream 
   expect(invoke).not.toHaveBeenCalledWith('consume_prepared_stream', expect.anything());
   store.dispose();
 });
+it.each(['pause', 'stop'] as const)('allows %s during a stalled resume', async (command) => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockResolvedValue({ url: 'http://127.0.0.1/audio' });
+  await store.loadTrack(track);
+  await store.pause();
+  const audio = AudioFixture.instances[0];
+  const pending = Promise.withResolvers<void>();
+  vi.spyOn(audio, 'play').mockReturnValueOnce(pending.promise);
+  const resume = store.togglePlay();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store.isBuffering).toBe(true);
+  await store[command]();
+  expect(await resume).toBe(false);
+  pending.resolve();
+  await vi.advanceTimersByTimeAsync(30_001);
+  expect(store.error).toBeNull();
+  expect(store.isPlaying).toBe(false);
+  expect(store.isBuffering).toBe(false);
+  expect(store.isLoaded(track)).toBe(command === 'pause');
+  store.dispose();
+});
+
+it('times out stalled resume and allows retry at the same position', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockResolvedValue({ url: 'http://127.0.0.1/audio' });
+  await store.loadTrack(track);
+  await store.pause();
+  const audio = AudioFixture.instances[0];
+  audio.currentTime = 19;
+  vi.spyOn(audio, 'play').mockReturnValueOnce(new Promise(() => {}));
+  const resume = store.togglePlay();
+  await vi.advanceTimersByTimeAsync(30_001);
+  expect(await resume).toBe(false);
+  expect(store.error).toContain('Could not change playback');
+  expect(audio.paused).toBe(true);
+  expect(await store.togglePlay()).toBe(true);
+  expect(store.error).toBeNull();
+  expect(audio.currentTime).toBe(19);
+  store.dispose();
+});
+
 it('distinguishes buffering from loading and pausing preserves the playback position', async () => {
   vi.useFakeTimers();
   const store = new PlayerStore();

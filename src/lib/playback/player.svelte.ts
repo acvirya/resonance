@@ -17,6 +17,26 @@ function cancellableLoad() {
   return { cancelled, signal: controller.signal, cancel: () => controller.abort() };
 }
 
+async function playWithDeadline(audio: HTMLAudioElement, load: ReturnType<typeof cancellableLoad>) {
+  if (load.signal.aborted) return false;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      audio.play(),
+      load.cancelled,
+      new Promise<never>((_, reject) => {
+        deadline = setTimeout(
+          () => reject(new Error('The audio stream did not respond within 30 seconds')),
+          30_000,
+        );
+      }),
+    ]);
+    return !load.signal.aborted;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
 function terminalFailure(error: unknown): SourceFailure | undefined {
   const failure = sourceFailure(error);
   return ['deleted', 'private', 'restricted'].includes(failure.code) ? failure : undefined;
@@ -58,6 +78,7 @@ export class PlayerStore {
   private activeRevision: symbol | null = null;
   private cancelLoad: (() => void) | null = null;
   private cancelRecovery: (() => void) | null = null;
+  private resume?: ReturnType<typeof cancellableLoad>;
   private commandTail: Promise<void> = Promise.resolve();
   private onTrackEnd: ((filePath: string) => void) | null = null;
   private onTrackFailure: ((filePath: string) => void) | null = null;
@@ -214,7 +235,15 @@ export class PlayerStore {
     return result;
   }
 
+  cancelPendingResume(): boolean {
+    if (!this.resume) return false;
+    this.resume.cancel();
+    this.resume = undefined;
+    return true;
+  }
+
   cancelPendingLoad(): void {
+    this.cancelPendingResume();
     this.cancelRecovery?.();
     if (!this.cancelLoad) return;
     this.loadRevision = this.activeRevision ?? Symbol();
@@ -339,20 +368,9 @@ export class PlayerStore {
       next.preload = 'none';
       // Chromium can abort even audio-only playback started at zero volume in the background.
       next.volume = this.volume / 100;
-      let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
         if (resumeAt > 0) next.currentTime = resumeAt;
-        const played = await Promise.race([
-          next.play(),
-          load.cancelled,
-          new Promise<never>((_, reject) => {
-            deadline = setTimeout(
-              () => reject(new Error('The audio stream did not respond within 30 seconds')),
-              30_000,
-            );
-          }),
-        ]);
-        if (played === null || load.signal.aborted) {
+        if (!(await playWithDeadline(next, load)) || load.signal.aborted) {
           next.pause();
           next.removeAttribute('src');
           next.load();
@@ -376,8 +394,6 @@ export class PlayerStore {
         if (attempt > 0 || excludedProvider) throw error;
         excluded = provider ?? undefined;
         if (!provider && connectivity.online) bypassCache = true;
-      } finally {
-        clearTimeout(deadline);
       }
     }
     if (request !== this.loadRevision) {
@@ -572,6 +588,7 @@ export class PlayerStore {
   }
 
   togglePlay(): Promise<boolean> {
+    if (this.cancelPendingResume()) return Promise.resolve(false);
     if ((this.isBuffering || this.cancelRecovery) && this.onlineAudio && this.wantsPlayback) {
       this.cancelRecovery?.();
       this.wantsPlayback = false;
@@ -581,34 +598,47 @@ export class PlayerStore {
       this.isBuffering = false;
       return Promise.resolve(false);
     }
+    // Register before enqueueing so an immediate Stop or track change can interrupt play().
+    const resume = cancellableLoad();
+    if (this.onlineAudio?.paused) this.resume = resume;
     return this.enqueue(async () => {
-      if (!this.loadedPath) return false;
-      if (this.ended) return false;
-
+      const audio = this.onlineAudio;
       try {
-        if (this.onlineAudio) {
-          if (this.onlineAudio.paused) {
-            await this.onlineAudio.play();
-            this.resumeSampling(this.onlineAudio);
-          } else {
-            this.wantsPlayback = false;
-            this.pauseSampling();
-            this.onlineAudio.pause();
+        if (!this.loadedPath || this.ended || !audio || resume.signal.aborted) return false;
+        if (audio.paused) {
+          this.resume = resume;
+          this.isBuffering = true;
+          if (!(await playWithDeadline(audio, resume)) || resume.signal.aborted) {
+            audio.pause();
+            this.isPlaying = false;
+            return false;
           }
-          this.isPlaying = !this.onlineAudio.paused;
-          this.wantsPlayback = this.isPlaying;
-          this.isBuffering = false;
-          return this.isPlaying;
+          this.resumeSampling(audio);
+          this.error = null;
+          this.failure = null;
+        } else {
+          this.pauseSampling();
+          audio.pause();
         }
-        return false;
-      } catch (error) {
-        this.reportError('Could not change playback', error);
+        this.isPlaying = !audio.paused;
+        this.wantsPlayback = this.isPlaying;
         return this.isPlaying;
+      } catch (error) {
+        audio?.pause();
+        this.isPlaying = false;
+        if (resume.signal.aborted) return false;
+        this.wantsPlayback = false;
+        this.reportError('Could not change playback', error);
+        return false;
+      } finally {
+        this.isBuffering = false;
+        if (this.resume === resume) this.resume = undefined;
       }
     });
   }
 
   pause(): Promise<boolean> {
+    this.cancelPendingResume();
     this.cancelPreparation();
     this.cancelRecovery?.();
     this.wantsPlayback = false;

@@ -382,6 +382,7 @@ export class QueueStore {
 
   /** Memulai lagu dari Collections: bersihkan antrean lama dan set daftar baru */
   setQueue(tracks: Track[], startTrack?: Track): void {
+    player.cancelPendingResume();
     const seed = isPlayable(startTrack) ? startTrack : tracks.find(isPlayable);
     const action = this.events.history.action('Replace queue');
     this.generation += 1;
@@ -404,6 +405,7 @@ export class QueueStore {
   }
 
   private prepareReplacement(tracks: Track[], action: Action, source: QueueSource, seed?: string | null) {
+    player.cancelPendingResume();
     this.generation += 1;
     if (this.loadingEntry) player.cancelPendingLoad();
     if (this.currentTrack) return (first: Track) =>
@@ -810,6 +812,7 @@ export class QueueStore {
 
   playTrack(track: Track, action = this.events.history.action('Play track'),
     trigger: PlaybackTrigger = 'direct_play', skipReason: SkipReason = 'direct_play'): Promise<boolean> {
+    player.cancelPendingResume();
     track =
       this.queue.find((item) =>
         track.queueEntryId ? sameEntry(item, track) : sameTrack(item, track),
@@ -831,6 +834,7 @@ export class QueueStore {
   }
 
   playNext(automatic = false, expectedFilePath?: string): Promise<boolean> {
+    if (!automatic) player.cancelPendingResume();
     const expectedEntryId = this.currentTrack?.queueEntryId;
     return this.serialize(async () => {
       const current = this.currentTrack;
@@ -916,6 +920,7 @@ export class QueueStore {
   }
 
   playRadioTrack(track: Track): Promise<boolean> {
+    player.cancelPendingResume();
     const action = this.events.history.action('Play from Up Next');
     return this.serialize(async () => {
       if (!(await this.revalidateSuggestions())) return false;
@@ -940,6 +945,7 @@ export class QueueStore {
   }
 
   playPrevious(): Promise<boolean> {
+    player.cancelPendingResume();
     const action = this.events.history.action('Previous track');
     return this.serialize(async () => {
       const current = this.currentTrack;
@@ -978,6 +984,7 @@ export class QueueStore {
   }
 
   togglePlay(automatic = false): Promise<boolean> {
+    if (!automatic && player.cancelPendingResume()) return Promise.resolve(false);
     return this.serialize(async () => {
       const action = this.events.history.action(automatic ? 'Restore playback' : 'Play or resume',
         automatic ? 'automatic' : 'user');

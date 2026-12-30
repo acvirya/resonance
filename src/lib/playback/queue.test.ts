@@ -7,6 +7,7 @@ vi.mock('./player.svelte', () => ({
     loadTrack: vi.fn().mockResolvedValue(true),
     stop: vi.fn(),
     cancelPendingLoad: vi.fn(),
+    cancelPendingResume: vi.fn(() => false),
     pause: vi.fn(),
     seek: vi.fn().mockResolvedValue(true),
     isFinished: false,
@@ -57,6 +58,24 @@ beforeEach(() => {
   Reflect.set(player, 'isPlaying', true);
   Reflect.set(player, 'currentTime', 0);
   Reflect.set(player, 'error', null);
+});
+
+it('interrupts a pending resume before waiting for Next in the navigation queue', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  await queue.playTrack(queue.queue[0]);
+  const resume = Promise.withResolvers<boolean>();
+  vi.mocked(player.togglePlay).mockReturnValueOnce(resume.promise);
+  const toggling = queue.togglePlay();
+  await Promise.resolve();
+  vi.mocked(player.cancelPendingResume).mockImplementationOnce(() => {
+    resume.resolve(false);
+    return true;
+  });
+  const next = queue.playNext();
+  expect(await toggling).toBe(false);
+  expect(await next).toBe(true);
+  expect(queue.currentTrack?.id).toBe(tracks[1].id);
 });
 
 it('groups queue edits and transitions while keeping duplicate song occurrences distinct', async () => {
