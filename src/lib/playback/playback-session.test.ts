@@ -215,3 +215,27 @@ it('pairs playback settings with the same durable revision and still accepts leg
     checkpoint,
   );
 });
+
+it('recovers legacy queue chunks paused without a compatible position', () => {
+  const snapshot = { tracks: [track], revision: 'saved', checkpoint: null };
+  const unrelated: PlaybackCheckpoint = {
+    currentTrack: track,
+    currentTime: 27,
+    volume: 100,
+    isShuffled: true,
+    repeatMode: 'one',
+    history: [track],
+    wasPlaying: true,
+    queueRevision: 'different',
+    queueEmpty: true,
+  };
+  for (const latest of [null, unrelated]) {
+    expect(selectPlaybackCheckpoint(snapshot, latest)).toMatchObject({
+      currentTrack: null,
+      currentTime: 0,
+      history: [],
+      wasPlaying: false,
+      queueEmpty: false,
+    });
+  }
+});

@@ -99,7 +99,10 @@ export function selectPlaybackCheckpoint(
     return latest;
   if (snapshot.checkpoint) return snapshot.checkpoint;
   // Older IndexedDB snapshots only contain queue chunks and their ID.
-  return latest?.queueRevision ? null : latest;
+  if (latest && !latest.queueRevision) return latest;
+  // Preserve intact chunks when the separate position is lost or belongs to
+  // another queue. Never resume an unrelated track on reload.
+  return snapshot.tracks.length ? parseCheckpoint({}) : null;
 }
 
 function open(): Promise<IDBDatabase> {
