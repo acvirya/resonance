@@ -8,16 +8,17 @@
   import TrackCover from '$lib/components/TrackCover.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
   import CollectionPage from '$lib/components/CollectionPage.svelte';
+  import TabChips from '$lib/components/TabChips.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { X, RotateCcw, Trash2, ChevronDown } from 'lucide-svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { jobErrorMessage } from '$lib/services/job-error';
 
-  const tabs = [
+  const tabs = $derived([
     { id: 'downloaded', label: 'Downloaded' },
-    { id: 'history', label: 'Download History' },
-  ] as const;
+    { id: 'history', label: 'Download History', count: downloads.activeCount },
+  ] as const);
   let tab = $derived(page.url.searchParams.get('tab') === 'history' ? 'history' : 'downloaded');
   let filter = $state('all');
   const visible = $derived.by(() => {
@@ -33,51 +34,24 @@
     });
   });
   function selectTab(id: string) {
+    if (id === tab) return;
     const url = new URL(page.url);
     if (id === 'history') url.searchParams.set('tab', 'history');
     else url.searchParams.delete('tab');
     void goto(url, { keepFocus: true, noScroll: true, replaceState: true });
   }
-  function tabKey(event: KeyboardEvent) {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const next =
-      event.key === 'Home'
-        ? 'downloaded'
-        : event.key === 'End'
-          ? 'history'
-          : tab === 'history'
-            ? 'downloaded'
-            : 'history';
-    selectTab(next);
-    document.getElementById(`downloads-tab-${next}`)?.focus();
-  }
 </script>
 
 <div class="page-content">
   <PageHeader back="Library" title="Downloads">
-    <div role="tablist" aria-label="Downloads views" class="flex flex-wrap gap-2">
-      {#each tabs as item}
-        <button
-          role="tab"
-          id={`downloads-tab-${item.id}`}
-          aria-controls="downloads-panel"
-          aria-selected={tab === item.id}
-          tabindex={tab === item.id ? 0 : -1}
-          onkeydown={tabKey}
-          onclick={() => selectTab(item.id)}
-          class="flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors {tab ===
-          item.id
-            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
-            : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-600 hover:text-white'}"
-          >{item.label}{#if item.id === 'history' && downloads.activeCount}<span
-              aria-hidden="true"
-              class="rounded-full bg-emerald-400/10 px-2 text-xs text-emerald-300"
-              >{downloads.activeCount}</span
-            >{/if}</button
-        >
-      {/each}
-    </div>
+    <TabChips
+      label="Downloads views"
+      prefix="downloads"
+      panel="downloads-panel"
+      {tabs}
+      selected={tab}
+      onselect={selectTab}
+    />
   </PageHeader>
   <div
     id="downloads-panel"

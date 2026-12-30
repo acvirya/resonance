@@ -12,6 +12,7 @@
   import type { OnlineArtist } from '$lib/stores/artist-search.svelte';
   import { History, LoaderCircle, Search, X } from 'lucide-svelte';
   import LoadMore from '$lib/components/LoadMore.svelte';
+  import TabChips from '$lib/components/TabChips.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import TrackTable from '$lib/components/TrackTable.svelte';
   import { pageMemory } from '$lib/stores/page-memory.svelte';
@@ -41,8 +42,11 @@
     catch { /* Keep the current session usable. */ }
   }
 
-  const tabs = ['tracks', 'artists'] as const;
-  type Tab = (typeof tabs)[number];
+  const tabs = [
+    { id: 'tracks', label: 'Tracks' },
+    { id: 'artists', label: 'Artists' },
+  ] as const;
+  type Tab = (typeof tabs)[number]['id'];
   const view = pageMemory.get('/explore');
   const submitted = pageMemory.get('/explore:submitted');
   const tab = $derived(page.url.searchParams.get('tab') === 'artists' ? 'artists' : 'tracks');
@@ -68,21 +72,6 @@
     if (next === 'artists') url.searchParams.set('tab', 'artists');
     else url.searchParams.delete('tab');
     void goto(url, { keepFocus: true, noScroll: true, replaceState: true });
-  }
-
-  function tabKey(event: KeyboardEvent) {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const next =
-      event.key === 'Home'
-        ? 'tracks'
-        : event.key === 'End'
-          ? 'artists'
-          : tab === 'artists'
-            ? 'tracks'
-            : 'artists';
-    selectTab(next);
-    document.getElementById(`explore-tab-${next}`)?.focus();
   }
 
   function submit() {
@@ -130,25 +119,14 @@
         ></button
       >
     </form>
-    <div role="tablist" aria-label="Explore results" class="flex flex-wrap gap-2">
-      {#each tabs as item (item)}
-        <button
-          type="button"
-          role="tab"
-          id={`explore-tab-${item}`}
-          aria-controls="explore-results"
-          aria-selected={tab === item}
-          tabindex={tab === item ? 0 : -1}
-          onkeydown={tabKey}
-          onclick={() => selectTab(item)}
-          class="inline-flex min-h-11 items-center rounded-lg border px-4 text-sm font-medium transition-colors {tab ===
-          item
-            ? 'border-emerald-400/20 bg-emerald-400/15 text-emerald-300'
-            : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-600 hover:text-white'}"
-          >{item === 'tracks' ? 'Tracks' : 'Artists'}</button
-        >
-      {/each}
-    </div>
+    <TabChips
+      label="Explore results"
+      prefix="explore"
+      panel="explore-results"
+      {tabs}
+      selected={tab}
+      onselect={selectTab}
+    />
     <p role="status" class="sr-only">
       {active.loading ? 'Searching YouTube and YouTube Music…' : ''}
     </p>
