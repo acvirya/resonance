@@ -219,6 +219,21 @@ impl AudioCache {
             .run(|storage| Self::status_sync(&storage))
             .await
     }
+
+    #[cfg(test)]
+    pub(crate) async fn wait_for_writer(&self, id: &str) {
+        // The proxy reserves the source before sending any bytes. Wait for the
+        // reservation to drop instead of opening SQLite repeatedly during fsync.
+        let active = &self.storage.cache_transfers.active;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while active.lock().unwrap().contains(id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("cache writer did not release its source");
+    }
+
     pub async fn lookup(&self, id: &str, extension: Option<&str>) -> Option<CachedAudio> {
         let id = id.to_string();
         let extension = extension.map(str::to_string);

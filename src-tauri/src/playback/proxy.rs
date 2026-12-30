@@ -566,12 +566,7 @@ mod tests {
             *ranges.lock().unwrap(),
             vec!["bytes=0-262143", "bytes=262144-524287"]
         );
-        for _ in 0..100 {
-            if cache.lookup("abcdefghijk", None).await.is_some() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        cache.wait_for_writer("abcdefghijk").await;
         assert_eq!(cache.status().await.unwrap().tracks, 1);
         let abandoned = proxy
             .register(StreamInfo {
@@ -637,16 +632,8 @@ mod tests {
             reqwest::get(&url).await.unwrap().text().await.unwrap(),
             "0123456789"
         );
-        let cached = tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                if let Some(audio) = cache.lookup("abcdefghijk", None).await {
-                    break audio;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
+        cache.wait_for_writer("abcdefghijk").await;
+        let cached = cache.lookup("abcdefghijk", None).await.unwrap();
         server.abort();
         assert_eq!(
             reqwest::get(&url).await.unwrap().text().await.unwrap(),
