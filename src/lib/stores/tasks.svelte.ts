@@ -38,21 +38,33 @@ export class TaskStore {
     let disposed = false;
     let pending = false;
     let requested = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    const delays = [1000, 3000, 10_000];
 
     const refresh = async (revision: number) => {
+      if (revision > requested) failures = 0;
       requested = Math.max(requested, revision);
       if (disposed || pending || requested <= this.snapshot.revision) return;
+      clearTimeout(retry);
       pending = true;
       const target = requested;
       try {
         const snapshot = await invoke<Snapshot>('task_snapshot');
+        failures = 0;
         if (!disposed && snapshot.revision > this.snapshot.revision) this.snapshot = snapshot;
       } catch (error) {
-        recordError('Task status', error);
+        if (disposed) return;
+        if (!failures) recordError('Task status', error);
+        // The final event may be the one that unlocks sync. Retry just the
+        // failed read, with a bounded delay and no polling after success.
+        if (requested === target && failures < delays.length) {
+          retry = setTimeout(() => void refresh(requested), delays[failures++]);
+        }
       } finally {
         pending = false;
       }
-      // Only a newer notification warrants another read, even if this one failed.
+      // A newer event supersedes a pending retry.
       if (requested > target) void refresh(requested);
     };
 
@@ -63,6 +75,7 @@ export class TaskStore {
 
     return () => {
       disposed = true;
+      clearTimeout(retry);
       stop();
       this.snapshot = { revision: -1, active: [] };
     };

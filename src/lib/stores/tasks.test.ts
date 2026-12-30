@@ -78,3 +78,31 @@ it('shows a paused transfer until the same task resumes', async () => {
   expect(store.active[0].reason).toBeNull();
   stop();
 });
+
+it('recovers a lost final snapshot and cancels retries on disposal', async () => {
+  vi.useFakeTimers();
+  vi.mocked(listen).mockResolvedValueOnce(vi.fn());
+  vi.mocked(invoke).mockClear()
+    .mockResolvedValueOnce({ revision: 1, active: [{ kind: 'sync.transfer', state: 'running' }] })
+    .mockRejectedValueOnce(new Error('Busy'))
+    .mockResolvedValueOnce({ revision: 2, active: [] })
+    .mockRejectedValueOnce(new Error('Disconnected'));
+  const store = new TaskStore();
+  const stop = store.connect();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const notify = vi.mocked(listen).mock.calls.at(-1)![1];
+    notify({ event: 'tasks-changed', id: 1, payload: 2 });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(store.isRunning('sync.transfer')).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.isRunning('sync.transfer')).toBe(false);
+    notify({ event: 'tasks-changed', id: 1, payload: 3 });
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(invoke).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
