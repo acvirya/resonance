@@ -10,6 +10,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import { subscribeWithRetry } from '$lib/services/subscribe-with-retry';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
@@ -108,15 +109,17 @@
       revision++;
       void loadSettings();
     };
-    const subscription = listen(metadataChanged, refresh);
-    void subscription.then(refresh, (failure) => {
-      if (!disposed) toasts.show(failure);
-      refresh();
+    const stop = subscribeWithRetry(() => listen(metadataChanged, refresh), {
+      onReady: refresh,
+      onError: (failure) => {
+        if (!disposed) toasts.show(failure);
+        refresh();
+      },
     });
     return () => {
       disposed = true;
       settingsRequest++;
-      void subscription.then((unlisten) => unlisten(), () => {});
+      stop();
     };
   });
 

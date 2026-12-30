@@ -32,6 +32,7 @@
   import { desktop } from '$lib/stores/desktop.svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import { subscribeWithRetry } from '$lib/services/subscribe-with-retry';
   import { refreshMetadataTrack, removeOfflineCandidates } from '$lib/services/catalogue';
   import { onBackButtonPress } from '@tauri-apps/api/app';
   import { player } from '$lib/playback/player.svelte';
@@ -138,12 +139,13 @@
     });
     void androidBack?.catch((error) => recordError('Android navigation', error));
     const releaseErrors = connectErrorLog();
-    const metadataListener = isTauri() && !mobile ? listen<string>('metadata-track-updated', ({ payload }) => {
-      if (!payload) return;
-      void refreshMetadataTrack(payload)
-        .catch((error) => recordError('Metadata catalogue refresh', error));
-    }) : undefined;
-    void metadataListener?.catch((error) => recordError('Metadata catalogue refresh', error));
+    const metadataError = (error: unknown) => recordError('Metadata catalogue refresh', error);
+    const releaseMetadata = isTauri() && !mobile ? subscribeWithRetry(
+      () => listen<string>('metadata-track-updated', ({ payload }) => {
+        if (payload) void refreshMetadataTrack(payload).catch(metadataError);
+      }),
+      { onError: metadataError },
+    ) : undefined;
     let releaseCatalogueSync: (() => void) | undefined;
     const releaseConnectivity = connectivity.connect();
     let releaseHomeDiscovery: (() => void) | undefined;
@@ -202,7 +204,7 @@
       void androidBack?.then((listener) => listener.unregister(), () => {}).catch((error) =>
         recordError('Android navigation', error));
       releaseErrors();
-      void metadataListener?.then((unlisten) => unlisten(), () => {});
+      releaseMetadata?.();
       releaseCatalogueSync?.();
       releasePlayback();
       releaseRadio();
