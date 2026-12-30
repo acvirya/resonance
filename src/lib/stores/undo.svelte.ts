@@ -8,6 +8,25 @@ export interface Change {
   undo?: () => void | Promise<unknown>;
 }
 const lifetime = 24 * 60 * 60 * 1000;
+// Each source supplies a stack. Only compare the two heads because the clock
+// can move backwards and native Undo only accepts the latest committed ID.
+function mergeHistory(current: Change[], native: Change[]): Change[] {
+  const cutoff = Date.now() - lifetime;
+  const session = current.filter((entry) => entry.undo && entry.created >= cutoff);
+  const persisted = native.filter((entry) => entry.created >= cutoff);
+  const merged: Change[] = [];
+  let local = 0;
+  let remote = 0;
+  while (merged.length < 50 && (local < session.length || remote < persisted.length)) {
+    if (!persisted[remote] || session[local]?.created >= persisted[remote].created) {
+      merged.push(session[local++]);
+    } else {
+      merged.push(persisted[remote++]);
+    }
+  }
+  return merged;
+}
+
 /** Explicit commands opt in here; playback and automatic enrichment never record history. */
 export class UndoStore {
   entries = $state.raw<Change[]>([]);
@@ -40,10 +59,7 @@ export class UndoStore {
     try {
       const native = await invoke<Change[]>('undo_history');
       if (revision !== this.refreshRevision) return;
-      this.entries = [...this.entries.filter((entry) => entry.undo), ...(native ?? [])]
-        .filter((entry) => entry.created >= Date.now() - lifetime)
-        .sort((a, b) => b.created - a.created)
-        .slice(0, 50);
+      this.entries = mergeHistory(this.entries, native ?? []);
     } catch (error) {
       if (revision === this.refreshRevision)
         toasts.show(`Could not load Undo history: ${String(error)}`);

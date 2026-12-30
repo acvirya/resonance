@@ -130,3 +130,19 @@ it('keeps the newest native history and session changes when refreshes finish ou
     vi.mocked(isTauri).mockReturnValue(false);
   }
 });
+
+it('preserves both Undo stacks when the clock moves backwards', async () => {
+  const history = new UndoStore();
+  const now = Date.now();
+  history.entries = [
+    { id: 'a', label: 'Latest local', created: now - 2000, undo: vi.fn() },
+    { id: 'b', label: 'Earlier local', created: now, undo: vi.fn() },
+  ];
+  vi.mocked(isTauri).mockReturnValueOnce(true);
+  vi.mocked(invoke).mockResolvedValueOnce([
+    { id: 'c', label: 'Latest native', created: now - 1000 },
+    { id: 'd', label: 'Earlier native', created: now + 1000 },
+  ]);
+  await history.refresh();
+  expect(history.entries.map(({ id }) => id)).toEqual(['c', 'd', 'a', 'b']);
+});
