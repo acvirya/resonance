@@ -1,6 +1,8 @@
 <script lang="ts">
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import { subscribeWithRetry } from '$lib/services/subscribe-with-retry';
+  import { recordError } from '$lib/services/error-log';
   import { onMount } from 'svelte';
   import type { Track } from '$lib/types/music';
   import HomeTracks from '$lib/recommendation/HomeTracks.svelte';
@@ -49,13 +51,18 @@
   onMount(() => {
     if (!isTauri()) return;
     let active = true;
-    const unlisten = listen('subscription-news-updated', () => void refresh());
-    // The initial read also covers results committed while Home was closed.
-    void unlisten.catch(() => {}).then(() => { if (active) void refresh(); });
+    const reload = () => { if (active) void refresh(); };
+    const stop = subscribeWithRetry(() => listen('subscription-news-updated', reload), {
+      onReady: reload,
+      onError: (error) => {
+        recordError('Subscription news', error);
+        reload();
+      },
+    });
     return () => {
       active = false;
       ++version;
-      void unlisten.then((stop) => stop()).catch(() => {});
+      stop();
     };
   });
 
