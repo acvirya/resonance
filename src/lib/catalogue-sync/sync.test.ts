@@ -31,6 +31,27 @@ it('waits for the catalogue listener before starting automatic sync', async () =
   }
 });
 
+it('recovers a failed listener before permitting automatic sync', async () => {
+  const stop = vi.fn();
+  vi.mocked(listen).mockRejectedValueOnce(new Error('Bridge unavailable')).mockResolvedValueOnce(stop);
+  vi.mocked(invoke).mockResolvedValue({ enabled: true, busy: false });
+  vi.useFakeTimers();
+  const disconnect = catalogueSync.connect();
+  try {
+    await vi.advanceTimersByTimeAsync(999);
+    window.dispatchEvent(new Event('online'));
+    expect(invoke).not.toHaveBeenCalled();
+    expect(listen).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1501);
+    expect(listen).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledWith('catalogue_sync_run', { automatic: true });
+  } finally {
+    disconnect();
+    vi.useRealTimers();
+  }
+  expect(stop).toHaveBeenCalledOnce();
+});
+
 it('keeps listening without automatically publishing a partially migrated library', async () => {
   vi.mocked(invoke).mockClear();
   vi.mocked(listen).mockResolvedValueOnce(vi.fn());

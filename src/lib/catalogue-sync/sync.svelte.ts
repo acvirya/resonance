@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { refreshCatalogue } from '$lib/services/catalogue';
 import { undo } from '$lib/stores/undo.svelte';
 import { recordError } from '$lib/services/error-log';
+import { subscribeWithRetry } from '$lib/services/subscribe-with-retry';
 
 type Clock = Record<string, number>;
 
@@ -82,7 +83,7 @@ class CatalogueSync {
     let disposed = false;
     let refresh: Promise<void> = Promise.resolve();
     const report = (error: unknown) => recordError('Catalogue sync', error);
-    const listener = listen('catalogue-sync-updated', () => {
+    const onUpdate = () => {
       refresh = refresh.then(async () => {
         if (disposed) return;
         const refreshDownloads = async () => {
@@ -93,19 +94,21 @@ class CatalogueSync {
         };
         await Promise.all([refreshDownloads().catch(report), undo.refresh().catch(report)]);
       }).catch(report);
-    });
+    };
     let listening = false;
     let initial: ReturnType<typeof setTimeout> | undefined;
     const wake = () => {
       if (automatic && listening && !disposed) void this.run().catch(report);
     };
-    void listener.then(() => {
-      if (disposed) return;
-      initial = setTimeout(() => {
-        listening = true;
-        wake();
-      }, 1500);
-    }, report);
+    const stop = subscribeWithRetry(() => listen('catalogue-sync-updated', onUpdate), {
+      onError: report,
+      onReady: () => {
+        initial = setTimeout(() => {
+          listening = true;
+          wake();
+        }, 1500);
+      },
+    });
     const online = () => {
       wake();
     };
@@ -120,7 +123,7 @@ class CatalogueSync {
       window.removeEventListener('online', online);
       window.removeEventListener('focus', wake);
       document.removeEventListener('visibilitychange', wake);
-      void listener.then((unlisten) => unlisten(), () => {});
+      stop();
     };
   }
 }
