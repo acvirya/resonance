@@ -1141,6 +1141,26 @@ it('never prunes recovered work when a new transfer completes', async () => {
   expect(store.hasInterrupted).toBe(true);
   expect(store.getJob(store.jobIds.at(-1)!).stage).toBe('completed');
 });
+it('stops admitting a selection undone while the history refresh is pending', async () => {
+  const store = new DownloadStore();
+  const group = crypto.randomUUID();
+  const pending = Promise.withResolvers<void>();
+  const batch = vi.spyOn(library, 'batch').mockResolvedValue({ changeId: group, tracks: [] });
+  const refresh = vi.spyOn(undo, 'refresh').mockReturnValue(pending.promise);
+  try {
+    const selection = store.startSelection([track]);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    await store.undoSelection(group, async () => {});
+    pending.resolve();
+    await selection;
+    expect(store.jobs).toEqual([]);
+  } finally {
+    pending.resolve();
+    batch.mockRestore();
+    refresh.mockRestore();
+  }
+});
+
 it('starts a selection under one durable Undo group and removes its completed rows on Undo', async () => {
   vi.mocked(listen).mockResolvedValue(vi.fn());
   vi.mocked(invoke).mockImplementation(async (command, args) => {

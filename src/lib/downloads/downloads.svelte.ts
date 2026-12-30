@@ -248,7 +248,7 @@ export class DownloadStore {
   private cancelled = new Set<string>();
   private suspended = false;
   private batchRevision = 0;
-  private undoneGroups = new Set<string>();
+  private startingSelections = new Map<string, { undone: boolean }>();
   private activeSources = new Map<string, string>();
   private blockedSources = new Map<string, number>();
   private pendingCancellations = new Map<string, number>();
@@ -730,13 +730,20 @@ export class DownloadStore {
     if (!eligible.length) return;
     const revision = this.batchRevision;
     const { changeId: group } = await library.batch(eligible, 'download');
-    await undo.refresh();
-    if (revision !== this.batchRevision || this.undoneGroups.has(group)) return;
-    await this.startMany(eligible, false, group);
+    const selection = { undone: false };
+    this.startingSelections.set(group, selection);
+    try {
+      await undo.refresh();
+      if (revision !== this.batchRevision || selection.undone) return;
+      await this.startMany(eligible, false, group);
+    } finally {
+      this.startingSelections.delete(group);
+    }
   }
   async undoSelection<T>(group: string, undoChange: () => Promise<T>): Promise<T> {
     if (this.repository) await this.initialize();
-    this.undoneGroups.add(group);
+    const selection = this.startingSelections.get(group);
+    if (selection) selection.undone = true;
     const jobs = this.jobs.filter((job) => job.undoGroupId === group);
     try {
       return await this.withCancelledJobs(jobs, async () => {
@@ -745,7 +752,7 @@ export class DownloadStore {
         return result;
       });
     } catch (error) {
-      this.undoneGroups.delete(group);
+      if (selection) selection.undone = false;
       throw error;
     }
   }
@@ -838,7 +845,7 @@ export class DownloadStore {
       offset < tracks.length &&
       !change?.undone &&
       revision === this.batchRevision &&
-      (!undoGroupId || !this.undoneGroups.has(undoGroupId));
+      (!undoGroupId || !this.startingSelections.get(undoGroupId)?.undone);
       offset += 100
     ) {
       const batch: DownloadJob[] = [];
