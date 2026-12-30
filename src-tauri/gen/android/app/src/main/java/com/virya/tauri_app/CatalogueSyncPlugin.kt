@@ -38,10 +38,16 @@ class CatalogueSyncPlugin(private val activity: Activity) : Plugin(activity) {
                 respond(invoke, "cancelled")
                 return@runOnUiThread
             }
-            val request = AuthorizationRequest.builder().setRequestedScopes(listOf(scope)).build()
-            authorization.authorize(request)
-                .addOnSuccessListener { result -> handleResult(invoke, result, interactive) }
+            val task = try {
+                val request = AuthorizationRequest.builder().setRequestedScopes(listOf(scope)).build()
+                authorization.authorize(request)
+            } catch (error: RuntimeException) {
+                handleError(invoke, error)
+                return@runOnUiThread
+            }
+            task.addOnSuccessListener { result -> handleResult(invoke, result, interactive) }
                 .addOnFailureListener { error -> handleError(invoke, error) }
+                .addOnCanceledListener { respond(invoke, "cancelled") }
         }
     }
 
