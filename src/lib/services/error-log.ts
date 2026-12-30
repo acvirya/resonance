@@ -1,5 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { subscribeWithRetry } from './subscribe-with-retry';
 import { redactErrorText } from './error-text';
 
 export const ERROR_LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -117,18 +118,20 @@ export function connectErrorLog(): () => void {
   window.addEventListener('error', captureError);
   window.addEventListener('unhandledrejection', captureRejection);
   const native = isTauri()
-    ? listen<{ area: string; message: string; context?: string | null }>(
-        'diagnostic-error',
-        ({ payload }) => recordError(payload.area, payload.message, payload.context ?? ''),
+    ? subscribeWithRetry(
+        () => listen<{ area: string; message: string; context?: string | null }>(
+          'diagnostic-error',
+          ({ payload }) => recordError(payload.area, payload.message, payload.context ?? ''),
+        ),
+        { onError: (cause) => recordError('Error Log', cause, 'Subscribe to native errors') },
       )
     : undefined;
-  void native?.catch((cause) => recordError('Error Log', cause, 'Subscribe to native errors'));
   prune();
   const timer = setInterval(prune, 60 * 60 * 1000);
   return () => {
     clearInterval(timer);
     window.removeEventListener('error', captureError);
     window.removeEventListener('unhandledrejection', captureRejection);
-    void native?.then((unlisten) => unlisten()).catch(() => {});
+    native?.();
   };
 }
