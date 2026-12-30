@@ -26,35 +26,42 @@
   const subscribable = $derived(isTauri() && /^UC[a-zA-Z0-9_-]{22}$/.test(id));
   let subscribed = $state<boolean>();
   let savingSubscription = $state(false);
+  let statusFailed = $state(false);
+  let statusAttempt = $state(0);
+  let subscriptionVisit = 0;
 
   $effect(() => {
     const channelId = id;
-    let active = true;
+    statusAttempt;
+    const visit = subscriptionVisit;
+    statusFailed = false;
     subscribed = undefined;
     savingSubscription = false;
     if (subscribable) {
       void subscriptionStatus(channelId)
-        .then((status) => { if (active) subscribed = status; })
+        .then((status) => { if (visit === subscriptionVisit) subscribed = status; })
         .catch((error) => {
-          if (!active) return;
+          if (visit !== subscriptionVisit) return;
+          statusFailed = true;
           toasts.show(error);
         });
     }
-    return () => { active = false; };
+    return () => { subscriptionVisit++; };
   });
 
   async function toggleSubscription() {
     if (subscribed === undefined || savingSubscription) return;
     const channelId = id;
+    const visit = subscriptionVisit;
     const enabled = !subscribed;
     savingSubscription = true;
     try {
       await setSubscription(channelId, name === 'Artist' ? channelId : name, enabled);
-      if (id === channelId) subscribed = enabled;
+      if (visit === subscriptionVisit) subscribed = enabled;
     } catch (error) {
       toasts.show(error);
     } finally {
-      if (id === channelId) savingSubscription = false;
+      if (visit === subscriptionVisit) savingSubscription = false;
     }
   }
 
@@ -98,7 +105,11 @@
       </span>
     {/snippet}
     {#snippet trailing()}
-      {#if subscribable}
+      {#if subscribable && statusFailed}
+        <button class="button-secondary" onclick={() => statusAttempt++}>
+          Retry subscription status
+        </button>
+      {:else if subscribable}
         <button type="button" class="button-secondary min-h-9 shrink-0 px-2.5 py-1 text-xs sm:px-3 sm:text-sm"
           disabled={(!subscribed && !artist?.name && !catalogue.metadata) || subscribed === undefined || savingSubscription}
           onclick={() => void toggleSubscription()}>

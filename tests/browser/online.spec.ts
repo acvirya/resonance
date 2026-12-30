@@ -435,6 +435,30 @@ test('refreshing subscription news keeps all loaded pages in the latest order', 
   await expect(items.last()).toContainText('Subscription upload 47');
 });
 
+test('artist subscription status can be retried after a catalogue read fails', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/explore?tab=artists');
+  const search = page.getByRole('searchbox', { name: 'Search online' });
+  await search.fill('fixture artist');
+  await search.press('Enter');
+  const artist = page.getByRole('link', { name: 'Fixture Artist YouTube Music' });
+  await expect(artist).toBeVisible();
+  await page.evaluate(() => {
+    const { __TAURI_INTERNALS__: api } = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<unknown> };
+    };
+    const invoke = api.invoke;
+    api.invoke = async (command, args) => {
+      if (command !== 'subscription_status') return invoke(command, args);
+      api.invoke = invoke;
+      throw new Error('Catalogue busy');
+    };
+  });
+  await artist.click();
+  await page.getByRole('button', { name: 'Retry subscription status' }).click();
+  await expect(page.getByRole('button', { name: 'Subscribe', exact: true })).toBeEnabled();
+});
+
 test('Explore waits for an in-flight subscription and lets the user retry a failed read', async ({ page }) => {
   await installTauriFixture(page);
   await page.goto('/explore/artist/UC1234567890123456789012?source=music');
