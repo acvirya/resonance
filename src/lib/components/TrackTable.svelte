@@ -127,10 +127,17 @@
     selection.activate();
     const request = new AbortController();
     pendingRange = request;
-    const rows = await source?.read(start, end, request.signal);
+    const results = source;
+    const revision = results?.revision;
+    const rows = await results?.read(start, end, request.signal);
     if (request.signal.aborted) return;
     pendingRange = undefined;
-    if (!rows) return;
+    if (results !== source) return;
+    // A refreshed catalogue can map the same indices to different tracks.
+    if (!rows || rows.length !== end - start || results?.revision !== revision) {
+      toasts.show('Could not select the full range. Selection unchanged. Please try again.');
+      return;
+    }
     if (!additive) selectedRows.clear();
     selection.all(
       rows.map((track) => track.id),

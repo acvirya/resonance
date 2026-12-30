@@ -652,3 +652,30 @@ test('desktop supports Command-click, keyboard playback, and a single tap on a t
   await expect(page.getByRole('row', { name: 'Pause Song 00003', exact: true })).toBeVisible();
   await expect(page.getByLabel('Clear track selection')).toHaveCount(0);
 });
+
+test('a failed offscreen Shift selection keeps the previous selection and can be retried', async ({
+  page,
+}) => {
+  await installTauriFixture(page, { trackCount: 1500, platform: 'windows' });
+  await page.goto('/collections');
+  await trackRow(page, 0).click();
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = (command: string, args: any) => {
+      if (command === 'library_query' && args.query.offset === 400) {
+        api.invoke = invoke;
+        return Promise.reject(new Error('Page temporarily unavailable'));
+      }
+      return invoke(command, args);
+    };
+    const main = document.querySelector('main')!;
+    main.scrollTop = main.scrollHeight;
+  });
+  const last = trackRow(page, 1499);
+  await last.click({ modifiers: ['Shift'] });
+  await expect(page.getByText(/Could not select the full range/)).toBeVisible();
+  await expect(last).not.toHaveAttribute('aria-selected', 'true');
+  await last.click({ modifiers: ['Shift'] });
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+});
