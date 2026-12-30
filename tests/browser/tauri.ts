@@ -1056,15 +1056,6 @@ export async function installTauriFixture(
                     (id) => p.tracks.some((t: Song) => t.youtubeId === id),
                   ))
                   .map((p: any) => p.id);
-              case 'playlist_memberships_many':
-                return Object.fromEntries(
-                  (args.youtubeIds as string[]).map((id) => [
-                    id,
-                    db.playlists
-                      .filter((p: any) => p.tracks.some((t: Song) => t.youtubeId === id))
-                      .map((p: any) => p.id),
-                  ]),
-                );
               case 'playlist_mutate': {
                 if (sessionStorage.getItem('fixture:reject-playlist-mutation') === args.action) {
                   sessionStorage.removeItem('fixture:reject-playlist-mutation');

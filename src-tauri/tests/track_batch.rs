@@ -16,30 +16,24 @@ fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
     assert_eq!(db.undo_history().unwrap().len(), 1);
     assert_eq!(db.query(Query::default()).unwrap().total, 2);
     assert_eq!(db.playlist_catalogue().unwrap().len(), 1);
-    let memberships = db
-        .playlist_memberships_many(vec![
-            "abcdefghij0".into(),
-            "abcdefghij1".into(),
-            "abcdefghij2".into(),
-            "abcdefghij0".into(),
-        ])
-        .unwrap();
-    assert_eq!(memberships["abcdefghij0"].len(), 1);
-    assert_eq!(memberships["abcdefghij1"], memberships["abcdefghij0"]);
-    assert!(memberships["abcdefghij2"].is_empty());
     let selected = vec![
         "abcdefghij1".into(),
         "abcdefghij0".into(),
         "abcdefghij1".into(),
     ];
     let common = db.playlist_intersection(selected).unwrap();
-    assert_eq!(common, memberships["abcdefghij0"]);
+    assert_eq!(common.len(), 1);
+    assert_eq!(
+        db.playlist_intersection(vec!["abcdefghij0".into()])
+            .unwrap(),
+        common
+    );
     let ordered = db.playlist_tracks_snapshot(&common[0]).unwrap();
     assert_eq!(ordered.len(), 2);
     assert_eq!(ordered[0].id, track(0).id);
     assert_eq!(ordered[1].id, track(1).id);
     assert!(
-        db.playlist_intersection(vec!["abcdefghij2".into()])
+        db.playlist_intersection(vec!["abcdefghij0".into(), "abcdefghij2".into()])
             .unwrap()
             .is_empty()
     );

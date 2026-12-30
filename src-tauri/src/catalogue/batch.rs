@@ -52,33 +52,6 @@ impl Catalogue {
             .map_err(err)
     }
 
-    pub fn playlist_memberships_many(
-        &self,
-        ids: Vec<String>,
-    ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
-        if ids.len() > 200 {
-            return Err("The batch contains too many membership changes".into());
-        }
-        let db = self.connect()?;
-        let mut query = db
-            .prepare(
-                "SELECT sources.value, p.playlist_id FROM
-             (SELECT DISTINCT value FROM json_each(?1)) AS sources
-             LEFT JOIN playlist_tracks p ON p.youtube_id = sources.value",
-            )
-            .map_err(err)?;
-        let rows = query
-            .query_map([serde_json::to_string(&ids).map_err(err)?], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })
-            .map_err(err)?;
-        let mut result = std::collections::HashMap::new();
-        for row in rows {
-            let (id, playlist) = row.map_err(err)?;
-            result.entry(id).or_insert_with(Vec::new).extend(playlist);
-        }
-        Ok(result)
-    }
     pub fn track_batch(
         &self,
         tracks: Vec<Track>,
@@ -255,15 +228,5 @@ pub async fn playlist_intersection(
 ) -> Result<Vec<String>, String> {
     state
         .run(move |db| db.playlist_intersection(youtube_ids))
-        .await
-}
-
-#[tauri::command]
-pub async fn playlist_memberships_many(
-    state: tauri::State<'_, Catalogue>,
-    youtube_ids: Vec<String>,
-) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
-    state
-        .run(move |db| db.playlist_memberships_many(youtube_ids))
         .await
 }
