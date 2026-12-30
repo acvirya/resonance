@@ -400,7 +400,11 @@ export class QueueStore {
     this.invalidateNavigation();
     if (this.loadingEntry) void this.stopSession(action, 'direct_play');
     this.replaceQueue(tracks.map(newEntry), action, 'direct_play', seed?.youtubeId ?? null);
-    if (startTrack) void this.playTrack(startTrack, action);
+    if (startTrack) {
+      const index = tracks.indexOf(startTrack);
+      const start = this.queue[index] ?? this.queue.find((item) => sameTrack(item, startTrack));
+      if (start) void this.playTrack(start, action);
+    }
   }
 
   private replaceQueue(tracks: Track[], action: Action, source: QueueSource, seed: string | null = null): void {
@@ -823,16 +827,18 @@ export class QueueStore {
     return true;
   }
 
-  playTrack(track: Track, action = this.events.history.action('Play track'),
+  playTrack(selected: Track, action = this.events.history.action('Play track'),
     trigger: PlaybackTrigger = 'direct_play', skipReason: SkipReason = 'direct_play'): Promise<boolean> {
+    const entryId = selected.queueEntryId ??
+      this.queue.find((item) => sameTrack(item, selected))?.queueEntryId;
+    if (!entryId) return Promise.resolve(false);
     player.cancelPendingResume();
-    track =
-      this.queue.find((item) =>
-        track.queueEntryId ? sameEntry(item, track) : sameTrack(item, track),
-      ) ?? newEntry(track);
-    this.failedEntries.delete(track.queueEntryId!);
-    this.unavailableSources.delete(trackIdentity(track));
     return this.serialize(async () => {
+      // A previous navigation or an edit may have replaced this occurrence.
+      const track = this.queue.find((item) => item.queueEntryId === entryId);
+      if (!track) return false;
+      this.failedEntries.delete(entryId);
+      this.unavailableSources.delete(trackIdentity(track));
       const loaded = await this.loadAndCommit(track, action, trigger, true, 0, skipReason);
       if (!loaded && skipReason === 'queue_removed' && player.error && this.pendingActions <= 1) {
         this.events.skip(action, this.queueId, track, 'playback_error');

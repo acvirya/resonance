@@ -60,6 +60,31 @@ beforeEach(() => {
   Reflect.set(player, 'error', null);
 });
 
+it('drops a pending play when just the selected occurrence is removed', async () => {
+  const queue = new QueueStore();
+  queue.setQueue([tracks[0], tracks[1], tracks[1]]);
+  const [current, selected, duplicate] = queue.queue;
+  await queue.playTrack(current);
+  vi.mocked(player.loadTrack).mockClear();
+  const pending = queue.playTrack(selected);
+  queue.removeQueueEntries([selected.queueEntryId!]);
+  expect(await pending).toBe(false);
+  expect(await queue.playTrack(selected)).toBe(false);
+  expect(player.loadTrack).not.toHaveBeenCalled();
+  expect(queue.currentTrack).toEqual(current);
+  expect(queue.queue).toEqual([current, duplicate]);
+});
+
+it('resolves refreshed queue metadata when a pending play starts', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  const pending = queue.playTrack(queue.queue[0]);
+  queue.refreshTracks((track) => ({ ...track, title: 'Updated' }));
+  expect(await pending).toBe(true);
+  expect(queue.currentTrack?.title).toBe('Updated');
+  expect(vi.mocked(player.loadTrack).mock.lastCall?.[0]).toMatchObject({ title: 'Updated' });
+});
+
 it('interrupts a pending resume before waiting for Next in the navigation queue', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);
