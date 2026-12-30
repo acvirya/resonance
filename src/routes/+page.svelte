@@ -53,7 +53,10 @@
     }
     void home.refreshCatalogue().finally(() => { loaded = true; });
     void home.refreshListening().then(() => {
-      if (home.listening?.week.current.listenedMs) void home.refreshTaste();
+      if (home.listening?.week.current.listenedMs) {
+        void home.refreshTaste();
+        void homeDiscovery.refreshEmptyHistory();
+      }
     });
   }
 

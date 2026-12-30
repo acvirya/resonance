@@ -26,8 +26,13 @@ export class HomeDiscovery {
     return connectivity.subscribe(resumeFirstBatch);
   }
 
+  async refreshEmptyHistory(): Promise<void> {
+    // Startup owns the first lookup. Keep an established discovery session stable.
+    if (this.seeds?.length === 0 && !this.error) await this.start();
+  }
+
   async start(): Promise<void> {
-    if (this.pending || this.seeds) return;
+    if (this.pending || this.seeds?.length) return;
     this.pending = true;
     this.error = null;
     try {

@@ -18,6 +18,21 @@ afterEach(() => {
   connectivity.online = true;
 });
 
+it('discovers the first listening history without restarting or replacing a loaded batch', async () => {
+  vi.mocked(invoke).mockResolvedValueOnce([])
+    .mockResolvedValueOnce([id(0)])
+    .mockResolvedValueOnce({ tracks: [song(1)] });
+  const discovery = new HomeDiscovery();
+  await discovery.refreshEmptyHistory();
+  expect(invoke).not.toHaveBeenCalled();
+  await discovery.start();
+  expect(discovery.hasMore).toBe(false);
+  await Promise.all([discovery.refreshEmptyHistory(), discovery.refreshEmptyHistory()]);
+  await discovery.refreshEmptyHistory();
+  expect(discovery.tracks).toEqual([song(1)]);
+  expect(invoke).toHaveBeenCalledTimes(3);
+});
+
 it('shuffles up to ten seeds and makes a single initial request', async () => {
   vi.spyOn(Math, 'random').mockReturnValue(0);
   const remote = Promise.withResolvers<{ tracks: Track[] }>();
