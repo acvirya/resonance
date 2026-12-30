@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { isTauri } from '@tauri-apps/api/core';
+  import { setSubscription, subscriptionStatus } from '$lib/subscriptions/subscriptions';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -32,7 +33,7 @@
     subscribed = undefined;
     savingSubscription = false;
     if (subscribable) {
-      void invoke<boolean>('subscription_status', { channelId })
+      void subscriptionStatus(channelId)
         .then((status) => { if (active) subscribed = status; })
         .catch((error) => {
           if (!active) return;
@@ -48,7 +49,7 @@
     const enabled = !subscribed;
     savingSubscription = true;
     try {
-      await invoke('subscription_set', { channelId, name: name === 'Artist' ? channelId : name, enabled });
+      await setSubscription(channelId, name === 'Artist' ? channelId : name, enabled);
       if (id === channelId) subscribed = enabled;
     } catch (error) {
       toasts.show(error);

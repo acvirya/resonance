@@ -1,16 +1,7 @@
-<script module lang="ts">
-  interface Filters { minDuration: number; maxDuration: number }
-  interface Channel { channelId: string; name: string; subscribedAt: number | null }
-  let minimum = $state<number>();
-  let maximum = $state<number>();
-  let saved = $state<Filters>();
-  let saving = $state(false);
-  let channels = $state.raw<Channel[]>();
-  let removing = $state<string>();
-</script>
-
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import {
+    saveFilters, setSubscription, subscribedChannels, subscriptionFilters, type Channel, type Filters,
+  } from './subscriptions';
   import { Trash2 } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import SettingField from '$lib/components/settings/SettingField.svelte';
@@ -18,6 +9,12 @@
   import SelectField from '$lib/components/SelectField.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
 
+  let minimum = $state<number>();
+  let maximum = $state<number>();
+  let saved = $state<Filters>();
+  let saving = $state(false);
+  let channels = $state.raw<Channel[]>();
+  let removing = $state<string>();
   let error = $state('');
   let channelError = $state('');
   let sort = $state('newest');
@@ -31,7 +28,7 @@
   async function load() {
     error = '';
     try {
-      saved = await invoke<Filters>('subscription_filters');
+      saved = await subscriptionFilters();
       minimum = saved.minDuration;
       maximum = saved.maxDuration;
     } catch (cause) {
@@ -44,7 +41,7 @@
     const settings = { minDuration: minimum, maxDuration: maximum };
     saving = true;
     try {
-      await invoke('subscription_configure', { settings });
+      await saveFilters(settings);
       saved = settings;
       toasts.show('Subscription filters saved.', 'info');
     } catch (cause) {
@@ -57,7 +54,7 @@
   async function loadChannels() {
     channelError = '';
     try {
-      channels = await invoke<Channel[]>('subscription_channels');
+      channels = await subscribedChannels();
     } catch (cause) {
       channelError = String(cause);
     }
@@ -67,7 +64,7 @@
     if (removing) return;
     removing = channel.channelId;
     try {
-      await invoke('subscription_set', { channelId: channel.channelId, name: channel.name, enabled: false });
+      await setSubscription(channel.channelId, channel.name, false);
       channels = channels?.filter((item) => item.channelId !== channel.channelId);
       toasts.show(`Unsubscribed from ${channel.name}.`, 'info');
     } catch (cause) {
@@ -77,7 +74,10 @@
     }
   }
 
-  onMount(() => { if (!saving) void load(); if (!removing) void loadChannels(); });
+  onMount(() => {
+    void load();
+    void loadChannels();
+  });
 </script>
 
 <SettingsSection target="filters" summary={saved ? (saved.minDuration || 0) + "s minimum · " + (saved.maxDuration ? saved.maxDuration + "s maximum" : "No maximum") : "Duration and video type"} title="Subscription News filters"
