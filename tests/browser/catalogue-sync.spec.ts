@@ -161,3 +161,24 @@ test('waits for preview cancellation before allowing a second connection', async
   await connect.click();
   await expect(preview).toBeVisible();
 });
+
+test('recovers a failed status refresh after a successful merge without repeating it', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows' });
+  await page.goto('/settings/storage');
+  await page.getByRole('button', { name: 'Connect Google Drive' }).click();
+  const preview = page.getByRole('dialog', { name: 'Review catalogue merge' });
+  await expect(preview).toBeVisible();
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = (command: string, args: unknown) => {
+      if (command !== 'catalogue_sync_status') return invoke(command, args);
+      api.invoke = invoke;
+      return Promise.reject(new Error('Status temporarily unavailable'));
+    };
+  });
+  await preview.getByRole('button', { name: 'Merge and enable sync' }).click();
+  await expect(preview).toBeHidden();
+  await page.getByRole('button', { name: 'Refresh sync status' }).click();
+  await expect(page.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+});

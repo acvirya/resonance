@@ -195,7 +195,7 @@
 
   {#if message}
     <p role="alert" class="rounded-lg border border-amber-700/50 bg-amber-950/40 p-3 text-sm text-amber-100">{message}</p>
-    {#if error && (!status || status.busy)}
+    {#if error}
       <button type="button" class="button-secondary" disabled={busy || sync.running} onclick={refreshStatus}>
         Refresh sync status
       </button>
