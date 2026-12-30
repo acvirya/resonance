@@ -670,7 +670,7 @@ fn project_packet(catalogue: &Catalogue, db: &Connection, packet: &Packet) -> Re
         } else {
             project_playlist(db, key)?;
         }
-        block_parent_undo(db, &key)?;
+        block_parent_undo(db, key)?;
     }
     for key in members {
         project_member(db, &key)?;
