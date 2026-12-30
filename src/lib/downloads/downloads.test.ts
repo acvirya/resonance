@@ -951,6 +951,43 @@ it('retries failed transfers and clears history without removing active jobs', a
   expect(store.jobs).toHaveLength(0);
 });
 
+it('cancels download requests still waiting for the saved queue', async () => {
+  const saved = Promise.withResolvers<DownloadJob[]>();
+  const store = new DownloadStore({ read: () => saved.promise, apply: vi.fn() });
+  const batch = vi.spyOn(library, 'batch');
+  try {
+    const pending = [store.start(track), store.startMany([track]), store.startSelection([track])];
+    await store.cancelAll();
+    saved.resolve([]);
+    await Promise.all(pending);
+    expect(batch).not.toHaveBeenCalled();
+    expect(store.jobs).toEqual([]);
+  } finally {
+    batch.mockRestore();
+  }
+});
+
+it('does not resume interrupted downloads after Cancel all during a storage probe', async () => {
+  const probe = Promise.withResolvers<boolean>();
+  const job = { title: track.title, track, stage: 'interrupted' as const, percent: null };
+  const store = new DownloadStore({
+    read: async () => [
+      { ...job, jobId: 'blocked', storageBlocked: true },
+      { ...job, jobId: 'manual' },
+    ],
+    apply: vi.fn(),
+  });
+  await store.initialize();
+  vi.mocked(invoke).mockReturnValueOnce(probe.promise);
+  const resume = store.resumeInterrupted();
+  expect(invoke).toHaveBeenCalledWith('storage_can_resume', expect.anything());
+  await store.cancelAll();
+  probe.resolve(true);
+  await resume;
+  expect(store.getJob('blocked').stage).toBe('cancelled');
+  expect(store.getJob('manual').stage).toBe('interrupted');
+});
+
 it('cancels a large batch while yielding and prevents later chunks from being enqueued', async () => {
   const listeners: ((stop: () => void) => void)[] = [];
   vi.mocked(listen).mockImplementation(() => new Promise((resolve) => listeners.push(resolve)));

@@ -459,8 +459,10 @@ export class DownloadStore {
     return required;
   }
   async resumeInterrupted(): Promise<void> {
+    const revision = this.batchRevision;
     if (this.storagePaused && !(await this.recoverStorage())) return;
     if (this.repository) await this.initialize();
+    if (revision !== this.batchRevision) return;
     this.pruneAutomatic();
     const jobs = this.jobs.filter((job) => job.stage === 'interrupted' && !job.storageBlocked);
     await this.resumeJobs(jobs, true);
@@ -708,7 +710,9 @@ export class DownloadStore {
     }
   }
   async start(track: Track, record = true): Promise<void> {
+    const revision = this.batchRevision;
     if (this.repository) await this.initialize();
+    if (revision !== this.batchRevision) return;
     const batch: DownloadJob[] = [];
     const completion = this.enqueue(track, batch);
     if (batch.length) {
@@ -720,7 +724,9 @@ export class DownloadStore {
     return completion;
   }
   async startSelection(tracks: Track[]): Promise<void> {
+    const revision = this.batchRevision;
     if (this.repository) await this.initialize();
+    if (revision !== this.batchRevision) return;
     const eligible = tracks.filter(
       (track) =>
         track.youtubeId &&
@@ -728,7 +734,6 @@ export class DownloadStore {
         !this.activeSources.has(track.youtubeId),
     );
     if (!eligible.length) return;
-    const revision = this.batchRevision;
     const { changeId: group } = await library.batch(eligible, 'download');
     const selection = { undone: false };
     this.startingSelections.set(group, selection);
@@ -837,9 +842,9 @@ export class DownloadStore {
     await this.persist().catch((error) => toasts.show(error));
   }
   async startMany(tracks: Track[], record = true, undoGroupId?: string): Promise<void> {
+    const revision = this.batchRevision;
     if (this.repository) await this.initialize();
     let change: DownloadChange | undefined;
-    const revision = this.batchRevision;
     for (
       let offset = 0;
       offset < tracks.length &&
@@ -920,8 +925,9 @@ export class DownloadStore {
     return promise;
   }
   private async restart(job: DownloadJob): Promise<void> {
+    const revision = this.batchRevision;
     if (this.repository) await this.initialize();
-    if (this.index.get(job.jobId) !== job) return;
+    if (revision !== this.batchRevision || this.index.get(job.jobId) !== job) return;
     const promise = this.queueRetry(job);
     if (this.index.get(job.jobId) !== job) this.rememberChange('Retry download', [job]);
     if (this.repository) await this.persistQueued(promise ? [this.index.get(job.jobId)!] : []);
