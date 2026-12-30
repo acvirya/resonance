@@ -257,7 +257,10 @@ impl MediaStorage {
     }
 
     pub fn asset_dir(&self, id: &str) -> PathBuf {
-        let key = source_key(id);
+        self.asset_dir_for_key(&source_key(id))
+    }
+
+    fn asset_dir_for_key(&self, key: &str) -> PathBuf {
         self.root()
             .join("downloads/youtube")
             .join(&key[..2])
@@ -308,6 +311,27 @@ impl MediaStorage {
         )
     }
 
+    // Old journal entries must still name a generated directory under this profile.
+    fn is_cleanup_target(&self, path: &Path) -> bool {
+        let Some(key) = path.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        if key.len() != 64
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || self.asset_dir_for_key(key) != path
+        {
+            return false;
+        }
+        path.ancestors()
+            .take_while(|p| *p != self.root())
+            .all(|p| match fs::symlink_metadata(p) {
+                Ok(meta) => meta.is_dir() && !meta.is_symlink(),
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            })
+    }
+
     pub(crate) fn retry_cleanup(&self, _asset_guard: &MutexGuard<'_, ()>) -> Result<()> {
         self.recover_pending_undo()?;
         let db = self.connect()?;
@@ -328,13 +352,7 @@ impl MediaStorage {
             .transpose()?;
         for (path, retain) in paths {
             let path = PathBuf::from(path);
-            // Only previously generated app-owned source directories may be removed.
-            if !path.starts_with(self.root().join("downloads/youtube"))
-                || path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .is_none_or(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()))
-            {
+            if !self.is_cleanup_target(&path) {
                 continue;
             }
             let moved = if retain {
@@ -347,7 +365,9 @@ impl MediaStorage {
             };
             let removed = match moved {
                 Ok(true) => true,
-                Ok(false) => fs::remove_dir_all(&path).is_ok() || !path.exists(),
+                Ok(false) => {
+                    fs::remove_dir_all(&path).is_ok() || matches!(path.try_exists(), Ok(false))
+                }
                 Err(_) => false,
             };
             if removed {

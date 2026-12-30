@@ -419,3 +419,28 @@ fn stale_playlist_mutations_fail_without_adding_undo_events() {
     }
     assert!(db.undo_history().unwrap().is_empty());
 }
+
+#[test]
+fn startup_cleanup_only_removes_generated_media_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
+    let generated = db.storage().asset_dir("abcdefghijk");
+    let unrelated = dir
+        .path()
+        .join("downloads/youtube/other")
+        .join(generated.file_name().unwrap());
+    let sql = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
+    for path in [&generated, &unrelated] {
+        std::fs::create_dir_all(path).unwrap();
+        sql.execute(
+            "INSERT INTO cleanup(path,retain_for_undo) VALUES(?1,0)",
+            [path.to_str().unwrap()],
+        )
+        .unwrap();
+    }
+    drop(sql);
+    drop(db);
+    Catalogue::new(dir.path()).unwrap();
+    assert!(!generated.exists());
+    assert!(unrelated.exists());
+}
