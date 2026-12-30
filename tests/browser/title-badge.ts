@@ -9,8 +9,9 @@ export async function expectTitleBadge(badge: Locator, truncated?: boolean) {
     textBox: element.parentElement!.querySelector('span')!.getBoundingClientRect().toJSON(),
     badgeBox: element.getBoundingClientRect().toJSON(),
   }));
-  expect(badgeBox.width).toBe(10);
-  expect(badgeBox.height).toBe(10);
+  // Chromium can return fractional rounding noise for transformed ancestors.
+  expect(badgeBox.width).toBeCloseTo(10, 2);
+  expect(badgeBox.height).toBeCloseTo(10, 2);
   expect(badgeBox.x - textBox.x - textBox.width).toBeCloseTo(4, 0);
   expect(badgeBox.y - textBox.y).toBeCloseTo(2, 0);
   expect(badgeBox.y + badgeBox.height).toBeLessThan(textBox.y + textBox.height);
