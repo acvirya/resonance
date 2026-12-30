@@ -111,7 +111,7 @@ impl Catalogue {
     pub fn export_catalogue(&self, path: &Path) -> Result<Summary> {
         self.export_catalogue_to(path, false)
     }
-    pub(crate) fn export_catalogue_to(&self, path: &Path, internal: bool) -> Result<Summary> {
+    fn backup_snapshot(&self) -> Result<Backup> {
         let mut db = self.connect()?;
         crate::recovery_test::limit_database(&db)?;
         let tx = db.transaction().map_err(err)?;
@@ -165,17 +165,16 @@ impl Catalogue {
                 playlist.tracks.push(track);
             }
         }
-        drop(rows);
-        let summary = Summary {
-            tracks: tracks.len(),
-            playlists: playlists.len(),
-        };
-        let backup = Backup {
+        Ok(Backup {
             format: "resonance-catalogue".into(),
             version: 2,
             tracks,
             playlists,
-        };
+        })
+    }
+    pub(crate) fn export_catalogue_to(&self, path: &Path, internal: bool) -> Result<Summary> {
+        // Release the WAL reader before validation and potentially slow external I/O.
+        let backup = self.backup_snapshot()?;
         validate_backup(&backup)?;
         let parent = path
             .parent()
@@ -196,7 +195,10 @@ impl Catalogue {
             writer.flush().map_err(err)?;
         }
         publish_backup(temp, path)?;
-        Ok(summary)
+        Ok(Summary {
+            tracks: backup.tracks.len(),
+            playlists: backup.playlists.len(),
+        })
     }
     pub fn import_catalogue(&self, path: &Path) -> Result<Summary> {
         self.import_catalogue_confirmed(path, None)
