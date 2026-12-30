@@ -1053,7 +1053,7 @@ impl Catalogue {
                 _ => return Err("Invalid playlist action".into()),
             },
         )?;
-        match action {
+        let affected = match action {
             "create" | "rename" => {
                 let name = name.unwrap_or_default().trim().to_string();
                 if name.is_empty() || name.chars().count() > 200 {
@@ -1064,19 +1064,14 @@ impl Catalogue {
                         "INSERT INTO playlists VALUES(?1,?2,0,NULL)",
                         params![id, name],
                     )
-                    .map_err(err)?;
                 } else {
                     tx.execute(
                         "UPDATE playlists SET name=?2 WHERE id=?1",
                         params![id, name],
                     )
-                    .map_err(err)?;
                 }
             }
-            "pin" => {
-                tx.execute("UPDATE playlists SET pinned=1-pinned WHERE id=?1", [id])
-                    .map_err(err)?;
-            }
+            "pin" => tx.execute("UPDATE playlists SET pinned=1-pinned WHERE id=?1", [id]),
             "cover" => {
                 let cover = cover.filter(|value| !value.is_null());
                 if !backup::valid_cover(cover.as_ref()) {
@@ -1086,13 +1081,13 @@ impl Catalogue {
                     "UPDATE playlists SET cover=?2 WHERE id=?1",
                     params![id, cover.map(|v| v.to_string())],
                 )
-                .map_err(err)?;
             }
-            "delete" => {
-                tx.execute("DELETE FROM playlists WHERE id=?1", [id])
-                    .map_err(err)?;
-            }
+            "delete" => tx.execute("DELETE FROM playlists WHERE id=?1", [id]),
             _ => return Err("Invalid playlist action".into()),
+        }
+        .map_err(err)?;
+        if affected == 0 {
+            return Err("Playlist not found".into());
         }
         crate::history::finish(&tx)?;
         let summary = Self::playlist_catalogue_on(&tx)?;

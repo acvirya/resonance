@@ -408,3 +408,14 @@ fn legacy_pending_undo_can_be_retried_without_losing_quarantined_or_partly_resto
         assert!(db.get("abcdefghijk").unwrap().unwrap().downloaded);
     }
 }
+
+#[test]
+fn stale_playlist_mutations_fail_without_adding_undo_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(dir.path()).unwrap();
+    for action in ["rename", "pin", "cover", "delete"] {
+        let result = db.playlist_mutate("gone", action, Some("Mix".into()), None);
+        assert!(matches!(result, Err(message) if message == "Playlist not found"));
+    }
+    assert!(db.undo_history().unwrap().is_empty());
+}
