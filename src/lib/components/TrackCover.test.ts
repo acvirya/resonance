@@ -46,6 +46,15 @@ async function visible() {
   await tick();
 }
 
+it('loads local metadata artwork without requiring the audio path', async () => {
+  const track = { ...song('metadata-cover'), filePath: undefined };
+  vi.mocked(invoke).mockResolvedValue('data:image/png;base64,metadata');
+  render(TrackCover, { track, hasLocalCover: true });
+  expect(invoke).not.toHaveBeenCalled();
+  await visible();
+  expect(screen.getByRole('img')).toHaveAttribute('src', 'data:image/png;base64,metadata');
+});
+
 it('loads covers lazily and updates the artwork when the player changes track', async () => {
   vi.mocked(invoke).mockImplementation(
     async (_, args) => `data:image/png;base64,${(args as { youtubeId: string }).youtubeId}`,

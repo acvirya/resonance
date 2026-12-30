@@ -81,6 +81,7 @@ export interface TrackMetadata extends MetadataFields {
 
 export interface MetadataJob {
   track: Track;
+  hasLocalCover?: boolean;
   editState: 'new' | 'youtube' | 'ai' | 'user';
   token: string | null;
   status: 'queued' | 'running' | 'submitted' | 'failed' | 'ready' | 'extracted';

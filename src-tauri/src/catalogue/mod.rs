@@ -16,6 +16,10 @@ use std::{fs, path::Path, time::Duration};
 
 type Result<T> = std::result::Result<T, String>;
 const TRACK_LOOKUP_LIMIT: usize = 200;
+// Use the same asset names accepted by the library_cover command.
+pub(crate) const LOCAL_COVER_SQL: &str = "CASE WHEN json_valid(assets.json) THEN
+    json_extract(assets.json,'$.cover') IN ('cover.jpg','cover.png') END";
+
 const TRACK_COLUMNS: &str =
     "tracks.json, tracks.in_library, tracks.favorite, tracks.added, assets.json";
 fn err(e: impl std::fmt::Display) -> String {
@@ -1025,11 +1029,10 @@ impl Catalogue {
                            count(t.youtube_id) AS size,coalesce(sum(t.duration),0) AS duration,
                            (SELECT r2.youtube_id FROM playlist_tracks r2
                             JOIN tracks t2 USING(youtube_id)
-                            LEFT JOIN assets a USING(youtube_id)
+                            LEFT JOIN assets USING(youtube_id)
                             WHERE r2.playlist_id=p.id AND (
                                 nullif(json_extract(t2.json,'$.coverUrl'),'') IS NOT NULL OR
-                                CASE WHEN json_valid(a.json) THEN
-                                    json_extract(a.json,'$.cover') IN ('cover.jpg','cover.png') END
+                                {LOCAL_COVER_SQL}
                             )
                             ORDER BY r2.position,r2.youtube_id LIMIT 1) AS artwork_id
                     FROM playlists p

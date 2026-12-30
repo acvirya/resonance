@@ -12,6 +12,40 @@ const OTHER: &str = "lmnopqrstuv";
 const PLAYBACK: &str = "zyxwvutsrqp";
 
 #[test]
+fn metadata_review_exposes_local_artwork_without_sending_audio_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
+    db.remember(missing_title(SONG), "add").unwrap();
+    store.enqueue_metadata(SONG, false).unwrap();
+    let item = || {
+        store
+            .metadata_jobs(Category::Queue, "", 0)
+            .unwrap()
+            .items
+            .remove(0)
+    };
+    assert!(!item().has_local_cover);
+
+    let audio = root.path().join("staging/source");
+    std::fs::write(&audio, b"immutable audio bytes").unwrap();
+    db.storage()
+        .publish(
+            SONG,
+            &audio,
+            "m4a",
+            "audio/mp4",
+            true,
+            db.storage().generation(SONG).unwrap().unwrap(),
+            Some(b"cover"),
+        )
+        .unwrap();
+    let job = item();
+    assert!(job.has_local_cover);
+    assert!(job.track.file_path.is_none());
+}
+
+#[test]
 fn video_metadata_approval_indexes_language_variants_and_keeps_youtube_music_album() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();

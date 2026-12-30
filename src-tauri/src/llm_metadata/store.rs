@@ -1,6 +1,6 @@
 use super::{OpenAiAuth, Proposal, Result, Service, err};
 use crate::{
-    catalogue::{Catalogue, metadata::MetadataEditState},
+    catalogue::{Catalogue, LOCAL_COVER_SQL, metadata::MetadataEditState},
     history,
     models::{Track, validate_youtube_id},
     persistence::{Database, now},
@@ -71,6 +71,7 @@ pub struct JobPage {
 #[serde(rename_all = "camelCase")]
 pub struct JobRow {
     pub track: Track,
+    pub has_local_cover: bool,
     pub edit_state: MetadataEditState,
     pub token: Option<String>,
     pub status: String,
@@ -697,7 +698,10 @@ impl MetadataStore {
         };
         let mut statement = tx
             .prepare(&format!(
-                "SELECT t.json,m.token,m.status,m.replace_edits,m.error,{proposal} {common}
+                "SELECT t.json,m.token,m.status,m.replace_edits,m.error,{proposal},
+                    EXISTS(SELECT 1 FROM assets WHERE assets.youtube_id=t.youtube_id
+                           AND {LOCAL_COVER_SQL})
+             {common}
              ORDER BY {order} LIMIT 30 OFFSET ?2"
             ))
             .map_err(err)?;
@@ -709,6 +713,7 @@ impl MetadataStore {
                 r.get::<_, Option<bool>>(3)?,
                 r.get(4)?,
                 r.get::<_, Option<String>>(5)?,
+                r.get::<_, bool>(6)?,
             ))
         };
         let rows = match category {
@@ -721,7 +726,8 @@ impl MetadataStore {
         .map_err(err)?;
         let items = rows
             .map(|row| {
-                let (json, token, status, replace_edits, error, proposal) = row.map_err(err)?;
+                let (json, token, status, replace_edits, error, proposal, has_local_cover) =
+                    row.map_err(err)?;
                 let track: Track = serde_json::from_str(&json).map_err(err)?;
                 let proposal = proposal
                     .as_deref()
@@ -729,6 +735,7 @@ impl MetadataStore {
                     .transpose()
                     .map_err(err)?;
                 Ok(JobRow {
+                    has_local_cover,
                     edit_state: track.metadata_edit_state(),
                     track,
                     token,

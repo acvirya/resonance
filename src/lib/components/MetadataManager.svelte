@@ -340,7 +340,7 @@
                 class="flex h-[calc(100%-0.375rem)] min-w-0 flex-col justify-center gap-1 border border-zinc-800 px-2 sm:flex-row sm:items-center sm:gap-3 sm:px-3"
               >
                 <div class="flex min-w-0 flex-1 items-center gap-2">
-                  <TrackCover track={job.track} size="sm" />
+                  <TrackCover track={job.track} hasLocalCover={job.hasLocalCover} size="sm" />
                   <div class="min-w-0">
                     <p class="truncate text-sm font-medium" title={job.track.title}>
                       {job.track.title}

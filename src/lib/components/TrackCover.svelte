@@ -6,19 +6,22 @@
   let {
     track,
     size = 'md',
+    hasLocalCover,
     thumbnailWithoutSource = false,
   }: {
     track: Track;
+    hasLocalCover?: boolean;
     size?: 'sm' | 'md' | 'fill';
     thumbnailWithoutSource?: boolean;
   } = $props();
+  const lookupLocal = $derived(hasLocalCover ?? !!track.filePath);
   let coverUrl = $state<string | null>();
   let element = $state<HTMLDivElement | null>(null);
 
   $effect(() => {
     const path = track.youtubeId;
     coverUrl = undefined;
-    if (!element || !path || !track.filePath) return;
+    if (!element || !path || !lookupLocal) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new IntersectionObserver(
@@ -54,7 +57,7 @@
     sources={[coverUrl, track.coverUrl]}
     youtubeId={track.youtubeId}
     alt={track.title}
-    thumbnailWithoutSource={thumbnailWithoutSource && (!track.filePath || coverUrl === null)}
+    thumbnailWithoutSource={thumbnailWithoutSource && (!lookupLocal || coverUrl === null)}
   >
     ♪
   </ArtworkImage>
