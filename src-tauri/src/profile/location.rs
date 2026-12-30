@@ -115,10 +115,14 @@ fn inventory(root: &Path) -> io::Result<Vec<Entry>> {
 }
 
 fn copy_verified(from: &Path, to: &Path, size: u64) -> io::Result<()> {
+    let mut input = File::open(from)?;
+    let modified = input.metadata()?.modified()?;
     let mut output = File::create_new(to)?;
-    if io::copy(&mut File::open(from)?, &mut output)? != size {
+    if io::copy(&mut input, &mut output)? != size {
         return Err(io::Error::other("A library file changed during the move."));
     }
+    // Backup rotation and the daily schedule use the original modification time.
+    output.set_modified(modified)?;
     output.sync_all()?;
     drop(output);
     let mut source = BufReader::with_capacity(256 * 1024, File::open(from)?);
@@ -324,6 +328,26 @@ mod tests {
         .unwrap();
         let (_, state) = ProfileLocation::startup(&home).unwrap();
         (temp, home, lease, state)
+    }
+
+    #[test]
+    fn moving_a_profile_preserves_backup_age() {
+        let (temp, home, _lease, state) = profile();
+        let parent = temp.path().join("destination");
+        fs::create_dir(&parent).unwrap();
+        fs::create_dir_all(home.join("data/backups")).unwrap();
+        let backup = "data/backups/daily-1700000000-00000000-0000-0000-0000-000000000001.json";
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        File::create(home.join(backup))
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        state.schedule(Some(parent)).unwrap();
+        let (new, _) = ProfileLocation::startup(&home).unwrap();
+        assert_eq!(
+            fs::metadata(new.join(backup)).unwrap().modified().unwrap(),
+            time
+        );
     }
 
     #[test]
