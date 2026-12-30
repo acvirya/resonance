@@ -1,6 +1,31 @@
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('discards playlist editors when Forward switches to another playlist', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('resonance.v1.playlists', JSON.stringify([
+      { id: 'first', name: 'First list', tracks: [], pinned: true },
+      { id: 'second', name: 'Second list', tracks: [], pinned: true },
+    ]));
+  });
+  await page.goto('/playlists/first');
+  const second = page.getByRole('link', { name: 'Second list', exact: true });
+  for (const action of ['Rename playlist', 'Customize playlist cover']) {
+    await second.click();
+    await expect(page).toHaveURL(/playlists\/second$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/playlists\/first$/);
+    await page.getByRole('button', { name: action, exact: true }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.goForward();
+    await expect(page).toHaveURL(/playlists\/second$/);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(/playlists\/first$/);
+  }
+});
+
 test('keeps the creation draft and restores the saved name when playlist writes fail', async ({
   page,
 }) => {

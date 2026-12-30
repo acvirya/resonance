@@ -61,21 +61,28 @@
     flame: Flame,
   };
   const count = $derived(playlist?.trackCount ?? playlist?.tracks.length ?? 0);
-  let editCover = $state(false);
-  let editingName = $state(false);
-  let name = $state('');
-  let saving = $state(false);
+  type Editor =
+    | { id: string; kind: 'cover' }
+    | { id: string; kind: 'name'; name: string; saving: boolean };
+  let editor = $state<Editor>();
+
+  $effect(() => {
+    if (editor && editor.id !== playlist?.id) editor = undefined;
+  });
+
   async function rename() {
-    if (!playlist || saving || !name.trim()) return;
-    saving = true;
+    const draft = editor;
+    if (draft?.kind !== 'name' || draft.id !== playlist?.id || draft.saving || !draft.name.trim())
+      return;
+    draft.saving = true;
     try {
-      await playlists.rename(playlist.id, name);
-      editingName = false;
+      await playlists.rename(draft.id, draft.name);
+      if (editor === draft) editor = undefined;
     } catch (error) {
       toasts.show(error);
-      name = playlist.name;
+      if (playlist?.id === draft.id) draft.name = playlist.name;
     } finally {
-      saving = false;
+      draft.saving = false;
     }
   }
   function cover(icon: string, color: string) {
@@ -104,7 +111,7 @@
     {#snippet trailing()}
       {#if playlist}
         <button class="icon-button size-8" aria-label="Rename playlist" title="Rename playlist"
-          onclick={() => { name = playlist.name; editingName = true; }}>
+          onclick={() => editor = { id: playlist.id, kind: 'name', name: playlist.name, saving: false }}>
           <Pencil class="size-4" />
         </button>
         <button class="icon-button size-8" aria-label="Playlist actions"
@@ -115,7 +122,7 @@
   {#if playlist}
     <div class="mb-4 flex min-w-0 items-center gap-3 sm:gap-5">
       <button class="group relative shrink-0 rounded-xl" aria-label="Customize playlist cover"
-        onclick={() => editCover = true}>
+        onclick={() => editor = { id: playlist.id, kind: 'cover' }}>
         <PlaylistCover {playlist} size={80} />
         <span class="absolute right-1 bottom-1 rounded-md bg-black/70 p-1 text-white">
           <Pencil class="size-3.5" />
@@ -139,16 +146,16 @@
         </div>
       </div>
     </div>
-    {#if editingName}
-      <Modal title="Rename playlist" busy={saving} onclose={() => editingName = false}>
+    {#if editor?.kind === 'name' && editor.id === playlist.id}
+      {@const draft = editor}
+      <Modal title="Rename playlist" busy={draft.saving} onclose={() => editor = undefined}>
         <form class="space-y-3" onsubmit={(event) => { event.preventDefault(); void rename(); }}>
-          <input class="field" aria-label="Playlist name" bind:value={name} maxlength="200" disabled={saving} required />
-          <button class="button-primary" disabled={saving || !name.trim()}>Save name</button>
+          <input class="field" aria-label="Playlist name" bind:value={draft.name} maxlength="200" disabled={draft.saving} required />
+          <button class="button-primary" disabled={draft.saving || !draft.name.trim()}>Save name</button>
         </form>
       </Modal>
-    {/if}
-    {#if editCover}
-      <Modal title="Edit cover" onclose={() => editCover = false}>
+    {:else if editor?.kind === 'cover' && editor.id === playlist.id}
+      <Modal title="Edit cover" onclose={() => editor = undefined}>
         <section class="space-y-4" aria-label="Playlist cover options">
           <p class="text-sm text-zinc-400">
             Choose an icon and color, or use the artwork from the first track that has it.
