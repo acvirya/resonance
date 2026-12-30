@@ -74,6 +74,13 @@
     void goto(url, { keepFocus: true, noScroll: true, replaceState: true });
   }
 
+  function clearSearch() {
+    submitted.search = '';
+    void online.search('');
+    void artistSearch.search('');
+    resetPageScroll(page.url);
+  }
+
   function submit() {
     const query = view.search.trim();
     if (!query) return;
@@ -100,7 +107,7 @@
       <SearchField
         bind:value={view.search}
         compact
-        onclear={() => { submitted.search = ''; resetPageScroll(page.url); }}
+        onclear={clearSearch}
         label="Search online"
         placeholder="Search tracks or artists…"
         maxlength={500}

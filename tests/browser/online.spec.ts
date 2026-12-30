@@ -2,6 +2,32 @@ import { navigate } from './navigation';
 import { test, expect } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('clearing Explore allows immediately repeating a pending search', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/explore');
+  const search = page.getByRole('searchbox', { name: 'Search online' });
+  await search.fill('paginated tracks');
+  await page.evaluate(() => {
+    const { __TAURI_INTERNALS__: api } = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<unknown> };
+    };
+    const invoke = api.invoke;
+    api.invoke = async (command, args) => {
+      if (command !== 'search_online') return invoke(command, args);
+      api.invoke = invoke;
+      return new Promise(() => {});
+    };
+  });
+  const submit = page.getByRole('button', { name: 'Search', exact: true });
+  await submit.click();
+  await expect(submit).toBeDisabled();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await search.fill('paginated tracks');
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(page.getByRole('row', { name: 'Play First search page' })).toBeVisible();
+});
+
 test('opens the same YouTube source from Explore, Now Playing, and the queue', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 700 });
   await installTauriFixture(page);
