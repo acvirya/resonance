@@ -50,6 +50,45 @@ fn playlist_artwork_uses_local_assets_and_snapshot_order_for_tied_positions() {
 }
 
 #[test]
+fn appending_after_extreme_synced_positions_keeps_integers_and_is_undoable() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    db.playlist_mutate("p", "create", Some("Playlist".into()), None)
+        .unwrap();
+    db.track_batch(vec![track(1), track(0)], "playlist-add", Some("p"))
+        .unwrap();
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute("UPDATE playlist_tracks SET position=?1", [i64::MAX])
+        .unwrap();
+    let positions = || {
+        sql.prepare("SELECT position FROM playlist_tracks WHERE playlist_id='p' ORDER BY position")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let result = db
+        .track_batch(
+            vec![track(3), track(1), track(3), track(2)],
+            "playlist-add",
+            Some("p"),
+        )
+        .unwrap();
+    assert_eq!(positions(), [0, 1, 2, 3]);
+    let ids: Vec<_> = db
+        .playlist_tracks_snapshot("p")
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, [0, 1, 3, 2].map(|n| track(n).id));
+
+    db.undo_change(&result.change_id).unwrap();
+    assert_eq!(positions(), [i64::MAX, i64::MAX]);
+}
+
+#[test]
 fn creating_playlist_with_selection_is_one_undo_including_auto_membership() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();

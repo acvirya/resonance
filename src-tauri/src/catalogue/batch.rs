@@ -14,6 +14,37 @@ pub struct TrackBatchResult {
     pub tracks: Vec<Track>,
 }
 
+fn playlist_tail(tx: &rusqlite::Transaction<'_>, id: &str, capacity: usize) -> Result<i64, String> {
+    // A remote position can use the entire i64 range. SQLite would silently
+    // promote MAX(position) + 1 to REAL, making the next sync unreadable.
+    let tail: i64 = tx
+        .query_row(
+            "SELECT CAST(coalesce(max(position),-1) AS INTEGER)
+             FROM playlist_tracks WHERE playlist_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if tail.checked_add(capacity as i64).is_some() {
+        return Ok(tail);
+    }
+
+    // Compact only the affected playlist, in snapshot order and in the same
+    // undo event as the append. Materialize before modifying the ordering key.
+    let count = tx
+        .execute(
+            "WITH ordered AS MATERIALIZED (
+                SELECT rowid AS member, row_number() OVER (ORDER BY position,youtube_id)-1 AS pos
+                FROM playlist_tracks WHERE playlist_id=?1
+             )
+             UPDATE playlist_tracks SET position=ordered.pos
+             FROM ordered WHERE playlist_tracks.rowid=ordered.member",
+            [id],
+        )
+        .map_err(err)?;
+    Ok(count as i64 - 1)
+}
+
 impl Catalogue {
     pub fn playlist_tracks_snapshot(&self, id: &str) -> Result<Vec<Track>, String> {
         let db = self.connect()?;
@@ -153,6 +184,11 @@ impl Catalogue {
             )
             .map_err(|e| e.to_string())?;
         }
+        let mut tail = match (action, playlist) {
+            ("playlist-add", Some(id)) => playlist_tail(&tx, id, tracks.len())?,
+            ("playlist-add", None) => return Err("Playlist not found".into()),
+            _ => -1,
+        };
         let mut seen = std::collections::HashSet::new();
         let mut updated = Vec::with_capacity(tracks.len());
         for track in tracks {
@@ -171,7 +207,14 @@ impl Catalogue {
                 }
                 "playlist-add" => {
                     Self::admit_to_collection(&tx, &id)?;
-                    tx.execute("INSERT OR IGNORE INTO playlist_tracks VALUES(?1,?2,(SELECT COALESCE(MAX(position),-1)+1 FROM playlist_tracks WHERE playlist_id=?1))",params![playlist,id]).map_err(|e| e.to_string())?;
+                    let inserted = tx
+                        .execute(
+                            "INSERT INTO playlist_tracks VALUES(?1,?2,?3)
+                             ON CONFLICT(playlist_id,youtube_id) DO NOTHING",
+                            params![playlist, id, tail + 1],
+                        )
+                        .map_err(err)?;
+                    tail += inserted as i64;
                 }
                 "playlist-remove" => {
                     tx.execute(
