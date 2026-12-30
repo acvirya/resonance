@@ -41,7 +41,7 @@ pub struct AudioCache {
 #[derive(Default)]
 pub(super) struct CacheTransfers {
     active: Mutex<HashSet<String>>,
-    // Serialize clearing against cache publication and invalidate older transfers.
+    // Serialize settings and clearing against publication and invalidate older transfers.
     publication: Mutex<u64>,
 }
 #[derive(Clone)]
@@ -123,7 +123,28 @@ impl AudioCache {
         })
     }
     pub async fn configure(&self, options: CacheOptions) -> Result<CacheStatus, String> {
-        self.storage.run(move|storage|{storage.connect()?.execute("INSERT INTO settings(key,value) VALUES('cache',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(&options).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;Self::evict(&storage,options)?;Self::status_sync(&storage)}).await
+        self.storage
+            .run(move |storage| {
+                let mut generation = storage
+                    .cache_transfers
+                    .publication
+                    .lock()
+                    .map_err(|e| e.to_string())?;
+                storage
+                    .connect()?
+                    .execute(
+                        "INSERT INTO settings(key,value) VALUES('cache',?1)
+                         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        [serde_json::to_string(&options).map_err(|e| e.to_string())?],
+                    )
+                    .map_err(|e| e.to_string())?;
+                if !options.enabled {
+                    *generation = generation.wrapping_add(1);
+                }
+                Self::evict(&storage, options)?;
+                Self::status_sync(&storage)
+            })
+            .await
     }
     pub async fn clear(&self) -> Result<CacheStatus, String> {
         self.storage
@@ -420,6 +441,27 @@ mod tests {
                 .expect("saved audio is available");
             assert_eq!(std::fs::read(audio.path).unwrap(), b"data");
         }
+    }
+    #[tokio::test]
+    async fn disabling_then_reenabling_cache_invalidates_inflight_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalogue = Catalogue::new(dir.path()).unwrap();
+        let cache = catalogue.audio_cache();
+        let settings = catalogue.audio_cache();
+        let mut late = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
+        late.write(b"late").await.unwrap();
+        settings
+            .configure(CacheOptions {
+                enabled: false,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        settings.configure(CacheOptions::default()).await.unwrap();
+        late.finish().await.unwrap();
+        assert!(cache.lookup("abcdefghijk", None).await.is_none());
+        add(&cache, "abcdefghijk").await;
+        assert!(cache.lookup("abcdefghijk", None).await.is_some());
     }
     #[tokio::test]
     async fn clear_invalidates_inflight_writers_but_allows_new_cache_entries() {
