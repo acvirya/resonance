@@ -224,10 +224,18 @@ async fn offline_filter_is_paged_and_availability_checks_actual_files_including_
             .unwrap(),
         vec!["12345678901"]
     );
-    let ids = ["abcdefghijk".into(), "12345678901".into()];
+    let ids = [String::from("abcdefghijk"), String::from("12345678901")];
     assert_eq!(
-        catalogue.storage().available_audio_ids(&ids).unwrap().len(),
-        2
+        catalogue
+            .storage()
+            .available_audio_ids(&[
+                ids[1].clone(),
+                "zyxwvutsrqp".into(),
+                ids[0].clone(),
+                ids[1].clone(),
+            ])
+            .unwrap(),
+        vec!["12345678901", "abcdefghijk", "12345678901"]
     );
     std::fs::remove_file(audio.path).unwrap();
     assert_eq!(

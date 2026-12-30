@@ -247,10 +247,23 @@ impl MediaStorage {
 
     pub fn available_audio_ids(&self, ids: &[String]) -> Result<Vec<String>> {
         let db = self.connect()?;
-        let mut available = Vec::new();
-        for id in ids {
-            if self.available_on(&db, id)?.is_some() {
-                available.push(id.clone());
+        let mut statement = db
+            .prepare(
+                "SELECT assets.youtube_id,assets.json FROM json_each(?1) requested
+             JOIN assets ON assets.youtube_id=requested.value ORDER BY requested.key",
+            )
+            .map_err(err)?;
+        let mut rows = statement
+            .query([serde_json::to_string(ids).map_err(err)?])
+            .map_err(err)?;
+        let mut available = Vec::with_capacity(ids.len());
+        while let Some(row) = rows.next().map_err(err)? {
+            let id: String = row.get(0).map_err(err)?;
+            let json: String = row.get(1).map_err(err)?;
+            if let Some(asset) = Asset::from_catalogue(&id, &json)
+                && self.available_file(asset).is_some()
+            {
+                available.push(id);
             }
         }
         Ok(available)
