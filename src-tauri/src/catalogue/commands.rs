@@ -67,7 +67,7 @@ pub async fn library_tracks(
     state: tauri::State<'_, Catalogue>,
     ids: Vec<String>,
 ) -> Result<Vec<Track>> {
-    if ids.len() > 200 {
+    if ids.len() > super::TRACK_LOOKUP_LIMIT {
         return Err("Too many IDs".into());
     }
     state

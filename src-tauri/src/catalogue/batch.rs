@@ -196,10 +196,22 @@ impl Catalogue {
                 }
                 _ => unreachable!(),
             }
-            updated.push(self.get_on(&tx, &id)?.unwrap_or(Track {
-                is_favorite: Some(false),
-                ..track
-            }));
+            updated.push(track);
+        }
+        // Read the final state before commit. Only keep a page of extra metadata
+        // in memory, even when a selection contains thousands of tracks.
+        for page in updated.chunks_mut(super::TRACK_LOOKUP_LIMIT) {
+            let ids = page
+                .iter()
+                .map(|track| track.youtube_id.as_deref().expect("canonical track"));
+            let saved = self.lookup_on(&tx, ids)?;
+            for (track, stored) in page.iter_mut().zip(saved) {
+                if let Some(stored) = stored {
+                    *track = stored;
+                } else {
+                    track.is_favorite = Some(false);
+                }
+            }
         }
         history::finish(&tx)?;
         tx.commit().map_err(|e| e.to_string())?;

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, time::Duration};
 
 type Result<T> = std::result::Result<T, String>;
+const TRACK_LOOKUP_LIMIT: usize = 200;
 const TRACK_COLUMNS: &str =
     "tracks.json, tracks.in_library, tracks.favorite, tracks.added, assets.json";
 fn err(e: impl std::fmt::Display) -> String {
@@ -775,7 +776,7 @@ impl Catalogue {
         }
         Ok(tracks)
     }
-    pub(crate) fn get_on(&self, db: &Connection, id: &str) -> Result<Option<Track>> {
+    fn get_on(&self, db: &Connection, id: &str) -> Result<Option<Track>> {
         let mut statement = db.prepare_cached(&format!(
             "SELECT {TRACK_COLUMNS} FROM tracks LEFT JOIN assets USING(youtube_id) WHERE youtube_id=?1"
         )).map_err(err)?;

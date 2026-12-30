@@ -249,3 +249,25 @@ fn cleanup_errors_do_not_hide_committed_batches_or_undo() {
     db.undo_change(&result.change_id).unwrap();
     assert_eq!(db.query(Query::default()).unwrap().total, 1);
 }
+
+#[test]
+fn batch_results_preserve_order_and_undo_across_lookup_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let tracks = (0..205)
+        .rev()
+        .map(|i| {
+            let mut item = track(0);
+            item.youtube_id = Some(format!("test{i:07}"));
+            item
+        })
+        .collect::<Vec<_>>();
+    let result = db.track_batch(tracks.clone(), "add", None).unwrap();
+    assert_eq!(result.tracks.len(), tracks.len());
+    for (saved, input) in result.tracks.iter().zip(&tracks) {
+        assert_eq!(saved.youtube_id, input.youtube_id);
+        assert!(saved.in_library);
+    }
+    db.undo_change(&result.change_id).unwrap();
+    assert_eq!(db.query(Query::default()).unwrap().total, 0);
+}
