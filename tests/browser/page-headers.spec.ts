@@ -48,6 +48,10 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await page.getByRole('link', { name: 'Open Alignment check' }).click();
     await expect(page.getByRole('heading', { name: 'Alignment check', exact: true })).toBeVisible();
     expect(await geometry(), 'playlist detail').toEqual(home);
+    const actions = page.getByRole('button', { name: 'Pin playlist', exact: true });
+    await expect(actions).toBeInViewport({ ratio: 1 });
+    expect((await actions.boundingBox())!.x + (await actions.boundingBox())!.width).toBeLessThanOrEqual(home.right);
+    await expect(page.getByRole('textbox', { name: 'Playlist name' })).toHaveCount(0);
   });
 
   test(`keeps the collection controls and columns visible while scrolling at ${width}px`, async ({
@@ -66,9 +70,9 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     await expect(main.getByText('Your collection', { exact: true })).toHaveCount(0);
     await expect(main.getByText('220 tracks found in collection')).toHaveCount(0);
     if (width < 1024) {
-      await expect(columns.getByRole('combobox', { name: 'Sort tracks by' })).toHaveValue('title');
+      await expect(columns.getByRole('combobox', { name: 'Sort tracks by' })).toHaveValue('added');
     } else {
-      await expect(columns.getByRole('button', { name: /Title, sorted/ })).toBeVisible();
+      await expect(columns.getByRole('button', { name: /Date added, sorted/ })).toBeVisible();
       await expect(columns.getByRole('button', { name: 'Sort by Artist' })).toBeVisible();
       await expect(columns.getByRole('button', { name: 'Sort by Album' })).toBeVisible();
       await expect(columns.getByRole('button', { name: 'Sort by Duration' })).toBeVisible();
@@ -225,6 +229,8 @@ test('Downloaded keeps search above the columns and preserves text selection dur
   const chips = page.getByRole('tablist', { name: 'Downloads views' });
   const columns = page.getByRole('group', { name: 'Track columns' });
   await expect(search).toHaveValue('Song');
+  await expect(columns.getByRole('combobox')).toHaveValue('added');
+  await expect(columns.getByRole('combobox')).toContainText('Date downloaded');
   await page.getByRole('row', { name: 'Play Song 00000', exact: true }).focus();
   await page.keyboard.press('End');
   await expect(page.getByRole('row', { name: 'Play Song 00039', exact: true })).toBeFocused();

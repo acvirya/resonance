@@ -23,12 +23,12 @@ interface Preferences {
 }
 const preferencesKey = 'preferences-v2';
 const defaults: Preferences = {
-  downloadedSortField: 'title',
-  downloadedSortOrder: 'asc',
-  favoriteSortField: 'title',
-  favoriteSortOrder: 'asc',
-  sortField: 'title',
-  sortOrder: 'asc',
+  downloadedSortField: 'added',
+  downloadedSortOrder: 'desc',
+  favoriteSortField: 'added',
+  favoriteSortOrder: 'desc',
+  sortField: 'added',
+  sortOrder: 'desc',
   titleLanguage: 'original',
   titleFallbackLanguage: 'english',
   cacheEnabled: true,
@@ -99,15 +99,15 @@ export class PreferencesStore {
       ?? readSaved('preferences', {}, isPreferences);
     this.value = {
       ...defaults,
-      ...(['title', 'artist', 'album', 'duration'].includes(saved.downloadedSortField ?? '')
+      ...(['added', 'title', 'artist', 'album', 'duration'].includes(saved.downloadedSortField ?? '')
         ? { downloadedSortField: saved.downloadedSortField! }
         : {}),
-      ...(saved.downloadedSortOrder === 'desc' ? { downloadedSortOrder: 'desc' as const } : {}),
-      ...(['title', 'artist', 'album', 'duration'].includes(saved.favoriteSortField ?? '')
+      ...(saved.downloadedSortOrder === 'asc' ? { downloadedSortOrder: 'asc' as const } : {}),
+      ...(['added', 'title', 'artist', 'album', 'duration'].includes(saved.favoriteSortField ?? '')
         ? { favoriteSortField: saved.favoriteSortField! }
         : {}),
-      ...(saved.favoriteSortOrder === 'desc' ? { favoriteSortOrder: 'desc' as const } : {}),
-      ...(['title', 'artist', 'album', 'duration'].includes(saved.sortField ?? '')
+      ...(saved.favoriteSortOrder === 'asc' ? { favoriteSortOrder: 'asc' as const } : {}),
+      ...(['added', 'title', 'artist', 'album', 'duration'].includes(saved.sortField ?? '')
         ? { sortField: saved.sortField! }
         : {}),
       titleLanguage: savedLanguage(saved.titleLanguage, defaults.titleLanguage),
@@ -115,7 +115,7 @@ export class PreferencesStore {
         saved.titleFallbackLanguage,
         defaults.titleFallbackLanguage,
       ),
-      ...(saved.sortOrder === 'desc' ? { sortOrder: 'desc' as const } : {}),
+      ...(saved.sortOrder === 'asc' ? { sortOrder: 'asc' as const } : {}),
       ...(typeof saved.cacheEnabled === 'boolean' ? { cacheEnabled: saved.cacheEnabled } : {}),
       ...(saved.closeBehavior === 'quit' ? { closeBehavior: 'quit' as const } : {}),
       ...(saved.automaticDownload === 'favorites' || saved.automaticDownload === 'collections'

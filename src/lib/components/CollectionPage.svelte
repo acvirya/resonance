@@ -92,6 +92,7 @@
   <TrackTable source={collection} resetKey={resultKey} controls={embedded ? search : undefined}
     sorting={sortable ? {
       field, order,
+      dateLabel: scope === 'favorites' ? 'Date favorited' : scope === 'downloaded' ? 'Date downloaded' : 'Date added',
       change: (column) => {
         const next = nextCollectionSort(field, order, column);
         preferences.update(scope === 'favorites'

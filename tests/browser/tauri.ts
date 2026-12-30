@@ -13,6 +13,7 @@ export async function installTauriFixture(
   options: {
     platform?: 'windows' | 'linux' | 'macos' | 'android' | 'ios';
     trackCount?: number;
+    membershipDates?: { dateAdded: number; favoriteAdded: number; downloadedAt: number }[];
     scanDelay?: number;
     auditDelay?: number;
     lowDisk?: boolean;
@@ -98,6 +99,7 @@ export async function installTauriFixture(
     ({
       platform,
       trackCount,
+      membershipDates,
       scanDelay,
       auditDelay,
       lowDisk,
@@ -187,6 +189,9 @@ export async function installTauriFixture(
         metadata?: TrackMetadata;
         inLibrary?: boolean;
         isFavorite?: boolean;
+        dateAdded?: number;
+        favoriteAdded?: number;
+        downloadedAt?: number;
         filePath?: string;
         downloaded?: boolean;
         edited?: boolean;
@@ -212,6 +217,7 @@ export async function installTauriFixture(
         duration: 30,
         source: 'youtube',
         inLibrary: true,
+        ...(membershipDates[i] && { ...membershipDates[i], isFavorite: true, downloaded: true }),
       }));
       const downloaded = new Set(downloadedTrackIds);
       for (const track of base) {
@@ -1158,10 +1164,15 @@ export async function installTauriFixture(
                         [t.title, t.artist, t.album].join(' ').toLowerCase().includes(word),
                       ),
                   );
+                const dateField = q.offlineOnly ? 'downloadedAt' : q.scope === 'favorites' ? 'favoriteAdded' : 'dateAdded';
                 if (!q.playlistId)
                   tracks.sort((a: any, b: any) =>
                     q.scope === 'recent'
                       ? (b.recent ?? 0) - (a.recent ?? 0)
+                      : q.sort === 'added'
+                        ? ((b[dateField] ?? 0)
+                          - (a[dateField] ?? 0))
+                          * (q.descending ? 1 : -1)
                       : collator.compare(
                           String(a[q.sort ?? 'title'] ?? ''),
                           String(b[q.sort ?? 'title'] ?? ''),
@@ -1524,6 +1535,7 @@ export async function installTauriFixture(
       emptySyncProject: options.emptySyncProject ?? false,
       platform: options.platform,
       trackCount: options.trackCount ?? 1,
+      membershipDates: options.membershipDates ?? [],
       scanDelay: options.scanDelay ?? 0,
       auditDelay: options.auditDelay ?? 0,
       lowDisk: options.lowDisk ?? false,

@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 
-export type SortField = 'title' | 'artist' | 'album' | 'duration';
+export type SortField = 'added' | 'title' | 'artist' | 'album' | 'duration';
 export type SortOrder = 'asc' | 'desc';
 export type CatalogueScope = 'all' | 'library' | 'favorites' | 'recent';
 
@@ -46,5 +46,6 @@ export async function lookupAvailableAudio(sources: Iterable<string>): Promise<S
 }
 
 export function nextCollectionSort(sort: SortField, order: SortOrder, column: SortField) {
-  return { sortField: column, sortOrder: sort === column && order === 'asc' ? 'desc' : 'asc' } as const;
+  const descending = sort === column ? order === 'asc' : column === 'added';
+  return { sortField: column, sortOrder: descending ? 'desc' : 'asc' } as const;
 }

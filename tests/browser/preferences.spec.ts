@@ -57,6 +57,10 @@ for (const width of [320, 1440]) {
 test('Collections sorting cycles in the table and persists across reloads', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', trackCount: 3 });
   await page.goto('/collections');
+  const date = page.getByRole('button', { name: 'Date added, sorted by Date added descending' });
+  await date.click();
+  await expect(page.getByRole('button', { name: 'Date added, sorted by Date added ascending' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sort by Title' }).click();
   await page.getByRole('button', { name: 'Title, sorted by Title ascending' }).click();
   await expect(page.getByRole('button', { name: 'Title, sorted by Title descending' })).toBeVisible();
   await page.getByRole('button', { name: 'Sort by Artist' }).click();
@@ -70,17 +74,41 @@ test('Collections sorting cycles in the table and persists across reloads', asyn
   await expect(page.getByRole('button', { name: 'Duration, sorted by Duration ascending' })).toBeVisible();
 });
 
+test('the date column orders by the time of the action in each list', async ({ page }) => {
+  await installTauriFixture(page, {
+    platform: 'windows',
+    trackCount: 3,
+    membershipDates: [
+      { dateAdded: 1, favoriteAdded: 3, downloadedAt: 2 },
+      { dateAdded: 2, favoriteAdded: 1, downloadedAt: 3 },
+      { dateAdded: 3, favoriteAdded: 2, downloadedAt: 1 },
+    ],
+  });
+  const first = page.getByRole('list', { name: 'Track list' }).getByRole('row').first();
+  for (const [path, newest, oldest] of [
+    ['/collections', '002', '000'],
+    ['/favorites', '000', '001'],
+    ['/downloads', '001', '002'],
+  ]) {
+    await page.goto(path);
+    await expect(first).toHaveAccessibleName('Play Song 00' + newest);
+    await page.getByRole('button', { name: /^Date .* descending$/ }).click();
+    await expect(first).toHaveAccessibleName('Play Song 00' + oldest);
+  }
+});
+
 test('Favorites sorting persists independently of Collections', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', trackCount: 3 });
   await page.goto('/collections');
   await page.getByRole('button', { name: 'Add Song 00001 to favorites' }).click();
   await expect(page.getByRole('button', { name: 'Remove Song 00001 from favorites' })).toBeVisible();
   await page.goto('/favorites');
+  await expect(page.getByRole('button', { name: /Date favorited.*descending/ })).toBeVisible();
   await page.getByRole('button', { name: 'Sort by Duration' }).click();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Duration, sorted by Duration ascending' })).toBeVisible();
   await page.goto('/collections');
-  await expect(page.getByRole('button', { name: 'Title, sorted by Title ascending' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Date added, sorted by Date added descending' })).toBeVisible();
 });
 
 test('managed cache preferences persist and stay out of Explore', async ({ page }) => {

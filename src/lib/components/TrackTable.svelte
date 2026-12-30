@@ -40,7 +40,7 @@
     onRemove?: (track: Track) => void;
     onDownload?: (track: Track) => void;
     controls?: Snippet;
-    sorting?: { field: SortField; order: SortOrder; change: (column: SortField) => void };
+    sorting?: { field: SortField; order: SortOrder; dateLabel: string; change: (column: SortField) => void };
 
   } = $props();
 
@@ -375,8 +375,9 @@
       class="inline-flex min-h-8 min-w-0 items-center gap-1 text-left hover:text-white focus-visible:text-white {alignment}"
       class:text-emerald-300={active}
       aria-label={active ? `${label}, sorted by ${label} ${direction}` : `Sort by ${label}`}
+      title={column === 'added' ? 'Sort by ' + label.toLowerCase() : undefined}
       onclick={() => sorting?.change(column)}>
-      <span>{label}</span>
+      <span>{column === 'added' ? '#' : label}</span>
       {#if active}
         {#if sorting.order === 'asc'}<ArrowUp class="size-3 shrink-0" aria-hidden="true" />
         {:else}<ArrowDown class="size-3 shrink-0" aria-hidden="true" />{/if}
@@ -416,6 +417,7 @@
               <div class="col-span-full flex items-center lg:hidden">
                 <select aria-label="Sort tracks by" class="min-h-9 bg-zinc-950 text-emerald-300"
                   value={sorting.field} onchange={event => sorting?.change(event.currentTarget.value as SortField)}>
+                  <option value="added">{sorting.dateLabel}</option>
                   <option value="title">Title</option>
                   <option value="artist">Artist</option>
                   <option value="album">Album</option>
@@ -428,7 +430,7 @@
                 </button>
               </div>
               <div class="hidden lg:contents">
-                <span class="hidden text-center lg:block">#</span>
+                {@render sortButton('added', sorting.dateLabel, 'justify-center')}
                 <div class="flex items-center gap-4">
                   {@render sortButton('title', 'Title')}
                   {@render sortButton('artist', 'Artist')}

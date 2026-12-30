@@ -43,7 +43,8 @@ it('recovers invalid individual preferences without losing valid ones', () => {
   const store = new PreferencesStore();
   store.restore();
   expect(store.value).toMatchObject({
-    sortField: 'title',
+    sortField: 'added',
+    sortOrder: 'desc',
     cacheLimit: 500,
     closeBehavior: 'tray',
     automaticDownload: 'off',
