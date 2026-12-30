@@ -1,6 +1,6 @@
 //! A selection is one writer transaction and one inverse journal event.
 use crate::{
-    catalogue::{Catalogue, canonical},
+    catalogue::{Catalogue, TRACK_COLUMNS, canonical},
     history,
     models::Track,
     persistence::{err, now},
@@ -16,20 +16,19 @@ pub struct TrackBatchResult {
 
 impl Catalogue {
     pub fn playlist_tracks_snapshot(&self, id: &str) -> Result<Vec<Track>, String> {
-        let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
-        let mut query = tx.prepare(
-            "SELECT youtube_id FROM playlist_tracks WHERE playlist_id=?1 ORDER BY position,youtube_id",
-        ).map_err(err)?;
-        let ids = query
-            .query_map([id], |row| row.get::<_, String>(0))
+        let db = self.connect()?;
+        let mut query = db
+            .prepare(&format!(
+                "SELECT {TRACK_COLUMNS} FROM playlist_tracks p
+             LEFT JOIN tracks ON tracks.youtube_id=p.youtube_id
+             LEFT JOIN assets ON assets.youtube_id=tracks.youtube_id
+             WHERE p.playlist_id=?1 ORDER BY p.position,p.youtube_id"
+            ))
             .map_err(err)?;
+        let mut rows = query.query([id]).map_err(err)?;
         let mut tracks = Vec::new();
-        for id in ids {
-            let track = self
-                .get_on(&tx, &id.map_err(err)?)?
-                .ok_or("Playlist track missing")?;
-            tracks.push(track);
+        while let Some(row) = rows.next().map_err(err)? {
+            tracks.push(self.read_track(row)?.ok_or("Playlist track missing")?);
         }
         Ok(tracks)
     }

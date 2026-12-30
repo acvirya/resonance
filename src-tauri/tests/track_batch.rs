@@ -109,6 +109,15 @@ fn batch_removal_restores_membership_favorites_playlist_and_audio_together() {
             )
             .unwrap();
     }
+    let snapshot = db.playlist_tracks_snapshot("p").unwrap();
+    assert_eq!(snapshot.len(), tracks.len());
+    for (saved, original) in snapshot.iter().zip(&tracks) {
+        assert_eq!(saved.id, original.id);
+        assert!(saved.downloaded && saved.in_library);
+        assert_eq!(saved.format.as_deref(), Some("m4a"));
+        assert!(std::path::Path::new(saved.file_path.as_ref().unwrap()).is_file());
+    }
+    assert_eq!(snapshot[0].is_favorite, Some(true));
     let before = db.undo_history().unwrap().len();
     let result = db.track_batch(tracks.clone(), "remove", None).unwrap();
     assert_eq!(db.undo_history().unwrap().len(), before + 1);

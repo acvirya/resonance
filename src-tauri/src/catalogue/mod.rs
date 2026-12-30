@@ -7,7 +7,7 @@ pub mod metadata;
 
 use crate::models::{AudioSource, Track};
 use crate::{
-    media_storage::{MediaStorage, Publication, cache::AudioCache},
+    media_storage::{Asset, MediaStorage, Publication, cache::AudioCache},
     persistence::{Database, now},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, time::Duration};
 
 type Result<T> = std::result::Result<T, String>;
+const TRACK_COLUMNS: &str =
+    "tracks.json, tracks.in_library, tracks.favorite, tracks.added, assets.json";
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -728,58 +730,61 @@ impl Catalogue {
         tx.commit().map_err(err)
     }
     pub fn get(&self, id: &str) -> Result<Option<Track>> {
-        let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
-        self.get_on(&tx, id)
+        self.get_on(&self.connect()?, id)
     }
     pub(crate) fn lookup<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<Vec<Option<Track>>> {
-        let mut db = self.connect()?;
-        let tx = db.transaction().map_err(err)?;
-        ids.into_iter().map(|id| self.get_on(&tx, id)).collect()
+        // Online results are zipped with these rows. Keep duplicates and missing IDs in place.
+        let ids = ids.into_iter().collect::<Vec<_>>();
+        let db = self.connect()?;
+        let mut statement = db
+            .prepare(&format!(
+                "SELECT {TRACK_COLUMNS} FROM json_each(?1) requested
+             LEFT JOIN tracks ON tracks.youtube_id=requested.value
+             LEFT JOIN assets ON assets.youtube_id=tracks.youtube_id
+             ORDER BY requested.key"
+            ))
+            .map_err(err)?;
+        let mut rows = statement
+            .query([serde_json::to_string(&ids).map_err(err)?])
+            .map_err(err)?;
+        let mut tracks = Vec::with_capacity(ids.len());
+        while let Some(row) = rows.next().map_err(err)? {
+            tracks.push(self.read_track(row)?);
+        }
+        Ok(tracks)
     }
     pub(crate) fn get_on(&self, db: &Connection, id: &str) -> Result<Option<Track>> {
-        db.prepare_cached("SELECT json,in_library,favorite,added FROM tracks WHERE youtube_id=?1")
-            .map_err(err)?
-            .query_row([id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, bool>(1)?,
-                    r.get::<_, bool>(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
-            })
-            .optional()
-            .map_err(err)?
-            .map(|(json, member, favorite, added)| {
-                self.decorate(db, &json, member, favorite, added)
-            })
-            .transpose()
+        let mut statement = db.prepare_cached(&format!(
+            "SELECT {TRACK_COLUMNS} FROM tracks LEFT JOIN assets USING(youtube_id) WHERE youtube_id=?1"
+        )).map_err(err)?;
+        let mut rows = statement.query([id]).map_err(err)?;
+        match rows.next().map_err(err)? {
+            Some(row) => self.read_track(row),
+            None => Ok(None),
+        }
     }
-    fn decorate(
-        &self,
-        db: &Connection,
-        json: &str,
-        member: bool,
-        favorite: bool,
-        added: i64,
-    ) -> Result<Track> {
-        let mut track: Track = serde_json::from_str(json).map_err(err)?;
-        track.in_library = member;
-        track.is_favorite = Some(favorite);
-        track.date_added = Some(added);
-        if let Some((asset, path)) = self
-            .storage
-            .available_on(db, track.youtube_id.as_deref().unwrap_or(""))?
+    fn read_track(&self, row: &rusqlite::Row<'_>) -> Result<Option<Track>> {
+        let Some(json) = row.get::<_, Option<String>>(0).map_err(err)? else {
+            return Ok(None);
+        };
+        let mut track: Track = serde_json::from_str(&json).map_err(err)?;
+        track.in_library = row.get(1).map_err(err)?;
+        track.is_favorite = Some(row.get(2).map_err(err)?);
+        track.date_added = Some(row.get(3).map_err(err)?);
+        if let Some(json) = row.get::<_, Option<String>>(4).map_err(err)?
+            && let Some(asset) =
+                Asset::from_catalogue(track.youtube_id.as_deref().unwrap_or(""), &json)
+            && let Some((asset, path)) = self.storage.available_file(asset)
         {
             track.file_path = Some(path.to_string_lossy().into());
             track.format = Some(asset.extension);
             track.file_size = Some(asset.bytes);
             track.downloaded = asset.pinned;
         }
-        Ok(track)
+        Ok(Some(track))
     }
     pub fn library_counts(&self) -> Result<[i64; 4]> {
         self.connect()?
@@ -838,7 +843,7 @@ impl Catalogue {
         } else {
             bindings.push(fts);
             format!(
-                "{scope} AND rowid IN (SELECT rowid FROM search WHERE search MATCH ?{})",
+                "{scope} AND tracks.rowid IN (SELECT rowid FROM search WHERE search MATCH ?{})",
                 bindings.len()
             )
         };
@@ -894,21 +899,16 @@ impl Catalogue {
             localized_order = localized_title_order(preferred, fallback);
             order = &localized_order;
         }
-        let mut statement=db.prepare(&format!("SELECT json,in_library,favorite,added FROM tracks WHERE {condition} ORDER BY {order} {direction},youtube_id LIMIT {limit} OFFSET {offset}")).map_err(err)?;
-        let rows = statement
-            .query_map(rusqlite::params_from_iter(&bindings), |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, bool>(1)?,
-                    r.get::<_, bool>(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
-            })
+        let mut statement = db.prepare(&format!(
+            "SELECT {TRACK_COLUMNS} FROM tracks LEFT JOIN assets USING(youtube_id)
+             WHERE {condition} ORDER BY {order} {direction},youtube_id LIMIT {limit} OFFSET {offset}"
+        )).map_err(err)?;
+        let mut rows = statement
+            .query(rusqlite::params_from_iter(&bindings))
             .map_err(err)?;
         let mut tracks = Vec::new();
-        for row in rows {
-            let (json, member, favorite, added) = row.map_err(err)?;
-            tracks.push(self.decorate(&db, &json, member, favorite, added)?);
+        while let Some(row) = rows.next().map_err(err)? {
+            tracks.push(self.read_track(row)?.ok_or("Catalogue track missing")?);
         }
         Ok(Page {
             tracks,
@@ -1107,6 +1107,29 @@ pub struct Playlist {
     pub pinned: Option<bool>,
     pub cover: Option<serde_json::Value>,
     pub tracks: Vec<Track>,
+}
+
+#[cfg(test)]
+#[test]
+fn batch_lookup_keeps_input_order_duplicates_and_missing_tracks() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let ids = ["abcdefghij0", "abcdefghij1", "abcdefghij2"];
+    for id in &ids[..2] {
+        let track = serde_json::from_value(serde_json::json!({
+            "id": format!("youtube:{id}"), "youtubeId":id, "title":id,
+            "source":"youtube", "duration":30
+        }))
+        .unwrap();
+        catalogue.remember(track, "add").unwrap();
+    }
+    let found = catalogue.lookup([ids[1], ids[2], ids[0], ids[1]]).unwrap();
+    let sources = found
+        .iter()
+        .map(|item| item.as_ref().and_then(|t| t.youtube_id.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(sources, [Some(ids[1]), None, Some(ids[0]), Some(ids[1])]);
+    assert!(catalogue.lookup([]).unwrap().is_empty());
 }
 
 #[cfg(test)]

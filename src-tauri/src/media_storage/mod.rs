@@ -32,6 +32,12 @@ pub struct Asset {
     pub cover: Option<String>,
 }
 impl Asset {
+    pub(crate) fn from_catalogue(id: &str, json: &str) -> Option<Self> {
+        serde_json::from_str::<Self>(json)
+            .ok()
+            .filter(|asset| asset.youtube_id == id && asset.valid())
+    }
+
     pub(crate) fn valid(&self) -> bool {
         crate::models::validate_youtube_id(&self.youtube_id).is_ok()
             && self.sha256.len() == 64
@@ -223,15 +229,16 @@ impl MediaStorage {
         db: &Connection,
         id: &str,
     ) -> Result<Option<(Asset, PathBuf)>> {
-        let Some(asset) = Self::asset_on(db, id)? else {
-            return Ok(None);
-        };
+        Ok(Self::asset_on(db, id)?.and_then(|asset| self.available_file(asset)))
+    }
+
+    pub(crate) fn available_file(&self, asset: Asset) -> Option<(Asset, PathBuf)> {
         let path = self
-            .asset_dir(id)
+            .asset_dir(&asset.youtube_id)
             .join(format!("{}.{}", asset.sha256, asset.extension));
-        Ok(fs::metadata(&path)
+        fs::metadata(&path)
             .is_ok_and(|file| file.is_file() && file.len() == asset.bytes)
-            .then_some((asset, path)))
+            .then_some((asset, path))
     }
 
     pub(crate) fn available_asset(&self, id: &str) -> Result<Option<(Asset, PathBuf)>> {
@@ -266,9 +273,7 @@ impl MediaStorage {
             .query_row([id], |r| r.get::<_, String>(0))
             .optional()
             .map_err(err)?;
-        Ok(json
-            .and_then(|s| serde_json::from_str::<Asset>(&s).ok())
-            .filter(|asset| asset.youtube_id == id && asset.valid()))
+        Ok(json.and_then(|s| Asset::from_catalogue(id, &s)))
     }
     pub fn generation(&self, id: &str) -> Result<Option<i64>> {
         self.connect()?
