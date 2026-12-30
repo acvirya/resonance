@@ -11,6 +11,36 @@ test('builds without a release trust key cannot check or install updates', async
   ).toBeDisabled();
   await expect(updates).toContainText('Signed updates are unavailable');
 });
+test('retries startup without losing offers or subscribing twice', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', updateConfigured: true });
+  await page.addInitScript(() => {
+    const bridge = (window as any).__TAURI_INTERNALS__;
+    const invoke = bridge.invoke;
+    let first = true;
+    bridge.invoke = (command: string, args: unknown) => {
+      if (command === 'update_status' && first) {
+        first = false;
+        return Promise.reject('Temporarily unavailable');
+      }
+      return invoke(command, args);
+    };
+  });
+  await page.goto('/settings/general');
+  await page.locator('#updates summary').click();
+  const retry = page.getByRole('button', { name: 'Retry update status' });
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => (window as any).__emitNative('update-available', {
+    id: 'scheduled-release', version: '0.2.1', notes: '', rollback: false,
+  }));
+  await retry.click();
+  await expect(page.getByRole('button', { name: 'Review 0.2.1' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Check for updates' })).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).__calls.filter(
+    (call: { command: string; args: { event?: string } }) =>
+      call.command === 'plugin:event|listen' && call.args.event === 'update-available',
+  ).length)).toBe(1);
+});
+
 test('General checks for updates and reopens an offer after cancellation', async ({ page }) => {
   await installTauriFixture(page, { platform: 'windows', updateConfigured: true });
   await page.goto('/settings/general');

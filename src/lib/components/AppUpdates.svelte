@@ -24,7 +24,10 @@
     <dd class="capitalize">{#await platform}?{:then value}{value}{:catch}Unavailable{/await}</dd>
     <dt class="text-zinc-400">License</dt><dd>GPL-3.0-or-later</dd>
   </dl>
-  {#if canUpdate}
+  {#if updates.retry}
+    <p class="text-sm text-zinc-400" role="status">Could not load update status.</p>
+    <button class="button-secondary" onclick={() => updates.retry?.()}>Retry update status</button>
+  {:else if canUpdate}
     {#if status && !status.configured}
       <p class="text-xs text-zinc-500">
         {updates.android ? 'Beta updates' : 'Signed updates'} are unavailable for this build.

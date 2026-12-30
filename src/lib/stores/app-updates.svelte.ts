@@ -8,6 +8,7 @@ type Progress = { received: number; total?: number; phase: string };
 
 class AppUpdates {
   status = $state<Status | null>(null);
+  retry = $state<(() => void) | null>(null);
   android = $state(false);
   busy = $state(false);
   confirm = $state(false);
@@ -39,18 +40,17 @@ class AppUpdates {
 
   connect(platform: string) {
     if (!isTauri() || platform === 'web') return;
+    this.status = null;
+    this.android = false;
     let disposed = false;
+    let earlyOffer: Offer | undefined;
+    let watchingOffers = false;
     const cleanup: (() => void)[] = [];
     const register = (stop: () => void) => {
       if (disposed) stop();
       else cleanup.push(stop);
     };
-    const start = async () => {
-      if (platform === 'mobile') {
-        if ((await invoke('app_platform')) !== 'android' || disposed) return;
-        this.android = true;
-      }
-      let earlyOffer: Offer | undefined;
+    const watchOffers = async () => {
       register(
         await listen<Offer>('update-available', ({ payload }) => {
           if (disposed) return;
@@ -63,26 +63,42 @@ class AppUpdates {
           this.notify();
         }),
       );
+      watchingOffers = true;
+    };
+    const start = async () => {
+      if (platform === 'mobile' && !this.android) {
+        if ((await invoke('app_platform')) !== 'android' || disposed) return;
+        this.android = true;
+      }
+      if (!watchingOffers) await watchOffers();
       if (disposed) return;
       const status = await invoke<Status>('update_status');
       if (disposed) return;
-      this.status = { ...status, offer: earlyOffer ?? status.offer };
-      document.addEventListener('visibilitychange', this.notify);
-      cleanup.push(() => document.removeEventListener('visibilitychange', this.notify));
-      this.notify();
       if (!this.android && status.configured) {
         register(
           await listen<Progress>('update-progress', ({ payload }) => {
             if (!disposed) this.progress = payload;
           }),
         );
+        if (disposed) return;
       }
+      this.status = { ...status, offer: earlyOffer ?? status.offer };
+      document.addEventListener('visibilitychange', this.notify);
+      cleanup.push(() => document.removeEventListener('visibilitychange', this.notify));
+      this.notify();
     };
-    void start().catch((error) => {
-      if (!disposed) toasts.show(error);
-    });
+    const attempt = () => {
+      this.retry = null;
+      void start().catch((error) => {
+        if (disposed) return;
+        this.retry = attempt;
+        toasts.show(error);
+      });
+    };
+    attempt();
     return () => {
       disposed = true;
+      this.retry = null;
       cleanup.forEach((stop) => stop());
     };
   }
