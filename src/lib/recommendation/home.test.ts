@@ -16,6 +16,19 @@ it('refreshes the catalogue again when membership changes during a read', async 
   expect(home.catalogue).toEqual(fresh);
 });
 
+it('reads listening stats again after changes during a pending request', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  const fresh = { onRepeat: [{ id: 'new' }], rediscover: [] };
+  vi.mocked(invoke).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(fresh);
+  void home.refreshListening();
+  void home.refreshListening();
+  const updated = home.refreshListening();
+  pending.reject(new Error('old request failed'));
+  await updated;
+  expect(home.listening).toEqual(fresh);
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
 it('caps each shelf and reserves distinct tracks for higher priority shelves', () => {
   const tracks = Array.from({ length: 12 }, (_, index) => ({ track: { id: String(index) } as Track }));
   const seen = new Set(['0']);

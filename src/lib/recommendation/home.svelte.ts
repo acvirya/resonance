@@ -94,7 +94,10 @@ class HomeData {
     () => invoke<HomeCatalogue>('home_catalogue'),
     (data) => { this.catalogue = data; },
   );
-  private listeningPending: Promise<void> | undefined;
+  private listeningReader = coalescedRefresh(
+    () => invoke<HomeListening | null>('home_listening'),
+    (data) => { this.listening = data; },
+  );
   private tastePending: Promise<void> | undefined;
   private tasteCheckedAt = 0;
 
@@ -103,10 +106,7 @@ class HomeData {
   }
 
   refreshListening(): Promise<void> {
-    return this.listeningPending ??= invoke<HomeListening | null>('home_listening')
-      .then((data) => { this.listening = data; })
-      .catch(() => { this.listening = null; })
-      .finally(() => { this.listeningPending = undefined; });
+    return this.listeningReader.refresh().catch(() => { this.listening = null; });
   }
 
   refreshTaste(): Promise<void> | undefined {
