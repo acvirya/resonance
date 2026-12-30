@@ -597,3 +597,23 @@ test('an old settings read cannot undo the displayed auto-confirm choice', async
   await page.evaluate(() => (window as any).releaseSettings());
   await expect(toggle).toBeChecked();
 });
+
+test('bulk approval updates review counts even if refreshing the catalogue fails', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', metadataReady: true });
+  await page.goto('/settings/metadata?filter=confirmation');
+  const confirm = page.getByRole('button', { name: 'Confirm all', exact: true });
+  await confirm.click();
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = (command: string, args: unknown) => {
+      if (command !== 'playlist_catalogue') return invoke(command, args);
+      api.invoke = invoke;
+      return Promise.reject(new Error('Busy'));
+    };
+  });
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm all' }).click();
+  await expect(page.getByText(/Metadata saved. Could not refresh the catalogue/)).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toBeHidden();
+  await expect(confirm).toBeDisabled();
+});

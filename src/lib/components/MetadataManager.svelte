@@ -191,7 +191,11 @@
       bulkAction = null;
       if (count) {
         void undo.refresh();
-        if (!clear) await refreshCatalogue();
+        if (!clear) {
+          await refreshCatalogue().catch((error) =>
+            toasts.show(`Metadata saved. Could not refresh the catalogue: ${String(error)}`),
+          );
+        }
       }
       const label = `${count} ${count === 1 ? 'track' : 'tracks'}`;
       toasts.show(
