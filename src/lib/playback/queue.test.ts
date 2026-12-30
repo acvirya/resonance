@@ -952,6 +952,24 @@ it.each([
   ]);
 });
 
+it('honors Queue next during local recommendation validation', async () => {
+  const radio = new RadioQueue(vi.fn(), async () => ({ tracks: [tracks[2]], reason: null }));
+  radio.configureOffline(true, 1, 1, 0.8);
+  radio.setMode('offline');
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(tracks[0]);
+  await radio.waitForNext();
+  const check = Promise.withResolvers<boolean>();
+  const validate = vi.spyOn(radio, 'revalidateLocalSuggestions').mockReturnValueOnce(check.promise);
+  const next = queue.playNext();
+  await vi.waitFor(() => expect(validate).toHaveBeenCalled());
+  queue.queueNext(tracks[1]);
+  check.resolve(true);
+  expect(await next).toBe(true);
+  expect(queue.currentTrack?.id).toBe(tracks[1].id);
+  expect(radio.suggestions).toMatchObject([tracks[2]]);
+});
+
 it('refills an online-ranked batch with cached candidates after disconnection', async () => {
   const cached = { ...tracks[2], id: 'd', youtubeId: 'ddddddddddd' };
   const fetchLocal = vi.fn()

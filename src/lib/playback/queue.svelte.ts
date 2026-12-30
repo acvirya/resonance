@@ -921,8 +921,11 @@ export class QueueStore {
 
   private async advanceRadio(current: Track, automatic: boolean, action: Action, retries: number): Promise<boolean> {
     const generation = this.generation;
-    if (this.radio.suggestions.length && !(await this.refreshOffline(this.radio.suggestions))) return false;
     if (!(await this.revalidateSuggestions())) return false;
+    if (this.radio.suggestions.length && !(await this.refreshOffline(this.radio.suggestions))) return false;
+    // Queue next and repeat changes take priority over a pending radio lookup.
+    if ((automatic && this.repeatTarget(current)) || this.chooseNext(current, false))
+      return this.advance(current, automatic, action, retries);
     const recommendation = this.nextRadioTrack(action);
     if (recommendation) return this.tryRecommendation(recommendation, generation, automatic, action, retries);
 
@@ -932,11 +935,10 @@ export class QueueStore {
       await this.radio.waitForNext();
       if (generation !== this.generation || this.pendingActions > 1 || (wasFinished && !player.isFinished))
         return false;
-      // The queue or repeat mode may have changed while waiting for a radio page.
-      if (!(await this.refreshOffline(this.radio.suggestions))) return false;
-      const repeated = automatic ? this.repeatTarget(current) : null;
-      if (repeated || this.chooseNext(current, false)) return this.advance(current, automatic, action, retries);
       if (!(await this.revalidateSuggestions())) return false;
+      if (!(await this.refreshOffline(this.radio.suggestions))) return false;
+      if ((automatic && this.repeatTarget(current)) || this.chooseNext(current, false))
+        return this.advance(current, automatic, action, retries);
       const refreshed = this.nextRadioTrack(action);
       if (refreshed) return this.tryRecommendation(refreshed, generation, automatic, action, retries);
     }
