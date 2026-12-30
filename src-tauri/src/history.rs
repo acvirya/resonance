@@ -16,6 +16,12 @@ pub struct Change {
     pub created: i64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoEffects {
+    membership_changed: bool,
+}
+
 pub fn install(db: &mut Connection) -> Result<()> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -230,10 +236,13 @@ impl Catalogue {
             .map_err(err)
     }
     pub fn undo_change(&self, id: &str) -> Result<()> {
+        self.undo_with_effects(id).map(|_| ())
+    }
+    fn undo_with_effects(&self, id: &str) -> Result<UndoEffects> {
         let guard = self.storage().lock_assets()?;
         self.storage().recover_pending_undo()?;
         let mut db = self.connect()?;
-        let result = (|| {
+        let result: Result<UndoEffects> = (|| {
             // Commit intent independently. A killed process cannot strand files halfway through Undo.
             let plan = db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -298,6 +307,12 @@ impl Catalogue {
                 })
                 .map_err(err)?;
             crate::event_log::begin_undo(&tx, &format!("Undo {label}"), id)?;
+            // The writer transaction isolates events emitted by the inverse commands.
+            let before: i64 = tx
+                .query_row("SELECT coalesce(max(id),0) FROM event_outbox", [], |r| {
+                    r.get(0)
+                })
+                .map_err(err)?;
             let sql = tx
                 .prepare("SELECT sql FROM undo_changes WHERE event_id=?1 ORDER BY seq DESC")
                 .map_err(err)?
@@ -317,18 +332,26 @@ impl Catalogue {
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(err)?;
             self.storage().reconcile_undo(&tx, sources)?;
+            let membership_changed = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM event_outbox WHERE id > ?1 AND event_type IN
+                     ('collection_add','collection_remove','favorite_add','favorite_remove'))",
+                    [before],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
             crate::event_log::finish(&tx)?;
             tx.execute("DELETE FROM undo_events WHERE id=?1", [id])
                 .map_err(err)?;
             tx.commit().map_err(err)?;
             crate::recovery_test::checkpoint("undo-committed");
-            Ok(())
+            Ok(UndoEffects { membership_changed })
         })();
-        if let Err(error) = result {
+        let effects = result.inspect_err(|_| {
             let _ = self.storage().recover_pending_undo();
-            return Err(error);
-        }
-        self.storage().retry_cleanup(&guard)
+        })?;
+        self.storage().retry_cleanup(&guard)?;
+        Ok(effects)
     }
 }
 #[tauri::command]
@@ -336,13 +359,33 @@ pub async fn undo_history(state: tauri::State<'_, Catalogue>) -> Result<Vec<Chan
     state.run(|db| db.undo_history()).await
 }
 #[tauri::command]
-pub async fn undo_change(state: tauri::State<'_, Catalogue>, id: String) -> Result<()> {
-    state.run(move |db| db.undo_change(&id)).await
+pub async fn undo_change(state: tauri::State<'_, Catalogue>, id: String) -> Result<UndoEffects> {
+    state.run(move |db| db.undo_with_effects(&id)).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undo_reports_only_membership_changes_in_its_own_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Catalogue::new(dir.path()).unwrap();
+        let track = serde_json::from_value(serde_json::json!({
+            "id": "legacy", "source": "youtube", "youtubeId": "abcdefghijk",
+            "title": "Song", "duration": 30
+        }))
+        .unwrap();
+        db.remember(track, "add").unwrap();
+        db.playlist_mutate("mix", "create", Some("Mix".into()), None)
+            .unwrap();
+        let undo = || {
+            db.undo_with_effects(&db.undo_history().unwrap()[0].id)
+                .unwrap()
+        };
+        assert!(!undo().membership_changed);
+        assert!(undo().membership_changed);
+    }
 
     fn legacy_schema(db: &Connection) {
         db.execute_batch(

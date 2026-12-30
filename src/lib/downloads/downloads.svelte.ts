@@ -523,11 +523,11 @@ export class DownloadStore {
     this.pump();
     return this.scanAutomatic();
   }
-  refreshAutomaticMembership(): Promise<void> {
+  refreshAutomaticMembership(options?: { resumeInterrupted?: boolean }): Promise<void> {
     if (!this.automaticScope || this.automaticScope === 'off') return Promise.resolve();
-    return this.scanAutomatic();
+    return this.scanAutomatic(options);
   }
-  scanAutomatic(): Promise<void> {
+  scanAutomatic({ resumeInterrupted = true } = {}): Promise<void> {
     const scope = this.automaticScope;
     const revision = ++this.automaticRevision;
     const scan = this.automaticScan
@@ -566,7 +566,7 @@ export class DownloadStore {
             const current = library.snapshot(track);
             if (current === track || current === before.get(track.id)) library.remember(track);
           }
-          await this.enqueueAutomatic(tracks, scope);
+          await this.enqueueAutomatic(tracks, scope, resumeInterrupted);
           after = tracks.at(-1)!.youtubeId;
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
@@ -638,7 +638,11 @@ export class DownloadStore {
     }
     this.order = this.order.filter((id) => !pending.has(id));
   }
-  private async enqueueAutomatic(tracks: Track[], scope: AutomaticDownloadScope): Promise<void> {
+  private async enqueueAutomatic(
+    tracks: Track[],
+    scope: AutomaticDownloadScope,
+    resumeInterrupted = true,
+  ): Promise<void> {
     const batch: DownloadJob[] = [];
     const resumed: DownloadJob[] = [];
     for (const candidate of tracks) {
@@ -646,6 +650,7 @@ export class DownloadStore {
       if (!track.youtubeId || track.downloaded || !matchesDownloadScope(track, scope)) continue;
       const existing = this.sources.get(track.youtubeId);
       if (existing?.size) {
+        if (!resumeInterrupted) continue;
         for (const id of existing) {
           const job = this.index.get(id)!;
           if (
@@ -714,24 +719,27 @@ export class DownloadStore {
     if (revision !== this.batchRevision || this.undoneGroups.has(group)) return;
     await this.startMany(eligible, false, group);
   }
-  async undoSelection(group: string, undoChange: () => Promise<void>): Promise<void> {
+  async undoSelection<T>(group: string, undoChange: () => Promise<T>): Promise<T> {
     if (this.repository) await this.initialize();
     this.undoneGroups.add(group);
     const jobs = this.jobs.filter((job) => job.undoGroupId === group);
     const pending = jobs.flatMap((job) => this.completions.get(job.jobId)?.promise ?? []);
+    let result: T;
     try {
       await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
       await Promise.all(pending);
-      await undoChange();
+      result = await undoChange();
     } catch (error) {
       this.undoneGroups.delete(group);
       this.restoreInterruptedJobs(jobs);
       await this.persist().catch((failure) => toasts.show(failure));
       throw error;
     }
-    if (!jobs.length) return;
-    this.jobs = this.jobs.filter((job) => job.undoGroupId !== group);
-    await this.persist().catch((failure) => toasts.show(failure));
+    if (jobs.length) {
+      this.jobs = this.jobs.filter((job) => job.undoGroupId !== group);
+      await this.persist().catch((failure) => toasts.show(failure));
+    }
+    return result;
   }
   private restoreInterruptedJobs(jobs: DownloadJob[]): void {
     for (const job of jobs) {

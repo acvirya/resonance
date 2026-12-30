@@ -43,10 +43,14 @@ export class UndoStore {
     if (!change || this.busy) return;
     this.busy = true;
     try {
+      let membershipChanged = false;
       if (change.undo) await change.undo();
       else {
         const { downloads } = await import('$lib/downloads/downloads.svelte');
-        await downloads.undoSelection(change.id, () => invoke('undo_change', { id: change.id }));
+        const effects = await downloads.undoSelection(change.id, () =>
+          invoke<{ membershipChanged: boolean }>('undo_change', { id: change.id }),
+        );
+        membershipChanged = effects?.membershipChanged;
         await downloads.restoreCancelledSelection(change.id);
       }
       this.entries = this.entries.filter((entry) => entry.id !== change.id);
@@ -54,6 +58,10 @@ export class UndoStore {
       if (!change.undo) {
         const { refreshCatalogue } = await import('$lib/services/catalogue');
         await refreshCatalogue();
+        if (membershipChanged) {
+          const { downloads } = await import('$lib/downloads/downloads.svelte');
+          await downloads.refreshAutomaticMembership({ resumeInterrupted: false });
+        }
       }
       toasts.show(`Undo ${change.label}`, 'info');
     } catch (error) {

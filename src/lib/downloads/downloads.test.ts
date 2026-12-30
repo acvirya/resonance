@@ -39,6 +39,28 @@ it('rescans automatic downloads after a remote membership change only when enabl
   expect(invoke).toHaveBeenCalledWith('automatic_download_candidates', { scope: 'favorites' });
 });
 
+it('prunes obsolete jobs after undo without restarting restored transfers', async () => {
+  const store = new DownloadStore();
+  vi.mocked(invoke).mockResolvedValue([]);
+  await store.configureAutomatic('favorites');
+  const favorite = { ...track, inLibrary: true, isFavorite: true };
+  const removed = { ...favorite, id: 'youtube:12345678901', youtubeId: '12345678901' };
+  const job = { title: track.title, percent: null, automatic: true as const };
+  store.jobs = [
+    { ...job, jobId: 'restored', stage: 'interrupted', track: favorite },
+    { ...job, jobId: 'removed', stage: 'waiting', track: removed },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command, input) => {
+    if (command === 'library_tracks') return [favorite, { ...removed, isFavorite: false }];
+    if (command === 'automatic_download_candidates' && !(input as { after?: string }).after)
+      return [favorite];
+    return [];
+  });
+  await store.refreshAutomaticMembership({ resumeInterrupted: false });
+  expect(store.jobIds).toEqual(['restored']);
+  expect(store.getJob('restored').stage).toBe('interrupted');
+});
+
 it('rechecks restored automatic jobs and uses fresh candidates over stale membership', async () => {
   const old = { ...track, inLibrary: true, isFavorite: true };
   const fresh = { ...old, id: 'youtube:12345678901', youtubeId: '12345678901' };
