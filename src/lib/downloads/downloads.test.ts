@@ -550,6 +550,8 @@ it('cancels matching queued plans before deletion and durably restores them as i
   const id = '12345678-1234-1234-1234-123456789abc';
   const mutation = vi.fn(async () => {
     expect(store.getJob('waiting').stage).toBe('cancelled');
+    expect(store.canClearHistory).toBe(false);
+    store.clearHistory();
     await store.start(track, false); // A stale enqueue cannot revive a deleted source.
     expect(store.jobIds).toEqual(['waiting']);
     return { changeId: id, tracks: [] };
@@ -573,6 +575,7 @@ it('keeps deletion failure recoverable and releases the source guard', async () 
   ];
   await expect(
     store.withCancelledSources([track], async () => {
+      store.clearHistory();
       throw new Error('database busy');
     }),
   ).rejects.toThrow('database busy');
@@ -1216,6 +1219,8 @@ it('loads persisted download groups before undoing their plan after restart', as
     apply,
   });
   await expect(store.undoSelection(group, async () => {
+    store.clearHistory();
+    store.retry('restored');
     throw new Error('Stale undo');
   })).rejects.toThrow('Stale undo');
   expect(store.jobs[0].stage).toBe('interrupted');

@@ -175,11 +175,15 @@ export class DownloadStore {
     else if (this.forbiddenJobId === job.jobId) this.forbiddenJobId = undefined;
     if (job.stage === 'interrupted' && job.storageBlocked) this.storageWaiting.add(job.jobId);
     else this.storageWaiting.delete(job.jobId);
-    if (this.terminal(job) && job.stage !== 'interrupted' && !job.cancelledByChange)
-      this.history.add(job.jobId);
-    else this.history.delete(job.jobId);
+    this.indexHistory(job);
     if (dirty) this.dirty.set(job.jobId, job);
     this.removed.delete(job.jobId);
+  }
+  private indexHistory(job: DownloadJob): void {
+    if (this.terminal(job) && job.stage !== 'interrupted' && !job.cancelledByChange &&
+        !this.pendingCancellations.has(job.jobId))
+      this.history.add(job.jobId);
+    else this.history.delete(job.jobId);
   }
   private append(batch: DownloadJob[]): void {
     for (const job of batch) this.put(job);
@@ -247,6 +251,7 @@ export class DownloadStore {
   private undoneGroups = new Set<string>();
   private activeSources = new Map<string, string>();
   private blockedSources = new Map<string, number>();
+  private pendingCancellations = new Map<string, number>();
   private completions = new Map<string, { promise: Promise<void>; done: () => void }>();
   private releaseJob({ jobId, track }: DownloadJob): void {
     const source = track.youtubeId;
@@ -733,23 +738,42 @@ export class DownloadStore {
     if (this.repository) await this.initialize();
     this.undoneGroups.add(group);
     const jobs = this.jobs.filter((job) => job.undoGroupId === group);
-    const pending = jobs.flatMap((job) => this.completions.get(job.jobId)?.promise ?? []);
-    let result: T;
     try {
-      await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
-      await Promise.all(pending);
-      result = await undoChange();
+      return await this.withCancelledJobs(jobs, async () => {
+        const result = await undoChange();
+        if (jobs.length) this.jobs = this.jobs.filter((job) => job.undoGroupId !== group);
+        return result;
+      });
     } catch (error) {
       this.undoneGroups.delete(group);
-      this.restoreInterruptedJobs(jobs);
-      await this.persist().catch((failure) => toasts.show(failure));
       throw error;
     }
-    if (jobs.length) {
-      this.jobs = this.jobs.filter((job) => job.undoGroupId !== group);
+  }
+  private async withCancelledJobs<T>(jobs: DownloadJob[], mutation: () => Promise<T>): Promise<T> {
+    if (!jobs.length) return mutation();
+    // Cancelled rows are still needed for rollback until the catalogue transaction settles.
+    for (const { jobId } of jobs) {
+      this.pendingCancellations.set(jobId, (this.pendingCancellations.get(jobId) ?? 0) + 1);
+      this.history.delete(jobId);
+    }
+    try {
+      const pending = jobs.flatMap((job) => this.completions.get(job.jobId)?.promise ?? []);
+      await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
+      await Promise.all(pending);
+      return await mutation();
+    } catch (error) {
+      this.restoreInterruptedJobs(jobs);
+      throw error;
+    } finally {
+      for (const { jobId } of jobs) {
+        const left = this.pendingCancellations.get(jobId)! - 1;
+        if (left) this.pendingCancellations.set(jobId, left);
+        else this.pendingCancellations.delete(jobId);
+        const current = this.index.get(jobId);
+        if (current) this.indexHistory(current);
+      }
       await this.persist().catch((failure) => toasts.show(failure));
     }
-    return result;
   }
   private restoreInterruptedJobs(jobs: DownloadJob[]): void {
     for (const job of jobs) {
@@ -775,22 +799,15 @@ export class DownloadStore {
       (job) =>
         sources.has(job.track.youtubeId!) && (!this.terminal(job) || job.stage === 'interrupted'),
     );
-    const pending = jobs.flatMap((job) => this.completions.get(job.jobId)?.promise ?? []);
     try {
-      await Promise.all(jobs.map((job) => this.cancel(job.jobId, false)));
-      await Promise.all(pending);
-      const result = await mutation();
-      for (const job of jobs) {
-        if (this.index.get(job.jobId)?.stage === 'cancelled')
-          this.update(job.jobId, { cancelledByChange: { id: result.changeId, at: Date.now() } });
-      }
-      await this.persist().catch((error) => toasts.show(error));
-      return result;
-    } catch (error) {
-      // A failed catalogue mutation must leave a recoverable plan, never restart it silently.
-      this.restoreInterruptedJobs(jobs);
-      await this.persist().catch((failure) => toasts.show(failure));
-      throw error;
+      return await this.withCancelledJobs(jobs, async () => {
+        const result = await mutation();
+        for (const job of jobs) {
+          if (this.index.get(job.jobId)?.stage === 'cancelled')
+            this.update(job.jobId, { cancelledByChange: { id: result.changeId, at: Date.now() } });
+        }
+        return result;
+      });
     } finally {
       for (const source of sources) {
         const left = this.blockedSources.get(source)! - 1;
@@ -857,6 +874,7 @@ export class DownloadStore {
     const source = job.track.youtubeId;
     if (
       !source ||
+      this.pendingCancellations.has(job.jobId) ||
       this.blockedSources.has(source) ||
       this.running.has(job.jobId) ||
       this.activeSources.has(source) ||
