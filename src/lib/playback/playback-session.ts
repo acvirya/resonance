@@ -64,7 +64,10 @@ function parseCheckpoint(input: unknown): PlaybackCheckpoint | null {
       : [],
     wasPlaying: value.wasPlaying === true,
     queueEmpty: value.queueEmpty === true,
-    queueId: typeof value.queueId === 'string' ? value.queueId : undefined,
+    // Discard only the invalid identity so restored playback can still log events.
+    queueId: typeof value.queueId === 'string' && /^[\w-]{1,128}$/.test(value.queueId)
+      ? value.queueId
+      : undefined,
     queueRevision: typeof value.queueRevision === 'string' ? value.queueRevision : undefined,
     metadataRevision:
       typeof value.metadataRevision === 'string' ? value.metadataRevision : undefined,

@@ -142,6 +142,23 @@ it('recovers from missing, corrupted and partially invalid checkpoints', () => {
   });
 });
 
+it.each(['', 'bad id', 'x'.repeat(129), 'bad/queue', 12])(
+  'discards an invalid playback event queue identity %s without losing the track',
+  (queueId) => {
+    localStorage.setItem('resonance.v1.playback', JSON.stringify({ queueId, currentTrack: track }));
+    expect(readPlaybackCheckpoint()).toMatchObject({
+      queueId: undefined,
+      currentTrack: { youtubeId: track.youtubeId },
+    });
+  },
+);
+
+it('retains a valid legacy queue identity', () => {
+  const queueId = 'A_9-'.repeat(32);
+  localStorage.setItem('resonance.v1.playback', JSON.stringify({ queueId }));
+  expect(readPlaybackCheckpoint()?.queueId).toBe(queueId);
+});
+
 it('restores the preferred display title without persisting the AI proposal', () => {
   const saved = persistedTrack({
     ...track,
