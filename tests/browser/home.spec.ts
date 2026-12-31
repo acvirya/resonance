@@ -305,6 +305,18 @@ async function openMixRail(page: Page) {
   return page.getByRole('region', { name: 'Made for You' });
 }
 
+test('a disappearing mix releases the dialog so another card opens with the keyboard', async ({ page }) => {
+  const shelf = await openMixRail(page);
+  await shelf.getByRole('button', { name: /Pop/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Pop' });
+  await expect(dialog.getByText(/Song 00003/)).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem('fixture-home-unavailable', JSON.stringify(['00000000003'])));
+  await dialog.getByRole('button', { name: 'Play Mix' }).click();
+  await expect(dialog).toHaveCount(0);
+  await shelf.getByRole('button', { name: /Folk/ }).press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Folk' })).toBeVisible();
+});
+
 test('mobile Home keeps multiple mixes in a single rail and opens the chosen mix', async ({ page }) => {
   const shelf = await openMixRail(page);
   const next = shelf.getByRole('button', { name: 'Next mix' });

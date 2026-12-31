@@ -66,13 +66,17 @@
     rail.scrollTo({ left: (index + direction) * distance, behavior: reducedMotion ? 'instant' : 'smooth' });
   }
 
-  let busy = $state(false);
+  let playing = $state.raw<typeof chosen>();
+  const busy = $derived(!!chosen && playing === chosen);
   const current = $derived(chosen?.key === key ? mixes.find(({ id }) => id === chosen?.id) : undefined);
 
   $effect(() => {
     if (!isTauri()) return;
     if (key) homeMixes.load(key, connectivity.online, timestamp);
-    if (chosen && chosen.key !== key) chosen = undefined;
+  });
+
+  $effect(() => {
+    if (chosen && !current) chosen = undefined;
   });
 
   function reason(mix: HomeMix): string {
@@ -96,12 +100,12 @@
   }
 
   async function act(mix: HomeMix) {
-    if (busy || !key) return;
-    const requestKey = key;
-    busy = true;
+    if (busy || !chosen) return;
+    const request = chosen;
+    playing = request;
     try {
       const validated = await homeMixes.validate(mix, connectivity.online);
-      if (!validated || requestKey !== key) return;
+      if (!validated || chosen !== request || request.key !== key) return;
       const visible = new Set(current?.tracks.map((track) => track.youtubeId));
       const tracks = validated.filter((track) => visible.has(track.youtubeId));
       if (!tracks.length) {
@@ -111,9 +115,9 @@
       queue.playAll(tracks, eventHistory.action('Play mix'));
       chosen = undefined;
     } catch (error) {
-      toasts.show(error);
+      if (chosen === request) toasts.show(error);
     } finally {
-      busy = false;
+      if (playing === request) playing = undefined;
     }
   }
 </script>
