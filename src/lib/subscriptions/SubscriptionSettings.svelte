@@ -3,6 +3,7 @@
     saveFilters, setSubscription, subscribedChannels, subscriptionFilters, type Channel, type Filters,
   } from './subscriptions';
   import { Trash2 } from 'lucide-svelte';
+  import ArtistAvatar from './ArtistAvatar.svelte';
   import { onMount } from 'svelte';
   import SettingField from '$lib/components/settings/SettingField.svelte';
   import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
@@ -120,8 +121,9 @@
     </SettingField>
     <ul aria-label="Subscribed channels" class="divide-y divide-zinc-800">
       {#each orderedChannels as channel (channel.channelId)}
-        <li class="flex min-w-0 items-center justify-between gap-3 py-2">
-          <div class="min-w-0">
+        <li class="flex min-w-0 items-center gap-3 py-2">
+          <ArtistAvatar subscriptionId={channel.channelId} />
+          <div class="min-w-0 flex-1">
             <div class="truncate text-sm font-medium" title={channel.name}>{channel.name}</div>
             {#if channel.subscribedAt !== null}
               <p class="text-xs text-zinc-400">Subscribed {new Date(channel.subscribedAt).toLocaleDateString()}</p>

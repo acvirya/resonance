@@ -1253,14 +1253,18 @@ export async function installTauriFixture(
                 };
               case 'subscription_status':
                 return Boolean(sessionStorage.getItem('subscription:' + String(args.channelId)));
+              case 'subscription_avatar':
+                return sessionStorage.getItem('subscription-avatar:' + String(args.channelId));
               case 'subscription_set': {
                 const key = 'subscription:' + String(args.channelId);
                 if (args.enabled) {
                   sessionStorage.setItem(key, String(args.name));
+                  if (args.avatarUrl) sessionStorage.setItem('subscription-avatar:' + String(args.channelId), String(args.avatarUrl));
                   sessionStorage.setItem('subscribed-at:' + String(args.channelId), String(Date.now()));
                 } else {
                   sessionStorage.removeItem(key);
                   sessionStorage.removeItem('subscribed-at:' + String(args.channelId));
+                  sessionStorage.removeItem('subscription-avatar:' + String(args.channelId));
                 }
                 return;
               }
@@ -1316,6 +1320,7 @@ export async function installTauriFixture(
                     {
                       id: 'UC1234567890123456789012',
                       name: 'Fixture Artist',
+                      avatarUrl: sessionStorage.getItem('fixture-search-avatar'),
                       source: 'youtubeMusic',
                     },
                     { id: 'UC0000000000000000000000', name: 'Fixture Channel', source: 'youtube' },

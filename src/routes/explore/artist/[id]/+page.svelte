@@ -5,8 +5,8 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { untrack } from 'svelte';
-  import { ArrowLeft, Bell, BellRing, LoaderCircle, Search, UserRound } from 'lucide-svelte';
-  import ArtworkImage from '$lib/components/ArtworkImage.svelte';
+  import { ArrowLeft, Bell, BellRing, LoaderCircle, Search } from 'lucide-svelte';
+  import ArtistAvatar from '$lib/subscriptions/ArtistAvatar.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import LoadMore from '$lib/components/LoadMore.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
@@ -56,7 +56,7 @@
     const enabled = !subscribed;
     savingSubscription = true;
     try {
-      await setSubscription(channelId, name === 'Artist' ? channelId : name, enabled);
+      await setSubscription(channelId, name === 'Artist' ? channelId : name, enabled, artist?.avatarUrl);
       if (visit === subscriptionVisit) subscribed = enabled;
     } catch (error) {
       toasts.show(error);
@@ -100,9 +100,7 @@
       >
         <ArrowLeft class="size-4" />
       </a>
-      <span class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800 text-zinc-400">
-        <ArtworkImage sources={[artist?.avatarUrl]} alt=""><UserRound class="size-5" /></ArtworkImage>
-      </span>
+      <ArtistAvatar subscriptionId={subscribed ? id : undefined} avatarUrl={artist?.avatarUrl} />
     {/snippet}
     {#snippet trailing()}
       {#if subscribable && statusFailed}

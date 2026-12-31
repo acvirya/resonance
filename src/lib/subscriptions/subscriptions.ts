@@ -21,8 +21,8 @@ export function subscribedChannels() {
   return pending.then(() => invoke<Channel[]>('subscription_channels'));
 }
 
-export function setSubscription(channelId: string, name: string, enabled: boolean) {
-  return write('subscription_set', { channelId, name, enabled });
+export function setSubscription(channelId: string, name: string, enabled: boolean, avatarUrl?: string | null) {
+  return write('subscription_set', { channelId, name, enabled, avatarUrl: enabled ? avatarUrl ?? null : null });
 }
 
 export function subscriptionFilters() {

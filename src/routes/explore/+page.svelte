@@ -44,7 +44,7 @@
     try {
       const items = await subscribedChannels();
       channels = items.map(({ channelId: id, name }) => ({
-        id, name, avatarUrl: artistSearch.results.find(item => item.id === id)?.avatarUrl ?? null, source: 'youtube',
+        id, name, avatarUrl: null, source: 'youtube',
       }));
     } catch {
       subscriptionsFailed = true;
