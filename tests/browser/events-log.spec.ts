@@ -25,6 +25,44 @@ test('listening totals are available globally and for an individual track', asyn
   await expect(dialog).toHaveCount(0);
 });
 
+test('refresh replaces pruned details and stops paging when the action shrinks', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/settings');
+  await page.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    let reads = 0;
+    api.invoke = async (command: string, args: { after?: number }) => {
+      const common = { actionId: 'change', origin: 'user', occurredAt: Date.now() };
+      if (command === 'events_actions') {
+        reads++;
+        return [{ ...common, label: 'Bulk change', lastSequence: 101, eventCount: reads === 1 ? 101 : 2 }];
+      }
+      if (command === 'events_detail') {
+        const sequences = reads === 1 ? Array.from({ length: 100 }, (_, i) => i + 1) : [101];
+        return sequences.filter((sequence) => sequence > (args.after ?? 0)).map((sequence) => ({
+          ...common, sequence, eventId: 'event-' + sequence, eventType: 'collection_add',
+          schemaVersion: 1, payload: {},
+        }));
+      }
+      return invoke(command, args);
+    };
+  });
+  await page.getByRole('link', { name: 'Events Log', exact: true }).click();
+  const log = page.getByRole('region', { name: 'Events Log' });
+  await log.getByRole('button', { name: /Bulk change/ }).click();
+  const details = log.getByRole('list', { name: 'Recorded events' }).getByRole('listitem');
+  await expect(details).toHaveCount(100);
+  const more = log.getByRole('button', { name: 'Load more events' });
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await log.getByRole('button', { name: 'Refresh' }).click();
+  await expect(details).toHaveCount(1);
+  await expect(details).toContainText('event-101');
+  await expect(log.getByRole('button', { name: /Bulk change/ })).toContainText('1 event');
+  await expect(more).toHaveCount(0);
+});
+
 test('settings exports history and characteristics to separate SQLite files', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 3 });
   await page.goto('/settings/storage');

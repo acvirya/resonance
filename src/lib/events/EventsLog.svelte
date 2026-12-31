@@ -7,6 +7,7 @@
   import { eventHistory, type EventAction, type HistoryEvent } from './history';
 
   const actionLimit = 30;
+  const detailLimit = 100;
   let actions = $state.raw<EventAction[]>([]);
   let query = $state('');
   const filtered = $derived(actions.filter(action =>
@@ -41,7 +42,10 @@
       const known = new Set(actions.map((item) => item.actionId));
       actions = older ? [...actions, ...page.filter((item) => !known.has(item.actionId))] : page;
       hasOlder = page.length === actionLimit;
-      if (!older && openId) await loadEvents(openId, true);
+      if (!older && openId) {
+        // Retention may have removed early events, or the action itself.
+        await selectAction(page.some((action) => action.actionId === openId) ? openId : null);
+      }
     } catch (cause) {
       if (revision === actionRevision) error = String(cause);
     } finally {
@@ -62,8 +66,11 @@
         events = more ? [...events, ...page] : page;
         const index = actions.findIndex((item) => item.actionId === actionId);
         const current = actions[index];
-        if (current && current.eventCount < events.length) {
-          actions = actions.with(index, { ...current, eventCount: events.length });
+        if (current) {
+          const eventCount = page.length < detailLimit
+            ? events.length
+            : Math.max(current.eventCount, events.length);
+          if (eventCount !== current.eventCount) actions = actions.with(index, { ...current, eventCount });
         }
       }
     } catch (cause) {
@@ -73,13 +80,13 @@
     }
   }
 
-  async function toggle(actionId: string) {
-    openId = openId === actionId ? null : actionId;
+  async function selectAction(actionId: string | null) {
+    openId = actionId;
     detailRevision += 1;
     events = [];
     loadingEvents = false;
     detailError = '';
-    if (openId) await loadEvents(actionId);
+    if (actionId) await loadEvents(actionId);
   }
 </script>
 
@@ -122,7 +129,7 @@
           class="flex w-full min-w-0 items-center gap-3 py-3 text-left"
           aria-expanded={openId === action.actionId}
           aria-controls={`action-${action.actionId}`}
-          onclick={() => void toggle(action.actionId)}
+          onclick={() => void selectAction(openId === action.actionId ? null : action.actionId)}
         >
           <ChevronDown
             class={`size-4 shrink-0 text-zinc-400 ${openId === action.actionId ? '' : '-rotate-90'}`}
