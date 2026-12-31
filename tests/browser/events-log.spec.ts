@@ -63,6 +63,20 @@ test('refresh replaces pruned details and stops paging when the action shrinks',
   await expect(more).toHaveCount(0);
 });
 
+test('an invalid legacy timestamp leaves actions and details readable', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.goto('/settings');
+  await page.evaluate(() => localStorage.setItem('fixture-event-log', JSON.stringify([{
+    actionId: 'legacy', label: 'Legacy change', actionOrigin: 'user', eventId: 'old',
+    sequence: 1, origin: 'user', occurredAt: Number.MAX_SAFE_INTEGER, eventType: 'favorite_add',
+    payload: {}, schemaVersion: 1,
+  }])));
+  await page.reload();
+  await page.getByRole('link', { name: 'Events Log', exact: true }).click();
+  await page.getByRole('button', { name: /Legacy change.*Unknown date/ }).click();
+  await expect(page.getByRole('list', { name: 'Recorded events' })).toContainText('Unknown date');
+});
+
 test('settings exports history and characteristics to separate SQLite files', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 3 });
   await page.goto('/settings/storage');

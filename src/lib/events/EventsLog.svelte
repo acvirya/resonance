@@ -90,6 +90,15 @@
   }
 </script>
 
+{#snippet timestamp(at: number)}
+  {@const value = new Date(at)}
+  {#if Number.isFinite(value.getTime())}
+    <time datetime={value.toISOString()}>{date.format(value)}</time>
+  {:else}
+    <span>Unknown date</span>
+  {/if}
+{/snippet}
+
 <SettingsSection target="statistics" title="Listening statistics" description="Listening totals across all tracks.">
   <ListeningStats />
 </SettingsSection>
@@ -138,9 +147,7 @@
           <span class="min-w-0 grow">
             <span class="block font-medium wrap-anywhere">{action.label}</span>
             <span class="block text-xs text-zinc-400">
-              <time datetime={new Date(action.occurredAt).toISOString()}
-                >{date.format(action.occurredAt)}</time
-              >
+              {@render timestamp(action.occurredAt)}
               <span class="capitalize"> · {action.origin}</span>
             </span>
           </span>
@@ -161,11 +168,7 @@
                   <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
                     <span class="text-xs text-zinc-400">{event.sourceDevice ? `Device ${event.sourceDevice.slice(0, 8)} · #${event.sourceSequence}` : `This device · #${event.sequence}`}</span>
                     <span class="font-medium wrap-anywhere">{event.eventType}</span>
-                    <time
-                      class="text-xs text-zinc-400"
-                      datetime={new Date(event.occurredAt).toISOString()}
-                      >{date.format(event.occurredAt)}</time
-                    >
+                    <span class="text-xs text-zinc-400">{@render timestamp(event.occurredAt)}</span>
                     <span class="text-xs text-zinc-400 capitalize">{event.origin}</span>
                   </div>
                   <p class="mt-1 text-xs wrap-anywhere text-zinc-400">

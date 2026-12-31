@@ -19,6 +19,7 @@ pub(crate) use ranking_signals::{MembershipScope, RankingHistory, ranking_histor
 
 type Result<T> = std::result::Result<T, String>;
 const TRANSFER_LIMIT: i64 = 512;
+const MAX_EVENT_TIMESTAMP: i64 = 8_640_000_000_000_000;
 
 pub(crate) fn install(db: &mut Connection) -> Result<()> {
     let tx = db
@@ -208,7 +209,7 @@ impl EventLog {
                 || event.label.trim().is_empty()
                 || event.label.len() > 120
                 || !payload::valid(&event.event_type, &event.payload)
-                || !(0..=8_640_000_000_000_000).contains(&event.occurred_at)
+                || !(0..=MAX_EVENT_TIMESTAMP).contains(&event.occurred_at)
             {
                 rejected.push(index);
             } else {

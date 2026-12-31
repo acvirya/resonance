@@ -169,7 +169,10 @@ impl EventLog {
                 action_origin: row.get(9).map_err(err)?,
             };
             // Legacy records can remain in local history without blocking newer batches.
-            if record.event.schema_version != 1 || !valid_event(&record.event) {
+            if record.event.schema_version != 1
+                || record.event.occurred_at > MAX_EVENT_TIMESTAMP
+                || !valid_event(&record.event)
+            {
                 continue;
             }
             // Keep batches within a UTC day so old history can expire independently.
@@ -245,7 +248,9 @@ impl EventLog {
             }
             last = e.sequence;
             latest = latest.max(e.occurred_at);
-            if e.occurred_at < cutoff {
+            // A legacy clock outside the renderer's Date range must not block
+            // valid records in the same file or poison future listening totals.
+            if e.occurred_at < cutoff || e.occurred_at > MAX_EVENT_TIMESTAMP {
                 continue;
             }
             if tx.execute("INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload,schema_version)
@@ -274,5 +279,43 @@ impl EventLog {
 
     pub(crate) fn project_imports(&self) -> Result<()> {
         aggregation::aggregate_pending(&mut self.connect()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_out_of_range_dates_without_losing_other_events() {
+        let root = tempfile::tempdir().unwrap();
+        crate::catalogue::Catalogue::new(root.path()).unwrap();
+        let log = EventLog::new(root.path()).unwrap();
+        let record = |sequence: i64, occurred_at| Record {
+            event: Event {
+                sequence,
+                event_id: sequence.to_string(),
+                action_id: "action".into(),
+                event_type: "collection_add".into(),
+                origin: "user".into(),
+                occurred_at,
+                schema_version: 1,
+                payload: json!({"youtubeId": "abcdefghijk"}),
+                source_device: None,
+                source_sequence: None,
+            },
+            label: "Add".into(),
+            action_origin: "user".into(),
+        };
+        let upload = encode(&Batch {
+            device: Uuid::new_v4(),
+            records: vec![record(1, MAX_EVENT_TIMESTAMP + 1), record(2, now())],
+        })
+        .unwrap();
+        log.import_events("account", &upload.name, &upload.body, 0)
+            .unwrap();
+        let events = log.detail("action", None).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_id, "2");
     }
 }
