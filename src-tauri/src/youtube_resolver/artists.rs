@@ -405,19 +405,7 @@ fn parse_artists(
             }
             let avatar_url = entry["thumbnail"]
                 .as_str()
-                .filter(|text| {
-                    Url::parse(text).ok().is_some_and(|url| {
-                        url.scheme() == "https"
-                            && url.username().is_empty()
-                            && url.password().is_none()
-                            && url.port().is_none()
-                            && url.host_str().is_some_and(|host| {
-                                host == "yt3.ggpht.com"
-                                    || host.ends_with(".googleusercontent.com")
-                                    || host.ends_with(".ytimg.com")
-                            })
-                    })
-                })
+                .and_then(crate::artwork::avatar_url)
                 .map(str::to_owned);
             Some(Artist {
                 id,

@@ -8,6 +8,8 @@ Resonance stores your catalogue, favorites, playlists, metadata edits, playback 
 
 When you search, open a track, play audio, use Radio, or download audio, Resonance sends the relevant requests to YouTube or YouTube Music. These services receive network information such as your IP address and the search terms or content IDs relevant to the request. The Windows updater checks for releases on GitHub. [Google Privacy Policy](https://policies.google.com/privacy) · [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
 
+When you subscribe to a channel, Resonance checks YouTube for uploads and profile photos daily while the app is running. It stores subscriptions and profile photos on this device. Unsubscribing removes the channel’s saved profile photo.
+
 ## Google Drive sync
 
 Sync is optional. When you choose **Connect Google Drive**, Resonance requests access to its private application folder in Google Drive. The permission is limited to that folder and cannot access your personal Drive documents. Resonance uses the Drive account identifier to keep the local catalogue linked to the same account. Windows stores the refresh token in the operating system credential store. Android obtains an access token through Google Play Services. [Google Drive app data folder](https://developers.google.com/workspace/drive/api/guides/appdata)

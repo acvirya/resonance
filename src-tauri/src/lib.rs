@@ -1,5 +1,6 @@
 #[cfg(target_os = "android")]
 mod android;
+mod artwork;
 mod audio_features;
 pub mod catalogue;
 pub mod catalogue_actions;
@@ -197,6 +198,7 @@ pub fn run() {
             #[cfg(windows)]
             profile::location::schedule_storage_move,
             subscriptions::subscription_status,
+            subscriptions::subscription_avatar,
             subscriptions::subscription_set,
             subscriptions::subscription_channels,
             subscriptions::subscription_news,

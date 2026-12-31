@@ -1,5 +1,4 @@
 //! Native execution of download jobs scheduled by the WebView.
-mod artwork;
 mod transfer;
 
 use crate::{

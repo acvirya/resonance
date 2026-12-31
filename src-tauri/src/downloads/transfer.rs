@@ -60,7 +60,7 @@ pub(super) async fn obtain_audio(
         (audio, permit)
     };
     permit.checkpoint().await;
-    let cover = super::artwork::fetch_artwork(cover_url).await.ok();
+    let cover = crate::artwork::fetch_cover(cover_url).await.ok();
     Ok((audio, cover))
 }
 

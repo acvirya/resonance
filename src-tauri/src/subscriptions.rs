@@ -1,7 +1,7 @@
 use crate::{
     catalogue::Catalogue,
     models::Track,
-    youtube_resolver::{YoutubeResolver, artists::valid_channel_id, subscriptions::ChannelUpload},
+    youtube_resolver::{YoutubeResolver, artists::valid_channel_id, subscriptions::ChannelNews},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,7 @@ pub(crate) struct Filters {
 struct Pending {
     id: String,
     generation: String,
+    avatar_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -78,7 +79,10 @@ impl Subscriptions {
                 channel_id TEXT PRIMARY KEY, name TEXT NOT NULL, generation TEXT NOT NULL,
                 next_check INTEGER NOT NULL DEFAULT 0,
                 checked INTEGER NOT NULL DEFAULT 0, unavailable INTEGER NOT NULL DEFAULT 0,
-                subscribed_at INTEGER);
+                subscribed_at INTEGER, avatar_url TEXT);
+             CREATE TABLE IF NOT EXISTS subscription_avatars(
+                channel_id TEXT PRIMARY KEY REFERENCES channel_subscriptions(channel_id) ON DELETE CASCADE,
+                image BLOB NOT NULL);
              CREATE INDEX IF NOT EXISTS channel_subscription_due
                 ON channel_subscriptions(next_check,channel_id);
              CREATE TABLE IF NOT EXISTS subscription_uploads(
@@ -94,15 +98,28 @@ impl Subscriptions {
                 max_duration INTEGER NOT NULL DEFAULT 0, next_request INTEGER NOT NULL DEFAULT 0);
              INSERT OR IGNORE INTO subscription_preferences(id) VALUES(1);"
         ).map_err(err)?;
-        let has_timestamp = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('channel_subscriptions') WHERE name='subscribed_at')",
-            [],
-            |row| row.get::<_, bool>(0),
-        ).map_err(err)?;
-        if !has_timestamp {
+        let has_column = |name: &str| {
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('channel_subscriptions')
+                 WHERE name=?1)",
+                [name],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(err)
+        };
+        if !has_column("subscribed_at")? {
             tx.execute(
                 "ALTER TABLE channel_subscriptions ADD COLUMN subscribed_at INTEGER",
                 [],
+            )
+            .map_err(err)?;
+        }
+        if !has_column("avatar_url")? {
+            // Backfill once through the normal scheduler. Keep failed channel retries
+            // and the global YouTube cooldown intact.
+            tx.execute_batch(
+                "ALTER TABLE channel_subscriptions ADD COLUMN avatar_url TEXT;
+                 UPDATE channel_subscriptions SET next_check=0 WHERE unavailable=0;",
             )
             .map_err(err)?;
         }
@@ -120,7 +137,14 @@ impl Subscriptions {
                 {
                     Ok(Some(channel)) => {
                         let task = resolver.tasks.start("subscriptions.refresh", "running");
-                        let result = resolver.channel_uploads(&channel.id, now() - WINDOW).await;
+                        let result = resolver
+                            .channel_news(
+                                &channel.id,
+                                now() - WINDOW,
+                                channel.avatar_url.as_deref(),
+                            )
+                            .await;
+                        let channel_id = channel.id.clone();
                         let success = result.is_ok();
                         let saved = catalogue
                             .run(move |catalogue| {
@@ -128,7 +152,7 @@ impl Subscriptions {
                             })
                             .await;
                         if let Ok(true) = saved {
-                            let _ = app.emit(CHANGE_EVENT, ());
+                            let _ = app.emit(CHANGE_EVENT, &channel_id);
                         }
                         task.result(success && saved.is_ok());
                         drop(task);
@@ -157,7 +181,13 @@ fn subscribed(db: &Connection, id: &str) -> Result<bool, String> {
     .map_err(err)
 }
 
-fn set_subscription(db: &Connection, id: &str, name: &str, enabled: bool) -> Result<(), String> {
+fn set_subscription(
+    db: &Connection,
+    id: &str,
+    name: &str,
+    enabled: bool,
+    avatar_url: Option<&str>,
+) -> Result<(), String> {
     if !valid_channel_id(id) {
         return Err("This artist does not have a valid YouTube channel ID".into());
     }
@@ -165,9 +195,17 @@ fn set_subscription(db: &Connection, id: &str, name: &str, enabled: bool) -> Res
         let name: String = name.trim().chars().take(200).collect();
         let name = if name.is_empty() { id } else { &name };
         db.execute(
-            "INSERT OR IGNORE INTO channel_subscriptions(channel_id,name,generation,subscribed_at) VALUES(?1,?2,?3,?4)",
-            params![id, name, uuid::Uuid::new_v4().to_string(), now()],
-        ).map_err(err)?;
+            "INSERT OR IGNORE INTO channel_subscriptions(channel_id,name,generation,subscribed_at,avatar_url)
+             VALUES(?1,?2,?3,?4,?5)",
+            params![
+                id,
+                name,
+                uuid::Uuid::new_v4().to_string(),
+                now(),
+                avatar_url.and_then(crate::artwork::avatar_url),
+            ],
+        )
+        .map_err(err)?;
     } else {
         db.execute(
             "DELETE FROM channel_subscriptions WHERE channel_id=?1",
@@ -176,6 +214,42 @@ fn set_subscription(db: &Connection, id: &str, name: &str, enabled: bool) -> Res
         .map_err(err)?;
     }
     Ok(())
+}
+
+// Keep binary data out of the list query, even for large subscription libraries.
+fn avatar(db: &Connection, id: &str) -> Result<Option<String>, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    db.query_row(
+        "SELECT a.image,c.avatar_url FROM channel_subscriptions c
+         LEFT JOIN subscription_avatars a USING(channel_id) WHERE c.channel_id=?1",
+        [id],
+        |row| {
+            if let Some(bytes) = row.get::<_, Option<Vec<u8>>>(0)?
+                && let Some(mime) = crate::artwork::avatar_mime(&bytes)
+            {
+                return Ok(Some(format!(
+                    "data:{mime};base64,{}",
+                    STANDARD.encode(bytes)
+                )));
+            }
+            Ok(row
+                .get::<_, Option<String>>(1)?
+                .filter(|url| crate::artwork::avatar_url(url).is_some()))
+        },
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) async fn subscription_avatar(
+    catalogue: State<'_, Catalogue>,
+    channel_id: String,
+) -> Result<Option<String>, String> {
+    catalogue
+        .run(move |catalogue| avatar(&catalogue.connect()?, &channel_id))
+        .await
 }
 
 fn channels(db: &Connection) -> Result<Vec<SubscribedChannel>, String> {
@@ -235,7 +309,7 @@ fn configure(db: &Connection, filters: Filters) -> Result<(), String> {
 
 fn pending(db: &Connection, timestamp: i64) -> Result<Option<Pending>, String> {
     db.query_row(
-        "SELECT channel_id,generation FROM channel_subscriptions WHERE next_check<=?1
+        "SELECT channel_id,generation,avatar_url FROM channel_subscriptions WHERE next_check<=?1
          AND (SELECT next_request FROM subscription_preferences WHERE id=1)<=?1
          ORDER BY next_check,channel_id LIMIT 1",
         [timestamp],
@@ -243,6 +317,7 @@ fn pending(db: &Connection, timestamp: i64) -> Result<Option<Pending>, String> {
             Ok(Pending {
                 id: row.get(0)?,
                 generation: row.get(1)?,
+                avatar_url: row.get(2)?,
             })
         },
     )
@@ -253,7 +328,7 @@ fn pending(db: &Connection, timestamp: i64) -> Result<Option<Pending>, String> {
 fn finish_check(
     db: &mut Connection,
     channel: &Pending,
-    result: Result<Vec<ChannelUpload>, String>,
+    result: Result<ChannelNews, String>,
     timestamp: i64,
 ) -> Result<bool, String> {
     let restricted = result.as_ref().err().is_some_and(|error| {
@@ -269,13 +344,14 @@ fn finish_check(
     .map_err(err)?;
     let changed = tx
         .execute(
-            "UPDATE channel_subscriptions SET next_check=?3,checked=1,unavailable=?4
+            "UPDATE channel_subscriptions SET next_check=?3,checked=1,unavailable=?4,avatar_url=coalesce(?5,avatar_url)
          WHERE channel_id=?1 AND generation=?2",
             params![
                 channel.id,
                 channel.generation,
                 timestamp + if result.is_ok() { DAY } else { RETRY },
-                result.is_err()
+                result.is_err(),
+                result.as_ref().ok().and_then(|news| news.avatar_url.as_deref())
             ],
         )
         .map_err(err)?
@@ -286,13 +362,22 @@ fn finish_check(
             [timestamp - WINDOW],
         )
         .map_err(err)?;
-        if let Ok(uploads) = result {
+        if let Ok(news) = result {
+            if let Some(image) = news.avatar {
+                tx.execute(
+                    "INSERT INTO subscription_avatars(channel_id,image) VALUES(?1,?2)
+                     ON CONFLICT(channel_id) DO UPDATE SET image=excluded.image
+                     WHERE image<>excluded.image",
+                    params![channel.id, image],
+                )
+                .map_err(err)?;
+            }
             let mut insert = tx.prepare_cached(
                 "INSERT INTO subscription_uploads(channel_id,video_id,published_at,duration,track)
                  VALUES(?1,?2,?3,?4,?5) ON CONFLICT(channel_id,video_id) DO UPDATE SET
                  duration=excluded.duration,track=excluded.track"
             ).map_err(err)?;
-            for upload in uploads {
+            for upload in news.uploads {
                 if !(timestamp - WINDOW..=timestamp).contains(&upload.published_at) {
                     continue;
                 }
@@ -406,9 +491,18 @@ pub(crate) async fn subscription_set(
     channel_id: String,
     name: String,
     enabled: bool,
+    avatar_url: Option<String>,
 ) -> Result<(), String> {
     catalogue
-        .run(move |catalogue| set_subscription(&catalogue.connect()?, &channel_id, &name, enabled))
+        .run(move |catalogue| {
+            set_subscription(
+                &catalogue.connect()?,
+                &channel_id,
+                &name,
+                enabled,
+                avatar_url.as_deref(),
+            )
+        })
         .await?;
     if enabled {
         subscriptions.wake.notify_one();
@@ -453,7 +547,16 @@ pub(crate) async fn subscription_configure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::youtube_resolver::subscriptions::ChannelUpload;
     use tempfile::tempdir;
+
+    fn snapshot(uploads: Vec<ChannelUpload>) -> ChannelNews {
+        ChannelNews {
+            uploads,
+            avatar: None,
+            avatar_url: None,
+        }
+    }
 
     const FIRST: &str = "UC1111111111111111111111";
     const SECOND: &str = "UC2222222222222222222222";
@@ -474,20 +577,113 @@ mod tests {
         db.execute("INSERT INTO channel_subscriptions(channel_id,name,generation) VALUES(?1,'Legacy','old')", [FIRST]).unwrap();
         Subscriptions::install(&cat).unwrap();
         Subscriptions::install(&cat).unwrap();
-        set_subscription(&db, SECOND, "New", true).unwrap();
+        set_subscription(&db, SECOND, "New", true, None).unwrap();
         db.execute(
             "UPDATE channel_subscriptions SET subscribed_at=123 WHERE channel_id=?1",
             [SECOND],
         )
         .unwrap();
-        set_subscription(&db, SECOND, "New again", true).unwrap();
+        set_subscription(&db, SECOND, "New again", true, None).unwrap();
         let list = channels(&db).unwrap();
         assert_eq!(list[0].channel_id, SECOND);
         assert_eq!(list[0].name, "New");
         assert_eq!(list[0].subscribed_at, Some(123));
         assert_eq!(list[1].subscribed_at, None);
-        set_subscription(&db, SECOND, "", false).unwrap();
+        set_subscription(&db, SECOND, "", false, None).unwrap();
         assert_eq!(channels(&db).unwrap()[0].channel_id, FIRST);
+    }
+
+    #[test]
+    fn backfills_once_without_resetting_cooldowns_or_existing_channel_data() {
+        let dir = tempdir().unwrap();
+        let cat = Catalogue::new(dir.path()).unwrap();
+        let mut db = cat.connect().unwrap();
+        Subscriptions::install(&cat).unwrap();
+        set_subscription(&db, FIRST, "First", true, None).unwrap();
+        set_subscription(&db, SECOND, "Second", true, None).unwrap();
+        let first = pending(&db, START).unwrap().unwrap();
+        finish_check(
+            &mut db,
+            &first,
+            Ok(snapshot(vec![upload("aaaaaaaaaaa", START, 120.0)])),
+            START,
+        )
+        .unwrap();
+        let second = pending(&db, START + COOLDOWN).unwrap().unwrap();
+        finish_check(
+            &mut db,
+            &second,
+            Err("YouTube HTTP 429".into()),
+            START + COOLDOWN,
+        )
+        .unwrap();
+        let original = channels(&db).unwrap();
+        db.execute_batch(
+            "DROP TABLE subscription_avatars;
+            ALTER TABLE channel_subscriptions DROP COLUMN avatar_url;",
+        )
+        .unwrap();
+        Subscriptions::install(&cat).unwrap();
+        let after = START + COOLDOWN + RETRY;
+        assert!(pending(&db, after - 1).unwrap().is_none());
+        let old = pending(&db, after).unwrap().unwrap();
+        assert_eq!(old.generation, first.generation);
+        assert_eq!(
+            channels(&db).unwrap()[0].subscribed_at,
+            original[0].subscribed_at
+        );
+        assert_eq!(news(&cat, 0, PAGE_SIZE, after).unwrap().uploads.len(), 1);
+        finish_check(&mut db, &old, Ok(snapshot(vec![])), after).unwrap();
+        Subscriptions::install(&cat).unwrap();
+        assert_eq!(pending(&db, after + COOLDOWN).unwrap().unwrap().id, SECOND);
+    }
+
+    #[test]
+    fn caches_photos_per_channel_across_restarts_and_ignores_late_updates() {
+        let dir = tempdir().unwrap();
+        let cat = Catalogue::new(dir.path()).unwrap();
+        Subscriptions::install(&cat).unwrap();
+        let mut db = cat.connect().unwrap();
+        let url = "https://yt3.googleusercontent.com/first";
+        set_subscription(&db, FIRST, "First", true, Some(url)).unwrap();
+        set_subscription(
+            &db,
+            SECOND,
+            "Second",
+            true,
+            Some("https://invalid.example/logo"),
+        )
+        .unwrap();
+        assert_eq!(avatar(&db, FIRST).unwrap().as_deref(), Some(url));
+        assert!(avatar(&db, SECOND).unwrap().is_none());
+        let first = pending(&db, START).unwrap().unwrap();
+        let photo = |bytes: &[u8]| ChannelNews {
+            avatar: Some(bytes.to_vec()),
+            ..snapshot(vec![])
+        };
+        let small = include_bytes!("../icons/32x32.png");
+        let large = include_bytes!("../icons/128x128.png");
+        finish_check(&mut db, &first, Ok(photo(small)), START).unwrap();
+        let second = pending(&db, START + COOLDOWN).unwrap().unwrap();
+        finish_check(&mut db, &second, Ok(photo(large)), START + COOLDOWN).unwrap();
+        drop(db);
+        let reopened = Catalogue::new(dir.path()).unwrap();
+        Subscriptions::install(&reopened).unwrap();
+        let mut db = reopened.connect().unwrap();
+        let saved = avatar(&db, FIRST).unwrap().unwrap();
+        let other = avatar(&db, SECOND).unwrap().unwrap();
+        assert!(saved.starts_with("data:image/png;base64,"));
+        assert_ne!(saved, other);
+        finish_check(&mut db, &first, Ok(snapshot(vec![])), START + DAY).unwrap();
+        finish_check(&mut db, &first, Err("Offline".into()), START + 2 * DAY).unwrap();
+        assert_eq!(avatar(&db, FIRST).unwrap().unwrap(), saved);
+        finish_check(&mut db, &first, Ok(photo(large)), START + 3 * DAY).unwrap();
+        assert_eq!(avatar(&db, FIRST).unwrap().unwrap(), other);
+        set_subscription(&db, FIRST, "", false, None).unwrap();
+        set_subscription(&db, FIRST, "Again", true, None).unwrap();
+        assert!(!finish_check(&mut db, &first, Ok(photo(small)), START + 4 * DAY).unwrap());
+        assert!(avatar(&db, FIRST).unwrap().is_none());
+        assert_eq!(avatar(&db, SECOND).unwrap().unwrap(), other);
     }
 
     fn upload(id: &str, published_at: i64, duration: f64) -> ChannelUpload {
@@ -507,21 +703,21 @@ mod tests {
         let cat = Catalogue::new(dir.path()).unwrap();
         Subscriptions::install(&cat).unwrap();
         let mut db = cat.connect().unwrap();
-        set_subscription(&db, FIRST, "First", true).unwrap();
-        set_subscription(&db, FIRST, "Name not overwritten", true).unwrap();
-        set_subscription(&db, SECOND, "Second", true).unwrap();
+        set_subscription(&db, FIRST, "First", true, None).unwrap();
+        set_subscription(&db, FIRST, "Name not overwritten", true, None).unwrap();
+        set_subscription(&db, SECOND, "Second", true, None).unwrap();
         let first = pending(&db, START).unwrap().unwrap();
         assert_eq!(first.id, FIRST);
         finish_check(
             &mut db,
             &first,
-            Ok(vec![
+            Ok(snapshot(vec![
                 upload("aaaaaaaaaaa", START - DAY, 70.0),
                 upload("bbbbbbbbbbb", START - DAY, 58.0),
                 upload("ccccccccccc", START - WINDOW - 1, 80.0),
                 upload("ddddddddddd", START + 1, 80.0),
                 upload("eeeeeeeeeee", START - 2, 150.0),
-            ]),
+            ])),
             START,
         )
         .unwrap();
@@ -531,7 +727,7 @@ mod tests {
         finish_check(
             &mut db,
             &second,
-            Ok(vec![upload("aaaaaaaaaaa", START - DAY, 70.0)]),
+            Ok(snapshot(vec![upload("aaaaaaaaaaa", START - DAY, 70.0)])),
             START + COOLDOWN,
         )
         .unwrap();
@@ -590,17 +786,17 @@ mod tests {
         let cat = Catalogue::new(dir.path()).unwrap();
         Subscriptions::install(&cat).unwrap();
         let mut db = cat.connect().unwrap();
-        set_subscription(&db, FIRST, "First", true).unwrap();
-        set_subscription(&db, SECOND, "Second", true).unwrap();
+        set_subscription(&db, FIRST, "First", true, None).unwrap();
+        set_subscription(&db, SECOND, "Second", true, None).unwrap();
         let old = pending(&db, START).unwrap().unwrap();
-        set_subscription(&db, FIRST, "", false).unwrap();
+        set_subscription(&db, FIRST, "", false, None).unwrap();
         assert!(!subscribed(&db, FIRST).unwrap());
-        set_subscription(&db, FIRST, "First again", true).unwrap();
+        set_subscription(&db, FIRST, "First again", true, None).unwrap();
         assert!(
             !finish_check(
                 &mut db,
                 &old,
-                Ok(vec![upload("aaaaaaaaaaa", START, 120.0),]),
+                Ok(snapshot(vec![upload("aaaaaaaaaaa", START, 120.0),])),
                 START
             )
             .unwrap()
