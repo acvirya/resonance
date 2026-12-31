@@ -176,11 +176,15 @@ export class QueueStore {
     return this.stopSession(this.events.history.action('Stop playback'));
   }
 
-  private rememberChange(label: string, movedFrom?: number): void {
+  private rememberChange(
+    label: string,
+    { movedFrom, clearsQueue }: { movedFrom?: number; clearsQueue?: boolean } = {},
+  ): void {
     const items = this.queue,
       current = this.currentTrack,
       history = this.history,
       radioSeed = this.radio.seedId;
+    const radio = clearsQueue ? this.radio.snapshot() : undefined;
     const position = player.currentTime;
     undo.record(label, async () => {
       const action = this.events.history.action(`Undo ${label.toLowerCase()}`, 'undo');
@@ -218,7 +222,13 @@ export class QueueStore {
           });
         }
       }
-      if (this.radio.seedId !== radioSeed) this.radio.reset(radioSeed);
+      if (radio && radio.mode === this.radio.mode) {
+        this.radio.restore(radio, current);
+        this.radio.refreshTracks((track) => library.snapshot(track));
+        if (radio.mode === 'offline') void this.revalidateSuggestions();
+      } else if (this.radio.seedId !== radioSeed) {
+        this.radio.reset(radioSeed);
+      }
       this.history = history.map(refresh);
       this.shufflePool = [];
       this.shuffleCycleStarted = false;
@@ -581,7 +591,7 @@ export class QueueStore {
     const removed = (track: Track) => selected.has(track.queueEntryId!);
     const items = this.queue;
     if (!items.some(removed)) return;
-    this.rememberChange('Remove from queue');
+    this.rememberChange('Remove from queue', { clearsQueue: items.every(removed) });
     const action = this.events.history.action('Remove from queue');
     const current = this.currentTrack;
     const loading = this.loadingEntry;
@@ -615,7 +625,7 @@ export class QueueStore {
 
   clearQueue(): void {
     const action = this.events.history.action('Clear queue');
-    if (this.queue.length) this.rememberChange('Clear queue');
+    if (this.queue.length) this.rememberChange('Clear queue', { clearsQueue: true });
     this.resetIdentity(action, 'cleared');
     this.invalidateNavigation();
     this.radio.reset(null);
@@ -640,7 +650,7 @@ export class QueueStore {
     if (fromIndex === toIndex || fromIndex + 1 === toIndex) return;
     const action = this.events.history.action('Reorder queue');
     const insertAt = toIndex > fromIndex ? toIndex - 1 : toIndex;
-    this.rememberChange('Reorder queue', fromIndex);
+    this.rememberChange('Reorder queue', { movedFrom: fromIndex });
     const list = [...this.queue];
     const [moved] = list.splice(fromIndex, 1);
     if (!moved) return;

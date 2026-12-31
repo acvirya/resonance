@@ -138,6 +138,25 @@ it('groups queue edits and transitions while keeping duplicate song occurrences 
   expect(recorded.at(-1)?.actionId).toBe(recorded.at(-2)?.actionId);
 });
 
+it.each(['clear', 'remove'])('restores offline suggestions after undoing %s of the last entry', async (operation) => {
+  const fetchLocal = vi.fn().mockResolvedValue({ tracks: [tracks[2]], reason: null });
+  const radio = new RadioQueue(vi.fn(), fetchLocal);
+  radio.configureOffline(true, 1, 1, 0.8);
+  radio.setMode('offline');
+  const queue = new QueueStore(radio);
+  await queue.playTrackSolo(tracks[0]);
+  await radio.waitForNext();
+  expect(radio.suggestions).toEqual([tracks[2]]);
+
+  if (operation === 'clear') queue.clearQueue();
+  else queue.removeFromQueue(queue.queue[0].queueEntryId!);
+  expect(radio.seedId).toBeNull();
+  await undo.undo();
+  expect(radio.seedId).toBe(tracks[0].youtubeId);
+  expect(radio.suggestions).toEqual([tracks[2]]);
+  expect(fetchLocal).toHaveBeenCalledOnce();
+});
+
 it('consumes local suggestions through the queue only at the end, with manual play still available', async () => {
   const fetchLocal = vi.fn().mockResolvedValue({ tracks: [tracks[2]], reason: null });
   const radio = new RadioQueue(vi.fn(), fetchLocal);
