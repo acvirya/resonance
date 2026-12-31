@@ -50,14 +50,19 @@ test('jumps through metadata review and usage ranges without loading the interve
   await expect(page.getByRole('dialog', { name: 'Review suggested metadata' })).toHaveCount(0);
   await expect(last).toBeInViewport();
 
-  await page.getByRole('button', { name: 'Usage History' }).click();
+  await last.getByRole('button', { name: 'Track usage' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Track usage' });
+  await expect(dialog).toBeVisible();
   const usage = page.getByRole('list', { name: 'Extraction requests' });
   await expect(usage.getByText('Usage request 0', { exact: true })).toBeVisible();
-  await main.evaluate((node) => {
+  await usage.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
   await expect(usage.getByText('Usage request 1509', { exact: true })).toBeInViewport();
   expect(await usage.getByRole('listitem').count()).toBeLessThan(30);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(last).toBeInViewport();
 
   const offsets = await page.evaluate(() => {
     const { __calls } = window as unknown as {
@@ -445,13 +450,23 @@ test('saves keys without retaining them in the WebView and reviews an explicit A
   await page.getByRole('button', { name: 'Extracted', exact: true }).click();
   await expect(page.getByText('Reviewed fixture title', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Usage History' }).click();
+  await expect(page.getByRole('button', { name: 'Usage History' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'View extracted metadata' }).click();
+  const extracted = page.getByRole('dialog', { name: 'Extracted metadata' });
+  await expect(extracted).toContainText('Reviewed fixture title');
+  await extracted.getByRole('button', { name: 'Close dialog' }).click();
+  await page.getByRole('button', { name: 'Track usage' }).click();
   await expect(page.getByText('Reported cost')).toBeVisible();
   await expect(page.getByRole('definition').filter({ hasText: '$0.00018' })).toBeVisible();
-  await page.getByRole('button', { name: 'YouTube Fixture', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'YouTube Fixture', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'All tracks' }).click();
-  await expect(page.getByRole('button', { name: 'YouTube Fixture', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const remove = page.getByRole('button', { name: 'Delete extracted metadata history' });
+  await remove.click();
+  const confirmation = page.getByRole('alertdialog', { name: 'Delete extracted metadata history?' });
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('button', { name: 'Track usage' })).toBeVisible();
+  await remove.click();
+  await confirmation.getByRole('button', { name: 'Delete history' }).click();
+  await expect(page.getByRole('list', { name: 'Extracted tracks' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Library', exact: true }).click();
   await page.getByRole('link', { name: 'Collections', exact: true }).click();
   await expect(
@@ -540,8 +555,10 @@ for (const width of [320, 375, 768, 1024, 1920]) {
     expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
       await main.evaluate((el) => el.clientWidth),
     );
-    await main.getByRole('button', { name: 'Usage History' }).click();
-    await expect(main.getByText('No extraction requests recorded.')).toBeVisible();
+    await main.getByRole('button', { name: 'Delete extracted metadata history' }).click();
+    const history = page.getByRole('alertdialog', { name: 'Delete extracted metadata history?' });
+    await expect(history).toBeVisible();
+    await history.getByRole('button', { name: 'Cancel' }).click();
     expect(await main.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
       await main.evaluate((el) => el.clientWidth),
     );

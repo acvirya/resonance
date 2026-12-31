@@ -56,6 +56,7 @@ export const metadataAi = {
   removeJob: (youtubeId: string, token: string) =>
     invoke<void>('metadata_remove_job', { youtubeId, token }),
   clearQueue: () => invoke<number>('metadata_clear_queue'),
+  clearExtractedHistory: () => invoke<number>('metadata_clear_extracted_history'),
   dismiss: (youtubeId: string, token: string) =>
     invoke<void>('metadata_dismiss', { youtubeId, token }),
   edit: (youtubeId: string, edits: MetadataEdits) =>

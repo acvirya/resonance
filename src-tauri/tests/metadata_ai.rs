@@ -1179,6 +1179,23 @@ fn approval_replaces_populated_fields_and_remains_undoable_and_searchable() {
     assert_eq!(usage.total, 2);
     assert_eq!(usage.totals.prompt_tokens, 200);
 
+    let history = store
+        .metadata_jobs(Category::Extracted, "missing", 0)
+        .unwrap();
+    assert_eq!(history.total, 0);
+    assert_eq!(history.actionable, 1);
+    assert_eq!(store.clear_extracted_history().unwrap(), 1);
+    assert_eq!(store.clear_extracted_history().unwrap(), 0);
+    assert_eq!(
+        store
+            .metadata_jobs(Category::Extracted, "", 0)
+            .unwrap()
+            .total,
+        0
+    );
+    assert_eq!(store.metadata_usage(Some(SONG), 0).unwrap().total, 2);
+    assert_eq!(db.get(SONG).unwrap().unwrap().title, "AI title");
+
     let backup = root.path().join("catalogue.json");
     db.export_catalogue(&backup).unwrap();
     let restored = Catalogue::new(&root.path().join("restored")).unwrap();

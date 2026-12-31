@@ -639,6 +639,20 @@ impl MetadataStore {
         Ok(())
     }
 
+    pub fn clear_extracted_history(&self) -> Result<usize> {
+        self.connect()?
+            .execute(
+                &format!(
+                    "INSERT INTO cleared_metadata_history(youtube_id,extraction_id)
+                 SELECT t.youtube_id,json_extract(t.json,'$.metadata.extractionId')
+                 FROM tracks t WHERE t.in_library=1 AND {EXTRACTED_CONDITION}
+                 ON CONFLICT(youtube_id) DO UPDATE SET extraction_id=excluded.extraction_id"
+                ),
+                [],
+            )
+            .map_err(err)
+    }
+
     pub fn metadata_jobs(&self, category: Category, search: &str, offset: u32) -> Result<JobPage> {
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(err)?;
@@ -646,7 +660,7 @@ impl MetadataStore {
             Category::Queue => "m.status IN ('queued','running','submitted','failed') AND m.discard_result=0
                 AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_auto_tracks WHERE youtube_id=t.youtube_id))",
             Category::Confirmation => READY_CONDITION,
-            Category::Extracted => "json_extract(t.json,'$.metadata.extractionId') IS NOT NULL",
+            Category::Extracted => EXTRACTED_CONDITION,
         };
         let terms = crate::catalogue::search_terms(search);
         let join = if matches!(category, Category::Extracted) {
@@ -669,15 +683,14 @@ impl MetadataStore {
                     |r| r.get(0),
                 )
                 .map_err(err)?,
-            Category::Confirmation if !terms.is_empty() => tx
+            Category::Confirmation | Category::Extracted if !terms.is_empty() => tx
                 .query_row(
                     &format!("SELECT count(*) FROM {join} WHERE t.in_library=1 AND {condition}"),
                     [],
                     |r| r.get(0),
                 )
                 .map_err(err)?,
-            Category::Confirmation => total,
-            Category::Extracted => 0,
+            Category::Confirmation | Category::Extracted => total,
         };
         let proposal = if matches!(category, Category::Confirmation) {
             "m.proposal"
@@ -883,6 +896,10 @@ fn read_usage(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Usage>
         ..Usage::default()
     })
 }
+
+const EXTRACTED_CONDITION: &str = "json_extract(t.json,'$.metadata.extractionId') IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM cleared_metadata_history h WHERE h.youtube_id=t.youtube_id
+        AND h.extraction_id=json_extract(t.json,'$.metadata.extractionId'))";
 
 pub(super) const READY_CONDITION: &str =
     "m.status='ready' AND m.discard_result=0 AND m.proposal IS NOT NULL

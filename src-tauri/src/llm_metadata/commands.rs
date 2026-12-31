@@ -353,6 +353,16 @@ pub async fn metadata_clear_queue(
 }
 
 #[tauri::command]
+pub async fn metadata_clear_extracted_history(
+    app: AppHandle,
+    store: State<'_, MetadataStore>,
+) -> Result<usize> {
+    let removed = store.run(|store| store.clear_extracted_history()).await?;
+    let _ = app.emit(CHANGED, ());
+    Ok(removed)
+}
+
+#[tauri::command]
 pub async fn metadata_dismiss(
     app: AppHandle,
     store: State<'_, MetadataStore>,

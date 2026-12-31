@@ -12,7 +12,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 type Result<T> = std::result::Result<T, String>;
-pub(crate) const SCHEMA_VERSION: i64 = 21;
+pub(crate) const SCHEMA_VERSION: i64 = 22;
 
 pub(crate) fn migrate_batch_recovery(db: &mut Connection) -> Result<()> {
     let tx = db
@@ -26,8 +26,16 @@ pub(crate) fn migrate_batch_recovery(db: &mut Connection) -> Result<()> {
             .map_err(err)?;
         tx.pragma_update(None, "user_version", 20).map_err(err)?;
     }
-    if version < 21 {
-        tx.pragma_update(None, "user_version", 21).map_err(err)?;
+    if version < 22 {
+        // Clearing the history keeps the applied metadata and its extraction identity.
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS cleared_metadata_history (
+                youtube_id TEXT PRIMARY KEY REFERENCES tracks(youtube_id) ON DELETE CASCADE,
+                extraction_id TEXT NOT NULL
+            );",
+        )
+        .map_err(err)?;
+        tx.pragma_update(None, "user_version", 22).map_err(err)?;
     }
     tx.commit().map_err(err)
 }

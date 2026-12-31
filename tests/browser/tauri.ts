@@ -280,6 +280,7 @@ export async function installTauriFixture(
       let chatGptConnected = localStorage.getItem('__fixture_chatgpt') === 'connected';
       const saveMetadataConfig = () =>
         localStorage.setItem('__fixture_metadata_configuration', JSON.stringify(metadataConfig));
+      let historyCleared = false;
       let metadataState: 'none' | 'queued' | 'ready' | 'submitted' | 'extracted' = metadataRetryAt
         ? 'queued'
         : metadataBatch
@@ -589,6 +590,10 @@ export async function installTauriFixture(
                 if (metadataState !== 'queued') return 0;
                 metadataState = metadataBatch ? 'submitted' : 'none';
                 return 1;
+              case 'metadata_clear_extracted_history':
+                if (metadataState !== 'extracted' || historyCleared) return 0;
+                historyCleared = true;
+                return 1;
               case 'metadata_jobs': {
                 const track = base[0] && get(base[0]);
                 if (track && metadataListCount && args.category !== 'queue') {
@@ -621,14 +626,10 @@ export async function installTauriFixture(
                   ((metadataState === 'queued' || metadataState === 'submitted') &&
                     args.category === 'queue') ||
                   (metadataState === 'ready' && args.category === 'confirmation') ||
-                  (metadataState === 'extracted' && args.category === 'extracted');
+                  (metadataState === 'extracted' && !historyCleared && args.category === 'extracted');
                 const matches =
                   current && track?.title.toLowerCase().includes(String(args.search).toLowerCase());
-                const actionable =
-                  (metadataState === 'queued' && args.category === 'queue') ||
-                  (metadataState === 'ready' && args.category === 'confirmation')
-                    ? 1
-                    : 0;
+                const actionable = current && metadataState !== 'submitted' ? 1 : 0;
                 return matches
                   ? {
                       total: 1,
@@ -712,7 +713,10 @@ export async function installTauriFixture(
                 };
                 db.records[track.id] = track;
                 persist();
-                if (approving) metadataState = 'extracted';
+                if (approving) {
+                  metadataState = 'extracted';
+                  historyCleared = false;
+                }
                 return bulk ? 1 : track;
               }
               case 'metadata_usage': {

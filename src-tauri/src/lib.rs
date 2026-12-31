@@ -253,6 +253,7 @@ pub fn run() {
             llm_metadata::metadata_enqueue,
             llm_metadata::metadata_remove_job,
             llm_metadata::metadata_clear_queue,
+            llm_metadata::metadata_clear_extracted_history,
             llm_metadata::metadata_dismiss,
             llm_metadata::metadata_approve,
             llm_metadata::metadata_approve_all,
