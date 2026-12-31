@@ -318,7 +318,15 @@ fn apply(db: &Connection, event: &Event, daily: &str) -> Result<()> {
                 }
             } else if matches!(event.origin.as_str(), "user" | "cascade") {
                 db.execute(
-                    "INSERT INTO track_transitions VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    // A Drive retry may deliver the Undo before its original action.
+                    // Match only that track, membership scope and playlist.
+                    "INSERT INTO track_transitions
+                     SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS (
+                       SELECT 1 FROM events WHERE youtube_id=?1 AND origin='undo' AND sequence<?4
+                       AND event_type IN (?2||'_add',?2||'_remove')
+                       AND coalesce(json_extract(payload,'$.playlistId'),'')=?3
+                       AND json_extract(payload,'$.undoOfActionId')=?5
+                     )",
                     params![
                         id,
                         scope,

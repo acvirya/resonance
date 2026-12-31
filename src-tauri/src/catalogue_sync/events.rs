@@ -12,14 +12,14 @@ pub(super) async fn exchange(
     remote: &impl Remote,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    let (log, account, cutoff, mut through, ceiling) = catalogue
+    let (log, account, cutoff, ceiling) = catalogue
         .run(|cat| {
             let account = store::state_on(&cat.connect()?)?
                 .account
                 .ok_or("Disconnected")?;
             let log = Arc::new(EventLog::new(cat.root())?);
-            let (cutoff, through, ceiling) = log.prepare_transfer(&account)?;
-            Ok((log, account, cutoff, through, ceiling))
+            let (cutoff, ceiling) = log.prepare_transfer()?;
+            Ok((log, account, cutoff, ceiling))
         })
         .await?;
     let mut files = Vec::new();
@@ -77,7 +77,8 @@ pub(super) async fn exchange(
         let batch = catalogue
             .run({
                 let log = log.clone();
-                move |_| log.pending_events(through, cutoff, ceiling)
+                let account = account.clone();
+                move |_| log.pending_events(&account, cutoff, ceiling)
             })
             .await?;
         let Some(batch) = batch else {
@@ -89,7 +90,6 @@ pub(super) async fn exchange(
             let id = remote.reserve().await?;
             remote.create(&id, &batch.name, &batch.body).await?;
         }
-        through = batch.through;
         let log = log.clone();
         let account = account.clone();
         catalogue

@@ -552,7 +552,7 @@ fn unreadable_legacy_payloads_do_not_block_valid_history() {
     assert_eq!(details.len(), 3);
     assert_eq!(details[0].payload["error"], "Unreadable legacy payload");
     assert_eq!(details[1].payload, details[0].payload);
-    let upload = log.pending_events(0, 0, 3).unwrap().unwrap();
+    let upload = log.pending_events("account", 0, 3).unwrap().unwrap();
     let body: Value = serde_json::from_str(&upload.body).unwrap();
     assert_eq!(body["records"].as_array().unwrap().len(), 1);
     assert_eq!(body["records"][0]["event"]["eventId"], "ok");
@@ -562,6 +562,61 @@ fn unreadable_legacy_payloads_do_not_block_valid_history() {
             .unwrap(),
         "legacy text"
     );
+}
+
+#[test]
+fn sync_backfills_undo_independently_and_handles_out_of_order_delivery() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogue = Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    catalogue.remember(track(0), "add").unwrap();
+    catalogue.remember(track(0), "favorite").unwrap();
+    let original = &catalogue.undo_history().unwrap()[0].id;
+    catalogue.undo_change(original).unwrap();
+    catalogue.remember(track(1), "add").unwrap();
+    let (cutoff, ceiling) = log.prepare_transfer().unwrap();
+    let at = now();
+    log.connect()
+        .unwrap()
+        .execute("UPDATE events SET occurred_at=?1", [at])
+        .unwrap();
+    let pending = || log.pending_events("account", cutoff, ceiling).unwrap();
+    let ordinary = pending().unwrap();
+    assert!(ordinary.name.starts_with("resonance-events-v2-"));
+    assert!(!ordinary.body.contains("undoOfActionId"));
+    // Simulate an existing v2 client that already uploaded the later addition.
+    log.mark_uploaded("account", &ordinary).unwrap();
+    let inverse = pending().unwrap();
+    assert!(inverse.name.starts_with("resonance-events-v3-"));
+    assert!(inverse.body.contains(original));
+    assert_eq!(transfer::expired(&inverse.name, at), Some(false));
+    assert_eq!(transfer::expired(&inverse.name, at + 1), Some(true));
+    assert_eq!(pending().unwrap().name, inverse.name);
+    log.mark_uploaded("account", &inverse).unwrap();
+    assert!(pending().is_none());
+
+    for batches in [[&ordinary, &inverse], [&inverse, &ordinary]] {
+        let peer_root = tempfile::tempdir().unwrap();
+        Catalogue::new(peer_root.path()).unwrap();
+        let peer = EventLog::new(peer_root.path()).unwrap();
+        for batch in batches {
+            for _ in 0..2 {
+                peer.import_events("account", &batch.name, &batch.body, cutoff)
+                    .unwrap();
+                peer.project_imports().unwrap();
+            }
+        }
+        let db = peer.connect().unwrap();
+        let counts: (i64, i64, i64) = db.query_row(
+            "SELECT (SELECT count(*) FROM events), count(*), count(*) FILTER(WHERE scope='favorite')
+             FROM track_transitions", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(counts, (4, 2, 0));
+        assert!(
+            peer.pending_events("account", cutoff, ceiling)
+                .unwrap()
+                .is_none()
+        );
+    }
 }
 
 #[test]
@@ -834,11 +889,11 @@ fn pending_events_retry_and_recover_open_session_exactly_once() {
     let peer_root = tempfile::tempdir().unwrap();
     Catalogue::new(peer_root.path()).unwrap();
     let peer = EventLog::new(peer_root.path()).unwrap();
-    let (cutoff, mut through, ceiling) = log.prepare_transfer("account").unwrap();
-    while let Some(batch) = log.pending_events(through, cutoff, ceiling).unwrap() {
+    let (cutoff, ceiling) = log.prepare_transfer().unwrap();
+    while let Some(batch) = log.pending_events("account", cutoff, ceiling).unwrap() {
         peer.import_events("account", &batch.name, &batch.body, cutoff)
             .unwrap();
-        through = batch.through;
+        log.mark_uploaded("account", &batch).unwrap();
     }
     assert_eq!(peer.actions(None).unwrap().len(), 2);
     assert!(!payload::valid("playback_end", &recovered[0].payload));
