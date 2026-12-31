@@ -26,6 +26,34 @@ test('discards playlist editors when Forward switches to another playlist', asyn
   }
 });
 
+test('combines rapid playlist cover changes in either order before prior writes finish', async ({ page }) => {
+  await installTauriFixture(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('resonance.v1.playlists', JSON.stringify([
+      { id: 'mix', name: 'Mix', tracks: [] },
+    ]));
+  });
+  await page.goto('/playlists/mix');
+  await page.getByRole('button', { name: 'Customize playlist cover' }).click();
+  const clickTogether = (...labels: string[]) => page.evaluate((names) => {
+    for (const name of names)
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!.click();
+  }, labels);
+  const selected = (name: string) =>
+    expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  await clickTogether('Cover icon heart', 'Cover color #831843');
+  await selected('Cover color #831843');
+  await selected('Cover icon heart');
+
+  await clickTogether('Cover color #312e81', 'Cover icon moon');
+  await selected('Cover icon moon');
+  await selected('Cover color #312e81');
+
+  await page.getByRole('button', { name: 'Use track artwork' }).click();
+  await expect(page.getByRole('dialog').locator('[aria-pressed="true"]')).toHaveCount(0);
+});
+
 test('keeps the creation draft and restores the saved name when playlist writes fail', async ({
   page,
 }) => {

@@ -16,6 +16,8 @@ export interface Playlist {
   pinned?: boolean;
   cover?: { icon: string; color: string } | null;
 }
+export type PlaylistCoverChange = Partial<NonNullable<Playlist['cover']>> | null;
+
 export const playlistIcons = [
   'music',
   'heart',
@@ -82,9 +84,13 @@ export class PlaylistStore {
     this.items = items;
     this.revision++;
   }
-  private mutate(id: string, action: string, args: Record<string, unknown> = {}): Promise<void> {
+  private mutate(
+    id: string,
+    action: string,
+    args: () => Record<string, unknown> = () => ({}),
+  ): Promise<void> {
     return this.serialize(async () => {
-      this.items = await invoke<Playlist[]>('playlist_mutate', { id, action, ...args });
+      this.items = await invoke<Playlist[]>('playlist_mutate', { id, action, ...args() });
       this.revision++;
       await undo.refresh();
     });
@@ -142,7 +148,7 @@ export class PlaylistStore {
     name = name.trim();
     if (!name) throw new Error('Enter a playlist name.');
     const id = crypto.randomUUID();
-    if (isTauri()) await this.mutate(id, 'create', { name });
+    if (isTauri()) await this.mutate(id, 'create', () => ({ name }));
     else this.commit([...this.items, { id, name, tracks: [] }], 'Create playlist');
     return id;
   }
@@ -150,7 +156,7 @@ export class PlaylistStore {
     name = name.trim();
     if (!name) throw new Error('Enter a playlist name.');
     if (isTauri()) {
-      await this.mutate(id, 'rename', { name });
+      await this.mutate(id, 'rename', () => ({ name }));
       return;
     }
     this.commit(
@@ -178,19 +184,29 @@ export class PlaylistStore {
       'Pin playlist',
     );
   }
-  setCover(id: string, cover: Playlist['cover']): void {
+  setCover(id: string, change: PlaylistCoverChange): void {
+    const { icon, color } = change ?? {};
     if (
-      cover &&
-      (!(playlistIcons as readonly string[]).includes(cover.icon) ||
-        !(playlistColors as readonly string[]).includes(cover.color))
+      (icon !== undefined && !(playlistIcons as readonly string[]).includes(icon)) ||
+      (color !== undefined && !(playlistColors as readonly string[]).includes(color))
     )
       throw new Error('Invalid playlist artwork.');
+
+    // Merge only when this change reaches the front of the write queue.
+    // A previous click may have just committed the other half of the cover.
+    const resolveCover = (current: Playlist['cover']) =>
+      change === null ? null : {
+        icon: icon ?? current?.icon ?? playlistIcons[0],
+        color: color ?? current?.color ?? playlistColors[0],
+      };
     if (isTauri()) {
-      void this.mutate(id, 'cover', { cover }).catch((error) => toasts.show(error));
+      void this.mutate(id, 'cover', () => ({
+        cover: resolveCover(this.items.find((p) => p.id === id)?.cover),
+      })).catch((error) => toasts.show(error));
       return;
     }
     this.commit(
-      this.items.map((p) => (p.id === id ? { ...p, cover } : p)),
+      this.items.map((p) => (p.id === id ? { ...p, cover: resolveCover(p.cover) } : p)),
       'Change playlist cover',
     );
   }

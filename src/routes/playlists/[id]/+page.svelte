@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { playlists, playlistIcons, playlistColors } from '$lib/stores/playlists.svelte';
+  import { playlists, playlistIcons, playlistColors, type PlaylistCoverChange } from '$lib/stores/playlists.svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import { CollectionStore, trackRowHeight } from '$lib/stores/collection.svelte';
   import { onDestroy } from 'svelte';
@@ -85,10 +85,10 @@
       draft.saving = false;
     }
   }
-  function cover(icon: string, color: string) {
+  function changeCover(change: PlaylistCoverChange) {
     if (playlist) {
       try {
-        playlists.setCover(playlist.id, { icon, color });
+        playlists.setCover(playlist.id, change);
       } catch (error) {
         toasts.show(error);
       }
@@ -165,7 +165,7 @@
                 class="icon-button border border-zinc-700"
                 aria-label={`Cover icon ${icon}`}
                 aria-pressed={playlist.cover?.icon === icon}
-                onclick={() => cover(icon, playlist.cover?.color ?? playlistColors[0])}
+                onclick={() => changeCover({ icon })}
                 ><Icon class="h-5 w-5" /></button
               >{/each}
           </div>
@@ -176,10 +176,10 @@
                 style:border-color={playlist.cover?.color === color ? '#fff' : 'transparent'}
                 aria-label={`Cover color ${color}`}
                 aria-pressed={playlist.cover?.color === color}
-                onclick={() => cover(playlist.cover?.icon ?? 'music', color)}
+                onclick={() => changeCover({ color })}
               ></button>{/each}
           </div>
-          <button class="button-secondary" onclick={() => playlists.setCover(playlist.id, null)}
+          <button class="button-secondary" onclick={() => changeCover(null)}
             >Use track artwork</button
           >
         </section>
