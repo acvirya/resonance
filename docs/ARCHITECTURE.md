@@ -226,7 +226,9 @@ Startup memasang schema dan trigger Undo dalam satu transaksi sebelum membaca in
 
 Aset yang dihapus secara eksplisit dipindah ke `undo/<event UUID>/<source key>` melalui cleanup yang dapat diulang. Undo mengembalikan audio/cover byte asli dan menyusun ulang manifest; cleanup otomatis tiap 15 detik membuang penampungan setelah event keluar dari batas/umur. File yang terkunci Windows tetap dapat ditunda. LRU otomatis tidak memakai penampungan ini. Ukuran cache/download yang ditampilkan hanya aset aktif, bukan penampungan Undo.
 
-Perubahan queue, rencana download dan preferensi memakai callback selama sesi. Undo download hanya menyimpan dan memulihkan pekerjaan yang berubah. Transfer yang dibatalkan kembali sebagai `interrupted` untuk Resume eksplisit. Clear history mempertahankan pekerjaan yang terkait dengan Undo katalog dan menyimpan posisi entri yang dihapus agar Undo mengembalikan urutan IndexedDB. Play, Next, seek dan volume tidak membuat langkah Undo.
+Perubahan queue, rencana download dan preferensi memakai callback selama sesi. Saat pemutaran langsung atau playlist menggantikan antrean, aplikasi membuang langkah Undo dan riwayat Previous milik antrean lama. Jika penggantian gagal, langkah Undo antrean aktif tetap tersedia. Queue next dan Queue last tetap bisa dibatalkan saat mengisi antrean kosong.
+
+Undo download hanya menyimpan dan memulihkan pekerjaan yang berubah. Transfer yang dibatalkan kembali sebagai `interrupted` untuk Resume eksplisit. Clear history mempertahankan pekerjaan yang terkait dengan Undo katalog dan menyimpan posisi entri yang dihapus agar Undo mengembalikan urutan IndexedDB. Play, Next, seek dan volume tidak membuat langkah Undo.
 
 Perintah `undo_change` melaporkan `membershipChanged` berdasarkan perubahan Collections dan favorit yang tercatat dalam transaksi tersebut. Frontend menghidrasi tampilan yang sudah dimuat dalam batch 200 sambil mempertahankan ID entri dan posisi gulir. Jika unduhan otomatis diaktifkan, perubahan keanggotaan memicu pemeriksaan ulang kandidat tanpa melanjutkan pekerjaan yang terputus.
 

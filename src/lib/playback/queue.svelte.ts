@@ -110,6 +110,7 @@ export class QueueStore {
   private shuffleCycleStarted = false;
   private navigationTail: Promise<void> = Promise.resolve();
   private pendingActions = 0;
+  private readonly undoScope = Symbol('queue');
   private generation = 0;
   private failureNotice?: { id: number; entryId?: string };
   private reportedFailure?: unknown;
@@ -184,6 +185,7 @@ export class QueueStore {
     undo.record(label, async () => {
       const action = this.events.history.action(`Undo ${label.toLowerCase()}`, 'undo');
       this.invalidateNavigation();
+      const generation = this.generation;
       const interrupted = this.loadingEntry !== null;
       const activePosition = player.currentTime;
       // Cancel a resolving source before restoring the snapshot. It must not start
@@ -224,13 +226,14 @@ export class QueueStore {
       this.unavailableSources.clear();
       if (!this.currentTrack || !this.queue.some((track) => sameEntry(track, this.currentTrack))) {
         await (stopped ?? this.stopSession(action));
+        if (generation !== this.generation) return;
         this.currentTrack = current ? refresh(current) : null;
         player.restorePosition(position);
       } else if (interrupted) {
         await stopped;
-        player.restorePosition(activePosition);
+        if (generation === this.generation) player.restorePosition(activePosition);
       }
-    });
+    }, this.undoScope);
   }
   private allowed(track: Track): boolean {
     return (
@@ -416,6 +419,8 @@ export class QueueStore {
   }
 
   private replaceQueue(tracks: Track[], action: Action, source: QueueSource, seed: string | null = null): void {
+    // Queue next/last can initialize an empty queue and must remain undoable.
+    if (source === 'direct_play' || source === 'playlist') undo.discard(this.undoScope);
     this.resetIdentity(action, 'replaced');
     this.radio.reset(null);
     this.queue = tracks;
@@ -793,7 +798,7 @@ export class QueueStore {
         }
       }
       this.failedEntries.clear();
-      if (recordHistory && previous && !sameEntry(previous, track)) {
+      if (!replacement && recordHistory && previous && !sameEntry(previous, track)) {
         this.history = [...this.history, previous].slice(-HISTORY_LIMIT);
       }
       // Publish the occurrence in the same turn as the audio clock and duration change.

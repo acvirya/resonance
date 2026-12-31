@@ -262,6 +262,31 @@ it('undoes duplicate removal, clear and reorder with stable IDs, while play/next
   expect(player.restorePosition).toHaveBeenCalled();
 });
 
+it('discards only obsolete queue edits when playback switches to another playlist', async () => {
+  const queue = new QueueStore();
+  queue.setQueue([tracks[0]]);
+  await queue.playTrack(queue.queue[0]);
+  const unrelated = vi.fn();
+  undo.record('Change preference', unrelated);
+  queue.queueLast(tracks[1]);
+  expect(undo.latest?.label).toBe('Queue last');
+
+  await queue.playAll([tracks[2]]);
+  expect(queue.sessionHistory).toEqual([]);
+  await undo.undo();
+  expect(unrelated).toHaveBeenCalledOnce();
+  expect(queue.queue.map(({ id }) => id)).toEqual(['c']);
+});
+
+it('keeps the first addition to an empty queue undoable', async () => {
+  const queue = new QueueStore();
+  queue.queueLast(tracks[0]);
+  await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('a'));
+  await undo.undo();
+  expect(queue.queue).toEqual([]);
+  expect(queue.currentTrack).toBeNull();
+});
+
 it('skips online-only successors when the active track is removed offline', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);
@@ -769,6 +794,7 @@ it.each(['track', 'playlist'] as const)('keeps the active queue when a replaceme
   const queue = new QueueStore();
   queue.setQueue(tracks.slice(0, 2));
   await queue.playTrack(queue.queue[0]);
+  queue.queueLast(tracks[1]);
   const original = queue.queue;
   const queueId = queue.queueId;
   let finish!: (value: boolean) => void;
@@ -784,6 +810,7 @@ it.each(['track', 'playlist'] as const)('keeps the active queue when a replaceme
   expect(await pending).toBe(false);
   expect(queue.queue).toBe(original);
   expect(queue.queueId).toBe(queueId);
+  expect(undo.latest?.label).toBe('Queue last');
   expect(queue.currentTrack).toBe(original[0]);
   expect(player.stop).not.toHaveBeenCalled();
   expect(player.pause).not.toHaveBeenCalled();
@@ -794,6 +821,7 @@ it.each(['track', 'playlist'] as const)('keeps the active queue when a replaceme
   expect(queue.queue.map(({ id }) => id)).toEqual(['c']);
   expect(queue.currentTrack).toBe(queue.queue[0]);
   expect(queue.queueId).not.toBe(queueId);
+  expect(undo.latest).toBeUndefined();
 });
 
 it.each([

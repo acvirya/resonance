@@ -6,6 +6,7 @@ export interface Change {
   label: string;
   created: number;
   undo?: () => void | Promise<unknown>;
+  scope?: symbol;
 }
 const lifetime = 24 * 60 * 60 * 1000;
 // Each source supplies a stack. Only compare the two heads because the clock
@@ -36,10 +37,13 @@ export class UndoStore {
   get latest(): Change | undefined {
     return this.entries.find((entry) => entry.created >= Date.now() - lifetime);
   }
-  record(label: string, action: Change['undo']): void {
+  discard(scope: symbol): void {
+    this.entries = this.entries.filter((entry) => entry.scope !== scope);
+  }
+  record(label: string, action: Change['undo'], scope?: symbol): void {
     if (this.invokingInverse) return;
     this.entries = [
-      { id: crypto.randomUUID(), label, created: Date.now(), undo: action },
+      { id: crypto.randomUUID(), label, created: Date.now(), undo: action, scope },
       ...this.entries,
     ].slice(0, 50);
   }
