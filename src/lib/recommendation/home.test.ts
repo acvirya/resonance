@@ -67,6 +67,24 @@ it('keeps ranked tracks when shelf priority changes and validates only the visib
   homeMixes.cancel();
 });
 
+it('keeps refreshed mix metadata when an older dialog check finishes after Play Mix', async () => {
+  const original = { id: 'a', youtubeId: 'a', title: 'Old' } as Track;
+  const mix = { id: 'mix', theme: null, anchors: [], tracks: [original] };
+  const fresh = { ...original, title: 'Updated', downloaded: true };
+  const pending = Promise.withResolvers<Track[]>();
+  vi.mocked(invoke).mockResolvedValueOnce([mix]);
+  homeMixes.load('daily', true, Date.now());
+  await vi.waitFor(() => expect(homeMixes.result?.mixes).toEqual([mix]));
+
+  vi.mocked(invoke).mockReturnValueOnce(pending.promise).mockResolvedValueOnce([fresh]);
+  const opening = homeMixes.validate(mix, true);
+  await expect(homeMixes.validate(mix, true)).resolves.toEqual([fresh]);
+  pending.resolve([]);
+  await expect(opening).resolves.toBeUndefined();
+  expect(homeMixes.result?.mixes[0].tracks).toEqual([fresh]);
+  homeMixes.cancel();
+});
+
 it('keeps the cached mix if settings return to its key during a pending refresh', async () => {
   const ranked = [{ id: 'mix', theme: null, anchors: [], tracks: [{ id: 'a' } as Track] }];
   const timestamp = Date.now();

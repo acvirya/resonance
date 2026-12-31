@@ -130,7 +130,7 @@ export const home = new HomeData();
 class HomeMixes {
   result = $state.raw<{ key: string; mixes: HomeMix[]; checkedAt: number }>();
   private request: { key: string; token: symbol } | undefined;
-  private generation = Symbol();
+  private validations = new Map<string, symbol>();
   private hidden = new Set<string>();
 
   load(key: string, online: boolean, timestamp: number): void {
@@ -139,12 +139,12 @@ class HomeMixes {
         (this.result.mixes.length || timestamp - this.result.checkedAt < 60_000)) {
       if (this.request) {
         this.request = undefined;
-        this.generation = Symbol();
+        this.validations.clear();
       }
       return;
     }
     const token = Symbol();
-    this.generation = token;
+    this.validations.clear();
     this.hidden.clear();
     this.request = { key, token };
     void invoke<HomeMix[]>('home_mixes', { online }).then((mixes) => {
@@ -157,7 +157,7 @@ class HomeMixes {
   }
 
   cancel(): void {
-    this.generation = Symbol();
+    this.validations.clear();
     this.request = undefined;
     this.result = undefined;
   }
@@ -173,11 +173,19 @@ class HomeMixes {
   async validate(mix: HomeMix, online: boolean): Promise<Track[] | undefined> {
     const key = this.result?.key;
     if (!key || (this.request && this.request.key !== key)) return;
-    const generation = this.generation;
+    // A Play Mix check can supersede the check made when the dialog opened.
+    const token = Symbol();
+    this.validations.set(mix.id, token);
     const ids = new Set(mix.tracks.flatMap((track) => track.youtubeId ? [track.youtubeId] : []));
-    const fresh = await invoke<Track[]>('home_mix_tracks', { ids: [...ids], online });
+    let fresh: Track[];
+    try {
+      fresh = await invoke<Track[]>('home_mix_tracks', { ids: [...ids], online });
+      if (this.validations.get(mix.id) !== token) return;
+    } finally {
+      if (this.validations.get(mix.id) === token) this.validations.delete(mix.id);
+    }
     const snapshot = this.result;
-    if (snapshot?.key !== key || generation !== this.generation) return;
+    if (snapshot?.key !== key) return;
     const current = snapshot.mixes.find(({ id }) => id === mix.id);
     if (!current) return [];
 
@@ -186,10 +194,10 @@ class HomeMixes {
       if (!track.youtubeId || !ids.has(track.youtubeId)) return [track];
       return eligible.get(track.youtubeId) ?? [];
     });
-    if (retained.length !== current.tracks.length) {
-      this.result = { ...snapshot, mixes: snapshot.mixes.flatMap((item) =>
-        item === current ? (retained.length ? [{ ...item, tracks: retained }] : []) : [item]) };
-    }
+    const mixes = retained.length
+      ? snapshot.mixes.map((item) => item === current ? { ...item, tracks: retained } : item)
+      : snapshot.mixes.filter((item) => item !== current);
+    this.result = { ...snapshot, mixes };
     return retained.filter((track) => track.youtubeId && ids.has(track.youtubeId));
   }
 }
