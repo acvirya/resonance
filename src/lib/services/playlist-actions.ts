@@ -1,3 +1,4 @@
+import { queue } from '$lib/playback/queue.svelte';
 import { playlists, type Playlist } from '$lib/stores/playlists.svelte';
 import { contextMenu } from '$lib/stores/contextMenu.svelte';
 import { Pin, Play, Download, CornerDownRight, ListPlus, Trash2 } from 'lucide-svelte';
@@ -8,7 +9,7 @@ export function playlistMenu(event: MouseEvent, playlist: Playlist): void {
       icon: Pin,
       action: () => playlists.pin(playlist.id),
     },
-    { label: 'Play all', icon: Play, action: () => void playlists.play(playlist.id) },
+    { label: 'Play all', icon: Play, action: () => void queue.playPlaylist(playlist.id) },
     {
       label: 'Download playlist',
       icon: Download,
@@ -17,9 +18,9 @@ export function playlistMenu(event: MouseEvent, playlist: Playlist): void {
     {
       label: 'Queue Next',
       icon: CornerDownRight,
-      action: () => void playlists.play(playlist.id, 'next'),
+      action: () => void queue.playPlaylist(playlist.id, 'next'),
     },
-    { label: 'Queue Last', icon: ListPlus, action: () => void playlists.play(playlist.id, 'last') },
+    { label: 'Queue Last', icon: ListPlus, action: () => void queue.playPlaylist(playlist.id, 'last') },
     {
       label: 'Delete playlist',
       icon: Trash2,

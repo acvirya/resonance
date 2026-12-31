@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { queue } from '$lib/playback/queue.svelte';
   import { playlists } from '$lib/stores/playlists.svelte';
   import { toasts } from '$lib/stores/toasts.svelte';
   import { playlistMenu, playlistSummary } from '$lib/services/playlist-actions';
@@ -82,7 +83,7 @@
           class="shrink-0 rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400"
           aria-label={`Play ${playlist.name}`}
           disabled={!(playlist.trackCount ?? playlist.tracks.length)}
-          onclick={() => void playlists.play(playlist.id)}><PlaylistCover {playlist} size={48} /></button
+          onclick={() => void queue.playPlaylist(playlist.id)}><PlaylistCover {playlist} size={48} /></button
         >
         <a
           href={`/playlists/${encodeURIComponent(playlist.id)}`}

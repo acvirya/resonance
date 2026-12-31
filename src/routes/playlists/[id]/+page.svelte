@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { queue } from '$lib/playback/queue.svelte';
   import { page } from '$app/state';
   import { playlists, playlistIcons, playlistColors, type PlaylistCoverChange } from '$lib/stores/playlists.svelte';
   import { isTauri } from '@tauri-apps/api/core';
@@ -134,7 +135,7 @@
         </p>
         <div class="flex items-center gap-1 sm:gap-2">
           <button class="button-primary !px-2 sm:!px-3" disabled={!count}
-            onclick={() => void playlists.play(playlist.id)}><Play class="size-4" />Play all</button>
+            onclick={() => void queue.playPlaylist(playlist.id)}><Play class="size-4" />Play all</button>
           <button class="icon-button !size-9 sm:!size-11" disabled={!count} aria-label="Download playlist" title="Download playlist"
             onclick={() => void playlists.download(playlist.id)}><Download class="size-5" /></button>
           <button class="icon-button !size-9 sm:!size-11" aria-pressed={!!playlist.pinned}

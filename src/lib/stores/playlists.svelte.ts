@@ -125,16 +125,6 @@ export class PlaylistStore {
     await this.tail;
     return invoke<Track[]>('playlist_tracks_snapshot', { id });
   }
-  async play(id: string, where?: 'next' | 'last'): Promise<void> {
-    try {
-      const tracks = await this.allTracks(id);
-      const { queue } = await import('$lib/playback/queue.svelte');
-      if (where) queue.queueMany(tracks, where);
-      else queue.playAll(tracks);
-    } catch (error) {
-      toasts.show(error);
-    }
-  }
   async download(id: string): Promise<void> {
     try {
       const tracks = await this.allTracks(id);

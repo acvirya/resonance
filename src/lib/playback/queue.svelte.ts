@@ -109,6 +109,7 @@ export class QueueStore {
   private shufflePool: Track[] = [];
   private shuffleCycleStarted = false;
   private navigationTail: Promise<void> = Promise.resolve();
+  private pendingPlaylist?: symbol;
   private pendingActions = 0;
   private readonly undoScope = Symbol('queue');
   private generation = 0;
@@ -257,7 +258,12 @@ export class QueueStore {
     toasts.dismiss(this.failureNotice.id);
     this.failureNotice = undefined;
   }
+  private cancelPendingPlayback(): boolean {
+    this.pendingPlaylist = undefined;
+    return player.cancelPendingResume();
+  }
   private invalidateNavigation(): void {
+    this.pendingPlaylist = undefined;
     this.generation++;
     this.dismissFailure();
   }
@@ -451,6 +457,26 @@ export class QueueStore {
       this.replaceQueue(tracks, action, source, first.youtubeId);
     this.replaceQueue(tracks, action, source, seed);
     return undefined;
+  }
+
+  async playPlaylist(id: string, where?: 'next' | 'last'): Promise<void> {
+    // Only Play all replaces the queue. Keep explicit Next and Last additions independent.
+    const request = Symbol();
+    if (!where) this.pendingPlaylist = request;
+    let tracks: Track[];
+    try {
+      tracks = await playlists.allTracks(id);
+    } catch (error) {
+      if (where || this.pendingPlaylist === request) toasts.show(error);
+      if (this.pendingPlaylist === request) this.pendingPlaylist = undefined;
+      return;
+    }
+    if (where) {
+      this.queueMany(tracks, where);
+    } else if (this.pendingPlaylist === request) {
+      this.pendingPlaylist = undefined;
+      await this.playAll(tracks);
+    }
   }
 
   playAll(tracks: Track[], action = this.events.history.action('Play playlist'), source: QueueSource = 'playlist'): Promise<boolean> {
@@ -859,7 +885,7 @@ export class QueueStore {
     const entryId =
       selected.queueEntryId ?? this.queue.find((item) => sameTrack(item, selected))?.queueEntryId;
     if (!entryId) return Promise.resolve(false);
-    player.cancelPendingResume();
+    this.cancelPendingPlayback();
     return this.serialize(async () => {
       // A previous navigation or an edit may have replaced this occurrence.
       const offlineRemoval = skipReason === 'queue_removed' && !connectivity.online;
@@ -886,7 +912,7 @@ export class QueueStore {
   }
 
   playNext(automatic = false, expectedFilePath?: string): Promise<boolean> {
-    if (!automatic) player.cancelPendingResume();
+    if (!automatic) this.cancelPendingPlayback();
     const expectedEntryId = this.currentTrack?.queueEntryId;
     return this.serialize(async () => {
       const current = this.currentTrack;
@@ -974,7 +1000,7 @@ export class QueueStore {
   }
 
   playRadioTrack(track: Track): Promise<boolean> {
-    player.cancelPendingResume();
+    this.cancelPendingPlayback();
     const action = this.events.history.action('Play from Up Next');
     return this.serialize(async () => {
       if (!(await this.revalidateSuggestions())) return false;
@@ -999,7 +1025,7 @@ export class QueueStore {
   }
 
   playPrevious(): Promise<boolean> {
-    player.cancelPendingResume();
+    this.cancelPendingPlayback();
     const action = this.events.history.action('Previous track');
     return this.serialize(async () => {
       const current = this.currentTrack;
@@ -1041,7 +1067,7 @@ export class QueueStore {
   }
 
   togglePlay(automatic = false): Promise<boolean> {
-    if (!automatic && player.cancelPendingResume()) return Promise.resolve(false);
+    if (!automatic && this.cancelPendingPlayback()) return Promise.resolve(false);
     return this.serialize(async () => {
       const action = this.events.history.action(automatic ? 'Restore playback' : 'Play or resume',
         automatic ? 'automatic' : 'user');

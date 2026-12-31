@@ -27,6 +27,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { toasts } from '$lib/stores/toasts.svelte';
+import { playlists } from '$lib/stores/playlists.svelte';
 import { undo } from '$lib/stores/undo.svelte';
 import { EventHistory, type HistoryEvent } from '$lib/events/history';
 import { PlaybackEvents } from './playback-events';
@@ -279,6 +280,39 @@ it('undoes duplicate removal, clear and reorder with stable IDs, while play/next
   expect(queue.queue.map((t) => t.queueEntryId)).toEqual(entries.map((t) => t.queueEntryId));
   expect(queue.currentTrack?.queueEntryId).toBe(entries[2].queueEntryId);
   expect(player.restorePosition).toHaveBeenCalled();
+});
+
+it.each(['solo', 'playlist', 'clear', 'next'])('ignores a playlist snapshot superseded by %s', async (choice) => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks.slice(0, 2));
+  await queue.playTrack(queue.queue[0]);
+  const delayed = Promise.withResolvers<Track[]>();
+  vi.spyOn(playlists, 'allTracks').mockReturnValueOnce(delayed.promise).mockResolvedValueOnce([tracks[1]]);
+  const pending = queue.playPlaylist('old');
+  if (choice === 'solo') await queue.playTrackSolo(tracks[1]);
+  if (choice === 'playlist') await queue.playPlaylist('new');
+  if (choice === 'clear') queue.clearQueue();
+  if (choice === 'next') await queue.playNext();
+  const current = queue.queue;
+  delayed.resolve([tracks[2]]);
+  await pending;
+  expect(queue.queue).toBe(current);
+  expect(queue.currentTrack?.id).toBe(choice === 'clear' ? undefined : 'b');
+});
+
+it('keeps a playlist request when the current track ends automatically', async () => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks.slice(0, 2));
+  await queue.playTrack(queue.queue[0]);
+  const delayed = Promise.withResolvers<Track[]>();
+  vi.spyOn(playlists, 'allTracks').mockReturnValueOnce(delayed.promise);
+  const pending = queue.playPlaylist('requested');
+  Reflect.set(player, 'isFinished', true);
+  await queue.playNext(true, 'youtube:' + tracks[0].youtubeId);
+  expect(queue.currentTrack?.id).toBe('b');
+  delayed.resolve([tracks[2]]);
+  await pending;
+  expect(queue.currentTrack?.id).toBe('c');
 });
 
 it('discards only obsolete queue edits when playback switches to another playlist', async () => {
