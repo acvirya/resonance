@@ -83,6 +83,36 @@ it('checks pending automatic jobs before starting a transfer under a new policy'
   }
 });
 
+it.each(['read', 'write'])('keeps automatic work resumable after a failed membership %s', async (failure) => {
+  const favorite = { ...track, inLibrary: true, isFavorite: true };
+  const apply = vi.fn().mockResolvedValue(undefined);
+  if (failure === 'write') apply.mockRejectedValueOnce(new Error('write failed'));
+  const store = new DownloadStore({
+    read: async () => [{
+      jobId: 'saved', title: track.title, track: favorite, stage: 'queued', percent: null, automatic: true,
+    }],
+    apply,
+  });
+  let failRead = failure === 'read';
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'library_tracks') {
+      if (failRead) throw new Error('read failed');
+      return [favorite];
+    }
+    if (command === 'download_track') return { ...favorite, downloaded: true };
+    return [];
+  });
+
+  await expect(store.configureAutomatic('favorites')).rejects.toThrow(failure + ' failed');
+  expect(store.getJob('saved')).toMatchObject({ stage: 'interrupted', error: 'Error: ' + failure + ' failed' });
+  expect(invoke).not.toHaveBeenCalledWith('download_track', expect.anything());
+  failRead = false;
+  await store.resumeInterrupted();
+  await vi.waitFor(() => expect(store.getJob('saved').stage).toBe('completed'));
+  expect(store.jobIds).toEqual(['saved']);
+});
+
 it('wakes saved automatic jobs even when the candidate page is empty', async () => {
   const favorite = { ...track, inLibrary: true, isFavorite: true };
   const store = new DownloadStore({ read: async () => [], apply: vi.fn() });

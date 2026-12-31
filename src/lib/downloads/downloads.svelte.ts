@@ -467,6 +467,10 @@ export class DownloadStore {
     if (this.storagePaused && !(await this.recoverStorage())) return;
     if (this.repository) await this.initialize();
     if (revision !== this.batchRevision) return;
+    if (this.automaticRescan) {
+      await this.scanAutomatic({ resumeInterrupted: false });
+      if (revision !== this.batchRevision || this.storagePaused) return;
+    }
     this.pruneAutomatic();
     const jobs = this.jobs.filter((job) => job.stage === 'interrupted' && !job.storageBlocked);
     await this.resumeJobs(jobs, true);
@@ -599,8 +603,19 @@ export class DownloadStore {
       })
       .catch((error) => {
         if (revision === this.automaticRevision) {
-          this.checkingAutomatic = false;
           if (this.deferAutomatic(error)) return;
+          if (this.checkingAutomatic) {
+            // A failed membership read or admission write must not release stale
+            // work on the next connectivity wake or strand a dirty queued row.
+            for (const job of this.jobs) {
+              if (job.automatic && !this.running.has(job.jobId) && !this.terminal(job)) {
+                this.releaseJob(job);
+                this.update(job.jobId, { stage: 'interrupted', error: String(error), percent: null });
+              }
+            }
+            this.automaticRescan = !!scope && scope !== 'off';
+            this.checkingAutomatic = false;
+          }
           this.pump();
         }
         throw error;
