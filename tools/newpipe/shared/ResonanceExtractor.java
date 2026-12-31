@@ -9,6 +9,7 @@ import org.schabi.newpipe.extractor.*;
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem;
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs;
 import org.schabi.newpipe.extractor.downloader.*;
+import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory;
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory;
 import org.schabi.newpipe.extractor.stream.*;
@@ -48,7 +49,7 @@ public final class ResonanceExtractor {
 
     public static String run(String operation, String... args) throws Exception {
         return switch (operation) {
-            case "version" -> "NewPipeExtractor 0.27.1 / Resonance bridge 8";
+            case "version" -> "NewPipeExtractor 0.27.1 / Resonance bridge 9";
             case "search" -> search(args[0], args[1].equals("music"), Long.parseLong(args[2]), Integer.parseInt(args[3]));
             case "search-artists" -> searchArtists(args[0], args[1].equals("music"), Long.parseLong(args[2]));
             case "channel-videos" -> channelVideos(args[0], Long.parseLong(args[1]), Integer.parseInt(args[2]));
@@ -114,12 +115,23 @@ public final class ResonanceExtractor {
             var channel = ServiceList.YouTube.getChannelExtractor("https://www.youtube.com/channel/" + id);
             channel.fetchPage();
             if (!id.equals(channel.getId())) throw new IOException("Channel identity changed");
-            for (var tab : channel.getTabs()) {
-                if (tab.getContentFilters().contains(ChannelTabs.VIDEOS))
-                    return JsonWriter.string(Map.of("entries",
-                        recentUploads(ServiceList.YouTube.getChannelTabExtractor(tab), cutoff)));
+            Map<String,Object> result = new LinkedHashMap<>();
+            try {
+                channel.getAvatars().stream()
+                    .min(Comparator.comparingInt(image -> Math.abs(image.getWidth() - 160)))
+                    .ifPresent(image -> result.put("avatar_url", image.getUrl()));
+            } catch (ParsingException | RuntimeException ignored) {
+                // Missing optional profile metadata must not suppress the uploads.
             }
-            return JsonWriter.string(Map.of("entries", List.of()));
+            List<Map<String,Object>> entries = List.of();
+            for (var tab : channel.getTabs()) {
+                if (tab.getContentFilters().contains(ChannelTabs.VIDEOS)) {
+                    entries = recentUploads(ServiceList.YouTube.getChannelTabExtractor(tab), cutoff);
+                    break;
+                }
+            }
+            result.put("entries", entries);
+            return JsonWriter.string(result);
         } finally {
             nextNewsRequest.remove();
         }
