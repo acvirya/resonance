@@ -15,7 +15,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
-  import Drawer from '$lib/components/Drawer.svelte';
+  import Modal from '$lib/components/Modal.svelte';
   import SelectField from '$lib/components/SelectField.svelte';
   import SettingBoolean from '$lib/components/settings/SettingBoolean.svelte';
   import SettingField from '$lib/components/settings/SettingField.svelte';
@@ -344,16 +344,16 @@
 {/if}
 
 {#if confirmation}
-  <Drawer label="Audio analysis requirements" heading="Audio analysis requirements" onclose={() => { confirmation = null; }} busy={saving}>
-    <div class="space-y-4 overflow-y-auto px-5 pb-5 text-sm">
+  <Modal title="Audio analysis requirements" onclose={() => { confirmation = null; }} busy={saving}>
+    <div class="space-y-4 text-sm">
       <p class="text-zinc-300">Inference runs in the background using MERT. Offline Recommendations can also use existing characteristics independently of the extractor.</p>
       <p class="text-zinc-300"><strong class="text-zinc-100">A compatible GPU with at least 4 GB of VRAM is recommended.</strong> CPU analysis is available and can take considerably longer.</p>
-      <div class="flex flex-wrap gap-2">
-        <button class="button-secondary" onclick={() => { confirmation = null; }}>Cancel</button>
+      <div class="flex flex-wrap justify-end gap-2">
+        <button class="button-secondary" data-initial-focus disabled={saving} onclick={() => { confirmation = null; }}>Cancel</button>
         <button class="button-primary" disabled={saving} onclick={() => confirmation && void save({ [confirmation]: true })}>
           {confirmation === 'offlineEnabled' ? 'Use existing data' : 'Enable extraction'}
         </button>
       </div>
     </div>
-  </Drawer>
+  </Modal>
 {/if}
