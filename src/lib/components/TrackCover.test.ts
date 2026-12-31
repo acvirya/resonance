@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import type { Track } from '$lib/types/music';
 import TrackCover from './TrackCover.svelte';
+import PlaylistCover from './PlaylistCover.svelte';
+import { library } from '$lib/stores/library.svelte';
 
 let enter: (() => void)[];
 beforeEach(() => {
@@ -45,6 +47,23 @@ async function visible() {
   await vi.advanceTimersByTimeAsync(80);
   await tick();
 }
+
+it('updates a mounted playlist cover when its selected track is downloaded or removed', async () => {
+  const track = song('playlist-art');
+  const artwork = { ...track, filePath: undefined, hasLocalCover: false };
+  const playlist = { id: 'p', name: 'Mix', tracks: [], artwork };
+  vi.mocked(invoke).mockResolvedValue('data:image/png;base64,playlist');
+  render(PlaylistCover, { playlist });
+  expect(enter).toHaveLength(0);
+  library.applyTrack({ ...track, downloaded: true });
+  await tick();
+  expect(enter).toHaveLength(1);
+  await visible();
+  expect(screen.getByRole('img')).toHaveAttribute('src', 'data:image/png;base64,playlist');
+  library.applyTrack({ ...track, filePath: undefined, downloaded: false });
+  await tick();
+  expect(screen.queryByRole('img')).toBeNull();
+});
 
 it('loads local metadata artwork without requiring the audio path', async () => {
   const track = { ...song('metadata-cover'), filePath: undefined };

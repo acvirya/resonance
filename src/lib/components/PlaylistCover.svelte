@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Music, Heart, Star, Headphones, Disc3, Moon, Sun, Flame } from 'lucide-svelte';
   import type { Playlist } from '$lib/stores/playlists.svelte';
+  import { library } from '$lib/stores/library.svelte';
   import { playlistColors } from '$lib/stores/playlists.svelte';
   import TrackCover from './TrackCover.svelte';
   let { playlist, size = 64 }: { playlist: Playlist; size?: number } = $props();
@@ -14,7 +15,8 @@
     sun: Sun,
     flame: Flame,
   };
-  const art = $derived(playlist.artwork ?? playlist.tracks.find((t) => t.coverUrl || t.filePath));
+  const selected = $derived(playlist.artwork ?? playlist.tracks.find((t) => t.coverUrl || t.filePath));
+  const art = $derived(selected && (library.rememberedTrack(selected.id) ?? selected));
   const Icon = $derived(icons[playlist.cover?.icon as keyof typeof icons] ?? Music);
 </script>
 
