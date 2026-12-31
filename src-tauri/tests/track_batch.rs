@@ -42,11 +42,10 @@ fn playlist_artwork_uses_local_assets_and_snapshot_order_for_tied_positions() {
     let first = &db.playlist_tracks_snapshot("p").unwrap()[0];
     let selected = artwork();
     assert_eq!(selected["youtubeId"], id);
-    assert_eq!(
-        selected["filePath"],
-        first.file_path.as_ref().unwrap().as_str()
-    );
-    assert_eq!(selected["downloaded"], true);
+    assert_eq!(selected["id"], first.id);
+    assert_eq!(selected["hasLocalCover"], true);
+    assert!(selected.get("filePath").is_none());
+    assert!(selected.get("metadata").is_none());
 }
 
 #[test]

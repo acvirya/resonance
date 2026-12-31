@@ -1,4 +1,4 @@
-import type { Track } from '$lib/types/music';
+import type { Track, TrackArtwork } from '$lib/types/music';
 import { isTrack } from '$lib/services/tracks';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { toasts } from './toasts.svelte';
@@ -12,7 +12,7 @@ export interface Playlist {
   tracks: Track[];
   trackCount?: number;
   totalDuration?: number;
-  artwork?: Track | null;
+  artwork?: TrackArtwork | null;
   pinned?: boolean;
   cover?: { icon: string; color: string } | null;
 }

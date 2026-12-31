@@ -1,6 +1,6 @@
 <script lang="ts">
   import { covers } from '$lib/services/covers';
-  import type { Track } from '$lib/types/music';
+  import type { TrackArtwork } from '$lib/types/music';
   import ArtworkImage from './ArtworkImage.svelte';
 
   let {
@@ -9,12 +9,12 @@
     hasLocalCover,
     thumbnailWithoutSource = false,
   }: {
-    track: Track;
+    track: TrackArtwork;
     hasLocalCover?: boolean;
     size?: 'sm' | 'md' | 'fill';
     thumbnailWithoutSource?: boolean;
   } = $props();
-  const lookupLocal = $derived(hasLocalCover ?? !!track.filePath);
+  const lookupLocal = $derived(hasLocalCover ?? track.hasLocalCover ?? !!track.filePath);
   let coverUrl = $state<string | null>();
   let element = $state<HTMLDivElement | null>(null);
 

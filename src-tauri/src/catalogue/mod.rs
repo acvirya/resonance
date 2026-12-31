@@ -1004,6 +1004,16 @@ impl Catalogue {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct PlaylistArtwork {
+    id: String,
+    youtube_id: String,
+    title: String,
+    cover_url: Option<String>,
+    has_local_cover: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlaylistSummary {
     id: String,
     name: String,
@@ -1012,16 +1022,17 @@ pub struct PlaylistSummary {
     tracks: Vec<Track>,
     track_count: i64,
     total_duration: f64,
-    artwork: Option<Track>,
+    artwork: Option<PlaylistArtwork>,
 }
 impl Catalogue {
     pub fn playlist_catalogue(&self) -> Result<Vec<PlaylistSummary>> {
-        self.playlist_catalogue_on(&self.connect()?)
+        Self::playlist_catalogue_on(&self.connect()?)
     }
 
-    fn playlist_catalogue_on(&self, db: &Connection) -> Result<Vec<PlaylistSummary>> {
+    fn playlist_catalogue_on(db: &Connection) -> Result<Vec<PlaylistSummary>> {
         // Pick the same first occurrence as playlist_tracks_snapshot, including
-        // ties introduced by sync. Hydrate only that track, in the same read.
+        // ties introduced by sync. Artwork must also work during upgrades,
+        // when a track can still contain a legacy metadata document.
         let mut statement = db
             .prepare(&format!(
                 "WITH summaries AS (
@@ -1040,7 +1051,9 @@ impl Catalogue {
                     LEFT JOIN tracks t USING(youtube_id)
                     GROUP BY p.id
                 )
-                SELECT {TRACK_COLUMNS},s.id,s.name,s.pinned,s.cover,s.size,s.duration
+                SELECT s.id,s.name,s.pinned,s.cover,s.size,s.duration,s.artwork_id,
+                       coalesce(nullif(json_extract(tracks.json,'$.rawTitle'),''),tracks.title),
+                       json_extract(tracks.json,'$.coverUrl'),coalesce({LOCAL_COVER_SQL},0)
                 FROM summaries s
                 LEFT JOIN tracks ON tracks.youtube_id=s.artwork_id
                 LEFT JOIN assets USING(youtube_id)
@@ -1050,16 +1063,26 @@ impl Catalogue {
         let mut rows = statement.query([]).map_err(err)?;
         let mut summaries = Vec::new();
         while let Some(row) = rows.next().map_err(err)? {
-            let cover: Option<String> = row.get(8).map_err(err)?;
+            let cover: Option<String> = row.get(3).map_err(err)?;
+            let artwork = match row.get::<_, Option<String>>(6).map_err(err)? {
+                Some(youtube_id) => Some(PlaylistArtwork {
+                    id: format!("youtube:{youtube_id}"),
+                    youtube_id,
+                    title: row.get(7).map_err(err)?,
+                    cover_url: row.get(8).map_err(err)?,
+                    has_local_cover: row.get(9).map_err(err)?,
+                }),
+                None => None,
+            };
             summaries.push(PlaylistSummary {
-                id: row.get(5).map_err(err)?,
-                name: row.get(6).map_err(err)?,
-                pinned: row.get(7).map_err(err)?,
+                id: row.get(0).map_err(err)?,
+                name: row.get(1).map_err(err)?,
+                pinned: row.get(2).map_err(err)?,
                 cover: backup::read_cover(cover.as_deref()),
                 tracks: vec![],
-                track_count: row.get(9).map_err(err)?,
-                total_duration: row.get(10).map_err(err)?,
-                artwork: self.read_track(row)?,
+                track_count: row.get(4).map_err(err)?,
+                total_duration: row.get(5).map_err(err)?,
+                artwork,
             });
         }
         Ok(summaries)
@@ -1127,7 +1150,7 @@ impl Catalogue {
             return Err("Playlist not found".into());
         }
         crate::history::finish(&tx)?;
-        let summary = self.playlist_catalogue_on(&tx)?;
+        let summary = Self::playlist_catalogue_on(&tx)?;
         tx.commit().map_err(err)?;
         Ok(summary)
     }

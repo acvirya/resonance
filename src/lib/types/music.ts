@@ -2,6 +2,10 @@ import type { LocalizedTitle, TrackMetadata } from './metadata-ai';
 
 export type AudioSource = 'local' | 'youtube';
 
+export type TrackArtwork = Pick<Track, 'id' | 'youtubeId' | 'title' | 'coverUrl' | 'filePath'> & {
+  hasLocalCover?: boolean;
+};
+
 export interface Track {
   /** Session-only identity of one queue occurrence; never a catalogue/source identity. */
   queueEntryId?: string;
