@@ -407,21 +407,13 @@ fn aggregate_batch_through(db: &mut Connection, watermark: i64) -> Result<bool> 
         .map_err(err)?;
     let rows = tx.prepare("SELECT sequence,event_id,action_id,event_type,origin,occurred_at,payload,schema_version
         FROM events WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3").map_err(err)?
-        .query_map(params![cursor,watermark,BATCH as i64], |row| {
-            match read_event(row) {
-                Ok(event) => Ok((event.sequence, Some(event))),
-                // Pre-versioned logs may contain invalid JSON text.
-                Err(rusqlite::Error::FromSqlConversionFailure(6, _, _)) => Ok((row.get(0)?, None)),
-                Err(error) => Err(error),
-            }
-        }).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
-    if let Some((last, _)) = rows.last() {
-        for (_, event) in &rows {
-            if let Some(event) = event {
-                apply(&tx, event, &daily)?;
-            }
+        .query_map(params![cursor,watermark,BATCH as i64], read_event)
+        .map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    if let Some(last) = rows.last() {
+        for event in &rows {
+            apply(&tx, event, &daily)?;
         }
-        tx.execute("UPDATE aggregation_state SET cursor=?1", [last])
+        tx.execute("UPDATE aggregation_state SET cursor=?1", [last.sequence])
             .map_err(err)?;
     }
     tx.commit().map_err(err)?;

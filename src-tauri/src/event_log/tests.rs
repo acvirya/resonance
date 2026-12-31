@@ -528,6 +528,43 @@ fn upgrades_v3_history_and_its_verified_v1_backup_without_resetting_totals() {
 }
 
 #[test]
+fn unreadable_legacy_payloads_do_not_block_valid_history() {
+    let root = tempfile::tempdir().unwrap();
+    Catalogue::new(root.path()).unwrap();
+    let log = EventLog::new(root.path()).unwrap();
+    let db = log.connect().unwrap();
+    let at = now();
+    db.execute("INSERT INTO actions VALUES('a','Add','user',?1,3,3)", [at])
+        .unwrap();
+    for (id, payload) in [
+        ("bad", "legacy text"),
+        ("null", "null"),
+        ("ok", r#"{"youtubeId":"abcdefghij0"}"#),
+    ] {
+        db.execute(
+            "INSERT INTO events(event_id,action_id,event_type,origin,occurred_at,payload)
+            VALUES(?1,'a','collection_add','user',?2,?3)",
+            params![id, at, payload],
+        )
+        .unwrap();
+    }
+    let details = log.detail("a", None).unwrap();
+    assert_eq!(details.len(), 3);
+    assert_eq!(details[0].payload["error"], "Unreadable legacy payload");
+    assert_eq!(details[1].payload, details[0].payload);
+    let upload = log.pending_events(0, 0, 3).unwrap().unwrap();
+    let body: Value = serde_json::from_str(&upload.body).unwrap();
+    assert_eq!(body["records"].as_array().unwrap().len(), 1);
+    assert_eq!(body["records"][0]["event"]["eventId"], "ok");
+    assert_eq!(
+        db.query_row("SELECT payload FROM events WHERE event_id='bad'", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "legacy text"
+    );
+}
+
+#[test]
 fn preserves_the_previous_decay_transition_when_catalogue_action_is_undone() {
     let root = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::new(root.path()).unwrap();

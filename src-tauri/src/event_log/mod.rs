@@ -145,9 +145,12 @@ pub(crate) struct Event {
 
 fn read_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
     let raw: String = row.get(6)?;
-    let payload = serde_json::from_str(&raw).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error))
-    })?;
+    // Pre-versioned records can contain arbitrary text. Keep the original row
+    // intact and its sequence visible, but never project or transfer that data.
+    let payload = match serde_json::from_str(&raw) {
+        Ok(value @ Value::Object(_)) => value,
+        _ => json!({"error": "Unreadable legacy payload"}),
+    };
     Ok(Event {
         sequence: row.get(0)?,
         event_id: row.get(1)?,
