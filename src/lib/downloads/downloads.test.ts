@@ -485,10 +485,10 @@ it('pauses the queue on HTTP 403, retries the same job three times, then advance
     const next = { ...track, id: 'youtube:12345678901', youtubeId: '12345678901' };
     library.remember({ ...next, downloaded: false });
     connectivity.source = 'reachable';
-    let progress!: (event: any) => void;
+    let progress!: Parameters<typeof listen>[1];
     vi.mocked(listen).mockImplementation(async (_, handler) => {
       progress = handler;
-      return vi.fn();
+      return vi.fn<() => void>();
     });
     const attempts: { youtubeId: string; jobId: string; excludedProvider?: string }[] = [];
     vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -496,7 +496,7 @@ it('pauses the queue on HTTP 403, retries the same job three times, then advance
       const attempt = args as (typeof attempts)[number];
       attempts.push(attempt);
       if (attempt.youtubeId === track.youtubeId) {
-        progress({ payload: {
+        progress({ event: 'download-progress', id: 1, payload: {
           jobId: attempt.jobId,
           stage: 'downloading',
           percent: null,
