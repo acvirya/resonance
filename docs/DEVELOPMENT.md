@@ -6,7 +6,13 @@ Penyiapan OAuth untuk uji Google Drive dan desain fitur sinkronisasi ada di [ren
 
 ## Menjalankan di Windows
 
-Windows x64 membundel yt-dlp/EJS, Deno, FFmpeg/ffprobe, NewPipeExtractor dan Java runtime. Pengguna tidak perlu memasang tool, mengatur PATH, atau memilih provider. Resolusi stream menjalankan yt-dlp dan NewPipe bersamaan, memakai hasil valid pertama dan membatalkan permintaan lainnya. Metadata diambil dari YouTube Music berdasarkan ID video yang sama.
+Windows x64 membundel yt-dlp/EJS, Deno, FFmpeg/ffprobe, NewPipeExtractor dan Java runtime. Pengguna tidak perlu memasang tool, mengatur PATH, atau memilih provider. Resolusi stream mencoba provider yang terakhir berhasil untuk operasi tersebut, lalu alternatifnya jika sumber gagal. Android membundel NewPipe dan yt-dlp melalui youtubedl-android 0.18.1. Metadata diambil dari YouTube Music berdasarkan ID video yang sama.
+
+Untuk menguji bridge Android, pasang APK debug dan APK instrumentasi dari target `assembleUniversalDebugAndroidTest`. Tes versi berjalan tanpa jaringan. Tambahkan `-e live true` untuk menguji pencarian metadata langsung.
+
+```powershell
+adb shell am instrument -w -e class com.virya.tauri_app.AndroidYtDlpTest com.virya.tauri_app.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
 
 Prasyarat pengembangan: Node.js 24, npm, Rust stable, JDK 17+ untuk mengompilasi bridge, serta [prasyarat Tauri Windows](https://v2.tauri.app/start/prerequisites/) termasuk MSVC Build Tools, Windows SDK dan WebView2.
 

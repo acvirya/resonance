@@ -2,7 +2,7 @@
 
 The ARM64 debug build uses the package `com.virya.tauri_app.debug`. Its app data is isolated from the release package. The Android APK omits desktop extractor binaries and the MERT inference models. Local recommendations can read characteristics generated on desktop.
 
-Android bundles NewPipeExtractor 0.27.1 and runs the shared extractor operations through JNI on a bounded set of background workers. Explore searches YouTube and YouTube Music. Android uses the same catalogue, audio proxy, and managed download storage as desktop. The build verifies the extractor dependencies against the pinned SHA-256 values in `tools/online/artifacts.lock.json`. [NewPipeExtractor 0.27.1](https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1)
+Android bundles NewPipeExtractor 0.27.1 and yt-dlp via youtubedl-android 0.18.1. The resolver starts with NewPipe and remembers the last successful provider per operation. Android runs the shared extractor operations through JNI on a bounded set of background workers. Explore searches YouTube and YouTube Music. Android uses the same catalogue, audio proxy, and managed download storage as desktop. The build verifies the NewPipe dependencies against the pinned SHA-256 values in `tools/online/artifacts.lock.json`. [NewPipeExtractor 0.27.1](https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1)
 
 ## Physical device results
 

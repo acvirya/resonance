@@ -13,9 +13,9 @@ Resonance akan memperjelas batas modul di dalam aplikasi Tauri dan SvelteKit yan
 
 ## Hasil tahap 1
 
-- `src-tauri/src/youtube_resolver/` memiliki kebijakan fallback, race, validasi identitas dan URL audio, serta cache metadata sumber.
+- `src-tauri/src/youtube_resolver/` memiliki kebijakan fallback berurutan per operasi, validasi identitas dan URL audio, serta cache metadata sumber.
 - `src-tauri/src/online.rs` merakit data katalog dan hasil resolver di batas IPC. Tahap 4 memindahkan transfer audio, prebuffer, dan proxy dari lapisan ini ke modul masing-masing.
-- Fixture native mencakup fallback dan race extractor, pagination artist, cache metadata di beberapa konsumen, penggabungan hasil dengan katalog melalui IPC, dan pemakaian audio cache dari alur pemutaran dan unduhan.
+- Fixture native mencakup fallback dan persistensi pilihan extractor, pagination artist, cache metadata di beberapa konsumen, penggabungan hasil dengan katalog melalui IPC, dan pemakaian audio cache dari alur pemutaran dan unduhan.
 - Smoke test NewPipe bawaan lulus di Windows untuk path verbatim dan direktori dengan spasi. Tes native lainnya memakai fixture lokal.
 - Regresi browser lulus untuk Explore, prebuffer, playback offline, Downloads, dan Metadata Manager.
 
