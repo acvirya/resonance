@@ -5,7 +5,7 @@ use crate::{
     catalogue::{AutomaticDownloadScope, Catalogue},
     media_storage::Publication,
     models::Track,
-    youtube_resolver::{YoutubeResolver, video_url},
+    youtube_resolver::{Operation, Provider, YoutubeResolver, video_url},
 };
 use serde::Serialize;
 use std::{
@@ -22,6 +22,8 @@ pub struct DownloadProgress {
     pub job_id: String,
     pub percent: Option<f64>,
     pub stage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<Provider>,
 }
 
 struct ActiveTransfer {
@@ -172,6 +174,7 @@ impl Downloads {
         metadata_snapshot: Track,
         undo_group_id: Option<String>,
         automatic_scope: Option<AutomaticDownloadScope>,
+        excluded_provider: Option<Provider>,
         progress: impl Fn(DownloadProgress),
     ) -> Result<Track, String> {
         video_url(&youtube_id)?;
@@ -184,7 +187,7 @@ impl Downloads {
         let (_registration, mut receiver) = self.jobs.start(job_id.clone(), youtube_id.clone())?;
         let task = self.resolver.tasks.start("downloads.transfer", "queued");
         let result = async {
-            let progress = |stage: &str, percent: Option<f64>| {
+            let progress = |stage: &str, percent: Option<f64>, provider: Option<Provider>| {
                 if let Some(percent) = percent {
                     task.progress(percent);
                 }
@@ -192,9 +195,10 @@ impl Downloads {
                     job_id: job_id.clone(),
                     stage: stage.to_owned(),
                     percent,
+                    provider,
                 });
             };
-            progress("queued", None);
+            progress("queued", None, None);
 
             let publication = if automatic_scope.is_some() {
                 Publication::Automatic
@@ -228,7 +232,7 @@ impl Downloads {
                 return Err("Download cancelled".into());
             }
             task.status("running", None);
-            progress("resolving", None);
+            progress("resolving", None, None);
 
             let storage = self.catalogue.storage();
             let id = youtube_id.clone();
@@ -253,7 +257,8 @@ impl Downloads {
                 &youtube_id,
                 existing,
                 &cover_url,
-                |percent| progress("downloading", percent),
+                excluded_provider,
+                |percent, provider| progress("downloading", percent, Some(provider)),
             );
             let (audio, cover) = tokio::select! {
                 result = tokio::time::timeout(Duration::from_secs(3600), transfer) =>
@@ -263,7 +268,8 @@ impl Downloads {
             if *receiver.borrow() {
                 return Err("Download cancelled".into());
             }
-            progress("saving", Some(99.));
+            progress("saving", Some(99.), None);
+            let provider = audio.provider;
 
             let id = youtube_id.clone();
             storage
@@ -273,6 +279,7 @@ impl Downloads {
                         path,
                         extension,
                         mime,
+                        ..
                     } = audio;
                     media.publish_with(
                         &id,
@@ -287,6 +294,9 @@ impl Downloads {
                     Ok(())
                 })
                 .await?;
+            if let Some(provider) = provider {
+                self.resolver.confirm(Operation::Download, provider).await;
+            }
             self.catalogue
                 .run(move |db| db.get(&youtube_id)?.ok_or("Track not found".into()))
                 .await
@@ -306,6 +316,7 @@ pub async fn download_track<R: tauri::Runtime>(
     metadata_snapshot: Track,
     undo_group_id: Option<String>,
     automatic_scope: Option<AutomaticDownloadScope>,
+    excluded_provider: Option<Provider>,
 ) -> Result<Track, String> {
     state
         .transfer(
@@ -314,6 +325,7 @@ pub async fn download_track<R: tauri::Runtime>(
             metadata_snapshot,
             undo_group_id,
             automatic_scope,
+            excluded_provider,
             |event| {
                 let _ = app.emit("download-progress", event);
             },
@@ -330,7 +342,15 @@ pub async fn download_managed(
     progress: impl Fn(DownloadProgress),
 ) -> Result<Track, String> {
     state
-        .transfer(job_id, youtube_id, metadata_snapshot, None, None, progress)
+        .transfer(
+            job_id,
+            youtube_id,
+            metadata_snapshot,
+            None,
+            None,
+            None,
+            progress,
+        )
         .await
 }
 

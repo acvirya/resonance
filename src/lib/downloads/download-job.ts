@@ -7,6 +7,7 @@ export interface DownloadProgress {
   jobId: string;
   percent: number | null;
   stage: string;
+  provider?: 'yt-dlp' | 'newpipe';
 }
 export interface DownloadJob extends DownloadProgress {
   automatic?: true;
@@ -21,4 +22,5 @@ export interface DownloadJob extends DownloadProgress {
   retryAt?: number;
   forbiddenRetries?: number;
   forbiddenUntil?: number;
+  excludedProvider?: DownloadProgress['provider'];
 }

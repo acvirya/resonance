@@ -103,6 +103,7 @@ function portableJob(job: DownloadJob) {
     networkRetries: job.networkRetries,
     forbiddenRetries: job.forbiddenRetries,
     forbiddenUntil: job.forbiddenUntil,
+    excludedProvider: job.excludedProvider,
   };
 }
 function complete(tx: IDBTransaction): Promise<void> {
@@ -175,6 +176,9 @@ export function recoverJobs(values: unknown[]): DownloadJob[] {
         job.forbiddenRetries! >= 0 &&
         job.forbiddenRetries! <= MAX_FORBIDDEN_RETRIES
           ? { forbiddenRetries: job.forbiddenRetries }
+          : {}),
+        ...(job.excludedProvider === 'yt-dlp' || job.excludedProvider === 'newpipe'
+          ? { excludedProvider: job.excludedProvider }
           : {}),
         ...(Number.isSafeInteger(job.forbiddenUntil) && job.forbiddenUntil! > Date.now()
           ? { forbiddenUntil: Math.min(job.forbiddenUntil!, Date.now() + FORBIDDEN_COOLDOWN_MS) }

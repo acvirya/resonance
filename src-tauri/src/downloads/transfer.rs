@@ -3,7 +3,8 @@ mod ranges;
 use crate::{
     media_storage::{Asset, MediaStorage, cache::audio_extension},
     youtube_resolver::{
-        StreamInfo, YoutubeResolver, full_content_range_length, stream_redirect_policy,
+        Operation, Provider, StreamInfo, YoutubeResolver, full_content_range_length,
+        stream_redirect_policy,
     },
 };
 use reqwest::{
@@ -24,6 +25,7 @@ pub(super) struct Audio {
     pub(super) path: PathBuf,
     pub(super) extension: String,
     pub(super) mime: String,
+    pub(super) provider: Option<Provider>,
 }
 
 pub(super) async fn obtain_audio(
@@ -33,7 +35,8 @@ pub(super) async fn obtain_audio(
     youtube_id: &str,
     existing: Option<(Asset, PathBuf)>,
     cover_url: &str,
-    progress: impl Fn(Option<f64>),
+    excluded: Option<Provider>,
+    progress: impl Fn(Option<f64>, Provider),
 ) -> Result<(Audio, Option<Vec<u8>>), String> {
     // Promote a complete cache object in place, even if caching has since been disabled.
     let (audio, permit) = if let Some((asset, path)) = existing {
@@ -42,6 +45,7 @@ pub(super) async fn obtain_audio(
             path,
             extension: asset.extension,
             mime: asset.content_type,
+            provider: None,
         };
         if asset.cover.is_some() {
             return Ok((audio, None));
@@ -56,7 +60,10 @@ pub(super) async fn obtain_audio(
         let permit = resolver
             .youtube_child("youtube.download", Priority::Automatic, parent)
             .await;
-        let audio = fetch_audio(storage, resolver, youtube_id, &permit, progress, None).await?;
+        let audio = fetch_audio(
+            storage, resolver, youtube_id, &permit, progress, None, excluded,
+        )
+        .await?;
         (audio, permit)
     };
     permit.checkpoint().await;
@@ -69,16 +76,35 @@ async fn fetch_audio(
     resolver: &YoutubeResolver,
     youtube_id: &str,
     permit: &Permit,
-    progress: impl Fn(Option<f64>),
+    progress: impl Fn(Option<f64>, Provider),
     limit: Option<u64>,
+    excluded: Option<Provider>,
 ) -> Result<Audio, String> {
-    let (_, stream) = resolver.resolve_background(youtube_id).await?;
+    let operation = if limit.is_some() {
+        Operation::Analysis
+    } else {
+        Operation::Download
+    };
+    let (provider, stream) = resolver
+        .resolve_background(youtube_id, operation, excluded)
+        .await?;
+    progress(None, provider);
     permit.checkpoint().await;
     let client = Client::builder()
         .redirect(stream_redirect_policy())
         .build()
         .map_err(|e| e.to_string())?;
-    download_with_limit(storage, &client, &stream, progress, limit, Some(permit)).await
+    let mut audio = download_with_limit(
+        storage,
+        &client,
+        &stream,
+        |percent| progress(percent, provider),
+        limit,
+        Some(permit),
+    )
+    .await?;
+    audio.provider = Some(provider);
+    Ok(audio)
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -90,15 +116,20 @@ pub(super) async fn obtain_analysis_audio(
     let permit = resolver
         .youtube("youtube.analysis_audio", Priority::Automatic)
         .await;
-    fetch_audio(
+    let audio = fetch_audio(
         storage,
         resolver,
         youtube_id,
         &permit,
-        |_| {},
+        |_, _| {},
         Some(256 * 1024 * 1024),
+        None,
     )
-    .await
+    .await?;
+    if let Some(provider) = audio.provider {
+        resolver.confirm(Operation::Analysis, provider).await;
+    }
+    Ok(audio)
 }
 
 struct AudioRequests<'a> {
@@ -353,6 +384,7 @@ async fn write_audio(
     Ok(WrittenAudio::Complete(Audio {
         path: staging.path().to_owned(),
         staging: Some(staging),
+        provider: None,
         extension,
         mime,
     }))

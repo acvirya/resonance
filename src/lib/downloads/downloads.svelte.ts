@@ -947,6 +947,7 @@ export class DownloadStore {
       cancelledByChange: undefined,
       networkRetries: 0,
       forbiddenRetries: job.stage === 'interrupted' ? job.forbiddenRetries : undefined,
+      excludedProvider: job.stage === 'interrupted' ? job.excludedProvider : undefined,
       retryAt: undefined,
     });
     return promise;
@@ -1042,6 +1043,7 @@ export class DownloadStore {
     const { jobId, track } = job;
     let unlisten: (() => void) | undefined;
     let acceptingProgress = true;
+    let provider: DownloadProgress['provider'];
     try {
       // Commit queued/preparing identities before starting external work.
       if (this.repository) {
@@ -1064,6 +1066,7 @@ export class DownloadStore {
       }
       unlisten = await listen<DownloadProgress>('download-progress', ({ payload }) => {
         if (!acceptingProgress || payload.jobId !== jobId) return;
+        if (payload.provider) provider = payload.provider;
         if (this.cancelled.has(jobId)) void this.sendCancel(jobId);
         else {
           if (payload.stage === 'downloading') connectivity.succeeded();
@@ -1080,6 +1083,7 @@ export class DownloadStore {
         jobId,
         youtubeId: track.youtubeId,
         metadataSnapshot: track,
+        ...(job.excludedProvider ? { excludedProvider: job.excludedProvider } : {}),
         undoGroupId: job.undoGroupId,
         automaticScope,
       }).finally(() => {
@@ -1089,6 +1093,7 @@ export class DownloadStore {
       this.storageDelay = 5000;
       this.update(jobId, {
         stage: 'completed',
+        excludedProvider: undefined,
         track: downloaded,
         title: downloaded.title,
         percent: 100,
@@ -1131,6 +1136,7 @@ export class DownloadStore {
           storageBlocked: undefined,
           error: 'The audio source returned HTTP 403. Retrying after a 60-second cooldown.',
           forbiddenRetries: forbiddenRetries + 1,
+          excludedProvider: provider,
           forbiddenUntil: this.nextTransferAt,
         });
       } else if (

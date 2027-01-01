@@ -485,13 +485,25 @@ it('pauses the queue on HTTP 403, retries the same job three times, then advance
     const next = { ...track, id: 'youtube:12345678901', youtubeId: '12345678901' };
     library.remember({ ...next, downloaded: false });
     connectivity.source = 'reachable';
-    vi.mocked(listen).mockResolvedValue(vi.fn());
-    const attempts: { youtubeId: string; jobId: string }[] = [];
+    let progress!: (event: any) => void;
+    vi.mocked(listen).mockImplementation(async (_, handler) => {
+      progress = handler;
+      return vi.fn();
+    });
+    const attempts: { youtubeId: string; jobId: string; excludedProvider?: string }[] = [];
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command !== 'download_track') return [];
       const attempt = args as (typeof attempts)[number];
       attempts.push(attempt);
-      if (attempt.youtubeId === track.youtubeId) throw 'HTTP Error 403: Forbidden';
+      if (attempt.youtubeId === track.youtubeId) {
+        progress({ payload: {
+          jobId: attempt.jobId,
+          stage: 'downloading',
+          percent: null,
+          provider: attempt.excludedProvider === 'yt-dlp' ? 'newpipe' : 'yt-dlp',
+        } });
+        throw 'HTTP Error 403: Forbidden';
+      }
       return { ...next, downloaded: true };
     });
     const store = new DownloadStore();
@@ -514,6 +526,9 @@ it('pauses the queue on HTTP 403, retries the same job three times, then advance
     expect(attempts).toHaveLength(4);
     await vi.advanceTimersByTimeAsync(1);
     await second;
+    expect(attempts.map(({ excludedProvider }) => excludedProvider)).toEqual([
+      undefined, 'yt-dlp', 'newpipe', 'yt-dlp', undefined,
+    ]);
     expect(attempts.map(({ jobId }) => jobId)).toEqual([
       firstId,
       firstId,
