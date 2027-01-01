@@ -35,7 +35,11 @@ fn journal() -> &'static Mutex<Journal> {
 }
 pub fn category(error: &str) -> &'static str {
     let e = error.to_lowercase();
-    if e.contains("private") {
+    if e.contains("missing required visitor data") {
+        "visitor_data"
+    } else if e.contains("sign in to confirm") && e.contains("not a bot") {
+        "bot_challenge"
+    } else if e.contains("private") {
         "private"
     } else if [
         "removed",
@@ -217,6 +221,9 @@ mod tests {
         assert!(!json.contains("SECRET_URL"));
         for (e, want) in [
             ("The process timed out", "network"),
+            ("Missing required Visitor Data", "visitor_data"),
+            ("Sign in to confirm you’re not a bot", "bot_challenge"),
+            ("Sign in to confirm you�re not a bot", "bot_challenge"),
             ("The download connection is not responding", "network"),
             ("Could not start the bundled tool yt-dlp", "tools"),
             ("NewPipe is not bundled with this adapter", "tools"),

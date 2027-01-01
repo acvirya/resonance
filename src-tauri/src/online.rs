@@ -165,6 +165,10 @@ pub async fn diagnostics_export(
     if cfg!(target_os = "android") {
         bundled = serde_json::json!({"newpipe":bundled["newpipe"], "ytDlp":versions.get("ytDlp").and_then(|tool| tool["version"].as_str())});
     }
+    bundled["poTokenProviders"] = serde_json::json!({
+        "bgutil": "2.0.2", "wpc": "1.1.2",
+        "runtime": if cfg!(target_os = "android") { "unavailable" } else { "node" }
+    });
     let report = serde_json::json!({"format":"resonance-diagnostics","version":1,"appVersion":app.package_info().version.to_string(),
         "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"created":crate::persistence::now(),
         "tools":versions,"bundledTools":bundled,
