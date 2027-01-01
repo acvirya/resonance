@@ -401,45 +401,22 @@ async fn prepared_response(
     let prefix = target.prefix.as_ref()?;
     let range = headers.get("range").and_then(|v| v.to_str().ok());
     let (start, end) = byte_range(range, prefix.total)?;
-    if start >= prefix.bytes.len() as u64 {
-        return None;
-    }
-    let split = (prefix.bytes.len() as u64).min(end + 1);
-    let head = prefix.bytes.slice(start as usize..split as usize);
+    let split = (prefix.bytes.len() as u64).min(end + 1).max(start);
+    let head = (start < split).then(|| prefix.bytes.slice(start as usize..split as usize));
     // The local response can start immediately. Only the tail needs a playback
     // permit and a CDN round trip, even when the decoder asks for bytes=0-.
-    let chunks = futures_util::stream::iter([Ok(head)]);
+    let chunks = futures_util::stream::iter(head.map(Ok));
     let chunks = if split <= end {
-        let mut request = proxy.client.get(&target.url);
-        for (key, value) in &target.headers {
-            request = request.header(key, value);
-        }
-        let proxy = proxy.clone();
-        let total = prefix.total;
-        let preload = target.preload.clone();
-        let tail = futures_util::stream::once(async move {
-            let response = proxy
-                .send_request(
-                    request.header("range", format!("bytes={split}-{end}")),
-                    preload.as_ref(),
-                )
-                .await?;
-            let expected = format!("bytes {split}-{end}/{total}");
-            if response.status() != StatusCode::PARTIAL_CONTENT
-                || response
-                    .headers()
-                    .get("content-range")
-                    .and_then(|v| v.to_str().ok())
-                    != Some(expected.as_str())
-            {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "Invalid audio continuation range",
-                ));
-            }
-            Ok(response.bytes_stream().map_err(std::io::Error::other))
-        })
-        .try_flatten();
+        let tail = Continuation {
+            proxy: proxy.clone(),
+            target: target.clone(),
+            offset: split,
+            end,
+            total: prefix.total,
+            response: None,
+            retried: false,
+        };
+        let tail = futures_util::stream::try_unfold(tail, Continuation::read);
         chunks.chain(tail).boxed()
     } else {
         chunks.boxed()
@@ -473,6 +450,85 @@ async fn prepared_response(
     builder.body(body).ok()
 }
 
+/// Keep the speculative HTTP response short. Holding a full CDN response open
+/// while the decoder waits for playback can leave a dead connection at handoff.
+struct Continuation {
+    proxy: StreamProxy,
+    target: Target,
+    offset: u64,
+    end: u64,
+    total: u64,
+    response: Option<reqwest::Response>,
+    retried: bool,
+}
+
+impl Continuation {
+    async fn open(&mut self) -> std::io::Result<reqwest::Response> {
+        let mut last = self.end;
+        if let Some(limit) = &mut self.target.preload {
+            let budget = limit
+                .remaining
+                .load(Ordering::Relaxed)
+                .min(DECODER_BYTES - PREPARE_BYTES);
+            if !limit.pending() || budget == 0 {
+                limit.wait_for_playback().await?;
+                self.target.preload = None;
+            } else {
+                last = last.min(self.offset.saturating_add(budget as u64 - 1));
+            }
+        }
+        let mut request = self.proxy.client.get(&self.target.url);
+        for (key, value) in &self.target.headers {
+            request = request.header(key, value);
+        }
+        let response = self
+            .proxy
+            .send_request(
+                request.header("range", format!("bytes={}-{last}", self.offset)),
+                self.target.preload.as_ref(),
+            )
+            .await?;
+        let expected = format!("bytes {}-{last}/{}", self.offset, self.total);
+        if response.status() != StatusCode::PARTIAL_CONTENT
+            || response
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                != Some(expected.as_str())
+        {
+            return Err(std::io::Error::other(format!(
+                "Invalid audio continuation range (HTTP {})",
+                response.status()
+            )));
+        }
+        Ok(response)
+    }
+
+    async fn read(mut self) -> std::io::Result<Option<(axum::body::Bytes, Self)>> {
+        while self.offset <= self.end {
+            let mut response = match self.response.take() {
+                Some(response) => response,
+                None => self.open().await?,
+            };
+            match response.chunk().await {
+                Ok(Some(bytes)) => {
+                    self.offset += bytes.len() as u64;
+                    self.response = Some(response);
+                    return Ok(Some((bytes, self)));
+                }
+                Ok(None) if self.target.preload.is_some() => {}
+                Err(_) | Ok(None) if !self.retried => self.retried = true,
+                Err(error) => return Err(std::io::Error::other(error)),
+                Ok(None) => return Err(std::io::Error::other("Incomplete audio continuation")),
+            }
+            // Reopen only after promotion, at the first byte not yet delivered.
+            if let Some(mut limit) = self.target.preload.take() {
+                limit.wait_for_playback().await?;
+            }
+        }
+        Ok(None)
+    }
+}
 fn transfer_body(
     chunks: impl futures_util::Stream<Item = std::io::Result<axum::body::Bytes>> + Send + 'static,
     mut writer: Option<CacheWriter>,
@@ -642,6 +698,55 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn interrupted_continuation_resumes_once_at_the_missing_byte_on_the_same_url() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let router = Router::new().route(
+                "/audio",
+                get(|headers: HeaderMap| async move {
+                    let (range, body) = match headers["range"].to_str().unwrap() {
+                        "bytes=2-5" => {
+                            let chunks = futures_util::stream::once(async {
+                                Ok(axum::body::Bytes::from_static(b"cd"))
+                            })
+                            .chain(futures_util::stream::once(async {
+                                tokio::time::sleep(Duration::from_millis(30)).await;
+                                Err(std::io::Error::other("Disconnected"))
+                            }));
+                            ("bytes 2-5/6", Body::from_stream(chunks))
+                        }
+                        "bytes=4-5" => ("bytes 4-5/6", Body::from("ef")),
+                        _ => panic!("Unexpected range"),
+                    };
+                    Response::builder()
+                        .status(StatusCode::PARTIAL_CONTENT)
+                        .header("content-range", range)
+                        .body(body)
+                        .unwrap()
+                }),
+            );
+            axum::serve(listener, router).await.unwrap();
+        });
+        let proxy = StreamProxy::start().unwrap();
+        let url = proxy
+            .register(StreamInfo {
+                url: format!("http://{address}/audio"),
+                headers: HashMap::new(),
+            })
+            .unwrap();
+        let token = url.rsplit('/').next().unwrap();
+        proxy.targets.lock().unwrap().get_mut(token).unwrap().prefix = Some(PreparedPrefix {
+            bytes: axum::body::Bytes::from_static(b"ab"),
+            total: 6,
+            content_type: "audio/mp4".into(),
+        });
+        let audio = reqwest::get(url).await.unwrap().bytes().await.unwrap();
+        assert_eq!(audio.as_ref(), b"abcdef");
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn prepares_only_a_prefix_reuses_it_and_cancels_without_a_background_download() {
         let dir = tempfile::tempdir().unwrap();
         let cache = crate::catalogue::Catalogue::new(dir.path())
@@ -651,7 +756,7 @@ mod tests {
         let seen = ranges.clone();
         let allow_tail = Arc::new(tokio::sync::Semaphore::new(0));
         let gate = allow_tail.clone();
-        let data = axum::body::Bytes::from(vec![42u8; PREPARE_BYTES * 2]);
+        let data = axum::body::Bytes::from(vec![42u8; DECODER_BYTES * 2]);
         let bytes = data.clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -731,15 +836,46 @@ mod tests {
         .await
         .expect("The prepared audio must arrive before the CDN responds");
         assert_eq!(received, data[..PREPARE_BYTES]);
-        drop(claim);
         allow_tail.add_permits(1);
-        while let Some(chunk) = played.chunk().await.unwrap() {
-            received.extend_from_slice(&chunk);
-        }
+        // The earlier 10-byte decoder read shares this track's preload budget.
+        let boundary = DECODER_BYTES - 10;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while received.len() < boundary {
+                received.extend_from_slice(&played.chunk().await.unwrap().unwrap());
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "Received {} bytes from {:?}",
+                received.len(),
+                ranges.lock().unwrap()
+            )
+        });
+        assert_eq!(received.len(), boundary);
+        assert_eq!(ranges.lock().unwrap().len(), 2);
+        drop(claim);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(chunk) = played.chunk().await.unwrap() {
+                received.extend_from_slice(&chunk);
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "Received {} bytes from {:?}",
+                received.len(),
+                ranges.lock().unwrap()
+            )
+        });
         assert_eq!(received, data);
         assert_eq!(
             *ranges.lock().unwrap(),
-            vec!["bytes=0-262143", "bytes=262144-524287"]
+            vec![
+                "bytes=0-262143",
+                "bytes=262144-1048565",
+                "bytes=1048566-2097151"
+            ]
         );
         cache.wait_for_writer("abcdefghijk").await;
         assert_eq!(cache.status().await.unwrap().tracks, 1);
@@ -757,7 +893,7 @@ mod tests {
             client.get(&abandoned).send().await.unwrap().status(),
             StatusCode::NOT_FOUND
         );
-        assert_eq!(ranges.lock().unwrap().len(), 3);
+        assert_eq!(ranges.lock().unwrap().len(), 4);
         server.abort();
     }
     #[test]
