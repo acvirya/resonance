@@ -5,7 +5,7 @@ import { connectivity } from '$lib/stores/connectivity.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { trackIdentity } from '$lib/services/tracks';
 
-/** Prepare one next source only in the last twenty seconds of actual playback. */
+/** Prepare one next source after the current audio is complete and cooled down. */
 export function connectPlaybackPreparation(): () => void {
   const release = $effect.root(() => {
     // Recompute queue identity only when its contents change, never on time updates.
@@ -28,7 +28,8 @@ export function connectPlaybackPreparation(): () => void {
       const duration = player.duration || current?.duration || 0;
       const remaining = duration - player.currentTime;
       const atEnd = current && duration > 0 && remaining <= 0 && player.isPlaying;
-      const nearEnd = current && duration > 0 && remaining > 0 && remaining <= 20;
+      const nearEnd = current && duration > 0 && remaining > 0 && remaining <= player.prebufferLead;
+      const ready = player.canPrebuffer;
       const active = player.isPlaying && !player.isLoading && !player.isBuffering;
       const buffering = player.isBuffering;
       const online = connectivity.online;
@@ -40,11 +41,15 @@ export function connectPlaybackPreparation(): () => void {
         // existing decoder for the handoff, without starting a new preload.
         if (atEnd && online) return;
         if (buffering && nearEnd && online) return;
-        if (nearEnd && active && queue.repeatMode === 'off') queue.radio.prepareLocal(current, false);
         if (!nearEnd || !active || !online) {
           player.cancelPreparation();
           return;
         }
+        if (!ready) {
+          if (current.youtubeId) player.checkPrebufferSource(current.youtubeId);
+          return;
+        }
+        if (queue.repeatMode === 'off') queue.radio.prepareLocal(current, false);
         const next = queue.peekNext();
         if (next && !library.snapshot(next).downloaded) player.prepareNext(next);
         else player.cancelPreparation();

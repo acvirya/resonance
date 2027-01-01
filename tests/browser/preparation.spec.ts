@@ -11,7 +11,7 @@ test('natural completion keeps the prepared decoder through the final timeupdate
   await page.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
   const seek = page.locator('footer input[type="range"]').first();
-  await seek.fill('27');
+  await seek.fill('23');
   await seek.dispatchEvent('change');
   const commands = () => page.evaluate(() =>
     (window as any).__calls.map((call: { command: string }) => call.command)
@@ -55,6 +55,8 @@ test('prepares just one next source near the end, cancels queue edits, and reuse
   const seek = page.locator('footer input[type="range"]').first();
   await seek.fill('15');
   await seek.dispatchEvent('change');
+  // The fixture is fully buffered, but entering the window cannot bypass cooldown.
+  expect(await calls('prepare_stream')).toHaveLength(0);
   await expect.poll(async () => (await calls('prepare_stream')).length).toBe(1);
   expect((await calls('prepare_stream'))[0].args.youtubeId).toBe('00000000001');
   await page.getByRole('button', { name: 'Actions for Song 00002', exact: true }).click();

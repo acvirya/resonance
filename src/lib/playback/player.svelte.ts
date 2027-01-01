@@ -5,6 +5,8 @@ import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sourceFailure, type SourceFailure } from '$lib/services/source-failure';
 import { recordError } from '$lib/services/error-log';
 import type { PlaybackSample } from './playback-events';
+import { lookupAvailableAudio } from '$lib/services/catalogue-query';
+import { hasFullAudio, PREBUFFER_COOLDOWN_MS, PreparationTiming } from './prebuffer';
 
 type Provider = 'yt-dlp' | 'newpipe';
 type ResolvedStream = { url: string; provider: Provider | null };
@@ -45,6 +47,7 @@ function terminalFailure(error: unknown): SourceFailure | undefined {
 type Preparation = {
   id: string;
   identity: string;
+  expiresAt: number;
   claimed: boolean;
   audio?: HTMLAudioElement;
   terminalError?: SourceFailure;
@@ -94,15 +97,49 @@ export class PlayerStore {
   private preparation: Preparation | null = null;
   private claimedPreparation: Preparation | null = null;
   private preparationExpiry: ReturnType<typeof setTimeout> | undefined;
+  private readonly timing = new PreparationTiming();
+  private cooldown: ReturnType<typeof setTimeout> | undefined;
+  private complete = false;
+  private checkingCache = false;
+  private nextCacheCheck = 0;
+  canPrebuffer = $state(false);
+  // Freeze the window for this track so a new sample cannot cancel its own decoder.
+  prebufferLead = $state(20);
+
+  private verifyFullAudio(audio: HTMLAudioElement): void {
+    if (this.onlineAudio !== audio || this.complete) return;
+    this.complete = true;
+    this.cooldown = setTimeout(() => {
+      if (this.onlineAudio === audio) this.canPrebuffer = true;
+    }, PREBUFFER_COOLDOWN_MS);
+  }
+
+  checkPrebufferSource(youtubeId: string): void {
+    const audio = this.onlineAudio;
+    if (!audio || this.complete || this.checkingCache || performance.now() < this.nextCacheCheck) return;
+    // The proxy can finish writing the file after the decoder stops reading.
+    this.checkingCache = true;
+    this.nextCacheCheck = performance.now() + PREBUFFER_COOLDOWN_MS;
+    void lookupAvailableAudio([youtubeId]).then((ids) => {
+      if (ids.has(youtubeId)) this.verifyFullAudio(audio);
+    }).catch(() => {
+      // A failed check is never evidence of a complete file.
+    }).finally(() => {
+      if (this.onlineAudio === audio) this.checkingCache = false;
+    });
+  }
 
   prepareNext(track: Track): void {
     if (!connectivity.online || track.downloaded || !isPlayable(track)) return;
     const identity = trackIdentity(track);
     if (this.preparation?.identity === identity) return;
     this.cancelPreparation();
+    const started = performance.now();
+    const lifetime = this.prebufferLead * 2000;
     const item: Preparation = {
       id: crypto.randomUUID(),
       identity,
+      expiresAt: started + lifetime,
       claimed: false,
       result: Promise.resolve(null),
     };
@@ -119,6 +156,13 @@ export class PlayerStore {
         if (!item.claimed) {
           // Warm the decoder while the previous track is still playing.
           item.audio = new Audio(resolved.url);
+          if (resolved.provider) {
+            item.audio.oncanplay = () => {
+              if (this.preparation === item && performance.now() < item.expiresAt)
+                this.timing.record(performance.now() - started);
+              if (item.audio) item.audio.oncanplay = null;
+            };
+          }
           item.audio.preload = 'auto';
           item.audio.load();
         }
@@ -128,7 +172,7 @@ export class PlayerStore {
         item.terminalError = terminalFailure(error);
         return null;
       });
-    this.preparationExpiry = setTimeout(() => this.cancelPreparation(), 60_000);
+    this.preparationExpiry = setTimeout(() => this.cancelPreparation(), lifetime);
   }
   private async releasePreparation(id: string): Promise<void> {
     await invoke('cancel_prepared_stream', { preparationId: id }).catch(() => {});
@@ -147,7 +191,7 @@ export class PlayerStore {
   }
   private claimPreparation(track: Track): Preparation | null {
     const item = this.preparation;
-    if (!item || item.identity !== trackIdentity(track)) {
+    if (!item || item.identity !== trackIdentity(track) || performance.now() >= item.expiresAt) {
       this.cancelPreparation();
       return null;
     }
@@ -164,7 +208,7 @@ export class PlayerStore {
       const resolved = await Promise.race([
         item.result,
         new Promise<null>((resolve) => {
-          deadline = setTimeout(() => resolve(null), 2000);
+          deadline = setTimeout(() => resolve(null), Math.max(0, item.expiresAt - performance.now()));
         }),
       ]);
       if (item.terminalError) throw item.terminalError;
@@ -348,6 +392,11 @@ export class PlayerStore {
   }
 
   private releaseOnline(): void {
+    clearTimeout(this.cooldown);
+    this.complete = false;
+    this.checkingCache = false;
+    this.nextCacheCheck = 0;
+    this.canPrebuffer = false;
     this.pauseSampling();
     this.activeRevision = null;
     clearInterval(this.watchdog);
@@ -355,6 +404,7 @@ export class PlayerStore {
     this.isBuffering = false;
     if (!this.onlineAudio) return;
     this.onlineAudio.onended = null;
+    this.onlineAudio.onprogress = null;
     this.onlineAudio.ontimeupdate = null;
     this.onlineAudio.onerror = null;
     this.onlineAudio.onpause = null;
@@ -440,6 +490,13 @@ export class PlayerStore {
     this.releaseOnline();
     if (!recoveryAttempted) this.playedSeconds = 0;
     this.onlineAudio = next;
+    this.prebufferLead = this.timing.leadSeconds;
+    const checkBuffer = () => {
+      if (!this.complete && hasFullAudio(next)) this.verifyFullAudio(next);
+    };
+    next.onprogress = checkBuffer;
+    if (provider) checkBuffer();
+    else this.verifyFullAudio(next);
     this.activeRevision = request;
     next.volume = this.volume / 100;
     this.loadedPath = trackIdentity(track);
@@ -463,6 +520,7 @@ export class PlayerStore {
     next.ondurationchange = updateDuration;
     updateDuration();
     const progress = () => {
+      checkBuffer();
       if (next.currentTime !== lastPosition) {
         lastPosition = next.currentTime;
         lastProgress = Date.now();

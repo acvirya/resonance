@@ -4,6 +4,9 @@ import { PlayerStore, player } from './player.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 
 class AudioFixture {
+  buffered?: TimeRanges;
+  onprogress?: () => void;
+  oncanplay?: () => void;
   static instances: AudioFixture[] = [];
   currentTime = 0;
   duration = 60;
@@ -235,6 +238,98 @@ it('resolves fresh streams and supports pause, seek, volume and end notification
   expect(AudioFixture.instances).toHaveLength(2);
   store.dispose();
 });
+it('starts the cooldown only on full coverage and resets it when the source changes', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockResolvedValue({ url: '/audio', provider: 'yt-dlp' });
+  await store.loadTrack(track);
+  const audio = AudioFixture.instances[0];
+  audio.buffered = { length: 1, start: () => 40, end: () => 60 };
+  const clock = setInterval(() => { audio.currentTime += 1; }, 1000);
+  audio.onprogress?.();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(store.canPrebuffer).toBe(false);
+  audio.buffered = { length: 2, start: (i) => i ? 40 : 0, end: (i) => i ? 60 : 20 };
+  audio.onprogress?.();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(store.canPrebuffer).toBe(false);
+  audio.buffered = { length: 1, start: () => 0, end: () => 60 };
+  audio.onprogress?.();
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(store.canPrebuffer).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(store.canPrebuffer).toBe(true);
+  clearInterval(clock);
+  await store.loadTrack(track);
+  expect(store.canPrebuffer).toBe(false);
+  store.dispose();
+});
+
+it('accepts a verified cache file even when the decoder has only a partial range', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'available_audio_ids' ? [track.youtubeId] : { url: '/audio', provider: 'yt-dlp' },
+  );
+  await store.loadTrack(track);
+  store.checkPrebufferSource(track.youtubeId);
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(store.canPrebuffer).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(store.canPrebuffer).toBe(true);
+  store.dispose();
+});
+
+it('adapts the next window to the last three network decoders and expires after twice its lead', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  let provider: string | null = 'yt-dlp';
+  vi.mocked(invoke).mockImplementation(async () => ({ url: '/audio', provider }));
+  expect(store.prebufferLead).toBe(20);
+  for (const seconds of [10, 30, 35, 40]) {
+    await store.pause();
+    store.prepareNext(track);
+    await vi.advanceTimersByTimeAsync(seconds * 1000);
+    AudioFixture.instances.at(-1)!.oncanplay?.();
+    await store.loadTrack(track);
+  }
+  expect(store.prebufferLead).toBe(45);
+  provider = null;
+  await store.pause();
+  store.prepareNext(track);
+  await vi.advanceTimersByTimeAsync(100);
+  AudioFixture.instances.at(-1)!.oncanplay?.();
+  await store.loadTrack(track);
+  expect(store.prebufferLead).toBe(45);
+  await store.pause();
+  store.prepareNext(track);
+  await vi.advanceTimersByTimeAsync(89_999);
+  const pending = AudioFixture.instances.at(-1)!;
+  expect(pending.src).toBe('/audio');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(pending.src).toBe('');
+  pending.oncanplay?.();
+  await store.loadTrack(track);
+  expect(store.prebufferLead).toBe(45);
+  store.dispose();
+});
+
+it('keeps an in-flight preparation through the handoff instead of resolving again after two seconds', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'prepare_stream') await new Promise((resolve) => setTimeout(resolve, 3500));
+    return { url: '/audio', provider: 'yt-dlp' };
+  });
+  store.prepareNext(track);
+  const loading = store.loadTrack(track);
+  await vi.advanceTimersByTimeAsync(3500);
+  expect(await loading).toBe(true);
+  expect(invoke).not.toHaveBeenCalledWith('resolve_stream', expect.anything());
+  store.dispose();
+});
+
 it('reuses a single prepared source and releases stale in-flight preparation', async () => {
   const store = new PlayerStore();
   vi.mocked(invoke).mockImplementation(async (command) =>
