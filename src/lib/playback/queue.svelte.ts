@@ -22,6 +22,7 @@ export type RepeatMode = 'off' | 'queue' | 'one';
 type QueueReplacement = { commit: () => void; retry: () => Promise<boolean> };
 
 const HISTORY_LIMIT = 100;
+const MAX_AUTO_FAILURES = 25;
 
 function sameTrack(a: Track | null | undefined, b: Track | null | undefined): boolean {
   return (
@@ -122,6 +123,7 @@ export class QueueStore {
   private offlineSources = new Set<string>();
   private autoAdvanceOnFailure = false;
   private failedEntries = new Set<string>();
+  private consecutiveFailures = 0;
   private unavailableSources = new Set<string>();
   queueId = $state<string>(crypto.randomUUID());
   private restored = false;
@@ -234,6 +236,7 @@ export class QueueStore {
       this.shufflePool = [];
       this.shuffleCycleStarted = false;
       this.failedEntries.clear();
+      this.consecutiveFailures = 0;
       this.unavailableSources.clear();
       if (!this.currentTrack || !this.queue.some((track) => sameEntry(track, this.currentTrack))) {
         await (stopped ?? this.stopSession(action));
@@ -274,6 +277,7 @@ export class QueueStore {
     const failure = sourceFailure(error);
     if (!retryReplacement) {
       this.failedEntries.add(track.queueEntryId!);
+      if (advance) this.consecutiveFailures++;
       if (['private', 'deleted', 'restricted'].includes(failure.code))
         this.unavailableSources.add(trackIdentity(track));
     }
@@ -442,6 +446,7 @@ export class QueueStore {
     this.queue = tracks;
     this.recordAdded(action, this.queue, 0, source);
     this.failedEntries.clear();
+    this.consecutiveFailures = 0;
     this.unavailableSources.clear();
     this.history = [];
     this.shufflePool = [];
@@ -833,7 +838,12 @@ export class QueueStore {
           this.events.end(action, sample, skipReason ? 'skipped' : 'stopped');
         }
       }
-      this.failedEntries.clear();
+      // A decoder can start successfully and fail a few seconds later. Keep the
+      // failed entries across automatic handoffs until a track actually finishes.
+      if (!automatic) {
+        this.failedEntries.clear();
+        this.consecutiveFailures = 0;
+      }
       if (!replacement && recordHistory && previous && !sameEntry(previous, track)) {
         this.history = [...this.history, previous].slice(-HISTORY_LIMIT);
       }
@@ -927,7 +937,11 @@ export class QueueStore {
       }
       const action = this.events.history.action(automatic ? 'Track completed' : 'Next track',
         automatic ? 'automatic' : 'user');
-      if (automatic) this.events.end(action, this.sample(), 'completed');
+      if (automatic) {
+        this.events.end(action, this.sample(), 'completed');
+        this.failedEntries.clear();
+        this.consecutiveFailures = 0;
+      }
 
       const radioTracks = this.repeatMode === 'off' ? this.radio.suggestions : [];
       if (!(await this.refreshOffline([current, ...radioTracks]))) return false;
@@ -940,7 +954,11 @@ export class QueueStore {
     });
   }
 
-  private async advance(current: Track | null, automatic: boolean, action: Action, retries = 25): Promise<boolean> {
+  private async advance(current: Track | null, automatic: boolean, action: Action, retries = MAX_AUTO_FAILURES): Promise<boolean> {
+    if (automatic && this.consecutiveFailures >= MAX_AUTO_FAILURES) {
+      await player.pause();
+      return false;
+    }
     const initialGeneration = this.generation;
     const repeated = automatic ? this.repeatTarget(current) : null;
     const next = repeated ?? this.chooseNext(current, true, action);
@@ -961,6 +979,10 @@ export class QueueStore {
   }
 
   private async advanceRadio(current: Track, automatic: boolean, action: Action, retries: number): Promise<boolean> {
+    if (automatic && this.consecutiveFailures >= MAX_AUTO_FAILURES) {
+      await player.pause();
+      return false;
+    }
     const generation = this.generation;
     if (!(await this.revalidateSuggestions())) return false;
     if (this.radio.suggestions.length && !(await this.refreshOffline(this.radio.suggestions))) return false;

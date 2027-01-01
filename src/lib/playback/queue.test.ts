@@ -1116,6 +1116,32 @@ it.each(['off', 'one', 'queue'] as const)('advances past a failed automatic sour
   expect(queue.currentTrack?.id).toBe(repeat === 'one' ? 'b' : 'c');
 });
 
+it.each(['one', 'queue'] as const)('stops a cycle of late decoder failures with repeat %s', async (repeat) => {
+  const queue = new QueueStore();
+  queue.setQueue(tracks);
+  queue.repeatMode = repeat;
+  await queue.playTrack(queue.queue[0]);
+  const fail = vi.mocked(player.setOnTrackFailure).mock.lastCall![0]!;
+  vi.mocked(player.loadTrack).mockClear();
+  vi.mocked(player.pause).mockClear();
+  expect(await queue.playNext()).toBe(true);
+  for (const id of ['b', 'c']) {
+    expect(queue.currentTrack?.id).toBe(id);
+    Reflect.set(player, 'error', 'The audio source is unavailable');
+    Reflect.set(player, 'isFinished', true);
+    fail(`youtube:${queue.currentTrack!.youtubeId}`);
+    await vi.waitFor(() => expect(queue.currentTrack?.id).toBe(id === 'b' ? 'c' : 'a'));
+    Reflect.set(player, 'error', null);
+    Reflect.set(player, 'isFinished', false);
+  }
+  Reflect.set(player, 'error', 'The audio source is unavailable');
+  fail('youtube:aaaaaaaaaaa');
+  await vi.waitFor(() => expect(player.pause).toHaveBeenCalledOnce());
+  expect(vi.mocked(player.loadTrack).mock.calls.map(([track]) => track.id)).toEqual(['b', 'c', 'a']);
+  Reflect.set(player, 'error', null);
+  expect(await queue.playTrack(queue.queue[1])).toBe(true);
+});
+
 it('wraps to a saved track when the last occurrence cannot be replayed in repeat one', async () => {
   const queue = new QueueStore();
   queue.setQueue(tracks);
