@@ -27,6 +27,7 @@ export function connectPlaybackPreparation(): () => void {
       const current = queue.currentTrack;
       const duration = player.duration || current?.duration || 0;
       const remaining = duration - player.currentTime;
+      const atEnd = current && duration > 0 && remaining <= 0 && player.isPlaying;
       const nearEnd = current && duration > 0 && remaining > 0 && remaining <= 20;
       const active = player.isPlaying && !player.isLoading && !player.isBuffering;
       const buffering = player.isBuffering;
@@ -35,6 +36,9 @@ export function connectPlaybackPreparation(): () => void {
       const finished = player.isFinished;
       untrack(() => {
         if (navigating || finished) return;
+        // WebView2 reports the final timeupdate before pause/ended. Keep the
+        // existing decoder for the handoff, without starting a new preload.
+        if (atEnd && online) return;
         if (buffering && nearEnd && online) return;
         if (nearEnd && active && queue.repeatMode === 'off') queue.radio.prepareLocal(current, false);
         if (!nearEnd || !active || !online) {

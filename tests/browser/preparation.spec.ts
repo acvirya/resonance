@@ -1,6 +1,28 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('natural completion keeps the prepared decoder through the final timeupdate', async ({ page }) => {
+  await installTauriFixture(page, {
+    trackCount: 2,
+    playbackDurations: { '00000000000': 30, '00000000001': 30 },
+  });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
+  const seek = page.locator('footer input[type="range"]').first();
+  await seek.fill('27');
+  await seek.dispatchEvent('change');
+  const commands = () => page.evaluate(() =>
+    (window as any).__calls.map((call: { command: string }) => call.command)
+      .filter((command: string) => ['resolve_stream', 'prepare_stream', 'cancel_prepared_stream',
+        'consume_prepared_stream'].includes(command)),
+  );
+  await expect.poll(commands).toEqual(['resolve_stream', 'prepare_stream']);
+  await expect(page.locator('footer')).toContainText('Song 00001');
+  expect(await commands()).toEqual(['resolve_stream', 'prepare_stream', 'consume_prepared_stream']);
+});
+
 test('prepares just one next source near the end, cancels queue edits, and reuses the winner', async ({
   page,
 }) => {
