@@ -85,26 +85,46 @@ async fn fetch_audio(
     } else {
         Operation::Download
     };
-    let (provider, stream) = resolver
-        .resolve_background(youtube_id, operation, excluded)
-        .await?;
-    progress(None, provider);
-    permit.checkpoint().await;
     let client = Client::builder()
         .redirect(stream_redirect_policy())
         .build()
         .map_err(|e| e.to_string())?;
-    let mut audio = download_with_limit(
-        storage,
-        &client,
-        &stream,
-        |percent| progress(percent, provider),
-        limit,
-        Some(permit),
-    )
-    .await?;
-    audio.provider = Some(provider);
-    Ok(audio)
+    let mut excluded = excluded;
+    loop {
+        let (provider, stream, can_fallback) = resolver
+            .resolve_background(youtube_id, operation, excluded)
+            .await?;
+        progress(None, provider);
+        permit.checkpoint().await;
+        let result = download_with_limit(
+            storage,
+            &client,
+            &stream,
+            |percent| progress(percent, provider),
+            limit,
+            Some(permit),
+        )
+        .await;
+        match result {
+            Ok(mut audio) => {
+                audio.provider = Some(provider);
+                return Ok(audio);
+            }
+            Err(error) if can_fallback && rejected_stream(&error) => {
+                excluded = Some(provider);
+                permit.checkpoint().await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn rejected_stream(error: &str) -> bool {
+    // HTTP 403 has its own cooldown. Local storage failures must never start another transfer.
+    error.starts_with("The audio server returned HTTP 404 ")
+        || error.starts_with("The audio server returned HTTP 410 ")
+        || error == "Unsupported audio format"
+        || error == "The audio download is incomplete"
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -407,6 +427,26 @@ mod tests {
             atomic::{AtomicUsize, Ordering},
         },
     };
+
+    #[test]
+    fn only_invalid_audio_sources_are_switched_during_transfer() {
+        for error in [
+            "The audio server returned HTTP 404 Not Found",
+            "The audio server returned HTTP 410 Gone",
+            "Unsupported audio format",
+            "The audio download is incomplete",
+        ] {
+            assert!(rejected_stream(error));
+        }
+        for error in [
+            "The audio server returned HTTP 403 Forbidden",
+            "No space left on device",
+            "The download connection is not responding",
+            "Audio exceeds the analysis staging limit",
+        ] {
+            assert!(!rejected_stream(error));
+        }
+    }
 
     async fn serve(
         handler: impl Fn(HeaderMap) -> HttpResponse<Body> + Clone + Send + Sync + 'static,

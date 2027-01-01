@@ -242,13 +242,17 @@ impl YoutubeResolver {
         id: &str,
         operation: Operation,
         excluded: Option<Provider>,
-    ) -> Result<(Provider, StreamInfo), String> {
+    ) -> Result<(Provider, StreamInfo, bool), String> {
         video_url(id)?;
-        self.policy
+        let mut attempts = 0;
+        let (provider, stream) = self
+            .policy
             .select(operation, excluded, |provider| {
+                attempts += 1;
                 self.resolve_provider(id, provider, true, false)
             })
-            .await
+            .await?;
+        Ok((provider, stream, excluded.is_none() && attempts == 1))
     }
 
     async fn resolve_provider(

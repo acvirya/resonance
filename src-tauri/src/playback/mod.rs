@@ -117,7 +117,8 @@ async fn resolve_source(
         state
             .resolver
             .resolve_background(&youtube_id, Operation::Prebuffer, None)
-            .await?
+            .await
+            .map(|(provider, stream, _)| (provider, stream))?
     } else {
         state
             .resolver
