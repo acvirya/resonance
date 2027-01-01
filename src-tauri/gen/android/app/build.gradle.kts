@@ -63,6 +63,7 @@ android {
         applicationId = "com.virya.tauri_app"
         minSdk = 24
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
@@ -112,6 +113,8 @@ android {
         assets.srcDir(newPipeBuild.get().dir("assets").asFile)
     }
     packaging.resources.excludes.addAll(setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*"))
+    // Python and QuickJS execute from the extracted native library directory.
+    packaging.jniLibs.useLegacyPackaging = true
     buildFeatures {
         buildConfig = true
     }
@@ -130,6 +133,7 @@ rust {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation(fileTree(newPipeBuild.map { it.dir("libs") }) { include("*.jar") }.builtBy(prepareNewPipe))
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation(rustlsAndroidModule)
     add(rustlsNetworkPolicy.name, rustlsAndroidModule.map { "$it@aar" })
     implementation("androidx.webkit:webkit:1.14.0")

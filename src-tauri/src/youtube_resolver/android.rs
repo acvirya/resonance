@@ -35,6 +35,12 @@ pub(super) async fn run(operation: &str, arguments: &[&str]) -> Result<String, S
     run_on(&BACKGROUND, operation, arguments).await
 }
 
+pub(super) async fn yt_dlp(args: &[String], playback: bool) -> Result<String, String> {
+    let lane = if playback { &PLAYBACK } else { &BACKGROUND };
+    let arguments = args.iter().map(String::as_str).collect::<Vec<_>>();
+    run_on(lane, "yt-dlp", &arguments).await
+}
+
 pub(super) async fn resolve_playback(id: &str) -> Result<String, String> {
     run_on(&PLAYBACK, "resolve", &[id]).await
 }
@@ -80,7 +86,7 @@ fn call_java(operation: &str, input: &str) -> Result<String, String> {
             let output = env.cast_local::<JString>(result?.l()?)?;
             output.try_to_string(env)
         })
-        .map_err(|error| format!("Android NewPipe bridge: {error}"))?;
+        .map_err(|error| format!("Android extractor bridge: {error}"))?;
     match serde_json::from_str(&result).map_err(|error| error.to_string())? {
         Response::Output { output } if output.len() <= 8 * 1024 * 1024 => Ok(output),
         Response::Output { .. } => Err("The metadata response is too large".into()),

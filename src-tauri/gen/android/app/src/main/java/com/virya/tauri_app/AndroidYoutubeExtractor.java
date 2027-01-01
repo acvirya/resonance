@@ -36,7 +36,10 @@ public final class AndroidYoutubeExtractor extends Downloader {
             JSONArray arguments = new JSONArray(input);
             String[] values = new String[arguments.length()];
             for (int i = 0; i < values.length; i++) values[i] = arguments.getString(i);
-            return JsonWriter.string(Map.of("output", ResonanceExtractor.run(operation, values)));
+            String output = operation.equals("yt-dlp")
+                ? AndroidYtDlp.run(values)
+                : ResonanceExtractor.run(operation, values);
+            return JsonWriter.string(Map.of("output", output));
         } catch (Exception | LinkageError error) {
             String message = ResonanceExtractor.errorMessage(error);
             return JsonWriter.string(Map.of("error", message.substring(0, Math.min(message.length(), 1000))));

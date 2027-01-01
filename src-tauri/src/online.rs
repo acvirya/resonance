@@ -163,7 +163,7 @@ pub async fn diagnostics_export(
     .map_err(|e| e.to_string())?["versions"]
         .take();
     if cfg!(target_os = "android") {
-        bundled = serde_json::json!({"newpipe":bundled["newpipe"]});
+        bundled = serde_json::json!({"newpipe":bundled["newpipe"], "ytDlp":versions.get("ytDlp").and_then(|tool| tool["version"].as_str())});
     }
     let report = serde_json::json!({"format":"resonance-diagnostics","version":1,"appVersion":app.package_info().version.to_string(),
         "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"created":crate::persistence::now(),

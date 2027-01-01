@@ -25,6 +25,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     System.loadLibrary("tauri_app_lib")
     initTls(applicationContext)
+    AndroidYtDlp.attach(applicationContext)
     initYoutube(AndroidYoutubeExtractor::class.java)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)

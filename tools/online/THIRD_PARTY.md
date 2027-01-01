@@ -4,12 +4,17 @@ The Windows application includes standalone yt-dlp (including its EJS scripts), 
 Eclipse Temurin Java, and an independent NewPipeExtractor Java bridge. Users do not install these tools.
 The Android application builds the same NewPipeExtractor operations into its APK and runs them on
 the Android runtime. Android uses Rhino directly and includes the NewPipe license and these notices
-in the APK's `assets/newpipe` directory.
+in the APK's `assets/newpipe` directory. The Android Gradle build also packages yt-dlp,
+Python and QuickJS through youtubedl-android. The APK supplies the executable script.
 Exact download URLs and SHA-256 hashes are recorded in `artifacts.lock.json` beside this file.
 
 - yt-dlp: https://github.com/yt-dlp/yt-dlp (Unlicense for the project source; inspect the notices
   for the exact executable. Standalone builds incorporate dependencies with their own licenses).
 - Deno: https://github.com/denoland/deno (MIT).
+- youtubedl-android: https://github.com/yausername/youtubedl-android/releases/tag/0.18.1
+  (GPL-3.0, Maven Central `io.github.junkfood02.youtubedl-android:library:0.18.1`).
+- Python: https://www.python.org/psf/license/ (PSF License).
+- QuickJS: https://bellard.org/quickjs/ (MIT).
 - FFmpeg: https://ffmpeg.org/ (GPL build; distribution licenses included).
 - Eclipse Temurin: https://adoptium.net/ (GPLv2 with Classpath Exception; runtime legal notices included).
 - NewPipeExtractor: https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1 (GPLv3 or later).

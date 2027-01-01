@@ -179,6 +179,10 @@ impl YoutubeResolver {
         directory: Option<&Path>,
         timeout: Duration,
     ) -> Result<String, String> {
+        #[cfg(target_os = "android")]
+        if program == self.tools.yt_dlp {
+            return android::yt_dlp(args, false).await;
+        }
         if cfg!(target_os = "android") {
             return Err("This desktop tool is not bundled on Android".into());
         }
@@ -256,7 +260,7 @@ impl YoutubeResolver {
     ) -> Result<StreamInfo, String> {
         crate::diagnostics::measured(provider.name(), "resolve", async {
             let mut stream = match provider {
-                Provider::YtDlp => self.resolve_primary(id).await?,
+                Provider::YtDlp => self.resolve_primary(id, _playback).await?,
                 Provider::Newpipe => {
                     #[cfg(target_os = "android")]
                     let output = if _playback {
@@ -318,7 +322,7 @@ impl YoutubeResolver {
         )
         .await
     }
-    async fn resolve_primary(&self, id: &str) -> Result<StreamInfo, String> {
+    async fn resolve_primary(&self, id: &str, _playback: bool) -> Result<StreamInfo, String> {
         let url = video_url(id)?;
         let mut args = base_args();
         args.extend(strings(&[
@@ -331,6 +335,10 @@ impl YoutubeResolver {
             "--",
             &url,
         ]));
+        #[cfg(target_os = "android")]
+        if _playback {
+            return parse_stream(&android::yt_dlp(&args, true).await?);
+        }
         parse_stream(&self.capture(&self.tools.yt_dlp, &args).await?)
     }
 
@@ -392,7 +400,11 @@ impl YoutubeResolver {
     pub async fn diagnostics(&self) -> ToolStatus {
         if cfg!(target_os = "android") {
             return ToolStatus {
-                yt_dlp: None,
+                yt_dlp: Some(
+                    self.capture(&self.tools.yt_dlp, &strings(&["--version"]))
+                        .await
+                        .map(|s| s.trim().into()),
+                ),
                 ffmpeg: None,
                 newpipe: self.bridge("version", &[]).await,
             };
