@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -309,7 +309,10 @@ async fn stream(
     } else {
         None
     };
-    let body = transfer_body(None, Some(response), writer);
+    let body = transfer_body(
+        response.bytes_stream().map_err(std::io::Error::other),
+        writer,
+    );
     builder
         .header("cache-control", "no-store")
         .body(body)
@@ -330,28 +333,40 @@ async fn prepared_response(
     }
     let split = (prefix.bytes.len() as u64).min(end + 1);
     let head = prefix.bytes.slice(start as usize..split as usize);
-    let upstream = if split <= end {
+    // The local response can start immediately. Only the tail needs a playback
+    // permit and a CDN round trip, even when the decoder asks for bytes=0-.
+    let chunks = futures_util::stream::iter([Ok(head)]);
+    let chunks = if split <= end {
         let mut request = proxy.client.get(&target.url);
         for (key, value) in &target.headers {
             request = request.header(key, value);
         }
-        let response = proxy
-            .send_playback(request.header("range", format!("bytes={split}-{end}")))
-            .await
-            .ok()?;
-        let expected = format!("bytes {split}-{end}/{}", prefix.total);
-        if response.status() != StatusCode::PARTIAL_CONTENT
-            || response
-                .headers()
-                .get("content-range")
-                .and_then(|v| v.to_str().ok())
-                != Some(expected.as_str())
-        {
-            return None;
-        }
-        Some(response)
+        let proxy = proxy.clone();
+        let total = prefix.total;
+        let tail = futures_util::stream::once(async move {
+            let response = proxy
+                .send_playback(request.header("range", format!("bytes={split}-{end}")))
+                .await
+                .map_err(std::io::Error::other)?;
+            let expected = format!("bytes {split}-{end}/{total}");
+            if response.status() != StatusCode::PARTIAL_CONTENT
+                || response
+                    .headers()
+                    .get("content-range")
+                    .and_then(|v| v.to_str().ok())
+                    != Some(expected.as_str())
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Invalid audio continuation range",
+                ));
+            }
+            Ok(response.bytes_stream().map_err(std::io::Error::other))
+        })
+        .try_flatten();
+        chunks.chain(tail).boxed()
     } else {
-        None
+        chunks.boxed()
     };
     let writer = if start == 0 && end + 1 == prefix.total {
         if let Some((cache, id)) = &target.cache {
@@ -362,7 +377,7 @@ async fn prepared_response(
     } else {
         None
     };
-    let body = transfer_body(Some(head), upstream, writer);
+    let body = transfer_body(chunks, writer);
     let mut builder = Response::builder()
         .status(if range.is_some() {
             StatusCode::PARTIAL_CONTENT
@@ -383,12 +398,9 @@ async fn prepared_response(
 }
 
 fn transfer_body(
-    head: Option<axum::body::Bytes>,
-    upstream: Option<reqwest::Response>,
+    chunks: impl futures_util::Stream<Item = std::io::Result<axum::body::Bytes>> + Send + 'static,
     mut writer: Option<CacheWriter>,
 ) -> Body {
-    let chunks = futures_util::stream::iter(head.map(Ok))
-        .chain(futures_util::stream::iter(upstream).flat_map(reqwest::Response::bytes_stream));
     if writer.is_none() {
         // Dropping the response body also drops the upstream request.
         return Body::from_stream(chunks);
@@ -497,6 +509,8 @@ mod tests {
             .audio_cache();
         let ranges = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = ranges.clone();
+        let allow_tail = Arc::new(tokio::sync::Semaphore::new(0));
+        let gate = allow_tail.clone();
         let data = axum::body::Bytes::from(vec![42u8; PREPARE_BYTES * 2]);
         let bytes = data.clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -509,10 +523,14 @@ mod tests {
                     get(move |headers: HeaderMap| {
                         let data = bytes.clone();
                         let seen = seen.clone();
+                        let gate = gate.clone();
                         async move {
                             let range = headers.get("range").and_then(|v| v.to_str().ok());
                             seen.lock().unwrap().push(range.unwrap_or("").into());
                             let (start, end) = byte_range(range, data.len() as u64).unwrap();
+                            if start == PREPARE_BYTES as u64 {
+                                gate.acquire().await.unwrap().forget();
+                            }
                             Response::builder()
                                 .status(StatusCode::PARTIAL_CONTENT)
                                 .header("content-type", "audio/mp4")
@@ -555,13 +573,28 @@ mod tests {
         assert_eq!(short.bytes().await.unwrap().as_ref(), &[42u8; 10]);
         assert_eq!(ranges.lock().unwrap().len(), 1);
         assert_eq!(proxy.resolver.scheduler.playback_count(), 0);
-        let played = client
-            .get(&url)
-            .header("range", "bytes=0-")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(played.bytes().await.unwrap(), data);
+        // Keep the CDN headers blocked until the client has received the entire prefix.
+        let (mut played, mut received) = tokio::time::timeout(Duration::from_secs(2), async {
+            let mut response = client
+                .get(&url)
+                .header("range", "bytes=0-")
+                .send()
+                .await
+                .unwrap();
+            let mut received = Vec::new();
+            while received.len() < PREPARE_BYTES {
+                received.extend_from_slice(&response.chunk().await.unwrap().unwrap());
+            }
+            (response, received)
+        })
+        .await
+        .expect("The prepared audio must arrive before the CDN responds");
+        assert_eq!(received, data[..PREPARE_BYTES]);
+        allow_tail.add_permits(1);
+        while let Some(chunk) = played.chunk().await.unwrap() {
+            received.extend_from_slice(&chunk);
+        }
+        assert_eq!(received, data);
         assert_eq!(
             *ranges.lock().unwrap(),
             vec!["bytes=0-262143", "bytes=262144-524287"]
