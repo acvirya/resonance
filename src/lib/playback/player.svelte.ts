@@ -46,9 +46,16 @@ type Preparation = {
   id: string;
   identity: string;
   claimed: boolean;
+  audio?: HTMLAudioElement;
   terminalError?: SourceFailure;
   result: Promise<ResolvedStream | null>;
 };
+
+function unload(audio: HTMLAudioElement) {
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+}
 
 /** Only handles the physical audio engine; no queue/navigation logic. */
 export class PlayerStore {
@@ -109,6 +116,12 @@ export class PlayerStore {
           void this.releasePreparation(item.id);
           return null;
         }
+        if (!item.claimed) {
+          // Warm the decoder while the previous track is still playing.
+          item.audio = new Audio(resolved.url);
+          item.audio.preload = 'auto';
+          item.audio.load();
+        }
         return resolved;
       })
       .catch((error) => {
@@ -120,11 +133,17 @@ export class PlayerStore {
   private async releasePreparation(id: string): Promise<void> {
     await invoke('cancel_prepared_stream', { preparationId: id }).catch(() => {});
   }
+  private discardPreparation(item: Preparation): void {
+    item.claimed = false;
+    if (item.audio) unload(item.audio);
+    item.audio = undefined;
+    void this.releasePreparation(item.id);
+  }
   cancelPreparation(): void {
     clearTimeout(this.preparationExpiry);
     const item = this.preparation;
     this.preparation = null;
-    if (item) void this.releasePreparation(item.id);
+    if (item) this.discardPreparation(item);
   }
   private claimPreparation(track: Track): Preparation | null {
     const item = this.preparation;
@@ -150,13 +169,13 @@ export class PlayerStore {
       ]);
       if (item.terminalError) throw item.terminalError;
       if (!resolved || !connectivity.online) {
-        void this.releasePreparation(item.id);
+        this.discardPreparation(item);
         return null;
       }
       await invoke('consume_prepared_stream', { preparationId: item.id });
       return resolved;
     } catch (error) {
-      void this.releasePreparation(item.id);
+      this.discardPreparation(item);
       if (terminalFailure(error)) throw error;
       return null;
     } finally {
@@ -167,7 +186,7 @@ export class PlayerStore {
   private cancelSession(): void {
     this.cancelPendingLoad();
     this.cancelPreparation();
-    if (this.claimedPreparation) void this.releasePreparation(this.claimedPreparation.id);
+    if (this.claimedPreparation) this.discardPreparation(this.claimedPreparation);
     this.loadRevision = Symbol();
     this.wantsPlayback = false;
     this.error = null;
@@ -290,9 +309,12 @@ export class PlayerStore {
           ? await Promise.race([this.takePreparedSource(prepared), cancelled])
           : null;
         if (request !== this.loadRevision) {
-          if (prepared) void this.releasePreparation(prepared.id);
+          if (prepared) this.discardPreparation(prepared);
           return false;
         }
+        if (prepared && !connectivity.online) this.discardPreparation(prepared);
+        const audio = prepared?.audio;
+        if (prepared) prepared.audio = undefined;
         return await this.loadOnline(
           track,
           request,
@@ -303,6 +325,7 @@ export class PlayerStore {
           false,
           connectivity.online ? resolved : null,
           beforeSwitch,
+          audio,
         );
       } catch (error) {
         if (request === this.loadRevision) {
@@ -341,9 +364,7 @@ export class PlayerStore {
     this.onlineAudio.onseeking = null;
     this.onlineAudio.onseeked = null;
     this.onlineAudio.ondurationchange = null;
-    this.onlineAudio.pause();
-    this.onlineAudio.removeAttribute('src');
-    this.onlineAudio.load();
+    unload(this.onlineAudio);
     this.onlineAudio = null;
   }
 
@@ -357,6 +378,7 @@ export class PlayerStore {
     recoveryAttempted = false,
     prepared: ResolvedStream | null = null,
     beforeSwitch?: (sample: PlaybackSample) => void,
+    preloaded?: HTMLAudioElement,
   ): Promise<boolean> {
     let next!: HTMLAudioElement;
     let provider!: Provider | null;
@@ -379,23 +401,19 @@ export class PlayerStore {
       if (!resolved || load.signal.aborted || request !== this.loadRevision) return false;
       provider = resolved.provider;
       usedPreparation = resolved === prepared;
-      next = new Audio(resolved.url);
-      next.preload = 'none';
+      next = usedPreparation && preloaded ? preloaded : new Audio(resolved.url);
+      if (next !== preloaded) next.preload = 'none';
       // Chromium can abort even audio-only playback started at zero volume in the background.
       next.volume = this.volume / 100;
       try {
         if (resumeAt > 0) next.currentTime = resumeAt;
         if (!(await playWithDeadline(next, load)) || load.signal.aborted) {
-          next.pause();
-          next.removeAttribute('src');
-          next.load();
+          unload(next);
           return false;
         }
         break;
       } catch (error) {
-        next.pause();
-        next.removeAttribute('src');
-        next.load();
+        unload(next);
         if (load.signal.aborted || request !== this.loadRevision) return false;
         if (
           error instanceof DOMException &&
@@ -415,9 +433,7 @@ export class PlayerStore {
       }
     }
     if (request !== this.loadRevision) {
-      next.pause();
-      next.removeAttribute('src');
-      next.load();
+      unload(next);
       return false;
     }
     beforeSwitch?.(this.playbackSample());

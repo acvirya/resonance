@@ -12,7 +12,10 @@ use axum::{
 use futures_util::{StreamExt, TryStreamExt};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -25,6 +28,42 @@ struct Target {
     local: Option<CachedAudio>,
     cache: Option<(AudioCache, String)>,
     prefix: Option<PreparedPrefix>,
+    preload: Option<Preload>,
+}
+
+#[derive(Clone)]
+struct Preload {
+    // Cancellation sends true. Promotion drops the sender without cancelling.
+    cancel: tokio::sync::watch::Receiver<bool>,
+    remaining: Arc<AtomicUsize>,
+}
+
+impl Preload {
+    fn pending(&self) -> bool {
+        self.cancel.has_changed().is_ok()
+    }
+
+    async fn wait_for_playback(&mut self) -> std::io::Result<()> {
+        while self.cancel.changed().await.is_ok() {}
+        if *self.cancel.borrow() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "Preload cancelled",
+            ));
+        }
+        Ok(())
+    }
+
+    // Multiple decoder range requests share one budget for this track.
+    fn reserve(&self, len: usize) -> usize {
+        let available = self
+            .remaining
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                Some(left.saturating_sub(len))
+            })
+            .unwrap();
+        available.min(len)
+    }
 }
 #[derive(Clone)]
 struct PreparedPrefix {
@@ -33,6 +72,7 @@ struct PreparedPrefix {
     content_type: String,
 }
 const PREPARE_BYTES: usize = 256 * 1024;
+const DECODER_BYTES: usize = 1024 * 1024;
 #[derive(Clone)]
 pub struct StreamProxy {
     port: u16,
@@ -78,13 +118,34 @@ impl StreamProxy {
         });
         Ok(proxy)
     }
-    // The decoder owns the response body. Release the exclusive request slot at headers.
-    async fn send_playback(
+    // Speculative decoder requests use the background slot until playback claims the source.
+    async fn send_request(
         &self,
         request: reqwest::RequestBuilder,
-    ) -> reqwest::Result<reqwest::Response> {
+        preload: Option<&Preload>,
+    ) -> std::io::Result<reqwest::Response> {
+        if let Some(limit) = preload {
+            let mut signal = limit.cancel.clone();
+            let permit = self.resolver.youtube(
+                "youtube.prebuffer",
+                crate::youtube_resolver::scheduler::Priority::Upcoming,
+            );
+            if limit.pending() {
+                tokio::select! {
+                    biased;
+                    _ = signal.changed() => {},
+                    _permit = permit => return request.send().await.map_err(std::io::Error::other),
+                }
+            }
+            if *signal.borrow() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "Preload cancelled",
+                ));
+            }
+        }
         let _permit = self.resolver.scheduler.playback(&self.resolver.tasks).await;
-        request.send().await
+        request.send().await.map_err(std::io::Error::other)
     }
 
     pub fn register(&self, info: StreamInfo) -> Result<String, String> {
@@ -134,6 +195,7 @@ impl StreamProxy {
                 local,
                 cache,
                 prefix: None,
+                preload: None,
             },
         );
         Ok(format!("http://127.0.0.1:{}/stream/{token}", self.port))
@@ -146,14 +208,24 @@ impl StreamProxy {
         }
     }
     /// Fetch at most one small prefix. Never creates a cache writer or a background download.
-    pub async fn prepare(&self, url: &str) -> Result<(), String> {
+    pub(super) async fn prepare(
+        &self,
+        url: &str,
+        cancel: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), String> {
         let token = url.rsplit('/').next().ok_or("Invalid audio stream")?;
         let target = self
             .targets
             .lock()
             .map_err(|e| e.to_string())?
-            .get(token)
-            .cloned()
+            .get_mut(token)
+            .map(|target| {
+                target.preload = Some(Preload {
+                    cancel,
+                    remaining: Arc::new(AtomicUsize::new(DECODER_BYTES)),
+                });
+                target.clone()
+            })
             .ok_or("Audio stream cancelled")?;
         if target.local.is_some() || target.prefix.is_some() {
             return Ok(());
@@ -266,7 +338,7 @@ async fn stream(
     if let Some(range) = headers.get("range") {
         request = request.header("range", range);
     }
-    let response = match proxy.send_playback(request).await {
+    let response = match proxy.send_request(request, target.preload.as_ref()).await {
         Ok(response) => response,
         Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
     };
@@ -312,6 +384,7 @@ async fn stream(
     let body = transfer_body(
         response.bytes_stream().map_err(std::io::Error::other),
         writer,
+        target.preload,
     );
     builder
         .header("cache-control", "no-store")
@@ -319,7 +392,7 @@ async fn stream(
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
-/// Reuse the prepared bytes and fetch only the remaining range once playback actually starts.
+/// Reuse the prepared bytes and fetch only the range still needed by the decoder.
 async fn prepared_response(
     proxy: &StreamProxy,
     target: &Target,
@@ -343,11 +416,14 @@ async fn prepared_response(
         }
         let proxy = proxy.clone();
         let total = prefix.total;
+        let preload = target.preload.clone();
         let tail = futures_util::stream::once(async move {
             let response = proxy
-                .send_playback(request.header("range", format!("bytes={split}-{end}")))
-                .await
-                .map_err(std::io::Error::other)?;
+                .send_request(
+                    request.header("range", format!("bytes={split}-{end}")),
+                    preload.as_ref(),
+                )
+                .await?;
             let expected = format!("bytes {split}-{end}/{total}");
             if response.status() != StatusCode::PARTIAL_CONTENT
                 || response
@@ -377,7 +453,7 @@ async fn prepared_response(
     } else {
         None
     };
-    let body = transfer_body(chunks, writer);
+    let body = transfer_body(chunks, writer, target.preload.clone());
     let mut builder = Response::builder()
         .status(if range.is_some() {
             StatusCode::PARTIAL_CONTENT
@@ -400,8 +476,9 @@ async fn prepared_response(
 fn transfer_body(
     chunks: impl futures_util::Stream<Item = std::io::Result<axum::body::Bytes>> + Send + 'static,
     mut writer: Option<CacheWriter>,
+    mut preload: Option<Preload>,
 ) -> Body {
-    if writer.is_none() {
+    if writer.is_none() && preload.is_none() {
         // Dropping the response body also drops the upstream request.
         return Body::from_stream(chunks);
     }
@@ -409,24 +486,44 @@ fn transfer_body(
     tokio::spawn(async move {
         tokio::pin!(chunks);
         while let Some(chunk) = chunks.next().await {
-            let chunk = match chunk {
+            let mut chunk = match chunk {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     let _ = sender.send(Err(error)).await;
                     return;
                 }
             };
-            if let Some(active) = writer.as_mut()
-                && active.write(&chunk).await.is_err()
-            {
-                writer = None;
-            }
-            // Complete a cacheable transfer even after the player disconnects.
-            if sender.send(Ok(chunk)).await.is_err() && writer.is_none() {
-                return;
+            while !chunk.is_empty() {
+                let count = match preload.as_mut() {
+                    Some(limit) if limit.pending() => limit.reserve(chunk.len()),
+                    Some(_) => 0,
+                    None => chunk.len(),
+                };
+                if count == 0 {
+                    let mut limit = preload.take().unwrap();
+                    if limit.wait_for_playback().await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                let part = chunk.split_to(count);
+                if let Some(active) = writer.as_mut()
+                    && active.write(&part).await.is_err()
+                {
+                    writer = None;
+                }
+                // Only a claimed transfer can finish caching after the player disconnects.
+                if sender.send(Ok(part)).await.is_err() && (writer.is_none() || preload.is_some()) {
+                    return;
+                }
             }
         }
         if let Some(writer) = writer {
+            if let Some(mut limit) = preload
+                && limit.wait_for_playback().await.is_err()
+            {
+                return;
+            }
             let _ = writer.finish().await;
         }
     });
@@ -502,6 +599,49 @@ fn byte_range(range: Option<&str>, length: u64) -> Option<(u64, u64)> {
 mod tests {
     use super::*;
     #[tokio::test]
+    async fn decoder_preload_shares_a_limit_and_resumes_only_when_claimed() {
+        for cancelled in [false, true] {
+            let (signal, cancel) = tokio::sync::watch::channel(false);
+            let preload = Preload {
+                cancel,
+                remaining: Arc::new(AtomicUsize::new(DECODER_BYTES)),
+            };
+            let first = axum::body::Bytes::from(vec![1; DECODER_BYTES - 1]);
+            let body = transfer_body(
+                futures_util::stream::iter([Ok(first)]),
+                None,
+                Some(preload.clone()),
+            );
+            assert_eq!(
+                axum::body::to_bytes(body, DECODER_BYTES)
+                    .await
+                    .unwrap()
+                    .len(),
+                DECODER_BYTES - 1
+            );
+            let mut tail = transfer_body(
+                futures_util::stream::iter([Ok(axum::body::Bytes::from_static(b"ab"))]),
+                None,
+                Some(preload),
+            )
+            .into_data_stream();
+            assert_eq!(tail.next().await.unwrap().unwrap().as_ref(), b"a");
+            assert!(
+                tokio::time::timeout(Duration::from_millis(30), tail.next())
+                    .await
+                    .is_err()
+            );
+            if cancelled {
+                signal.send_replace(true);
+            }
+            drop(signal);
+            if !cancelled {
+                assert_eq!(tail.next().await.unwrap().unwrap().as_ref(), b"b");
+            }
+            assert!(tail.next().await.is_none());
+        }
+    }
+    #[tokio::test]
     async fn prepares_only_a_prefix_reuses_it_and_cancels_without_a_background_download() {
         let dir = tempfile::tempdir().unwrap();
         let cache = crate::catalogue::Catalogue::new(dir.path())
@@ -559,7 +699,8 @@ mod tests {
                 cache.clone(),
             )
             .unwrap();
-        proxy.prepare(&url).await.unwrap();
+        let (claim, pending) = tokio::sync::watch::channel(false);
+        proxy.prepare(&url, pending).await.unwrap();
         assert_eq!(*ranges.lock().unwrap(), vec!["bytes=0-262143"]);
         assert_eq!(cache.status().await.unwrap().tracks, 0);
         let client = reqwest::Client::new();
@@ -590,6 +731,7 @@ mod tests {
         .await
         .expect("The prepared audio must arrive before the CDN responds");
         assert_eq!(received, data[..PREPARE_BYTES]);
+        drop(claim);
         allow_tail.add_permits(1);
         while let Some(chunk) = played.chunk().await.unwrap() {
             received.extend_from_slice(&chunk);
@@ -607,7 +749,9 @@ mod tests {
                 headers: HashMap::new(),
             })
             .unwrap();
-        proxy.prepare(&abandoned).await.unwrap();
+        let (cancel, pending) = tokio::sync::watch::channel(false);
+        proxy.prepare(&abandoned, pending).await.unwrap();
+        cancel.send_replace(true);
         proxy.release(&abandoned);
         assert_eq!(
             client.get(&abandoned).send().await.unwrap().status(),

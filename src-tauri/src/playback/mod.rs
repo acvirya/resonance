@@ -183,6 +183,7 @@ async fn prepare_source(
             url: None,
         });
     }
+    let preload = receiver.clone();
     let result = tokio::select! {
         _ = receiver.changed() => Err("Playback preparation was cancelled".into()),
         result = async {
@@ -193,7 +194,7 @@ async fn prepare_source(
                 item.url = Some(resolved.url.clone());
             }
             // A failed speculative buffer must never prevent ordinary playback from trying this URL.
-            let _ = state.proxy.prepare(&resolved.url).await;
+            let _ = state.proxy.prepare(&resolved.url, preload).await;
             Ok(resolved)
         } => result,
     };

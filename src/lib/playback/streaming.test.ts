@@ -244,10 +244,15 @@ it('reuses a single prepared source and releases stale in-flight preparation', a
   );
   store.prepareNext(track);
   store.prepareNext(track);
+  await Promise.resolve();
+  const prepared = AudioFixture.instances[0];
+  expect(prepared.preload).toBe('auto');
+  expect(prepared.paused).toBe(true);
   expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'prepare_stream')).toHaveLength(
     1,
   );
   expect(await store.loadTrack(track)).toBe(true);
+  expect(prepared.paused).toBe(false);
   expect(AudioFixture.instances[0].src).toBe('http://127.0.0.1/prepared');
   expect(invoke).not.toHaveBeenCalledWith('resolve_stream', expect.anything());
   expect(invoke).toHaveBeenCalledWith('consume_prepared_stream', expect.anything());
@@ -266,6 +271,19 @@ it('reuses a single prepared source and releases stale in-flight preparation', a
   await Promise.resolve();
   expect(invoke).toHaveBeenCalledWith('cancel_prepared_stream', expect.anything());
   expect(AudioFixture.instances).toHaveLength(1);
+  store.dispose();
+});
+it('unloads an already warmed decoder when the next track changes', async () => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockResolvedValue({ url: '/prepared', provider: 'newpipe' });
+  store.prepareNext(track);
+  await Promise.resolve();
+  const audio = AudioFixture.instances[0];
+  expect(audio.src).toBe('/prepared');
+  store.cancelPreparation();
+  expect(audio.src).toBe('');
+  expect(audio.paused).toBe(true);
+  expect(invoke).toHaveBeenCalledWith('cancel_prepared_stream', expect.anything());
   store.dispose();
 });
 it('preserves the current YouTube playback when resolving another track fails', async () => {
