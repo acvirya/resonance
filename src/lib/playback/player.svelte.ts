@@ -360,6 +360,7 @@ export class PlayerStore {
   ): Promise<boolean> {
     let next!: HTMLAudioElement;
     let provider!: Provider | null;
+    let usedPreparation = false;
     // Prepare playback before stopping the previous engine, preserving it on errors.
     let excluded = excludedProvider;
     // A speculative URL can expire or be released. Re-resolve with local audio
@@ -377,6 +378,7 @@ export class PlayerStore {
       }
       if (!resolved || load.signal.aborted || request !== this.loadRevision) return false;
       provider = resolved.provider;
+      usedPreparation = resolved === prepared;
       next = new Audio(resolved.url);
       next.preload = 'none';
       // Chromium can abort even audio-only playback started at zero volume in the background.
@@ -425,6 +427,9 @@ export class PlayerStore {
     this.currentTime = next.currentTime;
     this.ended = false;
     this.isPlaying = this.wantsPlayback && !next.paused;
+    if (provider && this.isPlaying && !load.signal.aborted) {
+      void invoke('confirm_stream_provider', { provider, prepared: usedPreparation }).catch(() => {});
+    }
     if (!this.wantsPlayback) next.pause();
     this.resumeSampling(next);
     this.error = null;

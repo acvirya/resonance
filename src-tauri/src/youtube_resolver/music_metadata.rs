@@ -1,5 +1,5 @@
 //! Anonymous YouTube Music metadata. Exact video identity is required; never guess another recording.
-use super::{YoutubeResolver, parse_youtube_results, video_url};
+use super::{Operation, Provider, YoutubeResolver, parse_youtube_results, video_url};
 use crate::models::Track;
 use serde_json::{Value, json};
 use std::{
@@ -51,22 +51,18 @@ impl MusicMetadata {
         let result = self.fetch_music(id).await;
         let track = match result {
             Ok(track) => track,
-            Err(first) => {
-                let mut failures = vec![first];
-                #[cfg(not(target_os = "android"))]
-                match resolver.music_details(id).await {
-                    Ok(track) => return self.remember(id, track),
-                    Err(error) => failures.push(error),
-                }
-                resolver
-                    .bridge("metadata", &[id])
-                    .await
-                    .and_then(|response| parse_music_next(&response, id))
-                    .map_err(|error| {
-                        failures.push(error);
-                        format!("Metadata YouTube Music: {}", failures.join("; "))
-                    })?
-            }
+            Err(first) => resolver
+                .policy
+                .run(Operation::Metadata, |provider| async move {
+                    match provider {
+                        Provider::YtDlp => resolver.music_details(id).await,
+                        Provider::Newpipe => {
+                            parse_music_next(&resolver.bridge("metadata", &[id]).await?, id)
+                        }
+                    }
+                })
+                .await
+                .map_err(|error| format!("Metadata YouTube Music: {first}; {error}"))?,
         };
         self.remember(id, track)
     }

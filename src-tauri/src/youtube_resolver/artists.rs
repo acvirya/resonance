@@ -1,5 +1,5 @@
 use super::{
-    Provider, YoutubeResolver, base_args, fallback, parse_youtube_entries, search_query, strings,
+    Operation, Provider, YoutubeResolver, base_args, parse_youtube_entries, search_query, strings,
 };
 use crate::{diagnostics, models::Track};
 use reqwest::Url;
@@ -230,12 +230,30 @@ impl YoutubeResolver {
             }
         };
         let mut errors = Vec::new();
-        for mode in [ArtistSearchMode::Youtube, backups[0], backups[1]] {
-            if cfg!(target_os = "android") && mode == ArtistSearchMode::Youtube {
-                continue;
-            }
+        let mut modes = [ArtistSearchMode::Youtube, backups[0], backups[1]];
+        if self.policy.preferred(Operation::ChannelSearch) == Provider::Newpipe {
+            let index = if backups[0] == ArtistSearchMode::Newpipe {
+                1
+            } else {
+                2
+            };
+            modes.swap(0, index);
+        }
+        for mode in modes {
             match self.artist_search_page(id, query, offset, mode).await {
-                Ok(page) => return Ok(page),
+                Ok(page) => {
+                    let provider = match mode {
+                        ArtistSearchMode::Youtube => Some(Provider::YtDlp),
+                        ArtistSearchMode::Newpipe => Some(Provider::Newpipe),
+                        ArtistSearchMode::YoutubeMusic => None,
+                    };
+                    if let Some(provider) = provider {
+                        self.policy
+                            .confirm(Operation::ChannelSearch, provider)
+                            .await;
+                    }
+                    return Ok(page);
+                }
                 Err(error) => errors.push(error),
             }
         }
@@ -296,25 +314,25 @@ impl YoutubeResolver {
     }
 
     async fn channel_videos(&self, id: &str, offset: usize) -> Result<ArtistTracks, String> {
-        fallback(None, |provider| async move {
-            match provider {
-                Provider::YtDlp => {
-                    diagnostics::measured(provider.name(), "channel-videos", async {
-                        let json = self
-                            .yt_dlp_channel_page(channel_page_url(id, "videos"), offset)
-                            .await?;
-                        parse_artist_tracks(&json, id, offset, false)
-                    })
-                    .await
-                }
-                Provider::Newpipe => {
-                    self.newpipe_artist_tracks(id, offset, "channel-videos")
+        self.policy
+            .run(Operation::ChannelVideos, |provider| async move {
+                match provider {
+                    Provider::YtDlp => {
+                        diagnostics::measured(provider.name(), "channel-videos", async {
+                            let json = self
+                                .yt_dlp_channel_page(channel_page_url(id, "videos"), offset)
+                                .await?;
+                            parse_artist_tracks(&json, id, offset, false)
+                        })
                         .await
+                    }
+                    Provider::Newpipe => {
+                        self.newpipe_artist_tracks(id, offset, "channel-videos")
+                            .await
+                    }
                 }
-            }
-        })
-        .await
-        .map(|(_, page)| page)
+            })
+            .await
     }
 
     async fn newpipe_artist_tracks(

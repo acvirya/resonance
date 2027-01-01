@@ -3,9 +3,11 @@
 pub(crate) mod android;
 pub mod artists;
 mod music_metadata;
+mod policy;
 pub mod radio;
 pub(crate) mod scheduler;
 mod search;
+pub(crate) use policy::Operation;
 pub(crate) mod subscriptions;
 
 pub use search::TrackSearchPage;
@@ -95,6 +97,7 @@ pub struct YoutubeResolver {
     pub(crate) tasks: crate::tasks::Tasks,
     pub(crate) scheduler: scheduler::Scheduler,
     tools: Tools,
+    policy: policy::Policy,
     metadata: Arc<MusicMetadata>,
 }
 
@@ -102,10 +105,19 @@ impl YoutubeResolver {
     pub fn new(tools: Tools) -> Self {
         Self {
             tools,
+            policy: Default::default(),
             metadata: Arc::new(MusicMetadata::default()),
             tasks: Default::default(),
             scheduler: Default::default(),
         }
+    }
+
+    pub(crate) fn load_preferences(&mut self, root: &std::path::Path) {
+        self.policy = policy::Policy::load(root.join("data").join("youtube-providers.json"));
+    }
+
+    pub(crate) async fn confirm(&self, operation: Operation, provider: Provider) {
+        self.policy.confirm(operation, provider).await;
     }
 
     pub(crate) async fn youtube(
@@ -214,21 +226,25 @@ impl YoutubeResolver {
     ) -> Result<(Provider, StreamInfo), String> {
         video_url(id)?;
         let _permit = self.scheduler.playback(&self.tasks).await;
-        race_providers(excluded, |provider| {
-            self.resolve_provider(id, provider, probe, true)
-        })
-        .await
+        self.policy
+            .select(Operation::Playback, excluded, |provider| {
+                self.resolve_provider(id, provider, probe, true)
+            })
+            .await
     }
 
     pub(crate) async fn resolve_background(
         &self,
         id: &str,
+        operation: Operation,
+        excluded: Option<Provider>,
     ) -> Result<(Provider, StreamInfo), String> {
         video_url(id)?;
-        fallback(None, |provider| {
-            self.resolve_provider(id, provider, true, false)
-        })
-        .await
+        self.policy
+            .select(operation, excluded, |provider| {
+                self.resolve_provider(id, provider, true, false)
+            })
+            .await
     }
 
     async fn resolve_provider(
@@ -323,11 +339,7 @@ impl YoutubeResolver {
         let _permit = self
             .youtube("youtube.video_text", scheduler::Priority::Automatic)
             .await;
-        if cfg!(target_os = "android") {
-            return parse_video_text(&self.bridge("video-text", &[id]).await?, id);
-        }
         let mut args = base_args();
-        args.extend(self.runtime_args());
         args.extend(strings(&[
             "--no-playlist",
             "--skip-download",
@@ -339,19 +351,18 @@ impl YoutubeResolver {
             "--",
             &url,
         ]));
-        let first = match self.capture(&self.tools.yt_dlp, &args).await {
-            Ok(value) => parse_video_text(&value, id),
-            Err(error) => Err(error),
-        };
-        match first {
-            Ok(text) => Ok(text),
-            Err(first) => {
-                let second = self.bridge("video-text", &[id]).await;
-                second
-                    .and_then(|value| parse_video_text(&value, id))
-                    .map_err(|second| format!("yt-dlp: {first}; NewPipe: {second}"))
-            }
-        }
+        self.policy
+            .run(Operation::VideoText, |provider| {
+                let args = &args;
+                async move {
+                    let value = match provider {
+                        Provider::YtDlp => self.capture(&self.tools.yt_dlp, args).await?,
+                        Provider::Newpipe => self.bridge("video-text", &[id]).await?,
+                    };
+                    parse_video_text(&value, id)
+                }
+            })
+            .await
     }
 
     pub async fn music_details(&self, id: &str) -> Result<Track, String> {
@@ -445,6 +456,12 @@ pub enum Provider {
     Newpipe,
 }
 impl Provider {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::YtDlp => Self::Newpipe,
+            Self::Newpipe => Self::YtDlp,
+        }
+    }
     fn name(self) -> &'static str {
         match self {
             Self::YtDlp => "yt-dlp",
@@ -453,38 +470,21 @@ impl Provider {
     }
 }
 
-/// Each operation tries both independent extractors; cancellation is handled by the caller.
 pub async fn fallback<T, F, Fut>(
     excluded: Option<Provider>,
-    mut operation: F,
+    operation: F,
 ) -> Result<(Provider, T), String>
 where
     F: FnMut(Provider) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
-    if cfg!(target_os = "android") {
-        return operation(Provider::Newpipe)
-            .await
-            .map(|value| (Provider::Newpipe, value));
-    }
-    let mut errors = Vec::new();
-    for provider in [Provider::YtDlp, Provider::Newpipe] {
-        if excluded == Some(provider) {
-            continue;
-        }
-        match operation(provider).await {
-            Ok(value) => return Ok((provider, value)),
-            Err(error) if terminal_video_error(&error) => return Err(error),
-            Err(error) => errors.push(format!(
-                "{provider:?}: {}",
-                error.chars().take(1000).collect::<String>()
-            )),
-        }
-    }
-    Err(format!(
-        "The audio source is unavailable. {}",
-        errors.join("; ")
-    ))
+    policy::attempt(
+        policy::default_provider(),
+        excluded,
+        Duration::from_secs(90),
+        operation,
+    )
+    .await
 }
 
 // Only explicit video restrictions can rule out both extractors. HTTP 403
@@ -515,60 +515,6 @@ fn terminal_video_error(error: &str) -> bool {
     ]
     .iter()
     .any(|reason| text.contains(reason))
-}
-
-/// Start both extractors together. Only a definite restriction cancels the other provider;
-/// dropping the losing future also kills its subprocess (kill_on_drop).
-pub async fn race_providers<T, F, Fut>(
-    excluded: Option<Provider>,
-    mut operation: F,
-) -> Result<(Provider, T), String>
-where
-    F: FnMut(Provider) -> Fut,
-    Fut: std::future::Future<Output = Result<T, String>>,
-{
-    // On Android a retry refreshes the signed URL from the same extractor.
-    if cfg!(target_os = "android") {
-        return operation(Provider::Newpipe)
-            .await
-            .map(|value| (Provider::Newpipe, value));
-    }
-    if let Some(excluded) = excluded {
-        let provider = if excluded == Provider::YtDlp {
-            Provider::Newpipe
-        } else {
-            Provider::YtDlp
-        };
-        return operation(provider).await.map(|value| (provider, value));
-    }
-    let primary = operation(Provider::YtDlp);
-    let backup = operation(Provider::Newpipe);
-    tokio::pin!(primary, backup);
-    let (first_provider, first, second) = tokio::select! {
-        result = &mut primary => (Provider::YtDlp, result, &mut backup),
-        result = &mut backup => (Provider::Newpipe, result, &mut primary),
-    };
-    match first {
-        Ok(value) => Ok((first_provider, value)),
-        Err(first) if terminal_video_error(&first) => Err(first),
-        Err(first) => {
-            let other = if first_provider == Provider::YtDlp {
-                Provider::Newpipe
-            } else {
-                Provider::YtDlp
-            };
-            second.await.map(|value| (other, value)).map_err(|second| {
-                if terminal_video_error(&second) {
-                    return second;
-                }
-                format!(
-                    "The audio source is unavailable. {first_provider:?}: {}; {other:?}: {}",
-                    first.chars().take(1000).collect::<String>(),
-                    second.chars().take(1000).collect::<String>()
-                )
-            })
-        }
-    }
 }
 
 pub(crate) fn stream_redirect_policy() -> reqwest::redirect::Policy {

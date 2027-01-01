@@ -3,7 +3,7 @@ pub mod proxy;
 
 use crate::{
     media_storage::cache::AudioCache,
-    youtube_resolver::{Provider, YoutubeResolver, video_url},
+    youtube_resolver::{Operation, Provider, YoutubeResolver, video_url},
 };
 use proxy::StreamProxy;
 use serde::Serialize;
@@ -71,6 +71,21 @@ pub async fn resolve_stream(
     )
     .await
 }
+#[tauri::command]
+pub async fn confirm_stream_provider(
+    state: tauri::State<'_, Playback>,
+    provider: Provider,
+    prepared: bool,
+) -> Result<(), String> {
+    let operation = if prepared {
+        Operation::Prebuffer
+    } else {
+        Operation::Playback
+    };
+    state.resolver.confirm(operation, provider).await;
+    Ok(())
+}
+
 async fn resolve_source(
     state: &Playback,
     youtube_id: String,
@@ -100,7 +115,10 @@ async fn resolve_source(
                 crate::youtube_resolver::scheduler::Priority::Upcoming,
             )
             .await;
-        state.resolver.resolve_background(&youtube_id).await?
+        state
+            .resolver
+            .resolve_background(&youtube_id, Operation::Prebuffer, None)
+            .await?
     } else {
         state
             .resolver

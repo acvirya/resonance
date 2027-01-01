@@ -123,7 +123,8 @@ it.each(['pause', 'stop'] as const)('allows %s during a stalled resume', async (
   await store.pause();
   const audio = AudioFixture.instances[0];
   const pending = Promise.withResolvers<void>();
-  vi.spyOn(audio, 'play').mockReturnValueOnce(pending.promise);
+  vi.spyOn(audio, 'play').mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(pending.promise);
   const resume = store.togglePlay();
   await vi.advanceTimersByTimeAsync(0);
   expect(store.isBuffering).toBe(true);
@@ -251,6 +252,7 @@ it('reuses a single prepared source and releases stale in-flight preparation', a
   expect(AudioFixture.instances[0].src).toBe('http://127.0.0.1/prepared');
   expect(invoke).not.toHaveBeenCalledWith('resolve_stream', expect.anything());
   expect(invoke).toHaveBeenCalledWith('consume_prepared_stream', expect.anything());
+  expect(invoke).toHaveBeenCalledWith('confirm_stream_provider', { provider: 'yt-dlp', prepared: true });
   let finish!: (value: unknown) => void;
   vi.mocked(invoke).mockImplementation((command) =>
     command === 'prepare_stream'
@@ -358,7 +360,7 @@ it.each(['pause', 'stop'] as const)('allows %s while a recovery resolver is stil
   await store.loadTrack(track);
   const audio = AudioFixture.instances[0];
   audio.onerror?.();
-  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
   await store[action]();
   connectivity.source = 'unknown';
   pending.resolve({ url: 'late', provider: 'newpipe' });
@@ -371,7 +373,7 @@ it.each(['pause', 'stop'] as const)('allows %s while a recovery resolver is stil
     expect(audio.onerror).toBeTypeOf('function');
     audio.onerror?.();
     await Promise.resolve();
-    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledTimes(3);
   }
   store.dispose();
 });

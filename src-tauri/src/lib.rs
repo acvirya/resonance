@@ -136,6 +136,7 @@ pub fn run() {
             app.manage(tasks.clone());
             let mut resolver = youtube_resolver::YoutubeResolver::new(tools);
             resolver.tasks = tasks;
+            resolver.load_preferences(&root);
             let catalogue = catalogue::Catalogue::new(&root).map_err(std::io::Error::other)?;
             app.manage(catalogue_sync::Sync::new().map_err(std::io::Error::other)?);
             let events = event_log::EventLog::new(&root).map_err(std::io::Error::other)?;
@@ -309,6 +310,7 @@ pub fn run() {
             online::online_artist_tracks,
             online::online_radio,
             playback::resolve_stream,
+            playback::confirm_stream_provider,
             playback::prepare_stream,
             playback::cancel_prepared_stream,
             playback::consume_prepared_stream,

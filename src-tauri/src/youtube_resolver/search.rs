@@ -1,5 +1,5 @@
 use super::{
-    Provider, YoutubeResolver, base_args, fallback, merge_search, parse_youtube_entries,
+    Operation, Provider, YoutubeResolver, base_args, merge_search, parse_youtube_entries,
     search_query, strings,
 };
 use crate::{diagnostics, models::Track};
@@ -75,36 +75,44 @@ impl YoutubeResolver {
         } else {
             "search-video"
         };
-        fallback(None, |provider| async move {
-            diagnostics::measured(provider.name(), metric, async {
-                let output = match provider {
-                    Provider::YtDlp => self.search_primary(query, offset, music).await?,
-                    Provider::Newpipe => {
-                        self.bridge(
-                            "search",
-                            &[
-                                query,
-                                if music { "music" } else { "videos" },
-                                &offset.to_string(),
-                                &PAGE_SIZE.to_string(),
-                            ],
-                        )
-                        .await?
-                    }
-                };
-                let value: Value = serde_json::from_str(&output).map_err(|e| e.to_string())?;
-                let entries = value["entries"]
-                    .as_array()
-                    .ok_or("The search response contains no entries")?;
-                Ok(SourcePage {
-                    tracks: parse_youtube_entries(entries, false, PAGE_SIZE),
-                    has_more: entries.len() > PAGE_SIZE,
-                })
-            })
+        self.policy
+            .run(
+                if music {
+                    Operation::MusicSearch
+                } else {
+                    Operation::VideoSearch
+                },
+                |provider| async move {
+                    diagnostics::measured(provider.name(), metric, async {
+                        let output = match provider {
+                            Provider::YtDlp => self.search_primary(query, offset, music).await?,
+                            Provider::Newpipe => {
+                                self.bridge(
+                                    "search",
+                                    &[
+                                        query,
+                                        if music { "music" } else { "videos" },
+                                        &offset.to_string(),
+                                        &PAGE_SIZE.to_string(),
+                                    ],
+                                )
+                                .await?
+                            }
+                        };
+                        let value: Value =
+                            serde_json::from_str(&output).map_err(|e| e.to_string())?;
+                        let entries = value["entries"]
+                            .as_array()
+                            .ok_or("The search response contains no entries")?;
+                        Ok(SourcePage {
+                            tracks: parse_youtube_entries(entries, false, PAGE_SIZE),
+                            has_more: entries.len() > PAGE_SIZE,
+                        })
+                    })
+                    .await
+                },
+            )
             .await
-        })
-        .await
-        .map(|(_, page)| page)
     }
 
     async fn search_primary(
