@@ -1,6 +1,23 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('does not prepare the current source again in repeat one', async ({ page }) => {
+  await installTauriFixture(page, { trackCount: 1, playbackDurations: { fixture0001: 30 } });
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play YouTube Fixture', exact: true }).click();
+  const footer = page.locator('footer');
+  await footer.getByRole('button', { name: 'Repeat off' }).click();
+  await footer.getByRole('button', { name: 'Repeat queue' }).click();
+  const seek = footer.locator('input[type="range"]').first();
+  await seek.fill('22');
+  await seek.dispatchEvent('change');
+  await expect.poll(() => seek.inputValue(), { timeout: 9000 }).toMatch(/^2[89]/);
+  const preparations = await page.evaluate(() =>
+    (window as Window & { __calls?: { command: string }[] }).__calls!.filter(call => call.command === 'prepare_stream'),
+  );
+  expect(preparations).toHaveLength(0);
+});
+
 test('natural completion keeps the prepared decoder through the final timeupdate', async ({ page }) => {
   await installTauriFixture(page, {
     trackCount: 2,

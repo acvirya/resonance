@@ -51,7 +51,8 @@ export function connectPlaybackPreparation(): () => void {
         }
         if (queue.repeatMode === 'off') queue.radio.prepareLocal(current, false);
         const next = queue.peekNext();
-        if (next && !library.snapshot(next).downloaded) player.prepareNext(next);
+        // Repeat and duplicate occurrences can point to the audio already in the decoder.
+        if (next && !player.isLoaded(next) && !library.snapshot(next).downloaded) player.prepareNext(next);
         else player.cancelPreparation();
       });
     });
