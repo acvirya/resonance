@@ -44,6 +44,7 @@ val prepareNewPipe = tasks.register<Exec>("prepareNewPipe") {
     inputs.file(rootProject.file("../../../LICENSE"))
     inputs.files(fileTree(onlineTools) {
         include("prepare-android.mjs", "prepare.mjs", "artifacts.lock.json", "THIRD_PARTY.md")
+        include("pot.mjs", "pot.lock.json", "resonance_pot.py")
     })
     outputs.dir(newPipeBuild)
     commandLine("node", onlineTools.resolve("prepare-android.mjs"), newPipeBuild.get().asFile)

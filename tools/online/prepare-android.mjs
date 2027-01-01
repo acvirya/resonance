@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchVerifiedAsset } from './prepare.mjs';
+import { preparePot } from './pot.mjs';
 
 const output = process.argv[2];
 if (!output) throw new Error('Pass the Android build output directory');
@@ -19,3 +20,4 @@ for (const asset of lock.assets) {
 }
 await copyFile(new URL('./THIRD_PARTY.md', import.meta.url), join(notices, 'THIRD_PARTY.md'));
 await copyFile(new URL('../../LICENSE', import.meta.url), join(notices, 'RESONANCE-GPL-3.0.txt'));
+await preparePot(join(cache, '..', 'pot'), join(output, 'assets'), 'android');

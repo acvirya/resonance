@@ -53,3 +53,12 @@ distribution covers the exact binary builds and all components that require corr
 The Windows analysis fallback includes Microsoft.ML.OnnxRuntime.DirectML 1.23.0
 and Microsoft.AI.DirectML 1.15.4. Their licenses and notices are in the directml
 resource directory. The build extracts only the Windows x64 runtime and notices.
+
+The yt-dlp PO token plugins are [BgUtils 2.0.2](https://github.com/Brainicism/bgutil-ytdlp-pot-provider/tree/26475e9d3665b972c4aeb83b4dbaafcf64b88438)
+(GPL-3.0-only) and [WPC 1.1.2](https://github.com/coletdjnz/yt-dlp-getpot-wpc)
+(MIT). The bundle retains wheel notices. Resonance uses the local script provider
+and omits the HTTP service. Windows includes [Node.js 24.18.0](https://nodejs.org/dist/v24.18.0/),
+[node-canvas 3.2.3](https://github.com/Automattic/node-canvas/releases/tag/v3.2.3)
+and the script's locked npm dependencies. WPC requires a compatible desktop browser.
+Android includes the plugin sources and uses the existing resolver fallback when
+their desktop runtimes are unavailable. See pot.lock.json for the pinned artifacts.

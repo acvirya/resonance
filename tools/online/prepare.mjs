@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, readdir, rm, writeFile, access } from 'node:fs/pro
 import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { preparePot, potInputs } from './pot.mjs';
 
 const releaseFfmpegFiles = [
   'bin/ffmpeg.exe',
@@ -82,6 +83,7 @@ export async function prepare() {
   const fingerprint = digest(
     Buffer.concat([
       lockBytes,
+      ...(await Promise.all(potInputs.map((path) => readFile(path)))),
       await readFile(source),
       await readFile(extractor),
       await readFile(fileURLToPath(import.meta.url)),
@@ -97,6 +99,10 @@ export async function prepare() {
         'directml/onnxruntime.dll',
         'directml/onnxruntime_providers_shared.dll',
         'yt-dlp.exe',
+        'pot-plugins/pot/yt_dlp_plugins/extractor/resonance_pot.py',
+        'pot/node.exe',
+        'pot/server/build/generate_once.js',
+        'pot/server/node_modules/canvas/build/Release/canvas.node',
         'deno.exe',
         'ffmpeg.exe',
         'ffprobe.exe',
@@ -132,8 +138,18 @@ export async function prepare() {
       if (asset.name.endsWith('.nupkg')) {
         const ort = asset.name === 'ort-dml.nupkg';
         const files = ort
-          ? ['runtimes/win-x64/native/onnxruntime.dll', 'runtimes/win-x64/native/onnxruntime_providers_shared.dll', 'LICENSE', 'ThirdPartyNotices.txt']
-          : ['bin/x64-win/DirectML.dll', 'LICENSE.txt', 'LICENSE-CODE.txt', 'ThirdPartyNotices.txt'];
+          ? [
+              'runtimes/win-x64/native/onnxruntime.dll',
+              'runtimes/win-x64/native/onnxruntime_providers_shared.dll',
+              'LICENSE',
+              'ThirdPartyNotices.txt',
+            ]
+          : [
+              'bin/x64-win/DirectML.dll',
+              'LICENSE.txt',
+              'LICENSE-CODE.txt',
+              'ThirdPartyNotices.txt',
+            ];
         const directory = join(output, 'directml');
         await mkdir(directory, { recursive: true });
         await run('tar', ['-xf', archive, '-C', extracted, ...files]);
@@ -203,6 +219,7 @@ export async function prepare() {
     'ResonanceBridge',
     'version',
   ]);
+  await preparePot(join(cache, 'pot'), output, 'windows');
   await writeFile(join(output, 'ready'), fingerprint);
   console.log('Bundled yt-dlp, Deno, FFmpeg and NewPipe + Java ready.');
 }
