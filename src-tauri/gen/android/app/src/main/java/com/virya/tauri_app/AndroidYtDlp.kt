@@ -10,6 +10,7 @@ import java.io.File
 object AndroidYtDlp {
     @Volatile private var context: Context? = null
     private var initialized = false
+    private lateinit var plugins: File
 
     fun attach(application: Context) {
         context = application
@@ -27,16 +28,34 @@ object AndroidYtDlp {
             check(!script.exists() || script.delete()) { "Cannot refresh the bundled yt-dlp script" }
         }
         tool.init(app)
+        plugins = File(app.noBackupFilesDir, "youtube-plugins")
+        val bundle = File(plugins, "pot")
+        check(!bundle.exists() || bundle.deleteRecursively()) { "Cannot refresh yt-dlp plugins" }
+        copyAssets(app, "pot-plugins/pot", bundle)
         state.edit().putInt("version", BuildConfig.VERSION_CODE).apply()
         initialized = true
         return tool
     }
 
+    private fun copyAssets(app: Context, path: String, destination: File) {
+        val entries = app.assets.list(path).orEmpty()
+        if (entries.isEmpty()) {
+            app.assets.open(path).use { input -> destination.outputStream().use { input.copyTo(it) } }
+            return
+        }
+        check(destination.mkdirs() || destination.isDirectory)
+        for (name in entries) copyAssets(app, "$path/$name", File(destination, name))
+    }
+
     @JvmStatic
     fun run(args: Array<String>): String {
+        val tool = runtime()
+        val commands = args.toMutableList()
+        val reset = commands.indexOf("--no-plugin-dirs")
+        if (reset >= 0) commands.addAll(reset + 1, listOf("--plugin-dirs", plugins.absolutePath))
         val request = YoutubeDLRequest(emptyList())
-            .addCommands(args.toList())
-        val output = runtime().execute(request).out
+            .addCommands(commands)
+        val output = tool.execute(request).out
         require(output.toByteArray().size <= 8 * 1024 * 1024) { "The metadata response is too large" }
         return output
     }

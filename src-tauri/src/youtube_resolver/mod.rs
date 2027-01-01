@@ -4,6 +4,8 @@ pub(crate) mod android;
 pub mod artists;
 mod music_metadata;
 mod policy;
+#[cfg(not(target_os = "android"))]
+mod pot;
 pub mod radio;
 pub(crate) mod scheduler;
 mod search;
@@ -98,6 +100,8 @@ pub struct YoutubeResolver {
     pub(crate) scheduler: scheduler::Scheduler,
     tools: Tools,
     policy: policy::Policy,
+    #[cfg(not(target_os = "android"))]
+    pot: pot::Preferences,
     metadata: Arc<MusicMetadata>,
 }
 
@@ -106,6 +110,8 @@ impl YoutubeResolver {
         Self {
             tools,
             policy: Default::default(),
+            #[cfg(not(target_os = "android"))]
+            pot: Default::default(),
             metadata: Arc::new(MusicMetadata::default()),
             tasks: Default::default(),
             scheduler: Default::default(),
@@ -160,17 +166,15 @@ impl YoutubeResolver {
                 .unwrap_or("node".into()),
         ])
     }
-    async fn capture(&self, program: &Path, args: &[String]) -> Result<String, String> {
-        self.capture_in(program, args, None).await
-    }
-    async fn capture_in(
-        &self,
-        program: &Path,
-        args: &[String],
-        directory: Option<&Path>,
-    ) -> Result<String, String> {
-        self.capture_with_timeout(program, args, directory, Duration::from_secs(90))
-            .await
+    async fn yt_dlp(&self, operation: Operation, args: &[String]) -> Result<String, String> {
+        self.capture_with_timeout(
+            &self.tools.yt_dlp,
+            args,
+            None,
+            Duration::from_secs(90),
+            Some(operation),
+        )
+        .await
     }
     async fn capture_with_timeout(
         &self,
@@ -178,6 +182,7 @@ impl YoutubeResolver {
         args: &[String],
         directory: Option<&Path>,
         timeout: Duration,
+        operation: Option<Operation>,
     ) -> Result<String, String> {
         #[cfg(target_os = "android")]
         if program == self.tools.yt_dlp {
@@ -192,7 +197,15 @@ impl YoutubeResolver {
             Vec::new()
         };
         let mut child = command(program);
-        child.args(runtime).args(args);
+        child.args(runtime);
+        #[cfg(not(target_os = "android"))]
+        if let Some(operation) = operation {
+            self.pot.configure(&mut child, &self.tools, operation, args);
+        } else {
+            child.args(args);
+        }
+        #[cfg(target_os = "android")]
+        child.args(args);
         if let Some(directory) = directory {
             child.current_dir(directory);
         }
@@ -214,7 +227,12 @@ impl YoutubeResolver {
         if output.stdout.len() > 8 * 1024 * 1024 {
             return Err("The metadata response is too large".into());
         }
-        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+        let text = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "android"))]
+        if let Some(operation) = operation {
+            self.pot.record(operation, &output.stderr);
+        }
+        Ok(text)
     }
 
     pub async fn resolve(&self, id: &str) -> Result<StreamInfo, String> {
@@ -232,7 +250,7 @@ impl YoutubeResolver {
         let _permit = self.scheduler.playback().await;
         self.policy
             .select(Operation::Playback, excluded, |provider| {
-                self.resolve_provider(id, provider, probe, true)
+                self.resolve_provider(id, provider, probe, Operation::Playback)
             })
             .await
     }
@@ -249,7 +267,7 @@ impl YoutubeResolver {
             .policy
             .select(operation, excluded, |provider| {
                 attempts += 1;
-                self.resolve_provider(id, provider, true, false)
+                self.resolve_provider(id, provider, true, operation)
             })
             .await?;
         Ok((provider, stream, excluded.is_none() && attempts == 1))
@@ -260,14 +278,14 @@ impl YoutubeResolver {
         id: &str,
         provider: Provider,
         probe: bool,
-        _playback: bool,
+        operation: Operation,
     ) -> Result<StreamInfo, String> {
         crate::diagnostics::measured(provider.name(), "resolve", async {
             let mut stream = match provider {
-                Provider::YtDlp => self.resolve_primary(id, _playback).await?,
+                Provider::YtDlp => self.resolve_primary(id, operation).await?,
                 Provider::Newpipe => {
                     #[cfg(target_os = "android")]
-                    let output = if _playback {
+                    let output = if operation == Operation::Playback {
                         android::resolve_playback(id).await?
                     } else {
                         self.bridge("resolve", &[id]).await?
@@ -323,10 +341,11 @@ impl YoutubeResolver {
             &args,
             Some(&root),
             bridge_timeout(operation),
+            None,
         )
         .await
     }
-    async fn resolve_primary(&self, id: &str, _playback: bool) -> Result<StreamInfo, String> {
+    async fn resolve_primary(&self, id: &str, operation: Operation) -> Result<StreamInfo, String> {
         let url = video_url(id)?;
         let mut args = base_args();
         args.extend(strings(&[
@@ -340,10 +359,10 @@ impl YoutubeResolver {
             &url,
         ]));
         #[cfg(target_os = "android")]
-        if _playback {
+        if operation == Operation::Playback {
             return parse_stream(&android::yt_dlp(&args, true).await?);
         }
-        parse_stream(&self.capture(&self.tools.yt_dlp, &args).await?)
+        parse_stream(&self.yt_dlp(operation, &args).await?)
     }
 
     pub(crate) async fn video_text(&self, id: &str) -> Result<VideoText, String> {
@@ -368,7 +387,7 @@ impl YoutubeResolver {
                 let args = &args;
                 async move {
                     let value = match provider {
-                        Provider::YtDlp => self.capture(&self.tools.yt_dlp, args).await?,
+                        Provider::YtDlp => self.yt_dlp(Operation::VideoText, args).await?,
                         Provider::Newpipe => self.bridge("video-text", &[id]).await?,
                     };
                     parse_video_text(&value, id)
@@ -389,7 +408,7 @@ impl YoutubeResolver {
                 &format!("https://music.youtube.com/watch?v={id}"),
             ]));
             let value: Value =
-                serde_json::from_str(&self.capture(&self.tools.yt_dlp, &args).await?)
+                serde_json::from_str(&self.yt_dlp(Operation::Metadata, &args).await?)
                     .map_err(|e| e.to_string())?;
             if value["id"] != id {
                 return Err("YouTube Music metadata belongs to a different video".into());
@@ -405,7 +424,7 @@ impl YoutubeResolver {
         if cfg!(target_os = "android") {
             return ToolStatus {
                 yt_dlp: Some(
-                    self.capture(&self.tools.yt_dlp, &strings(&["--version"]))
+                    self.yt_dlp(Operation::Metadata, &strings(&["--version"]))
                         .await
                         .map(|s| s.trim().into()),
                 ),
@@ -416,8 +435,14 @@ impl YoutubeResolver {
         let version = strings(&["--version"]);
         let ffmpeg_version = strings(&["-version"]);
         let (yt_dlp, ffmpeg, newpipe) = tokio::join!(
-            self.capture(&self.tools.yt_dlp, &version),
-            self.capture(&self.tools.ffmpeg, &ffmpeg_version),
+            self.yt_dlp(Operation::Metadata, &version),
+            self.capture_with_timeout(
+                &self.tools.ffmpeg,
+                &ffmpeg_version,
+                None,
+                Duration::from_secs(90),
+                None
+            ),
             self.bridge("version", &[]),
         );
         ToolStatus {

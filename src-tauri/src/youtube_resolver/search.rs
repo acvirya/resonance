@@ -141,6 +141,11 @@ impl YoutubeResolver {
             "--",
             &target,
         ]));
-        self.capture(&self.tools.yt_dlp, &args).await
+        let operation = if music {
+            Operation::MusicSearch
+        } else {
+            Operation::VideoSearch
+        };
+        self.yt_dlp(operation, &args).await
     }
 }

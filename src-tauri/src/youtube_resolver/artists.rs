@@ -364,7 +364,12 @@ impl YoutubeResolver {
             "--",
             url.as_str(),
         ]));
-        self.capture(&self.tools.yt_dlp, &args).await
+        let operation = if url.path().ends_with("/search") {
+            Operation::ChannelSearch
+        } else {
+            Operation::ChannelVideos
+        };
+        self.yt_dlp(operation, &args).await
     }
 }
 
