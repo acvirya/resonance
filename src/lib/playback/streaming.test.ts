@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { PlayerStore, player } from './player.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
+import * as errorLog from '$lib/services/error-log';
 
 class AudioFixture {
   buffered?: TimeRanges;
@@ -488,6 +489,36 @@ it.each(['pause', 'stop'] as const)('allows %s while a recovery resolver is stil
     expect(invoke).toHaveBeenCalledTimes(3);
   }
   store.dispose();
+});
+
+it('logs the original prebuffer interruption and avoids repeating a rate-limited recovery', async () => {
+  const store = new PlayerStore();
+  const log = vi.spyOn(errorLog, 'recordError').mockImplementation(() => {});
+  try {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'prepare_stream') return { url: '/prepared', provider: 'newpipe' };
+      if (command === 'resolve_stream') throw new Error('YtDlp: HTTP Error 429: Too Many Requests');
+    });
+    store.prepareNext(track);
+    expect(await store.loadTrack(track)).toBe(true);
+    const audio = AudioFixture.instances[0];
+    audio.currentTime = 4.5;
+    audio.onerror?.();
+    await vi.waitFor(() => expect(store.isFinished).toBe(true));
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'resolve_stream')).toHaveLength(1);
+    expect(invoke).toHaveBeenCalledWith('resolve_stream', {
+      youtubeId: track.youtubeId,
+      excludedProvider: 'newpipe',
+    });
+    expect(log).toHaveBeenCalledWith(
+      'Playback',
+      expect.stringMatching(/Prebuffer \(newpipe\) at 4\.50s: Media error .*HTTP Error 429/),
+      expect.any(String),
+    );
+  } finally {
+    log.mockRestore();
+    store.dispose();
+  }
 });
 
 it('recovers a broken playing stream at the same position and stops retrying if both fail', async () => {

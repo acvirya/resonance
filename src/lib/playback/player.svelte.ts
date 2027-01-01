@@ -620,7 +620,12 @@ export class PlayerStore {
           if (!recovery.signal.aborted && request === this.loadRevision) {
             this.wantsPlayback = false;
             next.pause();
-            this.reportError('Both audio sources failed', error);
+            const origin = usedPreparation ? 'Prebuffer' : 'Playback';
+            this.reportError(
+              'Both audio sources failed',
+              error,
+              `${origin} (${provider ?? 'local'}) at ${this.currentTime.toFixed(2)}s: ${String(reason)}. Recovery: ${String(error)}`,
+            );
             this.isPlaying = false;
             this.ended = true;
             this.onTrackFailure?.(trackIdentity(track));
@@ -674,6 +679,8 @@ export class PlayerStore {
       } catch (error) {
         if (signal.aborted) throw error;
         if (!args.offlineOnly) connectivity.failed(error);
+        // A rate-limited provider cannot recover by immediately repeating the same request.
+        if (/\b429\b|too many requests/i.test(String(error))) throw error;
         if (attempt >= 1 || !connectivity.online || !sourceFailure(error).retryable) throw error;
         await new Promise((resolve) => setTimeout(resolve, 500));
         if (signal.aborted || !this.wantsPlayback)
