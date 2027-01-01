@@ -96,7 +96,6 @@ async fn resolve_source(
 ) -> Result<ResolvedStream, String> {
     video_url(&youtube_id)?;
     if !bypass_cache.unwrap_or(false)
-        && excluded_provider.is_none()
         && let Some(audio) = state.cache.lookup(&youtube_id, None).await
     {
         return Ok(ResolvedStream {

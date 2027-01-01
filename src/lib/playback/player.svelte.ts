@@ -405,8 +405,11 @@ export class PlayerStore {
           throw error;
         }
         if (terminalFailure(error)) throw error;
-        if (attempt === -1) continue;
-        if (attempt > 0 || excludedProvider) throw error;
+        if (attempt === -1) {
+          excluded = provider ?? undefined;
+          continue;
+        }
+        if (attempt > 0 || (excluded && provider)) throw error;
         excluded = provider ?? undefined;
         if (!provider && connectivity.online) bypassCache = true;
       }

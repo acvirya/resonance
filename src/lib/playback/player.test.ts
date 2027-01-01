@@ -221,7 +221,7 @@ it('restores saved volume only when the user has not set it during startup', () 
   store.dispose();
 });
 
-it('re-resolves a stale prepared source without bypassing saved audio', async () => {
+it.each([null, 'yt-dlp'])('re-resolves a stale prepared source without bypassing saved audio (%s)', async (provider) => {
   const store = new PlayerStore();
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
     .mockRejectedValueOnce(new Error('Expired stream'))
@@ -229,13 +229,16 @@ it('re-resolves a stale prepared source without bypassing saved audio', async ()
   const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
   vi.mocked(invoke).mockReset().mockImplementation(async (command) => {
-    if (command === 'prepare_stream') return { url: '/expired', provider: null };
+    if (command === 'prepare_stream') return { url: '/expired', provider };
     if (command === 'resolve_stream') return { url: '/saved', provider: null };
   });
   try {
     store.prepareNext(song);
     expect(await store.loadTrack(song)).toBe(true);
-    expect(invoke).toHaveBeenCalledWith('resolve_stream', { youtubeId: song.youtubeId });
+    expect(invoke).toHaveBeenCalledWith('resolve_stream', {
+      youtubeId: song.youtubeId,
+      ...(provider ? { excludedProvider: provider } : {}),
+    });
     expect(play).toHaveBeenCalledTimes(2);
   } finally {
     store.dispose();

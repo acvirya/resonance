@@ -123,8 +123,7 @@ it.each(['pause', 'stop'] as const)('allows %s during a stalled resume', async (
   await store.pause();
   const audio = AudioFixture.instances[0];
   const pending = Promise.withResolvers<void>();
-  vi.spyOn(audio, 'play').mockResolvedValueOnce(undefined)
-    .mockReturnValueOnce(pending.promise);
+  vi.spyOn(audio, 'play').mockReturnValueOnce(pending.promise);
   const resume = store.togglePlay();
   await vi.advanceTimersByTimeAsync(0);
   expect(store.isBuffering).toBe(true);
