@@ -229,6 +229,27 @@ pub(crate) fn task_history(tasks: tauri::State<'_, Tasks>) -> Vec<Task> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn network_slots_do_not_create_tasks_per_decoder_range() {
+        use crate::youtube_resolver::scheduler::{Priority, Scheduler};
+        let scheduler = Scheduler::default();
+        let tasks = Tasks::default();
+        let preparation = scheduler
+            .acquire(&tasks, "youtube.prebuffer", Priority::Upcoming)
+            .await;
+        let mut decoder = Box::pin(scheduler.decoder_slot());
+        assert!(futures_util::poll!(&mut decoder).is_pending());
+        drop(preparation);
+        drop(decoder.await);
+        drop(scheduler.playback().await);
+        drop(scheduler.playback().await);
+        assert_eq!(scheduler.playback_count(), 2);
+        let state = tasks.state.lock().unwrap();
+        assert!(state.active.is_empty());
+        assert_eq!(state.history.len(), 1);
+        assert_eq!(state.history[0].kind, "youtube.prebuffer");
+    }
     #[test]
 
     fn history_is_bounded_and_preserves_parent_wait_and_outcome() {

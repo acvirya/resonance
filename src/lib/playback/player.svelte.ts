@@ -84,8 +84,12 @@ export class PlayerStore {
     if (this.error && !this.isPlaying) return 'error';
     return this.isPlaying ? 'playing' : this.loadedPath ? 'paused' : 'idle';
   }
-  private loadRevision = Symbol();
-  private activeRevision: symbol | null = null;
+  private loadRevision = $state<string>(crypto.randomUUID());
+  private activeRevision: string | null = null;
+
+  get taskSession(): string {
+    return this.loadRevision;
+  }
   private cancelLoad: (() => void) | null = null;
   private cancelRecovery: (() => void) | null = null;
   private resume?: ReturnType<typeof cancellableLoad>;
@@ -231,7 +235,7 @@ export class PlayerStore {
     this.cancelPendingLoad();
     this.cancelPreparation();
     if (this.claimedPreparation) this.discardPreparation(this.claimedPreparation);
-    this.loadRevision = Symbol();
+    this.loadRevision = crypto.randomUUID();
     this.wantsPlayback = false;
     this.error = null;
     this.failure = null;
@@ -322,7 +326,7 @@ export class PlayerStore {
     this.cancelPendingResume();
     this.cancelRecovery?.();
     if (!this.cancelLoad) return;
-    this.loadRevision = this.activeRevision ?? Symbol();
+    this.loadRevision = this.activeRevision ?? crypto.randomUUID();
     this.cancelLoad();
     this.cancelLoad = null;
     this.isLoading = false;
@@ -336,7 +340,7 @@ export class PlayerStore {
     }
 
     this.cancelPendingLoad();
-    const request = (this.loadRevision = Symbol());
+    const request = (this.loadRevision = crypto.randomUUID());
     const load = cancellableLoad();
     const { cancel, cancelled } = load;
     this.cancelLoad = cancel;
@@ -420,7 +424,7 @@ export class PlayerStore {
 
   private async loadOnline(
     track: Track,
-    request: symbol,
+    request: string,
     load: ReturnType<typeof cancellableLoad>,
     excludedProvider?: Provider,
     resumeAt = 0,

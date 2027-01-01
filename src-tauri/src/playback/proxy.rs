@@ -126,10 +126,7 @@ impl StreamProxy {
     ) -> std::io::Result<reqwest::Response> {
         if let Some(limit) = preload {
             let mut signal = limit.cancel.clone();
-            let permit = self.resolver.youtube(
-                "youtube.prebuffer",
-                crate::youtube_resolver::scheduler::Priority::Upcoming,
-            );
+            let permit = self.resolver.scheduler.decoder_slot();
             if limit.pending() {
                 tokio::select! {
                     biased;
@@ -144,7 +141,7 @@ impl StreamProxy {
                 ));
             }
         }
-        let _permit = self.resolver.scheduler.playback(&self.resolver.tasks).await;
+        let _permit = self.resolver.scheduler.playback().await;
         request.send().await.map_err(std::io::Error::other)
     }
 
@@ -242,13 +239,6 @@ impl StreamProxy {
         {
             return Ok(());
         }
-        let _permit = self
-            .resolver
-            .youtube(
-                "youtube.prebuffer",
-                crate::youtube_resolver::scheduler::Priority::Upcoming,
-            )
-            .await;
         let mut response = request
             .header("range", format!("bytes=0-{}", PREPARE_BYTES - 1))
             .send()

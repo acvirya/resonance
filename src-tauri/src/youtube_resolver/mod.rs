@@ -229,7 +229,7 @@ impl YoutubeResolver {
         probe: bool,
     ) -> Result<(Provider, StreamInfo), String> {
         video_url(id)?;
-        let _permit = self.scheduler.playback(&self.tasks).await;
+        let _permit = self.scheduler.playback().await;
         self.policy
             .select(Operation::Playback, excluded, |provider| {
                 self.resolve_provider(id, provider, probe, true)

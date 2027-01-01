@@ -58,31 +58,22 @@ pub(crate) struct Scheduler {
     playback_count: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-pub(crate) struct PlaybackPermit {
-    _slot: OwnedMutexGuard<()>,
-    _job: Job,
-}
-
 pub(crate) struct Permit {
     scheduler: Scheduler,
     ticket: Ticket,
-    job: Job,
+    job: Option<Job>,
 }
 
 impl Scheduler {
-    pub async fn playback(&self, tasks: &Tasks) -> PlaybackPermit {
-        let job = tasks.start("youtube.playback", "queued");
+    // The player owns the task across resolution, byte ranges and local playback.
+    pub async fn playback(&self) -> OwnedMutexGuard<()> {
         let slot = self.playback.clone().lock_owned().await;
         #[cfg(target_os = "android")]
         super::android::wait_until_idle(true).await;
-        job.status("running", None);
         #[cfg(test)]
         self.playback_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        PlaybackPermit {
-            _slot: slot,
-            _job: job,
-        }
+        slot
     }
 
     #[cfg(test)]
@@ -102,7 +93,15 @@ impl Scheduler {
         priority: Priority,
         parent: Option<u64>,
     ) -> Permit {
-        let job = tasks.start_child(kind, "queued", parent);
+        self.reserve(priority, Some(tasks.start_child(kind, "queued", parent)))
+            .await
+    }
+
+    pub async fn decoder_slot(&self) -> Permit {
+        self.reserve(Priority::Upcoming, None).await
+    }
+
+    async fn reserve(&self, priority: Priority, job: Option<Job>) -> Permit {
         let ticket = {
             let mut queue = self.queue.lock().unwrap();
             queue.next += 1;
@@ -121,6 +120,12 @@ impl Scheduler {
 }
 
 impl Permit {
+    fn status(&self, state: &'static str, reason: Option<&'static str>) {
+        if let Some(job) = &self.job {
+            job.status(state, reason);
+        }
+    }
+
     async fn wait(&self) {
         loop {
             #[cfg(target_os = "android")]
@@ -144,17 +149,17 @@ impl Permit {
                 (granted, deadline)
             };
             if granted {
-                self.job.status("running", None);
+                self.status("running", None);
                 return;
             }
             if let Some(until) = deadline {
-                self.job.status("waiting", Some("cooldown"));
+                self.status("waiting", Some("cooldown"));
                 tokio::select! {
                     _ = notified => {},
                     _ = tokio::time::sleep_until(until) => {},
                 }
             } else {
-                self.job.status("waiting", Some("youtube_slot"));
+                self.status("waiting", Some("youtube_slot"));
                 notified.await;
             }
         }
@@ -175,7 +180,7 @@ impl Permit {
             queue.active = None;
             queue.waiting.insert(self.ticket, Instant::now());
         }
-        self.job.status("waiting", Some("higher_priority"));
+        self.status("waiting", Some("higher_priority"));
         self.scheduler.changed.notify_waiters();
         self.wait().await;
     }
@@ -233,8 +238,8 @@ mod tests {
         assert!(poll!(&mut first).is_pending());
         assert!(poll!(&mut second).is_pending());
         drop(cancelled);
-        let playback = scheduler.playback(&tasks).await;
-        let mut seek = Box::pin(scheduler.playback(&tasks));
+        let playback = scheduler.playback().await;
+        let mut seek = Box::pin(scheduler.playback());
         assert!(poll!(&mut seek).is_pending());
         drop(playback);
         drop(seek.await);

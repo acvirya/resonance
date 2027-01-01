@@ -345,7 +345,8 @@ export async function installTauriFixture(
                 persistSync();
                 return null;
               case 'task_history': return JSON.parse(sessionStorage.getItem('fixture-task-history') ?? '[]');
-              case 'task_snapshot': return { revision: 0, active: [] };
+              case 'task_snapshot': return { revision: 0, active: JSON.parse(sessionStorage.getItem('fixture-active-tasks') ?? '[]') };
+              case 'update_playback_task': return null;
               case 'catalogue_sync_status':
                 if (initialSyncRead) {
                   const first = initialSyncRead;

@@ -5,6 +5,11 @@
   import SettingsSection from './SettingsSection.svelte';
 
   let history = $state.raw<Task[]>([]);
+  const recent = $derived.by(() => {
+    // The two IPC reads can straddle a task finishing.
+    const activeIds = new Set(tasks.active.map(task => task.id));
+    return history.filter(task => !activeIds.has(task.id));
+  });
   let unavailable = $state(false);
   let pending = false;
   let requested = -1;
@@ -62,7 +67,7 @@
 <SettingsSection target="active" title="Active tasks" description="Times update when a task changes state or reports progress.">
   {@render rows(tasks.active)}
 </SettingsSection>
-<SettingsSection target="recent" summary={history.length + " tasks this session"} title="Recent tasks" description="Up to 200 tasks from this session. Ended means the task released its resources without reporting a result.">
+<SettingsSection target="recent" summary={recent.length + " tasks this session"} title="Recent tasks" description="Up to 200 tasks from this session. Ended means the task released its resources without reporting a result.">
   {#if unavailable}<p role="alert">Could not read task history.</p>{/if}
-  {@render rows(history)}
+  {@render rows(recent)}
 </SettingsSection>

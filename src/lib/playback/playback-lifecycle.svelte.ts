@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { recordError } from '$lib/services/error-log';
 import { queue } from './queue.svelte';
 import { player } from './player.svelte';
 import { library } from '$lib/stores/library.svelte';
@@ -20,6 +21,14 @@ import type { Track } from '$lib/types/music';
 import { initializeEventHistory } from '$lib/events/history';
 
 const QUEUE_WRITE_RETRY_MS = 1000;
+
+// Keep transitions ordered even when a cached track starts before IPC returns.
+let taskUpdates = Promise.resolve();
+function updatePlaybackTask(session: string, status: string) {
+  taskUpdates = taskUpdates
+    .then(() => invoke<void>('update_playback_task', { session, status }))
+    .catch((error) => recordError('Playback task', error));
+}
 
 /** Connect once per app shell; route changes leave the playback session untouched. */
 export function connectPlaybackSession(): () => void {
@@ -94,6 +103,20 @@ export function connectPlaybackSession(): () => void {
     }
   }
   const release = $effect.root(() => {
+    if (isTauri()) {
+      let previous = '';
+      $effect(() => {
+        const session = player.taskSession;
+        const state = player.playbackState;
+        const status = state === 'error' ? 'failed'
+          : state === 'paused' || state === 'idle' ? (player.isFinished ? 'ended' : 'stopped')
+          : state;
+        const key = session + status;
+        if (key === previous) return;
+        previous = key;
+        updatePlaybackTask(session, status);
+      });
+    }
     const timeBucket = $derived(Math.floor(player.currentTime / 5));
     $effect(() => {
       if (!ready) return;
@@ -187,6 +210,7 @@ export function connectPlaybackSession(): () => void {
     disposed = true;
     clearTimeout(retryTimer);
     release();
+    if (isTauri()) updatePlaybackTask(player.taskSession, 'stopped');
     window.removeEventListener('pagehide', flush);
     window.removeEventListener('beforeunload', flush);
     document.removeEventListener('visibilitychange', flush);

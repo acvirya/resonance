@@ -310,6 +310,7 @@ pub fn run() {
             online::online_artist_tracks,
             online::online_radio,
             playback::resolve_stream,
+            playback::update_playback_task,
             playback::confirm_stream_provider,
             playback::prepare_stream,
             playback::cancel_prepared_stream,
