@@ -102,7 +102,18 @@ Registry mencatat transfer Sync, audit storage, transfer unduhan, ekstraksi meta
 | 3 | Radio untuk queue dan prebuffer | Menunggu pencarian dan mendahului pekerjaan otomatis |
 | 4 | Unduhan manual dan otomatis, metadata, deskripsi AI, subscription, radio Home dan audio analisis | Menunggu prioritas lebih tinggi dan jeda otomatis |
 
-`youtube_resolver/scheduler.rs` membatasi satu operasi logis di jalur umum. Urutan kedatangan berlaku dalam prioritas yang sama. Jeda lima detik setelah operasi otomatis berakhir, termasuk gagal, berlaku untuk pekerjaan otomatis berikutnya. Pencarian dan persiapan playback dapat berjalan selama jeda. Operasi logis dapat mencakup beberapa panggilan provider. Android mempertahankan slot JNI hingga panggilan native selesai meski pemanggilnya sudah timeout.
+Task Manager menampilkan slot jaringan pada pekerjaan aktif dan riwayat. Satu pekerjaan induk dapat memiliki beberapa tahap dengan ID induk yang sama. Setiap slot menerima satu operasi logis pada satu waktu.
+
+| Slot | Operasi |
+| --- | --- |
+| 1A Playback & Prebuffer | Resolusi sumber, probe, persiapan awal atau penuh, serta stream dan seek yang membutuhkan jaringan. |
+| 1B Explicit User Request | Explore, pencarian artis, daftar kanal, Load More dan radio yang diminta langsung. |
+| 2 YouTube Auto-Request | Download termasuk permintaan manual, deskripsi video untuk AI, metadata YouTube Music, radio otomatis, subscription news, artwork yang diambil backend, dan audio untuk analisis. |
+| 3 Others | OpenAI, OpenRouter, autentikasi, Google Drive, pemeriksaan dan unduhan pembaruan, serta paket MERT. |
+
+Slot 1A dan 1B dapat aktif bersamaan. Slot 2 menunggu keduanya bebas, reservasi playback selesai, dan cooldown YouTube 10-12 detik berakhir. Playback langsung dapat mendahului transfer otomatis yang masih berjalan. Download melepas slot di batas rentang yang tervalidasi. Operasi yang tidak dapat dijeda diselesaikan dahulu. Slot 3 independen dari YouTube. Metadata extraction melepas slot 2 sebelum menunggu slot 3. Android mempertahankan izin JNI hingga panggilan native berakhir meski pemanggil sudah timeout.
+
+Slot berlaku untuk operasi jaringan backend. File lokal, cache lengkap, bagian buffer yang sudah tersedia, gambar yang dimuat langsung oleh WebView dan halaman yang dibuka di browser eksternal berada di luar antrean. Satu operasi dapat mencakup beberapa request provider atau rentang audio. Decoder memakai slot 1A tanpa membuat entri riwayat baru untuk setiap rentang.
 
 Playback memeriksa unduhan, cache lengkap dan rentang prefix yang tersedia sebelum meminta akses jaringan. Seek yang dilayani buffer pemutar tidak membuat request baru. Izin proxy dilepas setelah header diterima agar lagu panjang tidak mengunci jalur playback. Resolusi playback masih dapat memakai dua provider secara bersamaan.
 

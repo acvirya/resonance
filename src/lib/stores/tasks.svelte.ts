@@ -3,7 +3,15 @@ import { listen } from '@tauri-apps/api/event';
 import { recordError } from '$lib/services/error-log';
 import { subscribeWithRetry } from '$lib/services/subscribe-with-retry';
 
+export const slotLabels = {
+  playback: '1A ? Playback & Prebuffer',
+  explicit: '1B ? Explicit User Request',
+  youtubeAutomatic: '2 ? YouTube Auto-Request',
+  others: '3 ? Others',
+} as const;
+
 export interface Task {
+  slot: keyof typeof slotLabels | null;
   parentId: number | null;
   lastWait: string | null;
   waitMs: number;
@@ -27,7 +35,9 @@ export class TaskStore {
   get revision() { return this.snapshot.revision; }
 
   get active(): readonly Task[] {
-    return this.snapshot.active;
+    const order = Object.keys(slotLabels);
+    const rank = (task: Task) => task.slot ? order.indexOf(task.slot) : order.length;
+    return this.snapshot.active.toSorted((a, b) => rank(a) - rank(b));
   }
 
   isRunning(kind: string) {

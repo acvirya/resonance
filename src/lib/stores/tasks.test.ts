@@ -62,6 +62,22 @@ it('reads the current snapshot once a failed subscription recovers', async () =>
   }
 });
 
+it('orders active requests by slot while keeping parent jobs separate', async () => {
+  vi.mocked(listen).mockResolvedValueOnce(vi.fn());
+  const active = [null, 'others', 'youtubeAutomatic', 'explicit', 'playback']
+    .map((slot, id) => ({ id, slot, state: 'running' }));
+  vi.mocked(invoke).mockResolvedValueOnce({ revision: 1, active });
+  const store = new TaskStore();
+  const stop = store.connect();
+  try {
+    await vi.waitFor(() => expect(store.revision).toBe(1));
+    expect(store.active.map(task => task.id)).toEqual([4, 3, 2, 1, 0]);
+    expect(active[0].slot).toBeNull();
+  } finally {
+    stop();
+  }
+});
+
 it('shows a paused transfer until the same task resumes', async () => {
   vi.mocked(listen).mockResolvedValueOnce(vi.fn());
   const task = { id: 1, kind: 'youtube.download', state: 'waiting', reason: 'higher_priority' };

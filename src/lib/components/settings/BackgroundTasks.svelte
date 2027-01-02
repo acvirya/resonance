@@ -1,7 +1,7 @@
 
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { tasks, type Task } from '$lib/stores/tasks.svelte';
+  import { slotLabels, tasks, type Task } from '$lib/stores/tasks.svelte';
   import SettingsSection from './SettingsSection.svelte';
 
   let history = $state.raw<Task[]>([]);
@@ -50,6 +50,7 @@
             </span>
           </div>
           <div class="flex flex-wrap gap-x-3 text-zinc-400">
+            {#if task.slot}<span class="text-emerald-300">{slotLabels[task.slot]}</span>{/if}
             <span>{new Date(task.startedAt).toLocaleTimeString()}</span>
             {#if task.parentId}<span>Parent #{task.parentId}</span>{/if}
             <span>{task.elapsedMs} ms elapsed</span>
