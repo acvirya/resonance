@@ -95,23 +95,18 @@ Backend menyimpan pekerjaan aktif di `src-tauri/src/tasks.rs`. UI membaca `task_
 
 Registry mencatat transfer Sync, audit storage, transfer unduhan, ekstraksi metadata AI, pemeriksaan channel, ekstraksi dan benchmark karakteristik audio, instalasi MERT serta pemeriksaan pembaruan. Operasi YouTube punya entri tersendiri. Status transfer Sync berasal dari registry. Download History memakai alasan `higher_priority` untuk menunjukkan jeda sementara.
 
-| Prioritas | Pekerjaan | Aturan |
-| --- | --- | --- |
-| 1 | Resolusi playback, pembukaan stream dan seek yang perlu jaringan | Satu jalur khusus, terpisah dari antrean umum |
-| 2 | Pencarian trek, artist dan isi channel | Didahulukan di antrean umum |
-| 3 | Radio untuk queue dan prebuffer | Menunggu pencarian dan mendahului pekerjaan otomatis |
-| 4 | Unduhan manual dan otomatis, metadata, deskripsi AI, subscription, radio Home dan audio analisis | Menunggu prioritas lebih tinggi dan jeda otomatis |
+Task Manager menampilkan subgrup pekerjaan aktif dan riwayat. Setiap tahap menyimpan ID pekerjaan induknya.
 
-Task Manager menampilkan slot jaringan pada pekerjaan aktif dan riwayat. Satu pekerjaan induk dapat memiliki beberapa tahap dengan ID induk yang sama. Setiap slot menerima satu operasi logis pada satu waktu.
-
-| Slot | Operasi |
+| Subgrup | Operasi |
 | --- | --- |
 | 1A Playback & Prebuffer | Resolusi sumber, probe, persiapan awal atau penuh, serta stream dan seek yang membutuhkan jaringan. |
 | 1B Explicit User Request | Explore, pencarian artis, daftar kanal, Load More dan radio yang diminta langsung. |
 | 2 YouTube Auto-Request | Download termasuk permintaan manual, deskripsi video untuk AI, metadata YouTube Music, radio otomatis, subscription news, artwork yang diambil backend, dan audio untuk analisis. |
 | 3 Others | OpenAI, OpenRouter, autentikasi, Google Drive, pemeriksaan dan unduhan pembaruan, serta paket MERT. |
 
-Slot 1A dan 1B dapat aktif bersamaan. Slot 2 menunggu keduanya bebas, reservasi playback selesai, dan cooldown YouTube 10-12 detik berakhir. Playback langsung dapat mendahului transfer otomatis yang masih berjalan. Download melepas slot di batas rentang yang tervalidasi. Operasi yang tidak dapat dijeda diselesaikan dahulu. Slot 3 independen dari YouTube. Metadata extraction melepas slot 2 sebelum menunggu slot 3. Android mempertahankan izin JNI hingga panggilan native berakhir meski pemanggil sudah timeout.
+YouTube memakai satu slot bersama. Hanya satu operasi 1A dan satu operasi 1B yang boleh berbagi slot. Subgrup 2 membutuhkan slot kosong, tanpa reservasi playback atau cooldown aktif (10?12 detik). Jika pekerjaan otomatis sudah berjalan, 1A dan 1B menunggu sampai respons selesai atau download menyerahkan slot di batas rentang yang tervalidasi. Android mempertahankan izin JNI hingga panggilan native berakhir meski pemanggil sudah timeout.
+
+Slot 3 independen dari YouTube. Ekstraksi metadata melepas slot YouTube sebelum menunggu slot 3.
 
 Slot berlaku untuk operasi jaringan backend. File lokal, cache lengkap, bagian buffer yang sudah tersedia, gambar yang dimuat langsung oleh WebView dan halaman yang dibuka di browser eksternal berada di luar antrean. Satu operasi dapat mencakup beberapa request provider atau rentang audio. Decoder memakai slot 1A tanpa membuat entri riwayat baru untuk setiap rentang.
 

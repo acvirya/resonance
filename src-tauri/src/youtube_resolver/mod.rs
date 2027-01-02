@@ -187,7 +187,7 @@ impl YoutubeResolver {
     ) -> Result<String, String> {
         #[cfg(target_os = "android")]
         if program == self.tools.yt_dlp {
-            return android::yt_dlp(args, false).await;
+            return android::yt_dlp(args, operation).await;
         }
         if cfg!(target_os = "android") {
             return Err("This desktop tool is not bundled on Android".into());
@@ -288,7 +288,8 @@ impl YoutubeResolver {
                 Provider::YtDlp => self.resolve_primary(id, operation).await?,
                 Provider::Newpipe => {
                     #[cfg(target_os = "android")]
-                    let output = if matches!(operation, Operation::Playback | Operation::Prebuffer) {
+                    let output = if matches!(operation, Operation::Playback | Operation::Prebuffer)
+                    {
                         android::resolve_playback(id).await?
                     } else {
                         self.bridge("resolve", &[id]).await?
@@ -363,7 +364,7 @@ impl YoutubeResolver {
         ]));
         #[cfg(target_os = "android")]
         if matches!(operation, Operation::Playback | Operation::Prebuffer) {
-            return parse_stream(&android::yt_dlp(&args, true).await?);
+            return parse_stream(&android::yt_dlp(&args, Some(operation)).await?);
         }
         parse_stream(&self.yt_dlp(operation, &args).await?)
     }

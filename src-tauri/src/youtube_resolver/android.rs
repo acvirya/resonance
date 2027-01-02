@@ -1,3 +1,5 @@
+use super::policy::Operation;
+use crate::tasks::Slot;
 use jni::{
     Env, JavaVM, jni_sig, jni_str,
     objects::{JClass, JString, JValue},
@@ -12,9 +14,13 @@ static BACKGROUND: Semaphore = Semaphore::const_new(1);
 static PLAYBACK: Semaphore = Semaphore::const_new(1);
 
 // A timed-out JNI call can still be running on the blocking pool.
-pub(super) async fn wait_until_idle(playback: bool) {
-    let lane = if playback { &PLAYBACK } else { &BACKGROUND };
-    drop(lane.acquire().await);
+pub(super) async fn wait_until_idle(group: Slot) {
+    if group != Slot::Explicit {
+        drop(PLAYBACK.acquire().await);
+    }
+    if group != Slot::Playback {
+        drop(BACKGROUND.acquire().await);
+    }
 }
 
 pub(crate) fn init(env: &mut Env<'_>, extractor: JClass<'_>) -> jni::errors::Result<()> {
@@ -32,21 +38,36 @@ enum Response {
 }
 
 pub(super) async fn run(operation: &str, arguments: &[&str]) -> Result<String, String> {
-    run_on(&BACKGROUND, operation, arguments).await
+    let automatic = !matches!(
+        operation,
+        "search" | "search-artists" | "channel-videos" | "version"
+    );
+    run_on(&BACKGROUND, automatic, operation, arguments).await
 }
 
-pub(super) async fn yt_dlp(args: &[String], playback: bool) -> Result<String, String> {
+pub(super) async fn yt_dlp(
+    args: &[String],
+    operation: Option<Operation>,
+) -> Result<String, String> {
+    let playback = matches!(operation, Some(Operation::Playback | Operation::Prebuffer));
+    let automatic = matches!(
+        operation,
+        Some(
+            Operation::Download | Operation::Analysis | Operation::VideoText | Operation::Metadata
+        )
+    );
     let lane = if playback { &PLAYBACK } else { &BACKGROUND };
     let arguments = args.iter().map(String::as_str).collect::<Vec<_>>();
-    run_on(lane, "yt-dlp", &arguments).await
+    run_on(lane, automatic, "yt-dlp", &arguments).await
 }
 
 pub(super) async fn resolve_playback(id: &str) -> Result<String, String> {
-    run_on(&PLAYBACK, "resolve", &[id]).await
+    run_on(&PLAYBACK, false, "resolve", &[id]).await
 }
 
 async fn run_on(
     workers: &'static Semaphore,
+    automatic: bool,
     operation: &str,
     arguments: &[&str],
 ) -> Result<String, String> {
@@ -54,7 +75,19 @@ async fn run_on(
     let operation = operation.to_owned();
     tokio::time::timeout(super::bridge_timeout(&operation), async move {
         let permit = workers.acquire().await.map_err(|error| error.to_string())?;
+        // A detached automatic call must keep both foreground lanes occupied.
+        let playback = if automatic {
+            Some(
+                PLAYBACK
+                    .acquire()
+                    .await
+                    .map_err(|error| error.to_string())?,
+            )
+        } else {
+            None
+        };
         tokio::task::spawn_blocking(move || {
+            let _playback = playback;
             let _permit = permit;
             call_java(&operation, &input)
         })
