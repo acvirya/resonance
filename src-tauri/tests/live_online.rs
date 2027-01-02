@@ -203,7 +203,7 @@ async fn caches_a_complete_live_stream_and_serves_it_after_cache_restart() {
     let cache = Catalogue::new(directory.path()).unwrap().audio_cache();
     let proxy = StreamProxy::start().unwrap();
     let url = proxy
-        .register_caching(stream, id.clone(), cache.clone())
+        .register_caching(stream, id.clone(), cache.clone(), false)
         .unwrap();
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
