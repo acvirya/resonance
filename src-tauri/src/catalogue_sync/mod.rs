@@ -432,6 +432,8 @@ pub(crate) async fn catalogue_sync_run(
         sync.cancel.lock().map_err(err)?.take();
         if let Some(task) = task {
             match &result {
+                Some(Err(error)) if automatic == Some(true) && crate::network::is_transport(error) =>
+                    task.status("ended", Some("connection")),
                 Some(result) => task.result(result.is_ok()),
                 None => task.status("cancelled", None),
             }
@@ -470,7 +472,18 @@ pub(crate) async fn catalogue_sync_run(
                         })
                         .await?;
                 }
-                sync.set_error(Some(error));
+                if automatic == Some(true) && crate::network::is_transport(&error) {
+                    catalogue.run(move |cat| {
+                        cat.connect()?.execute(
+                            "DELETE FROM sync_schedule WHERE account=?1",
+                            [account],
+                        ).map_err(err)?;
+                        Ok(())
+                    }).await?;
+                    sync.set_error(Some("Waiting for connection".into()));
+                } else {
+                    sync.set_error(Some(error));
+                }
             } else {
                 sync.set_error(None);
             }

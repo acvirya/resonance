@@ -97,8 +97,16 @@ class CatalogueSync {
     };
     let listening = false;
     let initial: ReturnType<typeof setTimeout> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const wake = () => {
-      if (automatic && listening && !disposed) void this.run().catch(report);
+      if (!automatic || !listening || disposed || !navigator.onLine) return;
+      clearTimeout(retry);
+      void this.run().then(() => {
+        clearTimeout(retry);
+        if (!disposed && navigator.onLine && this.status?.error === 'Waiting for connection') {
+          retry = setTimeout(wake, 30_000);
+        }
+      }).catch(report);
     };
     const stop = subscribeWithRetry(() => listen('catalogue-sync-updated', onUpdate), {
       onError: report,
@@ -119,6 +127,7 @@ class CatalogueSync {
     return () => {
       disposed = true;
       clearTimeout(initial);
+      clearTimeout(retry);
       clearInterval(timer);
       window.removeEventListener('online', online);
       window.removeEventListener('focus', wake);

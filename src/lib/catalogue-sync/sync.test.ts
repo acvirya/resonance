@@ -107,3 +107,24 @@ it('reads current status after a concurrent run returns a busy snapshot', async 
   await Promise.all([running, refresh]);
   expect(catalogueSync.status).toMatchObject({ enabled: false, busy: false });
 });
+
+it('retries an automatic connection failure once the network is available', async () => {
+  catalogueSync.status = undefined;
+  vi.useFakeTimers();
+  vi.mocked(listen).mockResolvedValueOnce(vi.fn());
+  vi.mocked(invoke).mockReset()
+    .mockResolvedValueOnce({ enabled: true, busy: false, error: 'Waiting for connection' })
+    .mockResolvedValueOnce({ enabled: true, busy: false });
+  const disconnect = catalogueSync.connect();
+  try {
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(invoke).toHaveBeenCalledOnce();
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith('catalogue_sync_run', { automatic: true });
+  } finally {
+    disconnect();
+    vi.useRealTimers();
+  }
+});
