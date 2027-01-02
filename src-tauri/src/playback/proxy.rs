@@ -138,7 +138,7 @@ impl StreamProxy {
         });
         Ok(proxy)
     }
-    // Speculative decoder requests use the background slot until playback claims the source.
+    // Speculative decoder requests share the playback slot and can be cancelled before admission.
     async fn send_request(
         &self,
         request: reqwest::RequestBuilder,
@@ -692,6 +692,8 @@ impl Continuation {
                 Err(error) => return Err(std::io::Error::other(error)),
                 Ok(None) => return Err(std::io::Error::other("Incomplete audio continuation")),
             }
+            // Do not hold the playback slot while waiting for a speculative source to be claimed.
+            drop(response);
             // Reopen only after promotion, at the first byte not yet delivered.
             if let Some(mut limit) = self.target.preload.take() {
                 limit.wait_for_playback().await?;

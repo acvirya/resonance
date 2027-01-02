@@ -288,7 +288,7 @@ impl YoutubeResolver {
                 Provider::YtDlp => self.resolve_primary(id, operation).await?,
                 Provider::Newpipe => {
                     #[cfg(target_os = "android")]
-                    let output = if operation == Operation::Playback {
+                    let output = if matches!(operation, Operation::Playback | Operation::Prebuffer) {
                         android::resolve_playback(id).await?
                     } else {
                         self.bridge("resolve", &[id]).await?
@@ -362,7 +362,7 @@ impl YoutubeResolver {
             &url,
         ]));
         #[cfg(target_os = "android")]
-        if operation == Operation::Playback {
+        if matches!(operation, Operation::Playback | Operation::Prebuffer) {
             return parse_stream(&android::yt_dlp(&args, true).await?);
         }
         parse_stream(&self.yt_dlp(operation, &args).await?)
