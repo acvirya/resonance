@@ -633,6 +633,29 @@ fn immutable_assets_are_deduplicated_case_safe_and_deleted_with_sidecars() {
     );
 }
 #[test]
+fn library_substrings_are_literal_and_respect_scope_and_pagination() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let mut song = track("00000000001", "SUPERNOVA");
+    song.artist = Some("?lan".into());
+    song.music_metadata = true;
+    song.album = Some("100%_Live".into());
+    db.remember(song, "favorite").unwrap();
+    db.remember(track("00000000002", "Nova"), "add").unwrap();
+    let search = |term: &str, scope: &str| db.query(Query {
+        scope: Some(scope.into()),
+        search: Some(term.into()),
+        limit: Some(1),
+        ..Default::default()
+    }).unwrap().total;
+    assert_eq!(search(" nova ", "library"), 2);
+    assert_eq!(search("nova", "favorites"), 1);
+    assert_eq!(search("?L", "favorites"), 1);
+    assert_eq!(search("%_", "library"), 1);
+    assert_eq!(search("n_va", "library"), 0);
+}
+
+#[test]
 fn migration_is_idempotent_and_queries_are_bounded_and_indexed() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();

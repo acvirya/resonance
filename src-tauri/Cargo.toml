@@ -38,7 +38,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "s
 httpdate = "1"
 axum = "0.8"
 uuid = { version = "1", features = ["v4"] }
-rusqlite = { version = "0.38", features = ["bundled"] }
+rusqlite = { version = "0.38", features = ["bundled", "functions"] }
 sha2 = "0.10"
 fs2 = "0.4"
 zeroize = "1"

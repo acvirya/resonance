@@ -861,13 +861,22 @@ impl Catalogue {
         } else {
             scope
         };
-        let fts = search_terms(q.search.as_deref().unwrap_or_default());
-        let condition = if fts.is_empty() {
+        let needle = q
+            .search
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(500)
+            .collect::<String>()
+            .to_lowercase();
+        let condition = if needle.is_empty() {
             scope
         } else {
-            bindings.push(fts);
+            bindings.push(needle);
             format!(
-                "{scope} AND tracks.rowid IN (SELECT rowid FROM search WHERE search MATCH ?{})",
+                "{scope} AND tracks.rowid IN (SELECT rowid FROM search
+                 WHERE catalogue_contains(?{}, title, artist, album))",
                 bindings.len()
             )
         };
@@ -897,6 +906,35 @@ impl Catalogue {
         let limit = q.limit.unwrap_or(200).clamp(1, 200);
         // Keep the count, page and asset flags on the same WAL snapshot.
         let mut connection = self.connect()?;
+        if q.search
+            .as_ref()
+            .is_some_and(|value| !value.trim().is_empty())
+        {
+            // SQLite lower() only folds ASCII. Search the indexed text, including aliases,
+            // without interpreting punctuation as FTS syntax or LIKE wildcards.
+            connection
+                .create_scalar_function(
+                    "catalogue_contains",
+                    4,
+                    rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                    |ctx| {
+                        let needle = ctx.get_raw(0).as_str().unwrap_or_default();
+                        Ok((1..=3).any(|index| {
+                            ctx.get_raw(index).as_str().is_ok_and(|value| {
+                                if value.is_ascii() && needle.is_ascii() {
+                                    value
+                                        .as_bytes()
+                                        .windows(needle.len())
+                                        .any(|part| part.eq_ignore_ascii_case(needle.as_bytes()))
+                                } else {
+                                    value.to_lowercase().contains(needle)
+                                }
+                            })
+                        }))
+                    },
+                )
+                .map_err(err)?;
+        }
         let db = connection.transaction().map_err(err)?;
         let total = db
             .query_row(
