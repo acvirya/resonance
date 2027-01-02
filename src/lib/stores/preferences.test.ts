@@ -7,19 +7,17 @@ beforeEach(() => {
   localStorage.clear();
   undo.entries = [];
 });
-it('persists prebuffer mode and bounds and rejects invalid ranges', () => {
+it('enables full prebuffering by default, migrates old settings and remembers opt-out', () => {
   const store = new PreferencesStore();
   store.restore();
-  expect(store.value.prebuffer).toEqual({ mode: 'range', minKiB: 256, maxKiB: 1024 });
-  const prebuffer = { mode: 'full', minKiB: 128, maxKiB: 512 } as const;
-  store.update({ prebuffer });
+  expect(store.value.prebuffer).toBe(true);
+  localStorage.setItem('preferences-v2', JSON.stringify({ prebuffer: { mode: 'range', minKiB: 256, maxKiB: 1024 } }));
+  store.restore();
+  expect(store.value.prebuffer).toBe(true);
+  store.update({ prebuffer: false });
   const restored = new PreferencesStore();
   restored.restore();
-  expect(restored.value.prebuffer).toEqual(prebuffer);
-  for (const minKiB of [0, 128.5, 513, NaN]) {
-    expect(() => restored.update({ prebuffer: { ...prebuffer, minKiB } })).toThrow();
-  }
-  expect(() => restored.update({ prebuffer: { ...prebuffer, maxKiB: 4097 } })).toThrow();
+  expect(restored.value.prebuffer).toBe(false);
 });
 
 it('persists sorting, close behavior and optional bounded cache', async () => {

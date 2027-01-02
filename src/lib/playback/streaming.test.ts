@@ -73,14 +73,27 @@ afterEach(() => {
   player.dispose();
 });
 
-it('reserves the prebuffer and handoff windows, including the overlap', () => {
-  expect(reservationSeconds('range', 51, 20, true)).toBe(0);
-  expect(reservationSeconds('range', 50, 20, true)).toBe(30);
-  expect(reservationSeconds('range', 31, 20, true)).toBe(30);
-  expect(reservationSeconds('range', 30, 20, true)).toBe(30);
-  expect(reservationSeconds('range', 0, 20, true)).toBe(0);
-  expect(reservationSeconds('full', 300, 20, false)).toBe(30);
-  expect(reservationSeconds('full', 300, 20, true)).toBe(0);
+it('reserves until full preparation completes and again for the final 30 seconds', () => {
+  expect(reservationSeconds(true, 180, 'idle')).toBe(30);
+  expect(reservationSeconds(true, 180, 'pending')).toBe(30);
+  for (const status of ['ready', 'failed'] as const) {
+    expect(reservationSeconds(true, 31, status)).toBe(0);
+    expect(reservationSeconds(true, 30, status)).toBe(30);
+  }
+  expect(reservationSeconds(false, 31, 'idle')).toBe(0);
+  expect(reservationSeconds(false, 30, 'idle')).toBe(30);
+});
+
+it('releases the initial reservation on failure and does not repeat the same preparation', async () => {
+  const store = new PlayerStore();
+  vi.mocked(invoke).mockRejectedValueOnce(new Error('Video is private')).mockResolvedValue(undefined);
+  store.prepareNext(track);
+  expect(store.preparationStatus).toBe('pending');
+  await vi.waitFor(() => expect(store.preparationStatus).toBe('failed'));
+  store.prepareNext(track);
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'prepare_stream')).toHaveLength(1);
+  store.cancelPreparation();
+  expect(store.preparationStatus).toBe('idle');
 });
 
 it('reports completion once when a terminal pause arrives before the ended event', async () => {
@@ -296,40 +309,6 @@ it('accepts a verified cache file even when the decoder has only a partial range
   store.dispose();
 });
 
-it('adapts the next window to the last three network decoders and expires after twice its lead', async () => {
-  vi.useFakeTimers();
-  const store = new PlayerStore();
-  let provider: string | null = 'yt-dlp';
-  vi.mocked(invoke).mockImplementation(async () => ({ url: '/audio', provider }));
-  expect(store.prebufferLead).toBe(20);
-  for (const seconds of [10, 30, 35, 40]) {
-    await store.pause();
-    store.prepareNext(track);
-    await vi.advanceTimersByTimeAsync(seconds * 1000);
-    AudioFixture.instances.at(-1)!.oncanplay?.();
-    await store.loadTrack(track);
-  }
-  expect(store.prebufferLead).toBe(45);
-  provider = null;
-  await store.pause();
-  store.prepareNext(track);
-  await vi.advanceTimersByTimeAsync(100);
-  AudioFixture.instances.at(-1)!.oncanplay?.();
-  await store.loadTrack(track);
-  expect(store.prebufferLead).toBe(45);
-  await store.pause();
-  store.prepareNext(track);
-  await vi.advanceTimersByTimeAsync(89_999);
-  const pending = AudioFixture.instances.at(-1)!;
-  expect(pending.src).toBe('/audio');
-  await vi.advanceTimersByTimeAsync(1);
-  expect(pending.src).toBe('');
-  pending.oncanplay?.();
-  await store.loadTrack(track);
-  expect(store.prebufferLead).toBe(45);
-  store.dispose();
-});
-
 it('keeps an in-flight preparation through the handoff instead of resolving again after two seconds', async () => {
   vi.useFakeTimers();
   const store = new PlayerStore();
@@ -350,7 +329,7 @@ it('retains a full prebuffer until playback and releases its URL when unloaded',
   const store = new PlayerStore();
   const url = '/full';
   vi.mocked(invoke).mockResolvedValue({ url, provider: 'yt-dlp', full: true });
-  store.prepareNext(track, { mode: 'full', minKiB: 256, maxKiB: 1024 });
+  store.prepareNext(track);
   await vi.advanceTimersByTimeAsync(7 * 3600 * 1000);
   expect(invoke).not.toHaveBeenCalledWith('cancel_prepared_stream', expect.anything());
   expect(await store.loadTrack(track)).toBe(true);
@@ -625,7 +604,7 @@ it('retries a failed prebuffer with a fresh ID and stops when the queue changes'
   vi.useFakeTimers();
   vi.mocked(invoke).mockRejectedValue(new Error('Network disconnected'));
   try {
-    store.prepareNext(track, { mode: 'full', minKiB: 256, maxKiB: 1024 });
+    store.prepareNext(track);
     await vi.advanceTimersByTimeAsync(30_000);
     const requests = vi.mocked(invoke).mock.calls.filter(([name]) => name === 'prepare_stream');
     expect(requests).toHaveLength(2);

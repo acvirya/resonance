@@ -1,45 +1,63 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
-test('Full track starts after cooldown outside the dynamic window and keeps the selected bounds', async ({ page }) => {
+test('Full prebuffer starts after cooldown and releases the initial reservation', async ({ page }) => {
   await installTauriFixture(page, {
-    platform: 'android',
     trackCount: 2,
     playbackDurations: { '00000000000': 60, '00000000001': 60 },
   });
   await page.goto('/settings');
   await page.getByRole('link', { name: 'General' }).click();
-  const mode = page.getByRole('button', { name: 'Prebuffer size' });
-  const min = page.getByLabel('Minimum (KiB)');
-  const max = page.getByLabel('Maximum (KiB)');
-  await expect(min).toHaveValue('256');
-  await expect(max).toHaveValue('1024');
-  await min.fill('128');
-  await max.fill('512');
-  await mode.click();
-  await page.getByRole('option', { name: 'Full track' }).click();
-  await expect(min).toHaveCount(0);
+  const mode = page.getByRole('switch', { name: 'Prebuffer' });
+  await expect(mode).toBeChecked();
   await page.goto('/collections');
   await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
   await page.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
   const requests = () => page.evaluate(() =>
-    (window as any).__calls.filter((call: any) => call.command === 'prepare_stream').map((call: any) => call.args.bufferSize),
+    (window as any).__calls.filter((call: any) => call.command === 'prepare_stream').map((call: any) => call.args.youtubeId),
   );
   expect(await requests()).toEqual([]);
   const reservations = () => page.evaluate(() =>
     (window as any).__calls.filter((call: any) => call.command === 'reserve_youtube_stream').map((call: any) => call.args.seconds),
   );
   await expect.poll(reservations).toContain(30);
-  await expect.poll(requests, { timeout: 16000 }).toEqual([{ mode: 'full', minKiB: 128, maxKiB: 512 }]);
+  await expect.poll(requests, { timeout: 16000 }).toEqual(['00000000001']);
   await expect.poll(async () => (await reservations()).at(-1)).toBe(0);
+  const seek = page.locator('footer input[type="range"]').first();
+  await seek.fill('35');
+  await seek.dispatchEvent('change');
+  await expect.poll(async () => (await reservations()).at(-1)).toBe(30);
+  expect(await requests()).toEqual(['00000000001']);
   await page.goto('/settings');
   await page.getByRole('link', { name: 'General' }).click();
-  await expect(mode).toHaveText('Full track');
   await mode.click();
-  await page.getByRole('option', { name: 'Range', exact: true }).click();
-  await expect(min).toHaveValue('128');
-  await expect(max).toHaveValue('512');
+  await expect(mode).not.toBeChecked();
+});
+
+test('disabled prebuffer reserves only near the end and never prepares a source', async ({ page }) => {
+  await installTauriFixture(page, {
+    trackCount: 2,
+    playbackDurations: { '00000000000': 60, '00000000001': 60 },
+  });
+  await page.goto('/settings');
+  await page.getByRole('link', { name: 'General' }).click();
+  await page.getByRole('switch', { name: 'Prebuffer' }).click();
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
+  const calls = () => page.evaluate(() => (window as any).__calls.filter((call: any) =>
+    call.command === 'prepare_stream' || call.command === 'reserve_youtube_stream' && call.args.seconds > 0
+  ).map((call: any) => call.command));
+  expect(await calls()).toEqual([]);
+  const seek = page.locator('footer input[type="range"]').first();
+  await seek.fill('35');
+  await seek.dispatchEvent('change');
+  await expect.poll(calls).toEqual(['reserve_youtube_stream']);
+  await page.locator('footer').getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.locator('footer')).toContainText('Song 00001');
+  expect(await calls()).not.toContain('prepare_stream');
 });
 
 test('does not prepare the current source again in repeat one', async ({ page }) => {

@@ -32,31 +32,43 @@ export function connectPlaybackPreparation(): () => void {
       identity;
       untrack(() => player.cancelPreparation());
     });
+    // Carry a reservation across the queue handoff until the new audio is complete.
+    let heldFor: string | undefined;
     const reservation = $derived.by(() => {
       identity;
+      if (!connectivity.online) return '';
       const current = queue.currentTrack;
-      if (!current || !player.isPlaying || player.isFinished || !connectivity.online || queue.isNavigating) return '';
-      const remaining = (player.duration || current.duration || 0) - player.currentTime;
-      const seconds = reservationSeconds(preferences.value.prebuffer.mode, remaining, player.prebufferLead, player.canPrebuffer);
-      if (!seconds) return '';
+      if (queue.isNavigating || player.isLoading) return heldFor ? 'handoff' : '';
+      if (!current || !player.isPlaying || player.isFinished) return '';
+      if (heldFor === current.youtubeId && !player.complete) return 'handoff';
       const next = queue.peekNext();
       if (!next?.youtubeId || player.isLoaded(next) || library.snapshot(next).downloaded) return '';
-      return next.youtubeId + ':' + seconds;
+      const remaining = (player.duration || current.duration || 0) - player.currentTime;
+      const status = player.preparationStatus;
+      if (!reservationSeconds(preferences.value.prebuffer, remaining, status)) return '';
+      // A successful preparation is now local, but still needs the final window.
+      return status === 'ready' || status === 'pending' ? 'hold:' + next.youtubeId : 'check:' + next.youtubeId;
     });
     $effect(() => {
-      if (!reservation) return;
-      const [id, seconds] = reservation.split(':');
+      if (!reservation) {
+        heldFor = undefined;
+        return;
+      }
+      const [action, id] = reservation.split(':');
       let cancelled = false;
       let renewal: ReturnType<typeof setInterval> | undefined;
       const hold = () => {
         if (cancelled) return;
-        reserve(Number(seconds));
-        // Renew the bounded lease while waiting for the current transfer or cooldown.
-        renewal = setInterval(() => reserve(Number(seconds)), 15_000);
+        if (id) heldFor = id;
+        reserve(30);
+        renewal = setInterval(() => reserve(30), 15_000);
       };
-      void lookupAvailableAudio([id]).then((available) => {
-        if (!available.has(id)) hold();
-      }, hold);
+      if (action === 'check') {
+        heldFor = undefined;
+        void lookupAvailableAudio([id]).then((available) => {
+          if (!available.has(id)) hold();
+        }, hold);
+      } else hold();
       return () => {
         cancelled = true;
         clearInterval(renewal);
@@ -69,35 +81,26 @@ export function connectPlaybackPreparation(): () => void {
       const current = queue.currentTrack;
       const duration = player.duration || current?.duration || 0;
       const remaining = duration - player.currentTime;
-      const atEnd = current && duration > 0 && remaining <= 0 && player.isPlaying;
-      const size = preferences.value.prebuffer;
-      const inWindow = current && (size.mode === 'full' || (remaining > 0 && remaining <= player.prebufferLead));
+      const enabled = preferences.value.prebuffer;
       const ready = player.canPrebuffer;
       const active = player.isPlaying && !player.isLoading && !player.isBuffering;
-      const buffering = player.isBuffering;
       const online = connectivity.online;
       const navigating = queue.isNavigating;
       const finished = player.isFinished;
       untrack(() => {
         if (navigating || finished) return;
-        // WebView2 reports the final timeupdate before pause/ended. Keep the
-        // existing decoder for the handoff, without starting a new preload.
-        if (atEnd && online) return;
-        // Pausing a track must not discard a full transfer or trigger another one.
-        if (size.mode === 'full' && current && online && !active) return;
-        if (buffering && inWindow && online) return;
-        if (!inWindow || !active || !online) {
-          player.cancelPreparation();
-          return;
-        }
-        if (!ready) {
-          if (current.youtubeId) player.checkPrebufferSource(current.youtubeId);
-          return;
-        }
+        if (!current || !active || !online) return;
         if (queue.repeatMode === 'off') queue.radio.prepareLocal(current, false);
+        if (remaining <= 0) return;
+        if (!enabled || !ready) {
+          if (current.youtubeId && (enabled || heldFor === current.youtubeId)) {
+            player.checkPrebufferSource(current.youtubeId);
+          }
+          return;
+        }
         const next = queue.peekNext();
         // Repeat and duplicate occurrences can point to the audio already in the decoder.
-        if (next && !player.isLoaded(next) && !library.snapshot(next).downloaded) player.prepareNext(next, size);
+        if (next && !player.isLoaded(next) && !library.snapshot(next).downloaded) player.prepareNext(next);
         else player.cancelPreparation();
       });
     });

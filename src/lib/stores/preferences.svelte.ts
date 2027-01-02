@@ -5,10 +5,9 @@ import { normalizeTitleLanguage, trackTitle } from '$lib/services/track-titles';
 import type { Track } from '$lib/types/music';
 import type { AutomaticDownloadMode } from '$lib/downloads/automatic-download';
 import { undo } from './undo.svelte';
-import { defaultPrebuffer, isPrebuffer, type Prebuffer } from '$lib/playback/prebuffer';
 
 interface Preferences {
-  prebuffer: Prebuffer;
+  prebuffer: boolean;
   downloadedSortField: SortField;
   downloadedSortOrder: SortOrder;
   favoriteSortField: SortField;
@@ -25,7 +24,7 @@ interface Preferences {
 }
 const preferencesKey = 'preferences-v2';
 const defaults: Preferences = {
-  prebuffer: defaultPrebuffer,
+  prebuffer: true,
   downloadedSortField: 'added',
   downloadedSortOrder: 'desc',
   favoriteSortField: 'added',
@@ -120,7 +119,7 @@ export class PreferencesStore {
       ),
       ...(saved.sortOrder === 'asc' ? { sortOrder: 'asc' as const } : {}),
       ...(typeof saved.cacheEnabled === 'boolean' ? { cacheEnabled: saved.cacheEnabled } : {}),
-      ...(isPrebuffer(saved.prebuffer) ? { prebuffer: saved.prebuffer } : {}),
+      prebuffer: saved.prebuffer !== false,
       ...(saved.closeBehavior === 'quit' ? { closeBehavior: 'quit' as const } : {}),
       ...(saved.automaticDownload === 'favorites' || saved.automaticDownload === 'collections'
         ? { automaticDownload: saved.automaticDownload }
@@ -146,8 +145,8 @@ export class PreferencesStore {
   }
 
   update(changes: Partial<Omit<Preferences, 'automaticDownload'>>): void {
-    if (changes.prebuffer !== undefined && !isPrebuffer(changes.prebuffer))
-      throw new Error('Invalid prebuffer size.');
+    if (changes.prebuffer !== undefined && typeof changes.prebuffer !== 'boolean')
+      throw new Error('Invalid prebuffer setting.');
     if (
       changes.cacheGB !== undefined &&
       (!Number.isFinite(changes.cacheGB) || changes.cacheGB < 0 || changes.cacheGB > 1024)
