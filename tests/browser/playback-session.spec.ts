@@ -39,7 +39,7 @@ for (const repeat of ['queue', 'one'] as const) {
     });
     const nextIndex = repeat === 'one' ? 1 : 0;
     await expect.poll(async () => (await resolved()).slice(before)).toEqual([
-      { youtubeId: ids[nextIndex], offlineOnly: true },
+      { youtubeId: ids[nextIndex], offlineOnly: true, automatic: true },
     ]);
     await expect(footer.getByRole('heading', { name: new RegExp(`Song 0000${nextIndex}`) })).toBeVisible();
     await expect(pause).toBeVisible();

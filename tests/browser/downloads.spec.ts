@@ -51,6 +51,7 @@ test('transient source failures wait and recover on the same durable download jo
     downloadFailures: 1,
     downloadFailureMessage: 'Connection timed out',
   });
+  await page.clock.install();
   await page.goto('/collections');
   await page.getByLabel('Actions for YouTube Fixture', { exact: true }).click();
   await page.getByRole('menuitem', { name: 'Download YouTube Fixture', exact: true }).click();
@@ -59,6 +60,7 @@ test('transient source failures wait and recover on the same durable download jo
   await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText(
     'Waiting for connection',
   );
+  await page.clock.fastForward(2000);
   await expect(page.getByRole('list', { name: 'Download jobs' })).toContainText('completed', {
     timeout: 10_000,
   });

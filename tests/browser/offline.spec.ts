@@ -122,7 +122,7 @@ test('Downloaded replaces the Collections offline filter and queue skips unavail
           .map((call: any) => call.args.ids.length),
       ),
     )
-    .toEqual([2]);
+    .toEqual([1, 2]);
   expect(
     await page.evaluate(
       () =>

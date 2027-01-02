@@ -145,7 +145,8 @@ test('opens Artists directly and keeps the search and catalogue within a 320px v
   await page.goBack();
   await expect(channel).toBeVisible();
   await channel.click();
-  await expect(page.getByText('No tracks found', { exact: true })).toBeVisible();
+  await expect(page.getByText('No matches yet', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible();
   expect(await overflow()).toBe(0);
   await page.goBack();
   await expect(channel).toBeVisible();
