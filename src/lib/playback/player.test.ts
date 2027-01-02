@@ -262,3 +262,26 @@ it('does not resolve a private video again after prebuffering', async () => {
     store.dispose();
   }
 });
+
+it('resumes automatic resolution on reconnect without spending its provider retry', async () => {
+  const store = new PlayerStore();
+  const disconnect = connectivity.connect();
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockReset()
+    .mockRejectedValueOnce(new Error('HTTP 503'))
+    .mockRejectedValueOnce(new Error('Connection reset'))
+    .mockRejectedValueOnce(new Error('Private video'));
+  try {
+    const loading = store.loadTrack(song, 0, undefined, true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event('online'));
+    expect(await loading).toBe(false);
+    expect(store.failure?.code).toBe('private');
+    expect(invoke).toHaveBeenCalledTimes(3);
+  } finally {
+    disconnect();
+    store.dispose();
+    vi.useRealTimers();
+  }
+});

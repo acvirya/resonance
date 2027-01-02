@@ -371,7 +371,7 @@ it('reuses a single prepared source and releases stale in-flight preparation', a
   );
   store.prepareNext(track);
   store.prepareNext(track);
-  await Promise.resolve();
+  await vi.waitFor(() => expect(AudioFixture.instances).toHaveLength(1));
   const prepared = AudioFixture.instances[0];
   expect(prepared.preload).toBe('auto');
   expect(prepared.paused).toBe(true);
@@ -404,7 +404,7 @@ it('unloads an already warmed decoder when the next track changes', async () => 
   const store = new PlayerStore();
   vi.mocked(invoke).mockResolvedValue({ url: '/prepared', provider: 'newpipe' });
   store.prepareNext(track);
-  await Promise.resolve();
+  await vi.waitFor(() => expect(AudioFixture.instances).toHaveLength(1));
   const audio = AudioFixture.instances[0];
   expect(audio.src).toBe('/prepared');
   store.cancelPreparation();
@@ -540,7 +540,6 @@ it('logs the original prebuffer interruption and avoids repeating a rate-limited
     expect(invoke).toHaveBeenCalledWith('resolve_stream', {
       youtubeId: track.youtubeId,
       excludedProvider: 'newpipe',
-      automatic: true,
     });
     expect(log).toHaveBeenCalledWith(
       'Playback',
@@ -619,4 +618,44 @@ it('starts a freshly resolved source at the restored position before unmuting', 
   store.restorePosition(5);
   expect(store.currentTime).toBe(23);
   store.dispose();
+});
+
+it('retries a failed prebuffer with a fresh ID and stops when the queue changes', async () => {
+  const store = new PlayerStore();
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockRejectedValue(new Error('Network disconnected'));
+  try {
+    store.prepareNext(track, { mode: 'full', minKiB: 256, maxKiB: 1024 });
+    await vi.advanceTimersByTimeAsync(30_000);
+    const requests = vi.mocked(invoke).mock.calls.filter(([name]) => name === 'prepare_stream');
+    expect(requests).toHaveLength(2);
+    expect(requests[0][1]).not.toEqual(requests[1][1]);
+    store.cancelPreparation();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'prepare_stream')).toHaveLength(2);
+  } finally {
+    store.dispose();
+  }
+});
+
+it('resumes automatic playback at the interrupted position after reconnection', async () => {
+  const store = new PlayerStore();
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockResolvedValue({ url: '/audio', provider: 'yt-dlp' });
+  try {
+    await store.loadTrack(track, 0, undefined, true);
+    const first = AudioFixture.instances[0];
+    first.currentTime = 23;
+    connectivity.online = false;
+    first.onerror?.();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(AudioFixture.instances).toHaveLength(1);
+    expect(store.isBuffering).toBe(true);
+    connectivity.online = true; // Simulate recovery without a browser online event.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(AudioFixture.instances[1].currentTime).toBe(23);
+    expect(store.isPlaying).toBe(true);
+  } finally {
+    store.dispose();
+  }
 });

@@ -421,14 +421,18 @@ it('defers an offline seed and retries a failed request without dropping existin
   expect(fetchPage).not.toHaveBeenCalled();
   connectivity.online = true;
   radio.retry();
-  await vi.waitFor(() => expect(radio.phase).toBe('error'));
-  radio.retry();
-  await vi.waitFor(() => expect(radio.suggestions).toEqual([song(1), song(2), song(3)]));
-  radio.take(song(1));
-  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(3));
-  await Promise.resolve();
-  expect(radio.suggestions).toEqual([song(2), song(3)]);
-  radio.retry();
-  await vi.waitFor(() => expect(radio.suggestions).toEqual([song(2), song(3), song(4)]));
+  try {
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(radio.suggestions).toEqual([song(1), song(2), song(3)]);
+    radio.take(song(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchPage).toHaveBeenCalledTimes(3);
+    expect(radio.suggestions).toEqual([song(2), song(3)]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(radio.suggestions).toEqual([song(2), song(3), song(4)]);
+  } finally {
+    vi.useRealTimers();
+  }
   expect(fetchPage.mock.calls.at(-1)).toEqual([seed.youtubeId, 'page2']);
 });

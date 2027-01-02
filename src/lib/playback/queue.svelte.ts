@@ -869,8 +869,11 @@ export class QueueStore {
     } else {
       this.startPlayback(track, action, trigger);
     }
-    if (track.source !== 'youtube' || !connectivity.online) return true;
-    void invoke<Track>('online_metadata', { youtubeId: track.youtubeId }).catch(() => null).then((updated) => {
+    if (track.source !== 'youtube') return true;
+    void connectivity.automatic(
+      () => invoke<Track>('online_metadata', { youtubeId: track.youtubeId }),
+      () => generation === this.generation && this.currentTrack === requestedEntry,
+    ).catch(() => null).then((updated) => {
       if (
         !updated ||
         generation !== this.generation ||

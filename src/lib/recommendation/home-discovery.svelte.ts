@@ -59,7 +59,8 @@ export class HomeDiscovery {
     this.pending = true;
     this.error = null;
     try {
-      const { tracks } = await invoke<{ tracks: Track[] }>('online_radio', { youtubeId, continuation: null, interactive });
+      const request = () => invoke<{ tracks: Track[] }>('online_radio', { youtubeId, continuation: null, interactive });
+      const { tracks } = await (interactive ? request() : connectivity.automatic(request, () => seeds === this.seeds));
       const additions = tracks.filter((track) => {
         const id = track.youtubeId;
         if (!id || !isPlayable(track) || track.inLibrary || this.seen.has(id)) return false;

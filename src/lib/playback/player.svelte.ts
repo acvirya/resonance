@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/types/music';
 import { isPlayable, trackIdentity } from '$lib/services/tracks';
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { sourceFailure, type SourceFailure } from '$lib/services/source-failure';
+import { clientNetworkFailure, sourceFailure, type SourceFailure } from '$lib/services/source-failure';
 import { recordError } from '$lib/services/error-log';
 import type { PlaybackSample } from './playback-events';
 import { lookupAvailableAudio } from '$lib/services/catalogue-query';
@@ -45,6 +45,7 @@ function terminalFailure(error: unknown): SourceFailure | undefined {
 }
 
 type Preparation = {
+  controller: AbortController;
   id: string;
   identity: string;
   expiresAt: number;
@@ -142,18 +143,27 @@ export class PlayerStore {
     const started = performance.now();
     const lifetime = this.prebufferLead * 2000;
     const item: Preparation = {
-      id: crypto.randomUUID(),
+      id: '',
+      controller: new AbortController(),
       identity,
       expiresAt: size.mode === 'full' ? Infinity : started + lifetime,
       claimed: false,
       result: Promise.resolve(null),
     };
     this.preparation = item;
-    item.result = invoke<ResolvedStream>('prepare_stream', {
-      preparationId: item.id,
-      youtubeId: track.youtubeId,
-      bufferSize: size,
-    })
+    item.result = connectivity.automatic(
+      () => {
+        // The backend retires each failed preparation ID, including on transport errors.
+        item.id = crypto.randomUUID();
+        return invoke<ResolvedStream>('prepare_stream', {
+          preparationId: item.id,
+          youtubeId: track.youtubeId,
+          bufferSize: size,
+        });
+      },
+      () => this.preparation === item && performance.now() < item.expiresAt,
+      item.controller.signal,
+    )
       .then((resolved) => {
         if (this.preparation !== item && !item.claimed) {
           void this.releasePreparation(item.id);
@@ -184,6 +194,7 @@ export class PlayerStore {
     await invoke('cancel_prepared_stream', { preparationId: id }).catch(() => {});
   }
   private discardPreparation(item: Preparation): void {
+    item.controller.abort();
     item.claimed = false;
     if (item.audio) unload(item.audio);
     item.audio = undefined;
@@ -490,6 +501,11 @@ export class PlayerStore {
           throw error;
         }
         if (terminalFailure(error)) throw error;
+        if (load.automatic && provider && (!connectivity.online || clientNetworkFailure(error))) {
+          await connectivity.waitUntilOnline(load.signal);
+          attempt--;
+          continue;
+        }
         if (attempt === -1) {
           excluded = provider ?? undefined;
           continue;
@@ -601,7 +617,9 @@ export class PlayerStore {
       this.pauseSampling();
       this.isBuffering = this.wantsPlayback;
       this.currentTime = next.currentTime;
-      if (excluded || recoveryAttempted || !connectivity.online) {
+      const automatic = load.automatic && !next.seeking;
+      const interrupted = automatic && provider && (!connectivity.online || clientNetworkFailure(reason));
+      if (!interrupted && (excluded || recoveryAttempted || !connectivity.online)) {
         this.wantsPlayback = false;
         next.pause();
         this.isPlaying = false;
@@ -615,7 +633,7 @@ export class PlayerStore {
         this.onTrackFailure?.(trackIdentity(track));
         return;
       }
-      const recovery = cancellableLoad(true);
+      const recovery = cancellableLoad(automatic);
       this.cancelRecovery = () => {
         recovery.cancel();
         this.cancelRecovery = null;
@@ -624,12 +642,15 @@ export class PlayerStore {
       };
       void this.enqueue(async () => {
         try {
+          if (interrupted) {
+            await connectivity.waitUntilOnline(recovery.signal);
+          }
           if (!recovery.signal.aborted && this.onlineAudio === next && request === this.loadRevision)
             await this.loadOnline(
               track,
               request,
               recovery,
-              provider ?? undefined,
+              interrupted ? undefined : provider ?? undefined,
               next.currentTime,
               !provider,
               true,
@@ -689,7 +710,8 @@ export class PlayerStore {
     args: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<ResolvedStream> {
-    for (let attempt = 0; ; attempt++) {
+    let attempt = 0;
+    while (true) {
       try {
         const stream = await invoke<ResolvedStream>('resolve_stream', args);
         if (!signal.aborted && stream.provider) connectivity.succeeded();
@@ -697,9 +719,14 @@ export class PlayerStore {
       } catch (error) {
         if (signal.aborted) throw error;
         if (!args.offlineOnly) connectivity.failed(error);
+        if (args.automatic && !args.offlineOnly && clientNetworkFailure(error)) {
+          await connectivity.waitUntilOnline(signal);
+          continue;
+        }
         // A rate-limited provider cannot recover by immediately repeating the same request.
         if (/\b429\b|too many requests/i.test(String(error))) throw error;
         if (attempt >= 1 || !connectivity.online || !sourceFailure(error).retryable) throw error;
+        attempt++;
         await new Promise((resolve) => setTimeout(resolve, 500));
         if (signal.aborted || !this.wantsPlayback)
           throw new Error('Playback cancelled');

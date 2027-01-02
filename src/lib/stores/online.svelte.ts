@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { connectivity } from './connectivity.svelte';
 import type { Track } from '$lib/types/music';
 import { AppendResults } from '$lib/services/append-results.svelte';
 
@@ -11,6 +12,7 @@ export class OnlineStore extends AppendResults<Track, number> {
   query = $state('');
   private enrichment: Track[] = [];
   private workers = 0;
+  private enrichmentController = new AbortController();
 
   replaceTrack(track: Track): void {
     this.results = this.results.map((item) =>
@@ -30,7 +32,11 @@ export class OnlineStore extends AppendResults<Track, number> {
         const track = this.enrichment.shift()!;
         const generation = this.generation;
         try {
-          const updated = await invoke<Track>('online_metadata', { youtubeId: track.youtubeId });
+          const updated = await connectivity.automatic(
+            () => invoke<Track>('online_metadata', { youtubeId: track.youtubeId }),
+            () => generation === this.generation && this.results.includes(track),
+            this.enrichmentController.signal,
+          );
           if (
             generation === this.generation &&
             this.results.includes(track) &&
@@ -50,6 +56,8 @@ export class OnlineStore extends AppendResults<Track, number> {
   search(query: string): Promise<void> {
     query = query.trim();
     this.query = query;
+    this.enrichmentController.abort();
+    this.enrichmentController = new AbortController();
     this.enrichment = [];
     if (!query) return this.start();
     return this.start(async (offset) => {

@@ -215,3 +215,20 @@ it('ignores a late append after switching the search', async () => {
   await pending;
   expect(store.results.map((track) => track.id)).toEqual(['new']);
 });
+
+it('releases all enrichment workers when a new search replaces disconnected results', async () => {
+  const store = new OnlineStore();
+  const tracks: Track[] = [1, 2, 3, 4].map((id) => ({
+    id: 'youtube:' + id, youtubeId: String(id), source: 'youtube', title: 'Track', duration: 60,
+  }));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'search_online') {
+      return searchPage((args as { query: string }).query === 'old' ? tracks.slice(0, 3) : tracks.slice(3));
+    }
+    if ((args as { youtubeId: string }).youtubeId !== '4') throw new Error('Network disconnected');
+    return { ...tracks[3], artist: 'New artist' };
+  });
+  await store.search('old');
+  await store.search('new');
+  await vi.waitFor(() => expect(store.results[0].artist).toBe('New artist'));
+});

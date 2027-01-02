@@ -555,7 +555,11 @@ export class RadioQueue {
 
   private async loadPage(session: Session): Promise<void> {
     try {
-      const page = await this.fetchPage(session.youtubeId, session.continuation);
+      const page = await connectivity.automatic(
+        () => this.fetchPage(session.youtubeId, session.continuation),
+        () => session === this.session,
+        session.abort.signal,
+      );
       if (session !== this.session) return;
       if (!Array.isArray(page?.tracks)) throw new Error('Invalid radio page');
       for (const track of page.tracks) {

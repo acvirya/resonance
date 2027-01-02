@@ -76,8 +76,24 @@ it('keeps seeds available while offline and can load the next seed after a faile
   expect(vi.mocked(invoke).mock.calls[2]?.[1]).not.toEqual(vi.mocked(invoke).mock.calls[1]?.[1]);
 });
 
+it('retries the first discovery request without consuming a seed', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(invoke).mockResolvedValueOnce([id(0)]).mockRejectedValueOnce('network unavailable')
+      .mockResolvedValueOnce({ tracks: [song(20)] });
+    const discovery = new HomeDiscovery();
+    const started = discovery.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await started;
+    expect(discovery.tracks).toEqual([song(20)]);
+    expect(discovery.hasMore).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('can retry the final seed after a failed radio request', async () => {
-  vi.mocked(invoke).mockResolvedValueOnce([id(0)]).mockRejectedValueOnce('network unavailable')
+  vi.mocked(invoke).mockResolvedValueOnce([id(0)]).mockRejectedValueOnce('HTTP Error 503')
     .mockResolvedValueOnce({ tracks: [song(20)] });
   const discovery = new HomeDiscovery();
   await discovery.start();
