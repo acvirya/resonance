@@ -41,7 +41,7 @@ it('shuffles up to ten seeds and makes a single initial request', async () => {
     .mockResolvedValue({ tracks: [] });
   const discovery = new HomeDiscovery();
   const initial = discovery.start();
-  await vi.waitFor(() => expect(invoke).toHaveBeenLastCalledWith('online_radio', { youtubeId: id(1), continuation: null }));
+  await vi.waitFor(() => expect(invoke).toHaveBeenLastCalledWith('online_radio', { youtubeId: id(1), continuation: null, interactive: false }));
   await Promise.all([discovery.start(), discovery.loadMore()]);
   expect(invoke).toHaveBeenCalledTimes(2);
   remote.resolve({ tracks: [song(20), song(20), song(21, true)] });
@@ -54,7 +54,7 @@ it('shuffles up to ten seeds and makes a single initial request', async () => {
   expect(invoke).toHaveBeenCalledTimes(11);
   expect(vi.mocked(invoke).mock.calls.slice(1).map(([, args]) => args)).toEqual(
     [...Array.from({ length: 9 }, (_, index) => id(index + 1)), id(0)]
-      .map((youtubeId) => ({ youtubeId, continuation: null })),
+      .map((youtubeId, index) => ({ youtubeId, continuation: null, interactive: index > 0 })),
   );
 });
 
@@ -85,7 +85,7 @@ it('can retry the final seed after a failed radio request', async () => {
 
   await discovery.loadMore();
 
-  expect(invoke).toHaveBeenLastCalledWith('online_radio', { youtubeId: id(0), continuation: null });
+  expect(invoke).toHaveBeenLastCalledWith('online_radio', { youtubeId: id(0), continuation: null, interactive: true });
   expect(discovery.tracks).toEqual([song(20)]);
   expect(discovery.hasMore).toBe(false);
 });

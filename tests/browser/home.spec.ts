@@ -171,7 +171,7 @@ test('Home appends unique radio discoveries and starts one fresh batch on relaun
     sessionStorage.setItem('fixture-home-discovery', JSON.stringify(Object.fromEntries(pages)));
   });
   const requests = () => page.evaluate(() => (window as unknown as {
-    __calls: { command: string; args: { youtubeId: string; continuation: string | null } }[];
+    __calls: { command: string; args: { youtubeId: string; continuation: string | null; interactive: boolean } }[];
   }).__calls.filter(({ command }) => command === 'online_radio').map(({ args }) => args));
   await page.goto('/explore');
   await expect.poll(requests).toHaveLength(1);
@@ -188,6 +188,8 @@ test('Home appends unique radio discoveries and starts one fresh batch on relaun
   await expect(shelf.getByRole('button', { name: 'Play Shared recommendation' })).toHaveCount(1);
   const radioRequests = await requests();
   expect(radioRequests).toHaveLength(10);
+  expect(radioRequests[0].interactive).toBe(false);
+  expect(radioRequests.slice(1).every((request) => request.interactive)).toBe(true);
   expect(new Set(radioRequests.map(({ youtubeId }) => youtubeId)).size).toBe(10);
   expect(radioRequests.every(({ continuation }) => continuation === null)).toBe(true);
   await page.getByRole('link', { name: 'Explore', exact: true }).click();

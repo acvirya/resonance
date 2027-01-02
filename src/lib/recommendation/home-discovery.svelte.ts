@@ -20,7 +20,7 @@ export class HomeDiscovery {
 
   connect(): () => void {
     const resumeFirstBatch = () => {
-      if (this.completed === 0 && this.hasMore) void this.loadMore();
+      if (this.completed === 0 && this.hasMore) void this.loadMore(false);
     };
     void this.start();
     return connectivity.subscribe(resumeFirstBatch);
@@ -48,10 +48,10 @@ export class HomeDiscovery {
     } finally {
       this.pending = false;
     }
-    await this.loadMore();
+    await this.loadMore(false);
   }
 
-  async loadMore(): Promise<void> {
+  async loadMore(interactive = true): Promise<void> {
     const seeds = this.seeds;
     if (!seeds) return;
     const youtubeId = seeds[this.completed];
@@ -59,7 +59,7 @@ export class HomeDiscovery {
     this.pending = true;
     this.error = null;
     try {
-      const { tracks } = await invoke<{ tracks: Track[] }>('online_radio', { youtubeId, continuation: null });
+      const { tracks } = await invoke<{ tracks: Track[] }>('online_radio', { youtubeId, continuation: null, interactive });
       const additions = tracks.filter((track) => {
         const id = track.youtubeId;
         if (!id || !isPlayable(track) || track.inLibrary || this.seen.has(id)) return false;

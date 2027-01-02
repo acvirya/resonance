@@ -71,9 +71,12 @@ pub async fn online_radio(
     youtube_id: String,
     continuation: Option<String>,
     upcoming: Option<bool>,
+    interactive: Option<bool>,
 ) -> Result<RadioPage, String> {
     use crate::youtube_resolver::scheduler::Priority;
-    let priority = if upcoming.unwrap_or(false) {
+    let priority = if interactive.unwrap_or(false) {
+        Priority::Interactive
+    } else if upcoming.unwrap_or(false) {
         Priority::Upcoming
     } else {
         Priority::Automatic
