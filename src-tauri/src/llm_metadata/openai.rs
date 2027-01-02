@@ -439,11 +439,11 @@ pub(super) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     provider_http::retry_after(headers, SystemTime::now())
 }
 
-fn transport(_: reqwest::Error) -> Failure {
-    Failure::transient(
-        "Could not reach OpenAI or finish reading its response".into(),
-        None,
-    )
+fn transport(error: reqwest::Error) -> Failure {
+    if error.is_builder() {
+        return terminal("Check the OpenAI request settings");
+    }
+    Failure::network("Could not reach OpenAI or finish reading its response".into())
 }
 
 fn terminal(message: &str) -> Failure {

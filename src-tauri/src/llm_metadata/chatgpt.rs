@@ -459,8 +459,11 @@ fn granted(scope: &str) -> bool {
         .any(|scope| scope == PERMISSION)
 }
 
-fn auth_transport(_: reqwest::Error) -> Failure {
-    Failure::transient("Could not reach the ChatGPT sign-in service".into(), None)
+fn auth_transport(error: reqwest::Error) -> Failure {
+    if error.is_builder() {
+        return Failure::terminal("Check the ChatGPT sign-in settings".into());
+    }
+    Failure::network("Could not reach the ChatGPT sign-in service".into())
 }
 
 fn validate_identity(

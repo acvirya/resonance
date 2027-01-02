@@ -85,6 +85,7 @@ pub struct Work {
     pub input_title: String,
     pub token: String,
     pub attempt: u32,
+    pub manual: bool,
     pub batch: Option<Batch>,
 }
 
@@ -115,6 +116,8 @@ pub struct Outcome {
 pub struct Failure {
     pub message: String,
     pub retry: bool,
+    pub network: bool,
+    pub before_send: bool,
     pub pause: bool,
     pub retry_after: Option<Duration>,
 }
@@ -124,6 +127,8 @@ impl Failure {
         Self {
             message,
             retry: false,
+            network: false,
+            before_send: false,
             pause: false,
             retry_after: None,
         }
@@ -133,9 +138,15 @@ impl Failure {
         Self {
             message,
             retry: true,
+            network: false,
+            before_send: false,
             pause: false,
             retry_after,
         }
+    }
+
+    pub(crate) fn network(message: String) -> Self {
+        Self { network: true, ..Self::transient(message, None) }
     }
 
     pub(super) fn paused(message: String) -> Self {
@@ -367,7 +378,7 @@ impl MetadataStore {
     ) -> Result<Option<Work>> {
         let mut db = self.connect()?;
         // Read-only fast path while the catalogue is idle.
-        let priority = if has_setting(&db, "metadata_auto")? {
+        let priority = if crate::network::online() && has_setting(&db, "metadata_auto")? {
             0
         } else {
             1
@@ -376,7 +387,7 @@ impl MetadataStore {
         let exists = db
             .query_row(
                 CLAIM_QUERY,
-                params![now(), priority, batch, submitted, queued],
+                params![now(), priority, batch, submitted, queued, crate::network::online()],
                 |_| Ok(()),
             )
             .optional()
@@ -388,7 +399,7 @@ impl MetadataStore {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
-        let priority = if has_setting(&tx, "metadata_auto")? {
+        let priority = if crate::network::online() && has_setting(&tx, "metadata_auto")? {
             0
         } else {
             1
@@ -401,7 +412,7 @@ impl MetadataStore {
         let item = tx
             .query_row(
                 CLAIM_QUERY,
-                params![now(), priority, batch, submitted, queued],
+                params![now(), priority, batch, submitted, queued, crate::network::online()],
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -410,12 +421,13 @@ impl MetadataStore {
                         r.get::<_, String>(3)?,
                         r.get::<_, Option<String>>(4)?,
                         r.get::<_, Option<String>>(5)?,
+                        r.get::<_, bool>(6)?,
                     ))
                 },
             )
             .optional()
             .map_err(err)?;
-        let Some((id, token, attempt, json, remote_id, batch_configuration)) = item else {
+        let Some((id, token, attempt, json, remote_id, batch_configuration, manual)) = item else {
             return Ok(None);
         };
         let track: Track = serde_json::from_str(&json).map_err(err)?;
@@ -445,6 +457,7 @@ impl MetadataStore {
             input_title,
             token,
             attempt,
+            manual,
             batch,
         }))
     }
@@ -495,6 +508,17 @@ impl MetadataStore {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
+        if !work.manual && outcome.result.as_ref().is_err_and(|failure| failure.network)
+            && tx.execute(
+                "UPDATE metadata_jobs SET status='queued',attempt=max(0,attempt-1),
+                    due=?3,error='Waiting for connection',batch_configuration=NULL
+                 WHERE youtube_id=?1 AND token=?2 AND status='running' AND discard_result=0",
+                params![id, work.token, now()+30_000],
+            ).map_err(err)? > 0
+        {
+            tx.commit().map_err(err)?;
+            return Ok(false);
+        }
         let usage = &outcome.usage;
         let date = now();
         let defer_until = |delay| deadline(date, delay);
@@ -819,11 +843,11 @@ fn deadline(now: i64, delay: Duration) -> i64 {
         .min(8_640_000_000_000_000)
 }
 
-const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_id,m.batch_configuration
+const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_id,m.batch_configuration,m.manual
     FROM metadata_jobs m JOIN tracks t USING(youtube_id)
     WHERE m.youtube_id=coalesce(
         (SELECT job.youtube_id FROM metadata_jobs job JOIN tracks member USING(youtube_id)
-         WHERE ?4 AND job.status='submitted' AND job.due<=?1
+         WHERE ?4 AND job.status='submitted' AND job.due<=?1 AND (job.manual=1 OR ?6)
            AND (member.in_library=1 OR job.discard_result=1)
          ORDER BY job.manual DESC,job.due,job.created,job.youtube_id LIMIT 1),
         (SELECT job.youtube_id FROM metadata_jobs job JOIN tracks member USING(youtube_id)
@@ -838,6 +862,15 @@ const CLAIM_QUERY: &str = "SELECT m.youtube_id,m.token,m.attempt,t.json,m.batch_
 impl MetadataStore {
     // Notifications handle new work. A bounded recovery timer covers missed signals
     // and external changes to credentials without repeatedly claiming blocked jobs.
+    pub(crate) fn resume_network_jobs(&self) -> Result<()> {
+        self.connect()?.execute(
+            "UPDATE metadata_jobs SET due=0 WHERE status IN ('queued','submitted')
+             AND error='Waiting for connection'",
+            [],
+        ).map_err(err)?;
+        Ok(())
+    }
+
     pub fn next_metadata_delay(&self) -> Result<std::time::Duration> {
         let db = self.connect()?;
         let current = now();
@@ -855,7 +888,7 @@ impl MetadataStore {
 
     pub fn has_due_metadata(&self) -> Result<bool> {
         let db = self.connect()?;
-        let priority = if has_setting(&db, "metadata_auto")? {
+        let priority = if crate::network::online() && has_setting(&db, "metadata_auto")? {
             0
         } else {
             1
@@ -863,7 +896,7 @@ impl MetadataStore {
         let batch = configuration(&db)?.model.ends_with(":batch");
         db.query_row(
             CLAIM_QUERY,
-            params![now(), priority, batch, true, true],
+            params![now(), priority, batch, true, true, crate::network::online()],
             |_| Ok(()),
         )
         .optional()

@@ -79,7 +79,7 @@ impl Providers {
         let result = async {
             let settings = self.settings(config).await?;
             let text = self.video_text(resolver, work, None).await?;
-            self.extract_text_with_settings(&text, config, key, &mut usage, settings)
+            self.extract_text_with_settings(&text, config, key, &mut usage, settings, work.manual)
                 .await
         }
         .await;
@@ -98,10 +98,12 @@ impl Providers {
             .as_deref()
             .ok_or_else(|| failure("Missing YouTube ID"))?;
         let mut text = resolver.video_text(id, parent).await.map_err(|error| {
-            Failure::transient(
-                format!("Could not retrieve the YouTube description: {error}"),
-                None,
-            )
+            let message = format!("Could not retrieve the YouTube description: {error}");
+            if crate::network::is_transport(&error) {
+                Failure::network(message)
+            } else {
+                Failure::transient(message, None)
+            }
         })?;
         if text.title.is_empty() {
             text.title.clone_from(&work.input_title);
@@ -118,7 +120,7 @@ impl Providers {
         usage: &mut Usage,
     ) -> ProviderResult<Proposal> {
         let settings = self.settings(config).await?;
-        self.extract_text_with_settings(text, config, key, usage, settings)
+        self.extract_text_with_settings(text, config, key, usage, settings, true)
             .await
     }
 
@@ -129,6 +131,7 @@ impl Providers {
         key: &str,
         usage: &mut Usage,
         settings: RequestSettings,
+        manual: bool,
     ) -> ProviderResult<Proposal> {
         let body = chat_body(text, config, settings);
         let request = self
@@ -138,7 +141,7 @@ impl Providers {
                 body.to_string(),
             )
             .timeout(Duration::from_secs(180));
-        let data = provider_http::extraction_request(request, |data| {
+        let data = provider_http::extraction_request(request, manual, |data| {
             read_openrouter_usage(data, usage);
         })
         .await?;
@@ -657,6 +660,7 @@ mod tests {
                 input_title: title.into(),
                 token: "benchmark".into(),
                 attempt: 1,
+                manual: true,
                 batch: None,
             };
             let started = std::time::Instant::now();

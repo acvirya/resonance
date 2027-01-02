@@ -293,7 +293,23 @@ mod tests {
         );
         db.execute("UPDATE metadata_jobs SET due=0", []).unwrap();
         drop(db);
+        let db = rusqlite::Connection::open(dir.path().join("data/local.db")).unwrap();
+        db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('metadata_auto','1'),('metadata_override_youtube_music','1')", []).unwrap();
+        db.execute("UPDATE metadata_jobs SET manual=0,attempt=2", []).unwrap();
+        drop(db);
         let job = store.claim_metadata().unwrap().unwrap();
+        assert!(!job.manual);
+        assert_eq!(job.attempt, 3);
+        let config = store.metadata_configuration().unwrap();
+        let network = Outcome {
+            usage: Usage::default(),
+            result: Err(crate::llm_metadata::Failure::network("Connection lost".into())),
+        };
+        store.finish_metadata(&job, &config, &network).unwrap();
+        assert!(store.claim_metadata().unwrap().is_none());
+        store.resume_network_jobs().unwrap();
+        let job = store.claim_metadata().unwrap().unwrap();
+        assert_eq!(job.attempt, 3);
         let proposal = serde_json::from_value(serde_json::json!({
             "fields": {"titles": [{"name": "AI title", "textLanguage": "English"}]}
         }))

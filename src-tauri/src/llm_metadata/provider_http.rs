@@ -11,6 +11,7 @@ const MAX_LOCAL_WAIT: Duration = Duration::from_secs(90);
 pub(super) async fn request(
     request: RequestBuilder,
     attempts: u32,
+    manual: bool,
     mut observe: impl FnMut(&Value),
 ) -> Result<Value, Failure> {
     let mut waited = Duration::ZERO;
@@ -21,7 +22,7 @@ pub(super) async fn request(
         match send(next, 2 * 1024 * 1024, false, |_| {}, &mut observe).await {
             Ok(payload) => return Ok(payload),
             Err(mut failure) => {
-                if !failure.retry || attempts == 1 {
+                if !failure.retry || (failure.network && !manual) || attempts == 1 {
                     return Err(failure);
                 }
                 let delay = failure.retry_after.unwrap_or_else(|| {
@@ -43,9 +44,10 @@ pub(super) async fn request(
 
 pub(super) async fn extraction_request(
     builder: RequestBuilder,
+    manual: bool,
     observe: impl FnMut(&Value),
 ) -> Result<Value, Failure> {
-    request(builder, MAX_ATTEMPTS, observe).await
+    request(builder, MAX_ATTEMPTS, manual, observe).await
 }
 
 pub(super) async fn catalogue_request(builder: RequestBuilder) -> Result<Value, Failure> {
@@ -63,6 +65,7 @@ pub(super) async fn batch_submit(builder: RequestBuilder) -> Result<Value, Failu
     )
     .await;
     match result {
+        Err(error) if error.network && status.is_none() && error.before_send => Err(error),
         Err(error) if error.retry && status == Some(429) => Err(Failure::transient(
             error.message, Some(error.retry_after.unwrap_or(Duration::from_secs(60))),
         )),
@@ -184,7 +187,7 @@ fn transport(error: &reqwest::Error) -> Failure {
     } else {
         "Could not connect to OpenRouter".into()
     };
-    Failure::transient(message, None)
+    Failure { before_send: error.is_connect(), ..Failure::network(message) }
 }
 
 fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime) -> Failure {
@@ -404,6 +407,7 @@ mod tests {
             client
                 .get(format!("{url}/timeout"))
                 .timeout(Duration::from_millis(500)),
+            true,
             |_| {},
         )
         .await
@@ -412,7 +416,7 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         let failure = tokio::time::timeout(
             Duration::from_secs(3),
-            extraction_request(client.get(format!("{url}/defer")), |_| {}),
+            extraction_request(client.get(format!("{url}/defer")), true, |_| {}),
         )
         .await
         .expect("long waits should return to the queue")

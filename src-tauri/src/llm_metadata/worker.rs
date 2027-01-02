@@ -128,7 +128,11 @@ impl MetadataExtractor {
         {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
+        let mut connection = crate::network::subscribe();
         loop {
+            if connection.has_changed().unwrap_or(false) && *connection.borrow_and_update() {
+                let _ = store.run(|store| store.resume_network_jobs()).await;
+            }
             if self.process_one(&app, &store).await {
                 tokio::task::yield_now().await;
                 continue;
@@ -140,6 +144,11 @@ impl MetadataExtractor {
             tokio::select! {
                 _ = tokio::time::sleep(delay) => {},
                 _ = self.wake.notified() => {},
+                _ = connection.changed() => {
+                    if *connection.borrow() {
+                        let _ = store.run(|store| store.resume_network_jobs()).await;
+                    }
+                },
             }
         }
     }
@@ -206,7 +215,7 @@ impl MetadataExtractor {
             .as_ref()
             .map_or_else(|| active.clone(), |batch| batch.configuration.clone());
         let step = self.run_step(store, &work, &config, key, task.id()).await;
-        if let Some(failure) = step.failure() {
+        if let Some(failure) = step.failure() && (work.manual || !failure.network) {
             crate::diagnostics::report(
                 app,
                 "Metadata extraction",
@@ -249,7 +258,11 @@ impl MetadataExtractor {
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
-        task.result(pending.2.failure().is_none());
+        if !pending.0.manual && pending.2.failure().is_some_and(|failure| failure.network) {
+            task.status("ended", Some("connection"));
+        } else {
+            task.result(pending.2.failure().is_none());
+        }
         let _ = app.emit(CHANGED, ());
         true
     }
@@ -299,6 +312,10 @@ impl MetadataExtractor {
                     delay: BATCH_POLL_INTERVAL,
                     failure: None,
                 },
+                Err(mut failure) if !work.manual && failure.network => {
+                    failure.message = "Waiting for connection".into();
+                    Step::Waiting { id: batch.id.clone(), delay: Duration::from_secs(30), failure: Some(failure) }
+                }
                 Err(failure) if failure.retry || failure.pause => Step::Waiting {
                     id: batch.id.clone(),
                     delay: BATCH_POLL_INTERVAL.max(failure.retry_after.unwrap_or_default()),
@@ -328,7 +345,7 @@ impl MetadataExtractor {
             let mut usage = Usage::default();
             let result = self
                 .providers
-                .extract_text_with_settings(&text, config, key, &mut usage, settings)
+                .extract_text_with_settings(&text, config, key, &mut usage, settings, work.manual)
                 .await;
             return Step::Finished(Outcome { usage, result });
         }
