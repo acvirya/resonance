@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { sourceFailure } from './source-failure';
+import { clientNetworkFailure, sourceFailure } from './source-failure';
 
 it.each([
   ['PaidContentException', 'restricted', false],
@@ -27,4 +27,10 @@ it('redacts a source URL before truncating long messages', () => {
     expect(failure.message.length).toBeLessThanOrEqual(400);
     expect(failure.message).not.toContain('user');
   }
+});
+
+it('keeps HTTP failures on the provider retry policy', () => {
+  expect(clientNetworkFailure('Connection reset by peer')).toBe(true);
+  expect(clientNetworkFailure('HTTP Error 503: unavailable')).toBe(false);
+  expect(clientNetworkFailure('HTTP Error 429: Too Many Requests')).toBe(false);
 });

@@ -21,6 +21,7 @@ mod profile;
 mod recommendation;
 mod recovery_test;
 mod subscriptions;
+mod network;
 mod tasks;
 #[cfg(any(desktop, target_os = "android"))]
 pub mod updates;
@@ -189,6 +190,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            network::set_network_online,
             tasks::task_snapshot,
             tasks::task_history,
             app_platform,

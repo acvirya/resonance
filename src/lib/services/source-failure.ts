@@ -44,7 +44,7 @@ export function sourceFailure(error: unknown): SourceFailure {
       retryable: false,
     };
   if (
-    /timed? ?out|timeout|batas waktu|connection|network|koneksi|did not respond|not responding|tidak merespons|dns|resolve host|error sending request|http[^\n]*\b(?:429|50[234])\b/.test(
+    /unknownhost|unreachable|broken pipe|socket|offline|failed to connect|name resolution|no route to host|unexpected eof|error decoding response body|timed? ?out|timeout|batas waktu|connection|network|koneksi|did not respond|not responding|tidak merespons|dns|resolve host|error sending request|http[^\n]*\b(?:429|50[234])\b/.test(
       value,
     )
   )
@@ -65,6 +65,13 @@ export function sourceFailure(error: unknown): SourceFailure {
     retryable: false,
   };
 }
+export function clientNetworkFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message :
+    typeof error === 'object' && error && 'message' in error ? String(error.message) : String(error);
+  return sourceFailure(error).code === 'network' &&
+    !/http (?:error|status)|too many requests|\b(?:403|408|429|5\d\d)\b|sign in to confirm/i.test(message);
+}
+
 function displayMessage(message: string): string {
   return redactErrorText(message).slice(0, 400) || 'Could not play the audio source.';
 }
