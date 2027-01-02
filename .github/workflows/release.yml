@@ -250,7 +250,19 @@ jobs:
           elf_dir="$RUNNER_TEMP/resonance-android-native"
           mkdir -p "$elf_dir"
           unzip -q "$output" 'lib/*/*.so' -d "$elf_dir"
-          mapfile -d '' -t native_libraries < <(find "$elf_dir/lib" -type f -name '*.so' -print0)
+          # youtubedl-android ships a Python runtime ZIP under a native library name.
+          python_zip="$elf_dir/lib/arm64-v8a/libpython.zip.so"
+          unzip -q "$python_zip" -d "$elf_dir/python"
+          mapfile -d '' -t native_libraries < <(find "$elf_dir/lib" -type f -name '*.so' ! -path "$python_zip" -print0)
+          python_count=0
+          while IFS= read -r -d '' library; do
+            # The runtime also includes text files pointing to versioned libraries.
+            if [[ $(head -c 4 "$library") == $'\x7fELF' ]]; then
+              native_libraries+=("$library")
+              ((python_count += 1))
+            fi
+          done < <(find "$elf_dir/python" -type f -print0)
+          test "$python_count" -gt 0
           readelf="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           node tools/releases/android-elf.mjs "$readelf" "${native_libraries[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
