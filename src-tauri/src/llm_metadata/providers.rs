@@ -78,7 +78,7 @@ impl Providers {
         let mut usage = Usage::default();
         let result = async {
             let settings = self.settings(config).await?;
-            let text = self.video_text(resolver, work).await?;
+            let text = self.video_text(resolver, work, None).await?;
             self.extract_text_with_settings(&text, config, key, &mut usage, settings)
                 .await
         }
@@ -90,13 +90,14 @@ impl Providers {
         &self,
         resolver: &YoutubeResolver,
         work: &Work,
+        parent: Option<u64>,
     ) -> ProviderResult<VideoText> {
         let id = work
             .track
             .youtube_id
             .as_deref()
             .ok_or_else(|| failure("Missing YouTube ID"))?;
-        let mut text = resolver.video_text(id).await.map_err(|error| {
+        let mut text = resolver.video_text(id, parent).await.map_err(|error| {
             Failure::transient(
                 format!("Could not retrieve the YouTube description: {error}"),
                 None,

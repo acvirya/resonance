@@ -121,6 +121,7 @@ pub(super) trait Remote: Sync {
 }
 
 pub(super) struct Drive {
+    tasks: crate::tasks::Tasks,
     client: Client,
     token: Zeroizing<String>,
 }
@@ -134,8 +135,13 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl Drive {
-    pub fn new(client: Client, token: Zeroizing<String>) -> Self {
-        Self { client, token }
+    pub fn new(app: &tauri::AppHandle, client: Client, token: Zeroizing<String>) -> Self {
+        use tauri::Manager;
+        Self {
+            client,
+            token,
+            tasks: app.state::<crate::tasks::Tasks>().inner().clone(),
+        }
     }
     fn url(part: &str, query: &[(&str, &str)]) -> Url {
         let mut url = Url::parse(DRIVE)
@@ -196,6 +202,7 @@ impl Drive {
         retry_read(|| {
             let request = self.get(url.clone());
             async {
+                let _slot = self.tasks.other("drive.read", None).await;
                 let response = Self::check(send(request).await?).await?;
                 let bytes = body(response, MAX_BODY).await?;
                 serde_json::from_slice(&bytes)
@@ -265,6 +272,7 @@ impl Remote for Drive {
         if !valid_id(id) {
             return Err("Invalid event file ID".into());
         }
+        let _slot = self.tasks.other("drive.delete", None).await;
         let response = send(
             self.client
                 .delete(Self::url(&format!("files/{id}"), &[]))
@@ -301,6 +309,7 @@ impl Remote for Drive {
         retry_read(|| {
             let request = self.get(url.clone());
             async {
+                let _slot = self.tasks.other("drive.read", None).await;
                 let response = Self::check(send(request).await?).await?;
                 String::from_utf8(body(response, MAX_BODY).await?)
                     .map_err(|_| "Invalid catalogue sync file encoding.".into())
@@ -332,6 +341,7 @@ impl Remote for Drive {
             "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n\
              --{boundary}\r\nContent-Type: application/json\r\n\r\n{content}\r\n--{boundary}--\r\n"
         );
+        let slot = self.tasks.other("drive.create", None).await;
         let response = send(
             self.client
                 .post(format!("{UPLOAD}?uploadType=multipart&fields=id"))
@@ -344,6 +354,8 @@ impl Remote for Drive {
         )
         .await?;
         if response.status() == StatusCode::CONFLICT {
+            drop(response);
+            drop(slot);
             return if self.read(id).await? == content {
                 Ok(())
             } else {

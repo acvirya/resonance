@@ -161,6 +161,7 @@ pub async fn update_install(
     let mut received = 0u64;
     let mut last = Instant::now();
     let limit = tokio::sync::Notify::new();
+    let slot = crate::tasks::other(&app, "updates.download").await;
     let download = update.download(
         |bytes, total| {
             received = received.saturating_add(bytes as u64);
@@ -185,6 +186,7 @@ pub async fn update_install(
         _ = limit.notified() => return Err("The update package exceeds 512 MB".into()),
         result = download => result.map_err(err)?,
     };
+    drop(slot);
     if bytes.len() > 512 * 1024 * 1024 {
         return Err("The update package exceeds 512 MB".into());
     }

@@ -63,6 +63,7 @@ pub struct Snapshot {
 #[derive(Clone, Default)]
 pub(crate) struct Tasks {
     state: Arc<Mutex<State>>,
+    others: Arc<tokio::sync::Mutex<()>>,
     notify: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 }
 
@@ -75,7 +76,28 @@ pub(crate) fn begin<R: tauri::Runtime>(
         .map(|tasks| tasks.start(kind, "running"))
 }
 
+pub(crate) struct OtherPermit {
+    _job: Job,
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+pub(crate) async fn other(app: &tauri::AppHandle, kind: &'static str) -> OtherPermit {
+    use tauri::Manager;
+    app.state::<Tasks>().other(kind, None).await
+}
+
 impl Tasks {
+    pub async fn other(&self, kind: &'static str, parent: Option<u64>) -> OtherPermit {
+        let job = self.network(kind, Slot::Others, parent);
+        job.status("waiting", Some("others_slot"));
+        let guard = self.others.clone().lock_owned().await;
+        job.status("running", None);
+        OtherPermit {
+            _job: job,
+            _guard: guard,
+        }
+    }
+
     pub fn for_app<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Self {
         Self {
             notify: Some(Arc::new(move |revision| {
@@ -254,6 +276,38 @@ pub(crate) fn task_history(tasks: tauri::State<'_, Tasks>) -> Vec<Task> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn description_shares_download_slot_but_ai_runs_independently() {
+        use crate::youtube_resolver::scheduler::{Priority, Scheduler};
+        let tasks = Tasks::default();
+        let scheduler = Scheduler::default();
+        let parent = tasks.start("metadata.extract", "running");
+        let download = scheduler
+            .acquire(&tasks, "youtube.download", Priority::Automatic)
+            .await;
+        let mut description = Box::pin(scheduler.acquire_child(
+            &tasks,
+            "youtube.video_text",
+            Priority::Automatic,
+            Some(parent.id()),
+        ));
+        assert!(futures_util::poll!(&mut description).is_pending());
+        let ai = tasks
+            .clone()
+            .other("openai.extract", Some(parent.id()))
+            .await;
+        let mut drive = Box::pin(tasks.other("drive.read", None));
+        assert!(futures_util::poll!(&mut drive).is_pending());
+        let snapshot = tasks.snapshot();
+        assert_eq!(snapshot.active[2].slot, Some(Slot::YoutubeAutomatic));
+        assert_eq!(snapshot.active[2].parent_id, Some(parent.id()));
+        assert_eq!(snapshot.active[3].slot, Some(Slot::Others));
+        drop(drive);
+        drop(ai);
+        drop(tasks.other("openrouter.models", None).await);
+        drop(download);
+    }
 
     #[tokio::test]
     async fn network_slots_do_not_create_tasks_per_decoder_range() {

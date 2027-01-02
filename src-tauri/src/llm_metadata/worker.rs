@@ -205,7 +205,7 @@ impl MetadataExtractor {
             .batch
             .as_ref()
             .map_or_else(|| active.clone(), |batch| batch.configuration.clone());
-        let step = self.run_step(store, &work, &config, key).await;
+        let step = self.run_step(store, &work, &config, key, task.id()).await;
         if let Some(failure) = step.failure() {
             crate::diagnostics::report(
                 app,
@@ -260,14 +260,20 @@ impl MetadataExtractor {
         work: &Arc<Work>,
         config: &Configuration,
         key: Option<Zeroizing<String>>,
+        parent: u64,
     ) -> Step {
+        let tasks = &self.resolver.tasks;
         if config.service == Service::OpenAi {
             let mut usage = Usage {
                 actual_provider: Some(super::openai::label(config.open_ai_auth).into()),
                 ..Usage::default()
             };
             let result = async {
-                let text = self.providers.video_text(&self.resolver, work).await?;
+                let text = self
+                    .providers
+                    .video_text(&self.resolver, work, Some(parent))
+                    .await?;
+                let _slot = tasks.other("openai.extract", Some(parent)).await;
                 let key = match config.open_ai_auth {
                     OpenAiAuth::ApiKey => key.ok_or_else(|| {
                         Failure::paused("Add an OpenAI API key in Settings".into())
@@ -285,6 +291,7 @@ impl MetadataExtractor {
             ));
         };
         if let Some(batch) = &work.batch {
+            let _slot = tasks.other("openrouter.poll_batch", Some(parent)).await;
             return match self.providers.poll_batch(&batch.id, &work.token, key).await {
                 Ok(BatchPoll::Finished(outcome)) => Step::Finished(outcome),
                 Ok(BatchPoll::Waiting) => Step::Waiting {
@@ -301,15 +308,23 @@ impl MetadataExtractor {
             };
         }
 
-        let settings = match self.providers.settings(config).await {
+        let settings = match {
+            let _slot = tasks.other("openrouter.settings", Some(parent)).await;
+            self.providers.settings(config).await
+        } {
             Ok(settings) => settings,
             Err(failure) => return Step::failed(failure),
         };
-        let text = match self.providers.video_text(&self.resolver, work).await {
+        let text = match self
+            .providers
+            .video_text(&self.resolver, work, Some(parent))
+            .await
+        {
             Ok(text) => text,
             Err(failure) => return Step::failed(failure),
         };
         if !settings.batch {
+            let _slot = tasks.other("openrouter.extract", Some(parent)).await;
             let mut usage = Usage::default();
             let result = self
                 .providers
@@ -331,6 +346,7 @@ impl MetadataExtractor {
             }
             Err(error) => return Step::failed(Failure::transient(error, None)),
         }
+        let _slot = tasks.other("openrouter.submit_batch", Some(parent)).await;
         match self
             .providers
             .submit_batch(&text, &work.token, config, key, settings)

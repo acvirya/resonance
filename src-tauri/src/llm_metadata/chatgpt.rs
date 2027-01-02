@@ -163,6 +163,7 @@ impl ChatGpt {
     pub(super) async fn connect(
         &self,
         root: &Path,
+        tasks: &crate::tasks::Tasks,
         open: impl FnOnce(&Url) -> Result<()> + Send,
     ) -> Result<bool> {
         let _sign_in = self
@@ -179,6 +180,7 @@ impl ChatGpt {
             vault
         };
         let (code, client_id, attempt) = authorize(&vault, open).await?;
+        let _slot = tasks.other("openai.authorize", None).await;
         let _session = self.session.lock().await;
         vault = read(root)?;
         if vault.client_id.is_none() {

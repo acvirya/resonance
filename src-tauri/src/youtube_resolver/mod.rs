@@ -368,10 +368,20 @@ impl YoutubeResolver {
         parse_stream(&self.yt_dlp(operation, &args).await?)
     }
 
-    pub(crate) async fn video_text(&self, id: &str) -> Result<VideoText, String> {
+    pub(crate) async fn video_text(
+        &self,
+        id: &str,
+        parent: Option<u64>,
+    ) -> Result<VideoText, String> {
         let url = video_url(id)?;
         let _permit = self
-            .youtube("youtube.video_text", scheduler::Priority::Automatic)
+            .scheduler
+            .acquire_child(
+                &self.tasks,
+                "youtube.video_text",
+                scheduler::Priority::Automatic,
+                parent,
+            )
             .await;
         let mut args = base_args();
         args.extend(strings(&[

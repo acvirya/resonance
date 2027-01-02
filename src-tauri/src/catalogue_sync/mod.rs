@@ -84,7 +84,7 @@ impl Sync {
     ) -> Result<drive::Drive> {
         let mut cache = self.access.lock().await;
         if let Some(token) = cache.as_ref().filter(|t| t.expires > Instant::now()) {
-            let remote = drive::Drive::new(self.client.clone(), token.access.clone());
+            let remote = drive::Drive::new(&app, self.client.clone(), token.access.clone());
             match remote.account().await {
                 Ok(actual) if actual == account => return Ok(remote),
                 Ok(_) => return Err(WRONG_ACCOUNT.into()),
@@ -96,7 +96,7 @@ impl Sync {
         }
         let root = catalogue.root().to_owned();
         let grant = auth::authorize(app, &self.client, root.clone(), false).await?;
-        let remote = drive::Drive::new(self.client.clone(), grant.access.clone());
+        let remote = drive::Drive::new(&app, self.client.clone(), grant.access.clone());
         if remote.account().await? != account {
             cache.take();
             return Err(WRONG_ACCOUNT.into());
@@ -193,7 +193,7 @@ pub(crate) async fn catalogue_sync_preview(
     sync.preview.lock().await.take();
     let grant = auth::authorize(&app, &sync.client, catalogue.root().to_owned(), true).await?;
     let _ = progress.send(PreviewProgress::CheckingAccount);
-    let remote = drive::Drive::new(sync.client.clone(), grant.access.clone());
+    let remote = drive::Drive::new(&app, sync.client.clone(), grant.access.clone());
     let account = remote.account().await?;
     let state = catalogue
         .run(|cat| store::state_on(&cat.connect()?))
@@ -233,6 +233,7 @@ pub(crate) async fn catalogue_sync_preview(
 
 #[tauri::command]
 pub(crate) async fn catalogue_sync_confirm(
+    app: AppHandle,
     catalogue: State<'_, Catalogue>,
     sync: State<'_, Sync>,
 ) -> Result<()> {
@@ -255,7 +256,7 @@ pub(crate) async fn catalogue_sync_confirm(
         ..
     } = pending;
     if rebuild {
-        let remote = drive::Drive::new(sync.client.clone(), auth.access.clone());
+        let remote = drive::Drive::new(&app, sync.client.clone(), auth.access.clone());
         if remote.account().await? != account {
             return Err(WRONG_ACCOUNT.into());
         }
@@ -282,7 +283,7 @@ pub(crate) async fn catalogue_sync_confirm(
         return Err(error);
     }
     if !removals.is_empty() {
-        let remote = drive::Drive::new(sync.client.clone(), auth.access.clone());
+        let remote = drive::Drive::new(&app, sync.client.clone(), auth.access.clone());
         worker::confirm_reconnection(&remote, &removals).await?;
     }
     sync.access.lock().await.take();

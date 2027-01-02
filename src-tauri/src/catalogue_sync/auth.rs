@@ -352,6 +352,7 @@ mod desktop {
                     .filter(|c| !c.is_empty())
                     .ok_or("Google did not return an authorization code.")?,
             );
+            let _slot = crate::tasks::other(app, "google.authorize").await;
             let tokens = exchange(
                 client,
                 &registration,
@@ -382,6 +383,7 @@ mod desktop {
             })
             .await
             .map_err(|_| "The system credential store did not respond.")??;
+            let _slot = crate::tasks::other(app, "google.refresh").await;
             exchange(
                 client,
                 &registration,
@@ -433,6 +435,7 @@ mod android {
         _: PathBuf,
         interactive: bool,
     ) -> Result<Session> {
+        let _slot = crate::tasks::other(app, "google.authorize").await;
         let auth = app.state::<AndroidAuth>();
         let response: Authorization = tokio::time::timeout(
             std::time::Duration::from_secs(if interactive { 180 } else { 20 }),

@@ -62,10 +62,17 @@ pub(crate) async fn install_mert(app: tauri::AppHandle) -> Result<()> {
     if path(&root).exists() {
         return Err("MERT is already installed. Quit and reopen Resonance.".into());
     }
-    let _task = crate::tasks::begin(&app, "audio_features.install");
+    let task = crate::tasks::begin(&app, "audio_features.install");
     usage::ensure_space(&root, BYTES * 2)?;
     let staging = tempfile::tempdir_in(&root).map_err(err)?;
     let archive = staging.path().join("mert.zip");
+    let slot = app
+        .state::<crate::tasks::Tasks>()
+        .other(
+            "audio_features.download",
+            task.as_ref().map(crate::tasks::Job::id),
+        )
+        .await;
     let response = reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(20))
@@ -91,6 +98,7 @@ pub(crate) async fn install_mert(app: tauri::AppHandle) -> Result<()> {
         digest.update(&chunk);
         file.write_all(&chunk).await.map_err(err)?;
     }
+    drop(slot);
     file.flush().await.map_err(err)?;
     drop(file);
     verify(size, &format!("{:x}", digest.finalize()))?;

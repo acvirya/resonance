@@ -94,7 +94,7 @@ pub async fn metadata_chatgpt_connect(
     }
     let first = ai
         .chatgpt
-        .connect(store.root(), |url| {
+        .connect(store.root(), &ai.resolver.tasks, |url| {
             app.opener()
                 .open_url(url.as_str(), None::<&str>)
                 .map_err(|_| "Could not open the ChatGPT sign-in page".into())
@@ -111,6 +111,7 @@ pub async fn metadata_chatgpt_disconnect(
     store: State<'_, MetadataStore>,
     ai: State<'_, MetadataExtractor>,
 ) -> Result<Option<String>> {
+    let _slot = ai.resolver.tasks.other("openai.disconnect", None).await;
     let warning = ai.chatgpt.disconnect(store.root()).await?;
     ai.resume()?;
     let _ = app.emit(CHANGED, ());
@@ -188,6 +189,11 @@ pub async fn metadata_set_model(
         open_ai_auth: openai_auth(&store).await?,
         ..Configuration::default()
     };
+    let slot = ai
+        .resolver
+        .tasks
+        .other("metadata.validate_model", None)
+        .await;
     match service {
         Service::OpenRouter => {
             ai.providers
@@ -203,6 +209,7 @@ pub async fn metadata_set_model(
                 .map_err(|error| error.message)?;
         }
     }
+    drop(slot);
     store
         .run(move |store| {
             let mut changed_connection = false;
@@ -235,6 +242,7 @@ pub async fn metadata_models(
     service: Service,
     refresh: Option<bool>,
 ) -> Result<Vec<ModelOption>> {
+    let _slot = ai.resolver.tasks.other("metadata.models", None).await;
     match service {
         Service::OpenRouter => ai
             .providers
@@ -262,11 +270,13 @@ pub async fn metadata_model_routes(
 ) -> Result<Vec<Route>> {
     let (service, model) = Service::parse_model(&model)?;
     match service {
-        Service::OpenRouter => ai
-            .providers
-            .routes(model, refresh.unwrap_or(false))
-            .await
-            .map_err(|error| error.message),
+        Service::OpenRouter => {
+            let _slot = ai.resolver.tasks.other("openrouter.routes", None).await;
+            ai.providers
+                .routes(model, refresh.unwrap_or(false))
+                .await
+                .map_err(|error| error.message)
+        }
         Service::OpenAi => Ok(vec![openai::route(model, openai_auth(&store).await?)]),
     }
 }
