@@ -7,7 +7,7 @@ use crate::{
     youtube_resolver::{Operation, Provider, YoutubeResolver, video_url},
 };
 use proxy::StreamProxy;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::sync::watch;
 
@@ -156,6 +156,7 @@ async fn cached_source(state: &Playback, id: &str) -> Result<Option<ResolvedStre
     Ok(Some(ResolvedStream {
         url: state.proxy.register_cached(audio)?,
         provider: None,
+        full: false,
     }))
 }
 
@@ -184,6 +185,7 @@ async fn resolve_source(
             .proxy
             .register_caching(stream, youtube_id, state.cache.clone())?,
         provider: Some(provider),
+        full: false,
     })
 }
 impl Playback {
@@ -201,19 +203,60 @@ impl Playback {
         Ok(())
     }
 }
+#[derive(Clone, Copy, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum BufferSize {
+    Range {
+        #[serde(rename = "minKiB")]
+        min_kib: usize,
+        #[serde(rename = "maxKiB")]
+        max_kib: usize,
+    },
+    Full,
+}
+
+impl Default for BufferSize {
+    fn default() -> Self {
+        Self::Range {
+            min_kib: 256,
+            max_kib: 1024,
+        }
+    }
+}
+
+impl BufferSize {
+    fn validate(self) -> Result<(), String> {
+        if let Self::Range { min_kib, max_kib } = self
+            && (min_kib < 64 || max_kib < min_kib || max_kib > 4096)
+        {
+            return Err("Expected 64 <= minimum <= maximum <= 4096 KiB".into());
+        }
+        Ok(())
+    }
+}
+
 #[tauri::command]
 pub async fn prepare_stream(
     state: tauri::State<'_, Playback>,
     preparation_id: String,
     youtube_id: String,
+    buffer_size: Option<BufferSize>,
 ) -> Result<ResolvedStream, String> {
-    prepare_source(&state, preparation_id, youtube_id).await
+    prepare_source(
+        &state,
+        preparation_id,
+        youtube_id,
+        buffer_size.unwrap_or_default(),
+    )
+    .await
 }
 async fn prepare_source(
     state: &Playback,
     preparation_id: String,
     youtube_id: String,
+    size: BufferSize,
 ) -> Result<ResolvedStream, String> {
+    size.validate()?;
     video_url(&youtube_id)?;
     if preparation_id.is_empty() || preparation_id.len() > 100 {
         return Err("Invalid playback preparation ID".into());
@@ -242,7 +285,7 @@ async fn prepare_source(
         _ = receiver.changed() => Err("Playback preparation was cancelled".into()),
         result = async {
             // Resolution and the prefix fetch form one scheduled operation.
-            let (resolved, _permit) = if let Some(cached) = cached_source(state, &youtube_id).await? {
+            let (mut resolved, _permit) = if let Some(cached) = cached_source(state, &youtube_id).await? {
                 (cached, None)
             } else {
                 let permit = state.resolver.youtube(
@@ -252,7 +295,7 @@ async fn prepare_source(
                 let (provider, stream, _) = state.resolver
                     .resolve_background(&youtube_id, Operation::Prebuffer, None).await?;
                 let url = state.proxy.register_caching(stream, youtube_id, state.cache.clone())?;
-                (ResolvedStream { url, provider: Some(provider) }, Some(permit))
+                (ResolvedStream { url, provider: Some(provider), full: false }, Some(permit))
             };
             {
                 let mut items = state.preparations.lock().map_err(|e| e.to_string())?;
@@ -260,7 +303,11 @@ async fn prepare_source(
                 item.url = Some(resolved.url.clone());
             }
             // A failed speculative buffer must never prevent ordinary playback from trying this URL.
-            let _ = state.proxy.prepare(&resolved.url, preload).await;
+            let result = state.proxy.prepare(&resolved.url, preload, size).await;
+            if matches!(size, BufferSize::Full) {
+                result?;
+                resolved.full = true;
+            }
             Ok(resolved)
         } => result,
     };
@@ -298,12 +345,36 @@ pub fn consume_prepared_stream(
 pub struct ResolvedStream {
     url: String,
     provider: Option<Provider>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    full: bool,
+}
+
+#[tauri::command]
+pub fn release_full_stream(state: tauri::State<'_, Playback>, url: String) {
+    state.proxy.release_full(&url);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{catalogue::Catalogue, youtube_resolver::Tools};
+
+    #[test]
+    fn accepts_camel_case_buffer_sizes_and_rejects_invalid_limits() {
+        for (min, max, valid) in [
+            (64, 64, true),
+            (128, 512, true),
+            (0, 256, false),
+            (512, 256, false),
+            (256, 4097, false),
+        ] {
+            let size: BufferSize = serde_json::from_value(serde_json::json!({
+                "mode": "range", "minKiB": min, "maxKiB": max
+            }))
+            .unwrap();
+            assert_eq!(size.validate().is_ok(), valid);
+        }
+    }
 
     #[test]
     fn playback_tracks_one_session_across_buffering_and_releases_it_on_end() {
@@ -342,10 +413,15 @@ mod tests {
         )
         .unwrap();
         state.cancel_preparation("early").unwrap();
-        let error = prepare_source(&state, "early".into(), "abcdefghijk".into())
-            .await
-            .err()
-            .unwrap();
+        let error = prepare_source(
+            &state,
+            "early".into(),
+            "abcdefghijk".into(),
+            BufferSize::default(),
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(error.contains("cancelled"));
         assert!(
             resolve_source(&state, "abcdefghijk".into(), None, None, Some(true))
@@ -357,15 +433,25 @@ mod tests {
         let mut writer = cache.begin("abcdefghijk", "audio/mp4", 4).await.unwrap();
         writer.write(b"data").await.unwrap();
         writer.finish().await.unwrap();
-        let prepared = prepare_source(&state, "cached".into(), "abcdefghijk".into())
-            .await
-            .unwrap();
+        let prepared = prepare_source(
+            &state,
+            "cached".into(),
+            "abcdefghijk".into(),
+            BufferSize::Full,
+        )
+        .await
+        .unwrap();
         assert!(prepared.provider.is_none());
         // A delayed prepare from before this track must neither start nor evict this track.
         assert!(
-            prepare_source(&state, "early".into(), "abcdefghijk".into())
-                .await
-                .is_err()
+            prepare_source(
+                &state,
+                "early".into(),
+                "abcdefghijk".into(),
+                BufferSize::default()
+            )
+            .await
+            .is_err()
         );
         for index in 0..100 {
             state.cancel_preparation(&format!("stale-{index}")).unwrap();

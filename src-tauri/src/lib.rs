@@ -315,6 +315,7 @@ pub fn run() {
             playback::prepare_stream,
             playback::cancel_prepared_stream,
             playback::consume_prepared_stream,
+            playback::release_full_stream,
             online::online_metadata,
             online::open_youtube_track,
             online::online_status,

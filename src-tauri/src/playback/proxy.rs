@@ -1,6 +1,9 @@
-//! Loopback-only streaming bridge: forwards ranges and extractor headers without buffering a file.
+//! Loopback-only streaming bridge for online, cached and prepared audio.
+use super::BufferSize;
 use crate::media_storage::cache::{AudioCache, CacheWriter, CachedAudio};
-use crate::youtube_resolver::{StreamInfo, full_content_range_length, stream_redirect_policy};
+use crate::youtube_resolver::{
+    ContentRange, StreamInfo, full_content_range_length, stream_redirect_policy,
+};
 use axum::{
     Router,
     body::Body,
@@ -18,7 +21,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 #[derive(Clone)]
 struct Target {
@@ -29,6 +32,14 @@ struct Target {
     cache: Option<(AudioCache, String)>,
     prefix: Option<PreparedPrefix>,
     preload: Option<Preload>,
+    full: bool,
+    temporary: Option<Arc<tempfile::TempPath>>,
+}
+
+impl Target {
+    fn expired(&self) -> bool {
+        !self.full && self.added.elapsed() >= Duration::from_secs(6 * 3600)
+    }
 }
 
 #[derive(Clone)]
@@ -36,6 +47,7 @@ struct Preload {
     // Cancellation sends true. Promotion drops the sender without cancelling.
     cancel: tokio::sync::watch::Receiver<bool>,
     remaining: Arc<AtomicUsize>,
+    max_extra: usize,
 }
 
 impl Preload {
@@ -71,7 +83,9 @@ struct PreparedPrefix {
     total: u64,
     content_type: String,
 }
+#[cfg(test)]
 const PREPARE_BYTES: usize = 256 * 1024;
+#[cfg(test)]
 const DECODER_BYTES: usize = 1024 * 1024;
 #[derive(Clone)]
 pub struct StreamProxy {
@@ -174,10 +188,11 @@ impl StreamProxy {
     ) -> Result<String, String> {
         let token = uuid::Uuid::new_v4().to_string();
         let mut targets = self.targets.lock().map_err(|e| e.to_string())?;
-        targets.retain(|_, target| target.added.elapsed() < Duration::from_secs(6 * 3600));
+        targets.retain(|_, target| !target.expired());
         if targets.len() >= 8
             && let Some(oldest) = targets
                 .iter()
+                .filter(|(_, t)| !t.full)
                 .min_by_key(|(_, t)| t.added)
                 .map(|(k, _)| k.clone())
         {
@@ -193,6 +208,8 @@ impl StreamProxy {
                 cache,
                 prefix: None,
                 preload: None,
+                full: false,
+                temporary: None,
             },
         );
         Ok(format!("http://127.0.0.1:{}/stream/{token}", self.port))
@@ -204,11 +221,20 @@ impl StreamProxy {
             targets.remove(token);
         }
     }
-    /// Fetch at most one small prefix. Never creates a cache writer or a background download.
+    pub(super) fn release_full(&self, url: &str) {
+        if let Some(token) = url.rsplit('/').next()
+            && let Ok(mut targets) = self.targets.lock()
+            && targets.get(token).is_some_and(|target| target.full)
+        {
+            targets.remove(token);
+        }
+    }
+
     pub(super) async fn prepare(
         &self,
         url: &str,
         cancel: tokio::sync::watch::Receiver<bool>,
+        size: BufferSize,
     ) -> Result<(), String> {
         let token = url.rsplit('/').next().ok_or("Invalid audio stream")?;
         let target = self
@@ -217,53 +243,61 @@ impl StreamProxy {
             .map_err(|e| e.to_string())?
             .get_mut(token)
             .map(|target| {
-                target.preload = Some(Preload {
-                    cancel,
-                    remaining: Arc::new(AtomicUsize::new(DECODER_BYTES)),
-                });
+                if let BufferSize::Range { min_kib, max_kib } = size {
+                    target.preload = Some(Preload {
+                        cancel,
+                        remaining: Arc::new(AtomicUsize::new(max_kib * 1024)),
+                        max_extra: (max_kib - min_kib) * 1024,
+                    });
+                }
                 target.clone()
             })
             .ok_or("Audio stream cancelled")?;
         if target.local.is_some() || target.prefix.is_some() {
+            if matches!(size, BufferSize::Full) {
+                self.targets
+                    .lock()
+                    .map_err(|e| e.to_string())?
+                    .get_mut(token)
+                    .ok_or("Audio stream cancelled")?
+                    .full = true;
+            }
             return Ok(());
         }
-        let mut request = self
-            .client
-            .get(&target.url)
-            .timeout(Duration::from_secs(12));
+        let mut request = self.client.get(&target.url);
         for (key, value) in &target.headers {
             request = request.header(key, value);
         }
         if let Some((cache, id)) = &target.cache
-            && cache.lookup(id, None).await.is_some()
+            && let Some(audio) = cache.lookup(id, None).await
         {
+            if matches!(size, BufferSize::Full) {
+                self.install_full(token, audio, None)?;
+            }
             return Ok(());
         }
+        let prefix_bytes = match size {
+            BufferSize::Range { min_kib, .. } => {
+                request = request.timeout(Duration::from_secs(12));
+                Some(min_kib * 1024)
+            }
+            BufferSize::Full => None,
+        };
         let mut response = request
-            .header("range", format!("bytes=0-{}", PREPARE_BYTES - 1))
+            .header(
+                "range",
+                prefix_bytes.map_or_else(|| "bytes=0-".into(), |n| format!("bytes=0-{}", n - 1)),
+            )
             .send()
             .await
             .map_err(|e| e.to_string())?
             .error_for_status()
             .map_err(|e| e.to_string())?;
-        let total = if response.status() == StatusCode::PARTIAL_CONTENT {
-            let range = response
-                .headers()
-                .get("content-range")
-                .and_then(|v| v.to_str().ok())
-                .ok_or("Invalid byte range")?;
-            if !range.starts_with("bytes 0-") {
-                return Err("Invalid audio start offset".into());
-            }
-            range
-                .split_once('/')
-                .and_then(|(_, total)| total.parse::<u64>().ok())
-                .ok_or("Invalid audio size")?
-        } else {
-            response
-                .content_length()
-                .ok_or("The audio size is unavailable")?
-        };
+        let range = audio_range(&response)?;
+        if range.start != 0 {
+            return Err("Invalid audio start offset".into());
+        }
+        let total = range.total;
         let content_type = response
             .headers()
             .get("content-type")
@@ -273,7 +307,12 @@ impl StreamProxy {
         if crate::media_storage::cache::audio_extension(&content_type).is_none() || total == 0 {
             return Err("Invalid audio format".into());
         }
-        let limit = total.min(PREPARE_BYTES as u64) as usize;
+        let Some(prefix_bytes) = prefix_bytes else {
+            return self
+                .prepare_full(token, &target, response, range, content_type)
+                .await;
+        };
+        let limit = total.min(prefix_bytes as u64) as usize;
         let mut bytes = Vec::with_capacity(limit);
         while bytes.len() < limit {
             let chunk = response
@@ -292,6 +331,121 @@ impl StreamProxy {
         });
         Ok(())
     }
+
+    fn install_full(
+        &self,
+        token: &str,
+        audio: CachedAudio,
+        temporary: Option<tempfile::TempPath>,
+    ) -> Result<(), String> {
+        let mut targets = self.targets.lock().map_err(|e| e.to_string())?;
+        let target = targets.get_mut(token).ok_or("Audio stream cancelled")?;
+        target.full = true;
+        target.local = Some(audio);
+        target.temporary = temporary.map(Arc::new);
+        target.cache = None;
+        target.preload = None;
+        Ok(())
+    }
+
+    async fn prepare_full(
+        &self,
+        token: &str,
+        target: &Target,
+        mut response: reqwest::Response,
+        mut range: ContentRange,
+        content_type: String,
+    ) -> Result<(), String> {
+        let total = range.total;
+        let mut writer = match &target.cache {
+            Some((cache, id)) => cache.begin(id, &content_type, total).await,
+            None => None,
+        };
+        // Keep one temporary file when caching is disabled or the track exceeds the cache limit.
+        let mut temporary = if writer.is_none() {
+            let path = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+            let file = tokio::fs::File::from_std(path.reopen().map_err(|e| e.to_string())?);
+            Some((path.into_temp_path(), file))
+        } else {
+            None
+        };
+        let mut received = 0;
+        loop {
+            while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+                received += chunk.len() as u64;
+                if received > range.end + 1 {
+                    return Err("Invalid audio size".into());
+                }
+                if let Some(writer) = &mut writer {
+                    writer.write(&chunk).await?;
+                } else if let Some((_, file)) = &mut temporary {
+                    file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+                }
+            }
+            if received != range.end + 1 {
+                return Err("The audio buffer is incomplete".into());
+            }
+            if received == total {
+                break;
+            }
+            // Some CDNs cap a single response even for an open-ended range.
+            let mut request = self.client.get(&target.url);
+            for (key, value) in &target.headers {
+                request = request.header(key, value);
+            }
+            response = request
+                .header("range", format!("bytes={received}-"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?;
+            range = audio_range(&response)?;
+            if range.start != received || range.total != total {
+                return Err("Invalid audio continuation range".into());
+            }
+        }
+        if let Some((path, mut file)) = temporary {
+            file.flush().await.map_err(|e| e.to_string())?;
+            drop(file);
+            let audio = CachedAudio {
+                path: path.to_path_buf(),
+                bytes: total,
+                extension: crate::media_storage::cache::audio_extension(&content_type)
+                    .ok_or("Invalid audio format")?
+                    .into(),
+                content_type,
+            };
+            return self.install_full(token, audio, Some(path));
+        }
+        let (cache, id) = target.cache.as_ref().ok_or("Missing audio cache")?;
+        writer.ok_or("Missing cache writer")?.finish().await?;
+        let audio = cache
+            .lookup(id, None)
+            .await
+            .ok_or("Audio cache changed during preparation")?;
+        self.install_full(token, audio, None)
+    }
+}
+
+fn audio_range(response: &reqwest::Response) -> Result<ContentRange, String> {
+    if response.status() == StatusCode::PARTIAL_CONTENT {
+        return response
+            .headers()
+            .get("content-range")
+            .and_then(|value| value.to_str().ok())
+            .and_then(ContentRange::parse)
+            .ok_or_else(|| "Invalid byte range".into());
+    }
+    let total = response
+        .content_length()
+        .filter(|length| *length > 0)
+        .ok_or("The audio size is unavailable")?;
+    Ok(ContentRange {
+        start: 0,
+        end: total - 1,
+        total,
+    })
 }
 
 async fn stream(
@@ -307,7 +461,7 @@ async fn stream(
     let Some(target) = target else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if target.added.elapsed() > Duration::from_secs(6 * 3600) {
+    if target.expired() {
         return StatusCode::GONE.into_response();
     }
     if let Some(audio) = target.local.clone() {
@@ -456,10 +610,7 @@ impl Continuation {
     async fn open(&mut self) -> std::io::Result<reqwest::Response> {
         let mut last = self.end;
         if let Some(limit) = &mut self.target.preload {
-            let budget = limit
-                .remaining
-                .load(Ordering::Relaxed)
-                .min(DECODER_BYTES - PREPARE_BYTES);
+            let budget = limit.remaining.load(Ordering::Relaxed).min(limit.max_extra);
             if !limit.pending() || budget == 0 {
                 limit.wait_for_playback().await?;
                 self.target.preload = None;
@@ -651,6 +802,7 @@ mod tests {
             let preload = Preload {
                 cancel,
                 remaining: Arc::new(AtomicUsize::new(DECODER_BYTES)),
+                max_extra: DECODER_BYTES - PREPARE_BYTES,
             };
             let first = axum::body::Bytes::from(vec![1; DECODER_BYTES - 1]);
             let body = transfer_body(
@@ -762,7 +914,10 @@ mod tests {
                         async move {
                             let range = headers.get("range").and_then(|v| v.to_str().ok());
                             seen.lock().unwrap().push(range.unwrap_or("").into());
-                            let (start, end) = byte_range(range, data.len() as u64).unwrap();
+                            let (start, mut end) = byte_range(range, data.len() as u64).unwrap();
+                            if range == Some("bytes=0-") {
+                                end = DECODER_BYTES as u64 - 1;
+                            }
                             if start == PREPARE_BYTES as u64 {
                                 gate.acquire().await.unwrap().forget();
                             }
@@ -795,7 +950,10 @@ mod tests {
             )
             .unwrap();
         let (claim, pending) = tokio::sync::watch::channel(false);
-        proxy.prepare(&url, pending).await.unwrap();
+        proxy
+            .prepare(&url, pending, BufferSize::default())
+            .await
+            .unwrap();
         assert_eq!(*ranges.lock().unwrap(), vec!["bytes=0-262143"]);
         assert_eq!(cache.status().await.unwrap().tracks, 0);
         let client = reqwest::Client::new();
@@ -876,7 +1034,10 @@ mod tests {
             })
             .unwrap();
         let (cancel, pending) = tokio::sync::watch::channel(false);
-        proxy.prepare(&abandoned, pending).await.unwrap();
+        proxy
+            .prepare(&abandoned, pending, BufferSize::default())
+            .await
+            .unwrap();
         cancel.send_replace(true);
         proxy.release(&abandoned);
         assert_eq!(
@@ -884,6 +1045,82 @@ mod tests {
             StatusCode::NOT_FOUND
         );
         assert_eq!(ranges.lock().unwrap().len(), 4);
+        let source = || StreamInfo {
+            url: format!("http://{address}/audio"),
+            headers: HashMap::new(),
+        };
+        let custom = proxy.register(source()).unwrap();
+        let (_claim, pending) = tokio::sync::watch::channel(false);
+        proxy
+            .prepare(
+                &custom,
+                pending,
+                BufferSize::Range {
+                    min_kib: 128,
+                    max_kib: 512,
+                },
+            )
+            .await
+            .unwrap();
+        let mut decoder = client.get(&custom).send().await.unwrap();
+        let mut count = 0;
+        while count < 512 * 1024 {
+            count += decoder.chunk().await.unwrap().unwrap().len();
+        }
+        assert_eq!(count, 512 * 1024);
+        assert_eq!(
+            &ranges.lock().unwrap()[4..],
+            ["bytes=0-131071", "bytes=131072-524287"]
+        );
+        proxy.release(&custom);
+
+        for enabled in [true, false] {
+            cache
+                .configure(crate::media_storage::cache::CacheOptions {
+                    enabled,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let id = if enabled {
+                "abcdefghij2"
+            } else {
+                "abcdefghij3"
+            };
+            let url = proxy
+                .register_caching(source(), id.into(), cache.clone())
+                .unwrap();
+            let (_claim, pending) = tokio::sync::watch::channel(false);
+            proxy
+                .prepare(&url, pending, BufferSize::Full)
+                .await
+                .unwrap();
+            assert_eq!(cache.lookup(id, None).await.is_some(), enabled);
+            let token = url.rsplit('/').next().unwrap();
+            let path = {
+                let mut targets = proxy.targets.lock().unwrap();
+                let target = targets.get_mut(token).unwrap();
+                target.added -= Duration::from_secs(7 * 3600);
+                target.local.as_ref().unwrap().path.clone()
+            };
+            assert_eq!(
+                client
+                    .get(&url)
+                    .send()
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap(),
+                data
+            );
+            proxy.release_full(&url);
+            assert_eq!(path.exists(), enabled);
+        }
+        assert_eq!(
+            &ranges.lock().unwrap()[6..],
+            ["bytes=0-", "bytes=1048576-", "bytes=0-", "bytes=1048576-"]
+        );
         server.abort();
     }
     #[test]
