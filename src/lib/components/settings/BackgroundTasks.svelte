@@ -53,6 +53,9 @@
             {#if task.slot}<span class="text-emerald-300">{slotLabels[task.slot]}</span>{/if}
             <span>{new Date(task.startedAt).toLocaleTimeString()}</span>
             {#if task.parentId}<span>Parent #{task.parentId}</span>{/if}
+            {#if task.tracksCompleted}
+              <span>{task.tracksCompleted} {task.tracksCompleted === 1 ? 'track' : 'tracks'} analysed</span>
+            {/if}
             <span>{task.elapsedMs} ms elapsed</span>
             <span>{task.waitMs} ms waiting</span>
             {#if task.reason || task.lastWait}

@@ -125,6 +125,7 @@ impl Downloads {
     pub(crate) async fn analysis_audio(
         &self,
         id: &str,
+        parent: Option<u64>,
     ) -> Result<Option<tempfile::NamedTempFile>, String> {
         video_url(id)?;
         let source = self.source_lock(id).await;
@@ -142,7 +143,7 @@ impl Downloads {
             return Ok(None);
         }
         let storage = self.catalogue.storage();
-        let audio = transfer::obtain_analysis_audio(storage, &self.resolver, id).await?;
+        let audio = transfer::obtain_analysis_audio(storage, &self.resolver, id, parent).await?;
         Ok(audio.staging)
     }
 
@@ -375,7 +376,7 @@ mod tests {
         let _occupied = downloads.slots.acquire().await.unwrap();
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            downloads.analysis_audio("abcdefghijk"),
+            downloads.analysis_audio("abcdefghijk", None),
         )
         .await
         .unwrap();

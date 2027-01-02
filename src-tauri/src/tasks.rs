@@ -24,6 +24,8 @@ pub(crate) struct Task {
     state: &'static str,
     reason: Option<&'static str>,
     percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracks_completed: Option<u64>,
 
     started_at: i64,
     parent_id: Option<u64>,
@@ -172,6 +174,7 @@ impl Tasks {
                     state: initial,
                     reason: None,
                     percent: None,
+                    tracks_completed: None,
 
                     started_at: crate::persistence::now(),
                     parent_id,
@@ -219,6 +222,14 @@ impl Job {
             }
             task.state = status;
             task.reason = reason;
+        });
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub fn track_completed(&self) {
+        self.tasks.change(|state| {
+            let task = state.active.get_mut(&self.id).unwrap();
+            *task.tracks_completed.get_or_insert(0) += 1;
         });
     }
 
@@ -354,6 +365,21 @@ mod tests {
         assert_eq!(last.last_wait, Some("cooldown"));
         assert!(last.wait_ms >= 20);
         assert_eq!(last.state, "failed");
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn a_batch_reports_multiple_tracks_in_one_history_entry() {
+        let tasks = Tasks::default();
+        let batch = tasks.start("audio_features.extract", "running");
+        batch.track_completed();
+        batch.track_completed();
+        assert_eq!(tasks.snapshot().active[0].tracks_completed, Some(2));
+        batch.result(true);
+        drop(batch);
+        let state = tasks.state.lock().unwrap();
+        assert_eq!(state.history.len(), 1);
+        assert_eq!(state.history[0].tracks_completed, Some(2));
     }
 
     #[test]

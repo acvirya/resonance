@@ -21,6 +21,7 @@ export interface Task {
   state: string;
   reason: string | null;
   percent: number | null;
+  tracksCompleted?: number;
   startedAt: number;
 }
 

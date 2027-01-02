@@ -132,9 +132,16 @@ pub(super) async fn obtain_analysis_audio(
     storage: &MediaStorage,
     resolver: &YoutubeResolver,
     youtube_id: &str,
+    parent: Option<u64>,
 ) -> Result<Audio, String> {
     let permit = resolver
-        .youtube("youtube.analysis_audio", Priority::Automatic)
+        .scheduler
+        .acquire_child(
+            &resolver.tasks,
+            "youtube.analysis_audio",
+            Priority::Automatic,
+            parent,
+        )
         .await;
     let audio = fetch_audio(
         storage,

@@ -746,6 +746,7 @@ impl Worker {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_secs(4)).await;
             let tagging = self.tagging_available();
+            let mut task = None;
             loop {
                 let current = catalogue
                     .run(move |catalogue| {
@@ -768,6 +769,14 @@ impl Worker {
                             }
                             Err(_) => break,
                         };
+                        if !matches!(poll, Poll::Start) {
+                            let outcome = if matches!(poll, Poll::NoAudio) {
+                                "completed"
+                            } else {
+                                "cancelled"
+                            };
+                            finish_extraction(&mut task, outcome);
+                        }
                         match poll {
                             Poll::Busy => {}
                             Poll::Paused => {
@@ -780,10 +789,16 @@ impl Worker {
                                 self.release_model();
                             }
                             Poll::Start => {
-                                let task = crate::tasks::begin(&app, "audio_features.extract");
-                                let result = self.process(&app, &catalogue, settings).await;
-                                if let Some(task) = task {
-                                    task.result(result.is_ok());
+                                let result =
+                                    self.process(&app, &catalogue, settings, &mut task).await;
+                                match &result {
+                                    Ok(true) => {
+                                        if let Some(job) = &task {
+                                            job.track_completed();
+                                        }
+                                    }
+                                    Ok(false) => finish_extraction(&mut task, "cancelled"),
+                                    Err(_) => finish_extraction(&mut task, "failed"),
                                 }
                                 if let Ok(mut run) = self.run.lock() {
                                     run.finish();
@@ -838,6 +853,7 @@ impl Worker {
                         }
                     }
                     Err(error) => {
+                        finish_extraction(&mut task, "failed");
                         self.display("Extraction delayed", Some(error));
                         Duration::from_secs(15)
                     }
@@ -1005,6 +1021,7 @@ impl Worker {
         app: &tauri::AppHandle<R>,
         catalogue: &Catalogue,
         settings: Settings,
+        task: &mut Option<crate::tasks::Job>,
     ) -> Result<bool> {
         let known_temperature = self.status().thermal_telemetry.then_some(0);
         if self.check_budget(&settings, known_temperature)? {
@@ -1020,7 +1037,11 @@ impl Worker {
         else {
             return Ok(false);
         };
-        let temp = self.temporary_audio(app, catalogue, &job).await;
+        if task.is_none() {
+            *task = crate::tasks::begin(app, "audio_features.extract");
+        }
+        let parent = task.as_ref().map(crate::tasks::Job::id);
+        let temp = self.temporary_audio(app, catalogue, &job, parent).await;
         let config = self.model_config(&settings);
         let worker = self.clone();
         let job = Arc::new(job);
@@ -1073,6 +1094,7 @@ impl Worker {
         app: &tauri::AppHandle<R>,
         catalogue: &Catalogue,
         job: &Job,
+        parent: Option<u64>,
     ) -> Result<Option<tempfile::NamedTempFile>> {
         if !job.temporary || job.sha.is_some() || self.cancelled() {
             return Ok(None);
@@ -1087,8 +1109,10 @@ impl Worker {
 
         self.display("Downloading for analysis", None);
         let downloads = app.state::<Downloads>();
-        let transfer =
-            tokio::time::timeout(Duration::from_secs(900), downloads.analysis_audio(&job.id));
+        let transfer = tokio::time::timeout(
+            Duration::from_secs(900),
+            downloads.analysis_audio(&job.id, parent),
+        );
         tokio::pin!(transfer);
         loop {
             tokio::select! {
@@ -1212,6 +1236,12 @@ impl Worker {
         }
         store::publish(cat, job, &sha, output, tags)?;
         Ok(true)
+    }
+}
+
+fn finish_extraction(task: &mut Option<crate::tasks::Job>, state: &'static str) {
+    if let Some(job) = task.take() {
+        job.status(state, None);
     }
 }
 
