@@ -7,6 +7,21 @@ beforeEach(() => {
   localStorage.clear();
   undo.entries = [];
 });
+it('persists prebuffer mode and bounds and rejects invalid ranges', () => {
+  const store = new PreferencesStore();
+  store.restore();
+  expect(store.value.prebuffer).toEqual({ mode: 'range', minKiB: 256, maxKiB: 1024 });
+  const prebuffer = { mode: 'full', minKiB: 128, maxKiB: 512 } as const;
+  store.update({ prebuffer });
+  const restored = new PreferencesStore();
+  restored.restore();
+  expect(restored.value.prebuffer).toEqual(prebuffer);
+  for (const minKiB of [0, 128.5, 513, NaN]) {
+    expect(() => restored.update({ prebuffer: { ...prebuffer, minKiB } })).toThrow();
+  }
+  expect(() => restored.update({ prebuffer: { ...prebuffer, maxKiB: 4097 } })).toThrow();
+});
+
 it('persists sorting, close behavior and optional bounded cache', async () => {
   const store = new PreferencesStore();
   store.restore();

@@ -1,5 +1,23 @@
 export const PREBUFFER_COOLDOWN_MS = 5_000;
 
+export type Prebuffer = {
+  mode: 'range' | 'full';
+  minKiB: number;
+  maxKiB: number;
+};
+
+export const defaultPrebuffer: Prebuffer = { mode: 'range', minKiB: 256, maxKiB: 1024 };
+export const MIN_BUFFER_KIB = 64;
+export const MAX_BUFFER_KIB = 4096;
+
+export function isPrebuffer(value: unknown): value is Prebuffer {
+  if (!value || typeof value !== 'object') return false;
+  const { mode, minKiB, maxKiB } = value as Prebuffer;
+  return (mode === 'range' || mode === 'full') &&
+    Number.isInteger(minKiB) && Number.isInteger(maxKiB) &&
+    minKiB >= MIN_BUFFER_KIB && minKiB <= maxKiB && maxKiB <= MAX_BUFFER_KIB;
+}
+
 /** Only successful network preparations in this player session count. */
 export class PreparationTiming {
   private readonly samples: number[] = [];

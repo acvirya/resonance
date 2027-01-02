@@ -1392,6 +1392,7 @@ export async function installTauriFixture(
                 };
               case 'cancel_prepared_stream':
               case 'consume_prepared_stream':
+              case 'release_full_stream':
                 return;
               case 'prepare_stream':
               case 'resolve_stream': {
@@ -1405,6 +1406,7 @@ export async function installTauriFixture(
                 if (command === 'resolve_stream' && track?.downloaded && track.filePath)
                   return { url: `${location.origin}/${audio}`, provider: null };
                 return {
+                  full: command === 'prepare_stream' && (args.bufferSize as { mode: string } | undefined)?.mode === 'full',
                   url: `${location.origin}/${failPrimaryStream && !args.excludedProvider ? 'broken-audio' : audio}`,
                   provider: args.excludedProvider ? 'newpipe' : 'yt-dlp',
                 };

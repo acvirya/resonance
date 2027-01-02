@@ -6,10 +6,10 @@ import { sourceFailure, type SourceFailure } from '$lib/services/source-failure'
 import { recordError } from '$lib/services/error-log';
 import type { PlaybackSample } from './playback-events';
 import { lookupAvailableAudio } from '$lib/services/catalogue-query';
-import { hasFullAudio, PREBUFFER_COOLDOWN_MS, PreparationTiming } from './prebuffer';
+import { defaultPrebuffer, hasFullAudio, PREBUFFER_COOLDOWN_MS, PreparationTiming, type Prebuffer } from './prebuffer';
 
 type Provider = 'yt-dlp' | 'newpipe';
-type ResolvedStream = { url: string; provider: Provider | null };
+type ResolvedStream = { url: string; provider: Provider | null; full?: boolean };
 
 function cancellableLoad() {
   const controller = new AbortController();
@@ -75,6 +75,7 @@ export class PlayerStore {
 
   private loadedPath = $state<string | null>(null);
   private onlineAudio: HTMLAudioElement | null = null;
+  private fullUrl?: string;
   private ended = $state(false);
   private watchdog: ReturnType<typeof setInterval> | undefined;
   private wantsPlayback = false;
@@ -133,7 +134,7 @@ export class PlayerStore {
     });
   }
 
-  prepareNext(track: Track): void {
+  prepareNext(track: Track, size: Prebuffer = defaultPrebuffer): void {
     if (!connectivity.online || track.downloaded || !isPlayable(track)) return;
     const identity = trackIdentity(track);
     if (this.preparation?.identity === identity) return;
@@ -143,7 +144,7 @@ export class PlayerStore {
     const item: Preparation = {
       id: crypto.randomUUID(),
       identity,
-      expiresAt: started + lifetime,
+      expiresAt: size.mode === 'full' ? Infinity : started + lifetime,
       claimed: false,
       result: Promise.resolve(null),
     };
@@ -151,6 +152,7 @@ export class PlayerStore {
     item.result = invoke<ResolvedStream>('prepare_stream', {
       preparationId: item.id,
       youtubeId: track.youtubeId,
+      bufferSize: size,
     })
       .then((resolved) => {
         if (this.preparation !== item && !item.claimed) {
@@ -160,7 +162,7 @@ export class PlayerStore {
         if (!item.claimed) {
           // Warm the decoder while the previous track is still playing.
           item.audio = new Audio(resolved.url);
-          if (resolved.provider) {
+          if (resolved.provider && size.mode === 'range') {
             item.audio.oncanplay = () => {
               if (this.preparation === item && performance.now() < item.expiresAt)
                 this.timing.record(performance.now() - started);
@@ -176,7 +178,7 @@ export class PlayerStore {
         item.terminalError = terminalFailure(error);
         return null;
       });
-    this.preparationExpiry = setTimeout(() => this.cancelPreparation(), lifetime);
+    if (size.mode === 'range') this.preparationExpiry = setTimeout(() => this.cancelPreparation(), lifetime);
   }
   private async releasePreparation(id: string): Promise<void> {
     await invoke('cancel_prepared_stream', { preparationId: id }).catch(() => {});
@@ -212,7 +214,9 @@ export class PlayerStore {
       const resolved = await Promise.race([
         item.result,
         new Promise<null>((resolve) => {
-          deadline = setTimeout(() => resolve(null), Math.max(0, item.expiresAt - performance.now()));
+          // Bound only the wait for an unfinished transfer after Next, never the lifetime of a full buffer.
+          const wait = Number.isFinite(item.expiresAt) ? Math.max(0, item.expiresAt - performance.now()) : 10_000;
+          deadline = setTimeout(() => resolve(null), wait);
         }),
       ]);
       if (item.terminalError) throw item.terminalError;
@@ -352,8 +356,9 @@ export class PlayerStore {
     this.failure = null;
     this.isLoading = true;
     return this.enqueue(async () => {
+      let resolved: ResolvedStream | null = null;
       try {
-        const resolved = prepared
+        resolved = prepared
           ? await Promise.race([this.takePreparedSource(prepared), cancelled])
           : null;
         if (request !== this.loadRevision) {
@@ -386,6 +391,7 @@ export class PlayerStore {
         }
         return false;
       } finally {
+        if (resolved?.full && resolved.url !== this.fullUrl) this.releaseFullStream(resolved.url);
         if (this.claimedPreparation === prepared) this.claimedPreparation = null;
         if (this.cancelLoad === cancel) {
           this.cancelLoad = null;
@@ -393,6 +399,10 @@ export class PlayerStore {
         }
       }
     });
+  }
+
+  private releaseFullStream(url: string): void {
+    void invoke('release_full_stream', { url }).catch(() => {});
   }
 
   private releaseOnline(): void {
@@ -420,6 +430,8 @@ export class PlayerStore {
     this.onlineAudio.ondurationchange = null;
     unload(this.onlineAudio);
     this.onlineAudio = null;
+    if (this.fullUrl) this.releaseFullStream(this.fullUrl);
+    this.fullUrl = undefined;
   }
 
   private async loadOnline(
@@ -494,12 +506,13 @@ export class PlayerStore {
     this.releaseOnline();
     if (!recoveryAttempted) this.playedSeconds = 0;
     this.onlineAudio = next;
+    if (usedPreparation && prepared?.full) this.fullUrl = prepared.url;
     this.prebufferLead = this.timing.leadSeconds;
     const checkBuffer = () => {
       if (!this.complete && hasFullAudio(next)) this.verifyFullAudio(next);
     };
     next.onprogress = checkBuffer;
-    if (provider) checkBuffer();
+    if (provider && !this.fullUrl) checkBuffer();
     else this.verifyFullAudio(next);
     this.activeRevision = request;
     next.volume = this.volume / 100;

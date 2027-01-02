@@ -1,6 +1,42 @@
 import { expect, test } from '@playwright/test';
 import { installTauriFixture } from './tauri';
 
+test('Full track starts after cooldown outside the dynamic window and keeps the selected bounds', async ({ page }) => {
+  await installTauriFixture(page, {
+    platform: 'android',
+    trackCount: 2,
+    playbackDurations: { '00000000000': 60, '00000000001': 60 },
+  });
+  await page.goto('/settings');
+  await page.getByRole('link', { name: 'General' }).click();
+  const mode = page.getByRole('button', { name: 'Prebuffer size' });
+  const min = page.getByLabel('Minimum (KiB)');
+  const max = page.getByLabel('Maximum (KiB)');
+  await expect(min).toHaveValue('256');
+  await expect(max).toHaveValue('1024');
+  await min.fill('128');
+  await max.fill('512');
+  await mode.click();
+  await page.getByRole('option', { name: 'Full track' }).click();
+  await expect(min).toHaveCount(0);
+  await page.goto('/collections');
+  await page.getByRole('row', { name: 'Play Song 00000', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
+  const requests = () => page.evaluate(() =>
+    (window as any).__calls.filter((call: any) => call.command === 'prepare_stream').map((call: any) => call.args.bufferSize),
+  );
+  expect(await requests()).toEqual([]);
+  await expect.poll(requests, { timeout: 12000 }).toEqual([{ mode: 'full', minKiB: 128, maxKiB: 512 }]);
+  await page.goto('/settings');
+  await page.getByRole('link', { name: 'General' }).click();
+  await expect(mode).toHaveText('Full track');
+  await mode.click();
+  await page.getByRole('option', { name: 'Range', exact: true }).click();
+  await expect(min).toHaveValue('128');
+  await expect(max).toHaveValue('512');
+});
+
 test('does not prepare the current source again in repeat one', async ({ page }) => {
   await installTauriFixture(page, { trackCount: 1, playbackDurations: { fixture0001: 30 } });
   await page.goto('/collections');

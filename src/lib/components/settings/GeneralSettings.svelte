@@ -17,12 +17,22 @@
   import { normalizeTitleLanguage } from '$lib/services/track-titles';
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { player } from '$lib/playback/player.svelte';
+  import { MAX_BUFFER_KIB, MIN_BUFFER_KIB } from '$lib/playback/prebuffer';
   import { undo } from '$lib/stores/undo.svelte';
   import AutomaticDownloadSettings from '$lib/downloads/AutomaticDownloadSettings.svelte';
   import AppUpdates from '$lib/components/AppUpdates.svelte';
   import { getUiPlatform } from '$lib/platform';
 
   let languages = $state<string[]>([]);
+  const buffer = $derived(preferences.value.prebuffer);
+
+  function updateBuffer(key: 'minKiB' | 'maxKiB', input: HTMLInputElement) {
+    if (!input.validity.valid) {
+      input.value = String(buffer[key]);
+      return;
+    }
+    preferences.update({ prebuffer: { ...buffer, [key]: input.valueAsNumber } });
+  }
   const languageOptions = $derived.by(() => {
     const options = new Map([['original', 'Catalogue title']]);
     for (const name of [...languages, preferences.value.titleLanguage, preferences.value.titleFallbackLanguage]) {
@@ -96,6 +106,34 @@
       </div>
     {/snippet}
   </SettingField>
+  <SettingField label="Prebuffer size"
+    description={buffer.mode === 'full'
+      ? 'Prepare the entire next track 5 seconds after the current audio is complete. Keep it until playback or a queue change. Cache limits still apply.'
+      : 'Prepare the next track near the end of playback. The lead time adapts to recent preparation times.'}>
+    {#snippet children(id, descriptionId)}
+      <SelectField {id} {descriptionId} label="Prebuffer size"
+        options={[{ value: 'range', label: 'Range' }, { value: 'full', label: 'Full track' }]}
+        value={buffer.mode}
+        onchange={(value) => preferences.update({ prebuffer: { ...buffer, mode: value === 'full' ? 'full' : 'range' } })}
+      />
+    {/snippet}
+  </SettingField>
+  {#if buffer.mode === 'range'}
+    <div class="grid grid-cols-2 gap-3">
+      <label class="min-w-0 space-y-2 text-sm">
+        <span>Minimum (KiB)</span>
+        <input class="field w-full" type="number" required step="1" min={MIN_BUFFER_KIB}
+          max={buffer.maxKiB} value={buffer.minKiB}
+          onchange={(event) => updateBuffer('minKiB', event.currentTarget)} />
+      </label>
+      <label class="min-w-0 space-y-2 text-sm">
+        <span>Maximum (KiB)</span>
+        <input class="field w-full" type="number" required step="1" min={buffer.minKiB}
+          max={MAX_BUFFER_KIB} value={buffer.maxKiB}
+          onchange={(event) => updateBuffer('maxKiB', event.currentTarget)} />
+      </label>
+    </div>
+  {/if}
 </SettingsSection>
 
   <AutomaticDownloadSettings />

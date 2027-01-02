@@ -331,6 +331,23 @@ it('keeps an in-flight preparation through the handoff instead of resolving agai
   store.dispose();
 });
 
+it('retains a full prebuffer until playback and releases its URL when unloaded', async () => {
+  vi.useFakeTimers();
+  const store = new PlayerStore();
+  const url = '/full';
+  vi.mocked(invoke).mockResolvedValue({ url, provider: 'yt-dlp', full: true });
+  store.prepareNext(track, { mode: 'full', minKiB: 256, maxKiB: 1024 });
+  await vi.advanceTimersByTimeAsync(7 * 3600 * 1000);
+  expect(invoke).not.toHaveBeenCalledWith('cancel_prepared_stream', expect.anything());
+  expect(await store.loadTrack(track)).toBe(true);
+  expect(invoke).not.toHaveBeenCalledWith('resolve_stream', expect.anything());
+  expect(store.canPrebuffer).toBe(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(store.canPrebuffer).toBe(true);
+  store.dispose();
+  expect(invoke).toHaveBeenCalledWith('release_full_stream', { url });
+});
+
 it('reuses a single prepared source and releases stale in-flight preparation', async () => {
   const store = new PlayerStore();
   vi.mocked(invoke).mockImplementation(async (command) =>
