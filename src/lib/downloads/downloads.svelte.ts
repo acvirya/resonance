@@ -23,8 +23,6 @@ import {
   type AutomaticDownloadScope,
 } from './automatic-download';
 
-const TRANSFER_GAP_MS = 5_000;
-
 interface DownloadChange {
   undone: boolean;
   // A missing previous value means this operation created the job.
@@ -1086,8 +1084,6 @@ export class DownloadStore {
         ...(job.excludedProvider ? { excludedProvider: job.excludedProvider } : {}),
         undoGroupId: job.undoGroupId,
         automaticScope,
-      }).finally(() => {
-        this.nextTransferAt = Date.now() + TRANSFER_GAP_MS;
       });
       library.applyTrack(downloaded);
       this.storageDelay = 5000;

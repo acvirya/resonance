@@ -9,13 +9,15 @@ use std::{
 };
 
 pub struct MusicMetadata {
+    scheduler: super::scheduler::Scheduler,
     client: reqwest::Client,
     endpoint: String,
     cache: Mutex<HashMap<String, (Instant, Track)>>,
 }
-impl Default for MusicMetadata {
-    fn default() -> Self {
+impl MusicMetadata {
+    pub(super) fn new(scheduler: super::scheduler::Scheduler) -> Self {
         Self {
+            scheduler,
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(12))
                 .build()
@@ -24,13 +26,12 @@ impl Default for MusicMetadata {
             cache: Mutex::default(),
         }
     }
-}
-impl MusicMetadata {
+
     #[cfg(test)]
     pub(crate) fn for_test(endpoint: String) -> Self {
         Self {
             endpoint,
-            ..Self::default()
+            ..Self::new(Default::default())
         }
     }
 
@@ -112,7 +113,9 @@ impl MusicMetadata {
             .body(body.to_string())
             .send()
             .await
-            .map_err(|e| e.without_url().to_string())?
+            .map_err(|e| e.without_url().to_string())?;
+        self.scheduler.observe_response(&response);
+        response = response
             .error_for_status()
             .map_err(|e| e.without_url().to_string())?;
         let mut bytes = Vec::new();

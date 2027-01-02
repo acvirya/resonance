@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 
 const DAY: i64 = 86_400_000;
 const WINDOW: i64 = 30 * DAY;
-const COOLDOWN: i64 = 5_000;
+const COOLDOWN: i64 = 10_000;
 const RETRY: i64 = 30 * 60_000;
 const PAGE_SIZE: u32 = 24;
 const CHANGE_EVENT: &str = "subscription-news-updated";
@@ -157,8 +157,8 @@ impl Subscriptions {
                         task.result(success && saved.is_ok());
                         drop(task);
                         // Always give YouTube a break, including when recording a response fails.
-                        let seconds = if saved.is_ok() { 5 } else { 60 };
-                        tokio::time::sleep(Duration::from_secs(seconds)).await;
+                        let delay = if saved.is_ok() { COOLDOWN as u64 } else { 60_000 };
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
                     }
                     _ => {
                         tokio::select! {

@@ -107,14 +107,15 @@ pub struct YoutubeResolver {
 
 impl YoutubeResolver {
     pub fn new(tools: Tools) -> Self {
+        let scheduler = scheduler::Scheduler::default();
         Self {
             tools,
             policy: Default::default(),
             #[cfg(not(target_os = "android"))]
             pot: Default::default(),
-            metadata: Arc::new(MusicMetadata::default()),
+            metadata: Arc::new(MusicMetadata::new(scheduler.clone())),
             tasks: Default::default(),
-            scheduler: Default::default(),
+            scheduler,
         }
     }
 
@@ -296,7 +297,7 @@ impl YoutubeResolver {
                 }
             };
             if probe {
-                probe_stream(&mut stream).await?;
+                probe_stream(&mut stream, &self.scheduler).await?;
             }
             Ok(stream)
         })
@@ -597,7 +598,7 @@ impl ContentRange {
     }
 }
 
-async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
+async fn probe_stream(stream: &mut StreamInfo, scheduler: &scheduler::Scheduler) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .redirect(stream_redirect_policy())
         .timeout(Duration::from_secs(12))
@@ -608,6 +609,7 @@ async fn probe_stream(stream: &mut StreamInfo) -> Result<(), String> {
         request = request.header(name, value);
     }
     let response = request.send().await.map_err(|e| e.to_string())?;
+    scheduler.observe_response(&response);
     if !response.status().is_success() {
         return Err(format!(
             "The server rejected the audio stream (HTTP {})",

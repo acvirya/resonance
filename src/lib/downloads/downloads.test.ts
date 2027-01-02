@@ -450,7 +450,7 @@ it('waits without spending retries while offline and cancels pending recovery', 
     vi.useRealTimers();
   }
 });
-it('waits five seconds from the end of a failed transfer before starting another', async () => {
+it('hands off the next job to the backend scheduler only after the failed transfer settles', async () => {
   vi.useFakeTimers();
   try {
     const next = { ...track, id: 'youtube:12345678901', youtubeId: '12345678901' };
@@ -470,10 +470,10 @@ it('waits five seconds from the end of a failed transfer before starting another
     const store = new DownloadStore();
     void store.start(track, false);
     void store.start(next, false);
-    await vi.advanceTimersByTimeAsync(6999);
+    await vi.advanceTimersByTimeAsync(1999);
     expect(starts).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(starts[1] - starts[0]).toBe(7000);
+    expect(starts[1] - starts[0]).toBe(2000);
   } finally {
     vi.useRealTimers();
   }
@@ -1019,12 +1019,10 @@ it('bounds transfers, deduplicates sources, and cancels queued jobs without nati
     expect(store.jobs).toHaveLength(4);
     await store.cancel(store.jobs[2].jobId);
     pending.get(songs[0].youtubeId)!({ ...songs[0], downloaded: true });
-    await vi.advanceTimersByTimeAsync(4999);
-    expect(pending.size).toBe(1);
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(0);
     expect([...pending.keys()]).toEqual(songs.slice(0, 2).map((song) => song.youtubeId));
     pending.get(songs[1].youtubeId)!({ ...songs[1], downloaded: true });
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(pending.has(songs[2].youtubeId)).toBe(false);
     pending.get(songs[3].youtubeId)!({ ...songs[3], downloaded: true });
     await vi.advanceTimersByTimeAsync(0);
@@ -1047,7 +1045,7 @@ it('retries failed transfers and clears history without removing active jobs', a
   try {
     store.retry(jobId);
     store.retry(jobId);
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(store.jobs.at(-1)?.stage).toBe('completed');
   } finally {
     vi.useRealTimers();

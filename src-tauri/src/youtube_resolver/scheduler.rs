@@ -12,6 +12,9 @@ use tokio::{
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Priority {
     Interactive,
+    Stream,
+    Playback,
+    Prebuffer,
     Upcoming,
     Automatic,
 }
@@ -24,13 +27,42 @@ struct Queue {
     waiting: BTreeMap<Ticket, Instant>,
     active: Option<Ticket>,
     cooldown: Option<Instant>,
+    reservation: Option<Instant>,
+    revision: u64,
+    playback: usize,
+    retry_after: Option<Instant>,
 }
 
 impl Queue {
+    fn blocked(&self, priority: Priority, now: Instant) -> bool {
+        matches!(priority, Priority::Automatic | Priority::Upcoming)
+            && (self.playback > 0 || self.reservation.is_some_and(|end| end > now))
+    }
+
+    fn deadline(&self, priority: Priority, now: Instant) -> Option<Instant> {
+        if priority == Priority::Interactive {
+            return None;
+        }
+        let background = matches!(priority, Priority::Automatic | Priority::Upcoming);
+        [
+            self.retry_after,
+            self.cooldown.filter(|_| priority != Priority::Stream),
+            self.reservation.filter(|_| background),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|end| *end > now)
+        .max()
+    }
+
+    fn cool_down(&mut self) {
+        let delay = Duration::from_millis(10_000 + uuid::Uuid::new_v4().as_u128() as u64 % 2001);
+        self.cooldown = Some(Instant::now() + delay);
+    }
+
     fn next_ticket(&self, now: Instant) -> Option<Ticket> {
-        let eligible = |ticket: Ticket| {
-            ticket.0 != Priority::Automatic || self.cooldown.is_none_or(|until| until <= now)
-        };
+        let eligible =
+            |ticket: Ticket| !self.blocked(ticket.0, now) && self.deadline(ticket.0, now).is_none();
         // Give the oldest overdue waiter one turn. A preempted transfer starts
         // waiting again at its next checkpoint, keeping its original FIFO ticket.
         self.waiting
@@ -64,7 +96,73 @@ pub(crate) struct Permit {
     job: Option<Job>,
 }
 
+pub(crate) struct PlaybackActivity(Scheduler);
+
+impl Drop for PlaybackActivity {
+    fn drop(&mut self) {
+        let mut queue = self.0.queue.lock().unwrap();
+        queue.playback -= 1;
+        queue.cool_down();
+        drop(queue);
+        self.0.changed.notify_waiters();
+    }
+}
+
 impl Scheduler {
+    pub fn set_reservation(&self, revision: u64, seconds: u64) {
+        let mut queue = self.queue.lock().unwrap();
+        if revision <= queue.revision {
+            return;
+        }
+        queue.revision = revision;
+        // Bound the lease even if the WebView disappears without sending a release.
+        queue.reservation =
+            (seconds > 0).then(|| Instant::now() + Duration::from_secs(seconds.min(150)));
+        drop(queue);
+        self.changed.notify_waiters();
+    }
+
+    pub fn observe_response(&self, response: &reqwest::Response) {
+        if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return;
+        }
+        let delay = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| {
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .map(Duration::from_secs)
+                    .or_else(|| {
+                        httpdate::parse_http_date(value)
+                            .ok()
+                            .and_then(|date| date.duration_since(std::time::SystemTime::now()).ok())
+                    })
+            });
+        let Some(until) = delay.and_then(|d| Instant::now().checked_add(d)) else {
+            return;
+        };
+        let mut queue = self.queue.lock().unwrap();
+        queue.retry_after = queue.retry_after.max(Some(until));
+        drop(queue);
+        self.changed.notify_waiters();
+    }
+
+    pub fn playback_activity(&self) -> PlaybackActivity {
+        self.queue.lock().unwrap().playback += 1;
+        PlaybackActivity(self.clone())
+    }
+
+    pub async fn playback_slot(&self) -> Permit {
+        self.reserve(Priority::Playback, None).await
+    }
+
+    pub async fn stream_slot(&self) -> Permit {
+        self.reserve(Priority::Stream, None).await
+    }
+
     // The player owns the task across resolution, byte ranges and local playback.
     pub async fn playback(&self) -> OwnedMutexGuard<()> {
         let slot = self.playback.clone().lock_owned().await;
@@ -98,7 +196,7 @@ impl Scheduler {
     }
 
     pub async fn decoder_slot(&self) -> Permit {
-        self.reserve(Priority::Upcoming, None).await
+        self.stream_slot().await
     }
 
     async fn reserve(&self, priority: Priority, job: Option<Job>) -> Permit {
@@ -120,6 +218,9 @@ impl Scheduler {
 }
 
 impl Permit {
+    pub fn observe_response(&self, response: &reqwest::Response) {
+        self.scheduler.observe_response(response);
+    }
     fn status(&self, state: &'static str, reason: Option<&'static str>) {
         if let Some(job) = &self.job {
             job.status(state, reason);
@@ -134,11 +235,9 @@ impl Permit {
             let notified = self.scheduler.changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (granted, deadline) = {
+            let (granted, deadline, reserved) = {
                 let mut queue = self.scheduler.queue.lock().unwrap();
-                let deadline = queue.cooldown.filter(|until| {
-                    self.ticket.0 == Priority::Automatic && *until > Instant::now()
-                });
+                let deadline = queue.deadline(self.ticket.0, Instant::now());
                 let granted = queue.active.is_none()
                     && queue.next_ticket(Instant::now()) == Some(self.ticket)
                     && deadline.is_none();
@@ -146,20 +245,30 @@ impl Permit {
                     queue.waiting.remove(&self.ticket);
                     queue.active = Some(self.ticket);
                 }
-                (granted, deadline)
+                (
+                    granted,
+                    deadline,
+                    queue.blocked(self.ticket.0, Instant::now()),
+                )
             };
             if granted {
                 self.status("running", None);
                 return;
             }
+            let reason = if reserved {
+                "playback_reservation"
+            } else if deadline.is_some() {
+                "cooldown"
+            } else {
+                "youtube_slot"
+            };
+            self.status("waiting", Some(reason));
             if let Some(until) = deadline {
-                self.status("waiting", Some("cooldown"));
                 tokio::select! {
                     _ = notified => {},
                     _ = tokio::time::sleep_until(until) => {},
                 }
             } else {
-                self.status("waiting", Some("youtube_slot"));
                 notified.await;
             }
         }
@@ -169,15 +278,17 @@ impl Permit {
     pub async fn checkpoint(&self) {
         {
             let mut queue = self.scheduler.queue.lock().unwrap();
-            if !queue
-                .waiting
-                .keys()
-                .next()
-                .is_some_and(|next| next.0 < self.ticket.0)
+            if !queue.blocked(self.ticket.0, Instant::now())
+                && !queue
+                    .waiting
+                    .keys()
+                    .next()
+                    .is_some_and(|next| next.0 < self.ticket.0)
             {
                 return;
             }
             queue.active = None;
+            queue.cool_down();
             queue.waiting.insert(self.ticket, Instant::now());
         }
         self.status("waiting", Some("higher_priority"));
@@ -191,9 +302,7 @@ impl Drop for Permit {
         let mut queue = self.scheduler.queue.lock().unwrap();
         if queue.active == Some(self.ticket) {
             queue.active = None;
-            if self.ticket.0 == Priority::Automatic {
-                queue.cooldown = Some(Instant::now() + Duration::from_secs(5));
-            }
+            queue.cool_down();
         } else {
             queue.waiting.remove(&self.ticket);
         }
@@ -224,6 +333,56 @@ mod tests {
         assert_eq!(queue.next_ticket(overdue), Some(download));
         queue.cooldown = Some(overdue + Duration::from_secs(5));
         assert_eq!(queue.next_ticket(overdue), Some(search));
+    }
+
+    #[tokio::test]
+    async fn reservation_pauses_download_but_allows_search_and_stream_until_body_drops() {
+        let scheduler = Scheduler::default();
+        let tasks = Tasks::default();
+        let transfer = scheduler.acquire(&tasks, "download", Automatic).await;
+        scheduler.set_reservation(2, 30);
+        scheduler.set_reservation(1, 0);
+        let mut resume = Box::pin(transfer.checkpoint());
+        assert!(poll!(&mut resume).is_pending());
+        drop(scheduler.acquire(&tasks, "search", Interactive).await);
+        let mut next = Box::pin(scheduler.playback_slot());
+        assert!(poll!(&mut next).is_pending());
+        let stream = scheduler.stream_slot().await;
+        scheduler.set_reservation(3, 0);
+        assert!(poll!(&mut resume).is_pending());
+        drop(stream);
+        assert!(poll!(&mut resume).is_pending());
+        let mut queue = scheduler.queue.lock().unwrap();
+        let delay = queue.cooldown.unwrap().duration_since(Instant::now());
+        assert!(delay <= Duration::from_secs(12) && delay >= Duration::from_secs(9));
+        queue.cooldown = None;
+        drop(queue);
+        scheduler.changed.notify_waiters();
+        drop(next.await);
+        scheduler.queue.lock().unwrap().cooldown = None;
+        scheduler.changed.notify_waiters();
+        resume.await;
+    }
+
+    #[tokio::test]
+    async fn retry_after_blocks_automatic_work_but_not_explicit_search() {
+        let scheduler = Scheduler::default();
+        let response: reqwest::Response = axum::http::Response::builder()
+            .status(429)
+            .header("retry-after", "90")
+            .body("")
+            .unwrap()
+            .into();
+        scheduler.observe_response(&response);
+        let tasks = Tasks::default();
+        let mut stream = Box::pin(scheduler.stream_slot());
+        let mut download = Box::pin(scheduler.acquire(&tasks, "download", Automatic));
+        assert!(poll!(&mut stream).is_pending());
+        assert!(poll!(&mut download).is_pending());
+        drop(scheduler.acquire(&tasks, "search", Interactive).await);
+        let queue = scheduler.queue.lock().unwrap();
+        assert!(queue.retry_after.unwrap() > Instant::now() + Duration::from_secs(85));
+        drop(queue);
     }
 
     #[tokio::test]
@@ -261,6 +420,8 @@ mod tests {
         let search = search.await;
         assert!(poll!(&mut resume).is_pending());
         drop(search);
+        scheduler.queue.lock().unwrap().cooldown = None;
+        scheduler.changed.notify_waiters();
         resume.await;
         drop(transfer);
         let mut next = Box::pin(scheduler.acquire(&tasks, "next", Automatic));

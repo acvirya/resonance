@@ -159,6 +159,12 @@ struct AudioRequests<'a> {
 }
 
 impl AudioRequests<'_> {
+    fn observe(&self, response: &Response) {
+        if let Some(permit) = self.permit {
+            permit.observe_response(response);
+        }
+    }
+
     fn get(&self, url: impl IntoUrl) -> RequestBuilder {
         let mut request = self.client.get(url).header(ACCEPT_ENCODING, "identity");
         for (name, value) in &self.stream.headers {
@@ -180,6 +186,7 @@ async fn request_audio(requests: &AudioRequests<'_>) -> Result<(Response, Option
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    requests.observe(&response);
     match full_audio_size(&response) {
         Ok(size) => Ok((response, size)),
         Err(_) if can_retry_range(response.status()) => {
@@ -189,6 +196,7 @@ async fn request_audio(requests: &AudioRequests<'_>) -> Result<(Response, Option
                 .send()
                 .await
                 .map_err(|e| e.to_string())?;
+            requests.observe(&response);
             let size = full_audio_size(&response)?;
             Ok((response, size))
         }
@@ -253,6 +261,7 @@ async fn download_with_limit(
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    requests.observe(&response);
     let response = if let Some(ranges) = RangeDownload::from_first_response(&response) {
         match write_audio(
             storage,
@@ -388,6 +397,7 @@ async fn write_audio(
         ranges.adjust(written - offset, started.elapsed());
         *started = Instant::now();
         response = ranges.request(requests, written).await?;
+        requests.observe(&response);
         match response.status() {
             StatusCode::PARTIAL_CONTENT if ranges.matches(&response, written) => (),
             StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE => {
@@ -681,7 +691,7 @@ mod tests {
             tokio::task::yield_now().await;
             assert_eq!(count.load(Ordering::Relaxed), 1);
         };
-        let (audio, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        let (audio, ()) = tokio::time::timeout(Duration::from_secs(20), async {
             tokio::join!(transfer, interrupt)
         })
         .await
