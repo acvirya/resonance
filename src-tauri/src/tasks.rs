@@ -279,22 +279,18 @@ mod tests {
 
     #[tokio::test]
     async fn description_shares_download_slot_but_ai_runs_independently() {
-        use crate::youtube_resolver::scheduler::{Priority, Scheduler};
-        let tasks = Tasks::default();
-        let scheduler = Scheduler::default();
+        use crate::youtube_resolver::{YoutubeResolver, scheduler::Priority};
+        let resolver = YoutubeResolver::new(Default::default());
+        let tasks = &resolver.tasks;
         let parent = tasks.start("metadata.extract", "running");
-        let download = scheduler
-            .acquire(&tasks, "youtube.download", Priority::Automatic)
+        let download = resolver
+            .youtube("youtube.download", Priority::Automatic)
             .await;
-        let mut description = Box::pin(scheduler.acquire_child(
-            &tasks,
-            "youtube.video_text",
-            Priority::Automatic,
-            Some(parent.id()),
-        ));
+        let metadata = resolver.clone();
+        let mut description = Box::pin(metadata.video_text("abcdefghijk", Some(parent.id())));
         assert!(futures_util::poll!(&mut description).is_pending());
-        let ai = tasks
-            .clone()
+        let ai = metadata
+            .tasks
             .other("openai.extract", Some(parent.id()))
             .await;
         let mut drive = Box::pin(tasks.other("drive.read", None));
@@ -305,6 +301,7 @@ mod tests {
         assert_eq!(snapshot.active[3].slot, Some(Slot::Others));
         drop(drive);
         drop(ai);
+        drop(description);
         drop(tasks.other("openrouter.models", None).await);
         drop(download);
     }
