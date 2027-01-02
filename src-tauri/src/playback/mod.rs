@@ -70,10 +70,10 @@ impl PlaybackTask {
             Playing => ("running", None),
             Buffering => ("waiting", Some("buffering")),
             Ended | Failed | Stopped => {
-                if let Some((_, job)) = self.active.take() {
-                    if !matches!(status, Stopped) {
-                        job.result(matches!(status, Ended));
-                    }
+                if let Some((_, job)) = self.active.take()
+                    && !matches!(status, Stopped)
+                {
+                    job.result(matches!(status, Ended));
                 }
                 return;
             }

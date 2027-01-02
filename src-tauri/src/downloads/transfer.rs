@@ -28,16 +28,25 @@ pub(super) struct Audio {
     pub(super) provider: Option<Provider>,
 }
 
+pub(super) struct AudioSource<'a> {
+    pub(super) youtube_id: &'a str,
+    pub(super) cover_url: &'a str,
+    pub(super) excluded: Option<Provider>,
+}
+
 pub(super) async fn obtain_audio(
     parent: u64,
     storage: &MediaStorage,
     resolver: &YoutubeResolver,
-    youtube_id: &str,
+    source: AudioSource<'_>,
     existing: Option<(Asset, PathBuf)>,
-    cover_url: &str,
-    excluded: Option<Provider>,
     progress: impl Fn(Option<f64>, Provider),
 ) -> Result<(Audio, Option<Vec<u8>>), String> {
+    let AudioSource {
+        youtube_id,
+        cover_url,
+        excluded,
+    } = source;
     // Promote a complete cache object in place, even if caching has since been disabled.
     let (audio, permit) = if let Some((asset, path)) = existing {
         let audio = Audio {

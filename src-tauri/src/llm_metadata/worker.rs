@@ -331,10 +331,11 @@ impl MetadataExtractor {
             };
         }
 
-        let settings = match {
+        let settings = {
             let _slot = tasks.other("openrouter.settings", Some(parent)).await;
             self.providers.settings(config).await
-        } {
+        };
+        let settings = match settings {
             Ok(settings) => settings,
             Err(failure) => return Step::failed(failure),
         };

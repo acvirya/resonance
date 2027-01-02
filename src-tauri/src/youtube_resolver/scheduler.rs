@@ -466,11 +466,12 @@ mod tests {
         assert!(poll!(&mut resume).is_pending());
         drop(stream);
         assert!(poll!(&mut resume).is_pending());
-        let mut queue = scheduler.queue.lock().unwrap();
-        let delay = queue.cooldown.unwrap().duration_since(Instant::now());
-        assert!(delay <= Duration::from_secs(12) && delay >= Duration::from_secs(9));
-        queue.cooldown = None;
-        drop(queue);
+        {
+            let mut queue = scheduler.queue.lock().unwrap();
+            let delay = queue.cooldown.unwrap().duration_since(Instant::now());
+            assert!(delay <= Duration::from_secs(12) && delay >= Duration::from_secs(9));
+            queue.cooldown = None;
+        }
         scheduler.changed.notify_waiters();
         drop(next.await);
         scheduler.queue.lock().unwrap().cooldown = None;

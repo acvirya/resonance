@@ -173,11 +173,14 @@ impl Downloads {
         job_id: String,
         youtube_id: String,
         metadata_snapshot: Track,
-        undo_group_id: Option<String>,
-        automatic_scope: Option<AutomaticDownloadScope>,
-        excluded_provider: Option<Provider>,
+        options: TransferOptions,
         progress: impl Fn(DownloadProgress),
     ) -> Result<Track, String> {
+        let TransferOptions {
+            undo_group_id,
+            automatic_scope,
+            excluded_provider,
+        } = options;
         video_url(&youtube_id)?;
         if job_id.is_empty()
             || job_id.len() > 100
@@ -255,10 +258,12 @@ impl Downloads {
                 task.id(),
                 storage,
                 &self.resolver,
-                &youtube_id,
+                transfer::AudioSource {
+                    youtube_id: &youtube_id,
+                    cover_url: &cover_url,
+                    excluded: excluded_provider,
+                },
                 existing,
-                &cover_url,
-                excluded_provider,
                 |percent, provider| progress("downloading", percent, Some(provider)),
             );
             let (audio, cover) = tokio::select! {
@@ -308,6 +313,15 @@ impl Downloads {
     }
 }
 
+#[derive(Default)]
+struct TransferOptions {
+    undo_group_id: Option<String>,
+    automatic_scope: Option<AutomaticDownloadScope>,
+    excluded_provider: Option<Provider>,
+}
+
+// Preserve the existing flat IPC arguments for installed clients.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn download_track<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -324,9 +338,11 @@ pub async fn download_track<R: tauri::Runtime>(
             job_id,
             youtube_id,
             metadata_snapshot,
-            undo_group_id,
-            automatic_scope,
-            excluded_provider,
+            TransferOptions {
+                undo_group_id,
+                automatic_scope,
+                excluded_provider,
+            },
             |event| {
                 let _ = app.emit("download-progress", event);
             },
@@ -347,9 +363,7 @@ pub async fn download_managed(
             job_id,
             youtube_id,
             metadata_snapshot,
-            None,
-            None,
-            None,
+            TransferOptions::default(),
             progress,
         )
         .await
