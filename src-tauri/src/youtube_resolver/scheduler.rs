@@ -1,22 +1,30 @@
-use crate::tasks::{Job, Tasks};
+use crate::tasks::{Job, Slot, Tasks};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{
-    sync::{Notify, OwnedMutexGuard},
-    time::Instant,
-};
+use tokio::{sync::Notify, time::Instant};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Priority {
-    Interactive,
+    Direct,
     Stream,
     Playback,
     Prebuffer,
+    Interactive,
     Upcoming,
     Automatic,
+}
+
+impl Priority {
+    fn slot(self) -> Slot {
+        match self {
+            Self::Direct | Self::Stream | Self::Playback | Self::Prebuffer => Slot::Playback,
+            Self::Interactive => Slot::Explicit,
+            Self::Upcoming | Self::Automatic => Slot::YoutubeAutomatic,
+        }
+    }
 }
 
 type Ticket = (Priority, u64);
@@ -25,22 +33,31 @@ type Ticket = (Priority, u64);
 struct Queue {
     next: u64,
     waiting: BTreeMap<Ticket, Instant>,
-    active: Option<Ticket>,
+    active: BTreeMap<Slot, Ticket>,
     cooldown: Option<Instant>,
     reservation: Option<Instant>,
     revision: u64,
-    playback: usize,
     retry_after: Option<Instant>,
 }
 
 impl Queue {
     fn blocked(&self, priority: Priority, now: Instant) -> bool {
-        matches!(priority, Priority::Automatic | Priority::Upcoming)
-            && (self.playback > 0 || self.reservation.is_some_and(|end| end > now))
+        match priority.slot() {
+            Slot::YoutubeAutomatic => {
+                self.active.contains_key(&Slot::Playback)
+                    || self.active.contains_key(&Slot::Explicit)
+                    || self.reservation.is_some_and(|end| end > now)
+            }
+            Slot::Playback => {
+                priority != Priority::Direct && self.active.contains_key(&Slot::YoutubeAutomatic)
+            }
+            Slot::Explicit => self.active.contains_key(&Slot::YoutubeAutomatic),
+            Slot::Others => unreachable!("External requests use the separate task gate"),
+        }
     }
 
     fn deadline(&self, priority: Priority, now: Instant) -> Option<Instant> {
-        if priority == Priority::Interactive {
+        if matches!(priority, Priority::Interactive | Priority::Direct) {
             return None;
         }
         let background = matches!(priority, Priority::Automatic | Priority::Upcoming);
@@ -60,11 +77,16 @@ impl Queue {
         self.cooldown = Some(Instant::now() + delay);
     }
 
-    fn next_ticket(&self, now: Instant) -> Option<Ticket> {
-        let eligible =
-            |ticket: Ticket| !self.blocked(ticket.0, now) && self.deadline(ticket.0, now).is_none();
-        // Give the oldest overdue waiter one turn. A preempted transfer starts
-        // waiting again at its next checkpoint, keeping its original FIFO ticket.
+    fn next_ticket(&self, slot: Slot, now: Instant) -> Option<Ticket> {
+        if self.active.contains_key(&slot) {
+            return None;
+        }
+        let eligible = |ticket: Ticket| {
+            ticket.0.slot() == slot
+                && !self.blocked(ticket.0, now)
+                && self.deadline(ticket.0, now).is_none()
+        };
+        // Aging applies only within a slot. It cannot override a playback reservation.
         self.waiting
             .iter()
             .filter(|(ticket, since)| {
@@ -85,7 +107,6 @@ impl Queue {
 pub(crate) struct Scheduler {
     queue: Arc<Mutex<Queue>>,
     changed: Arc<Notify>,
-    playback: Arc<tokio::sync::Mutex<()>>,
     #[cfg(test)]
     playback_count: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -94,18 +115,6 @@ pub(crate) struct Permit {
     scheduler: Scheduler,
     ticket: Ticket,
     job: Option<Job>,
-}
-
-pub(crate) struct PlaybackActivity(Scheduler);
-
-impl Drop for PlaybackActivity {
-    fn drop(&mut self) {
-        let mut queue = self.0.queue.lock().unwrap();
-        queue.playback -= 1;
-        queue.cool_down();
-        drop(queue);
-        self.0.changed.notify_waiters();
-    }
 }
 
 impl Scheduler {
@@ -150,28 +159,13 @@ impl Scheduler {
         self.changed.notify_waiters();
     }
 
-    pub fn playback_activity(&self) -> PlaybackActivity {
-        self.queue.lock().unwrap().playback += 1;
-        PlaybackActivity(self.clone())
-    }
-
-    pub async fn playback_slot(&self) -> Permit {
-        self.reserve(Priority::Playback, None).await
-    }
-
-    pub async fn stream_slot(&self) -> Permit {
-        self.reserve(Priority::Stream, None).await
-    }
-
-    // The player owns the task across resolution, byte ranges and local playback.
-    pub async fn playback(&self) -> OwnedMutexGuard<()> {
-        let slot = self.playback.clone().lock_owned().await;
-        #[cfg(target_os = "android")]
-        super::android::wait_until_idle(true).await;
-        #[cfg(test)]
-        self.playback_count
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        slot
+    pub async fn stream_slot(&self, automatic: bool) -> Permit {
+        let priority = if automatic {
+            Priority::Stream
+        } else {
+            Priority::Direct
+        };
+        self.reserve(priority, None).await
     }
 
     #[cfg(test)]
@@ -191,12 +185,8 @@ impl Scheduler {
         priority: Priority,
         parent: Option<u64>,
     ) -> Permit {
-        self.reserve(priority, Some(tasks.start_child(kind, "queued", parent)))
+        self.reserve(priority, Some(tasks.network(kind, priority.slot(), parent)))
             .await
-    }
-
-    pub async fn decoder_slot(&self) -> Permit {
-        self.stream_slot().await
     }
 
     async fn reserve(&self, priority: Priority, job: Option<Job>) -> Permit {
@@ -230,7 +220,7 @@ impl Permit {
     async fn wait(&self) {
         loop {
             #[cfg(target_os = "android")]
-            super::android::wait_until_idle(false).await;
+            super::android::wait_until_idle(self.ticket.0.slot() == Slot::Playback).await;
             // Register before inspecting the queue so a concurrent release cannot be lost.
             let notified = self.scheduler.changed.notified();
             tokio::pin!(notified);
@@ -238,12 +228,11 @@ impl Permit {
             let (granted, deadline, reserved) = {
                 let mut queue = self.scheduler.queue.lock().unwrap();
                 let deadline = queue.deadline(self.ticket.0, Instant::now());
-                let granted = queue.active.is_none()
-                    && queue.next_ticket(Instant::now()) == Some(self.ticket)
-                    && deadline.is_none();
+                let slot = self.ticket.0.slot();
+                let granted = queue.next_ticket(slot, Instant::now()) == Some(self.ticket);
                 if granted {
                     queue.waiting.remove(&self.ticket);
-                    queue.active = Some(self.ticket);
+                    queue.active.insert(slot, self.ticket);
                 }
                 (
                     granted,
@@ -252,10 +241,16 @@ impl Permit {
                 )
             };
             if granted {
+                #[cfg(test)]
+                if self.ticket.0 == Priority::Direct {
+                    self.scheduler
+                        .playback_count
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 self.status("running", None);
                 return;
             }
-            let reason = if reserved {
+            let reason = if reserved && self.ticket.0.slot() == Slot::YoutubeAutomatic {
                 "playback_reservation"
             } else if deadline.is_some() {
                 "cooldown"
@@ -287,7 +282,7 @@ impl Permit {
             {
                 return;
             }
-            queue.active = None;
+            queue.active.remove(&self.ticket.0.slot());
             queue.cool_down();
             queue.waiting.insert(self.ticket, Instant::now());
         }
@@ -300,8 +295,8 @@ impl Permit {
 impl Drop for Permit {
     fn drop(&mut self) {
         let mut queue = self.scheduler.queue.lock().unwrap();
-        if queue.active == Some(self.ticket) {
-            queue.active = None;
+        if queue.active.get(&self.ticket.0.slot()) == Some(&self.ticket) {
+            queue.active.remove(&self.ticket.0.slot());
             queue.cool_down();
         } else {
             queue.waiting.remove(&self.ticket);
@@ -322,17 +317,50 @@ mod tests {
         let now = Instant::now();
         let mut queue = Queue::default();
         let download = (Automatic, 1);
-        let search = (Interactive, 2);
+        let search = (Upcoming, 2);
         queue.waiting.insert(download, now);
         queue.waiting.insert(search, now + Duration::from_secs(30));
         assert_eq!(
-            queue.next_ticket(now + Duration::from_secs(31)),
+            queue.next_ticket(Slot::YoutubeAutomatic, now + Duration::from_secs(31)),
             Some(search)
         );
         let overdue = now + Duration::from_secs(60);
-        assert_eq!(queue.next_ticket(overdue), Some(download));
+        assert_eq!(
+            queue.next_ticket(Slot::YoutubeAutomatic, overdue),
+            Some(download)
+        );
         queue.cooldown = Some(overdue + Duration::from_secs(5));
-        assert_eq!(queue.next_ticket(overdue), Some(search));
+        assert_eq!(queue.next_ticket(Slot::YoutubeAutomatic, overdue), None);
+    }
+
+    #[tokio::test]
+    async fn playback_and_search_have_distinct_slots_while_automatic_work_waits() {
+        let scheduler = Scheduler::default();
+        let tasks = Tasks::default();
+        let playback = scheduler.stream_slot(false).await;
+        let search = scheduler.acquire(&tasks, "search", Interactive).await;
+        let mut artist = Box::pin(scheduler.acquire(&tasks, "artist", Interactive));
+        let mut prepare = Box::pin(scheduler.acquire(&tasks, "prebuffer", Prebuffer));
+        let mut download = Box::pin(scheduler.acquire(&tasks, "download", Automatic));
+        assert!(poll!(&mut artist).is_pending());
+        assert!(poll!(&mut prepare).is_pending());
+        assert!(poll!(&mut download).is_pending());
+        drop(search);
+        drop(artist.await);
+        drop(playback);
+        scheduler.queue.lock().unwrap().cooldown = None;
+        let buffer = prepare.await;
+        let mut seek = Box::pin(scheduler.stream_slot(false));
+        assert!(poll!(&mut seek).is_pending());
+        drop(buffer);
+        drop(seek.await);
+        scheduler.queue.lock().unwrap().cooldown = None;
+        let transfer = download.await;
+        let mut description = Box::pin(scheduler.acquire(&tasks, "youtube.video_text", Automatic));
+        assert!(poll!(&mut description).is_pending());
+        drop(transfer);
+        scheduler.queue.lock().unwrap().cooldown = None;
+        drop(description.await);
     }
 
     #[tokio::test]
@@ -345,9 +373,9 @@ mod tests {
         let mut resume = Box::pin(transfer.checkpoint());
         assert!(poll!(&mut resume).is_pending());
         drop(scheduler.acquire(&tasks, "search", Interactive).await);
-        let mut next = Box::pin(scheduler.playback_slot());
+        let mut next = Box::pin(scheduler.acquire(&tasks, "playback", Playback));
         assert!(poll!(&mut next).is_pending());
-        let stream = scheduler.stream_slot().await;
+        let stream = scheduler.stream_slot(true).await;
         scheduler.set_reservation(3, 0);
         assert!(poll!(&mut resume).is_pending());
         drop(stream);
@@ -375,7 +403,7 @@ mod tests {
             .into();
         scheduler.observe_response(&response);
         let tasks = Tasks::default();
-        let mut stream = Box::pin(scheduler.stream_slot());
+        let mut stream = Box::pin(scheduler.stream_slot(true));
         let mut download = Box::pin(scheduler.acquire(&tasks, "download", Automatic));
         assert!(poll!(&mut stream).is_pending());
         assert!(poll!(&mut download).is_pending());
@@ -397,8 +425,8 @@ mod tests {
         assert!(poll!(&mut first).is_pending());
         assert!(poll!(&mut second).is_pending());
         drop(cancelled);
-        let playback = scheduler.playback().await;
-        let mut seek = Box::pin(scheduler.playback());
+        let playback = scheduler.stream_slot(false).await;
+        let mut seek = Box::pin(scheduler.stream_slot(false));
         assert!(poll!(&mut seek).is_pending());
         drop(playback);
         drop(seek.await);

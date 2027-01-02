@@ -185,12 +185,13 @@ async fn resolve_source(
         return Err("Audio is unavailable offline".into());
     }
     let automatic = automatic.unwrap_or(false);
-    let _permit = if automatic {
-        Some(state.resolver.scheduler.playback_slot().await)
+    use crate::youtube_resolver::scheduler::Priority;
+    let priority = if automatic {
+        Priority::Playback
     } else {
-        None
+        Priority::Direct
     };
-    let _activity = state.resolver.scheduler.playback_activity();
+    let _permit = state.resolver.youtube("youtube.playback", priority).await;
     let (provider, stream) = state
         .resolver
         .resolve_with_provider(&youtube_id, excluded_provider, true)

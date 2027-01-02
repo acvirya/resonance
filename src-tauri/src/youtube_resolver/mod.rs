@@ -237,6 +237,9 @@ impl YoutubeResolver {
     }
 
     pub async fn resolve(&self, id: &str) -> Result<StreamInfo, String> {
+        let _permit = self
+            .youtube("youtube.playback", scheduler::Priority::Direct)
+            .await;
         self.resolve_with_provider(id, None, false)
             .await
             .map(|(_, stream)| stream)
@@ -248,7 +251,6 @@ impl YoutubeResolver {
         probe: bool,
     ) -> Result<(Provider, StreamInfo), String> {
         video_url(id)?;
-        let _permit = self.scheduler.playback().await;
         self.policy
             .select(Operation::Playback, excluded, |provider| {
                 self.resolve_provider(id, provider, probe, Operation::Playback)
@@ -598,7 +600,10 @@ impl ContentRange {
     }
 }
 
-async fn probe_stream(stream: &mut StreamInfo, scheduler: &scheduler::Scheduler) -> Result<(), String> {
+async fn probe_stream(
+    stream: &mut StreamInfo,
+    scheduler: &scheduler::Scheduler,
+) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .redirect(stream_redirect_policy())
         .timeout(Duration::from_secs(12))

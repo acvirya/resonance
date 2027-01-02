@@ -97,8 +97,7 @@ pub struct StreamProxy {
 }
 struct StreamingResponse {
     response: reqwest::Response,
-    _permit: Option<crate::youtube_resolver::scheduler::Permit>,
-    _activity: crate::youtube_resolver::scheduler::PlaybackActivity,
+    _permit: crate::youtube_resolver::scheduler::Permit,
 }
 
 impl StreamProxy {
@@ -149,12 +148,12 @@ impl StreamProxy {
         let scheduler = &self.resolver.scheduler;
         if let Some(limit) = preload {
             let mut signal = limit.cancel.clone();
-            let permit = self.resolver.scheduler.decoder_slot();
+            let permit = scheduler.stream_slot(true);
             if limit.pending() {
                 tokio::select! {
                     biased;
                     _ = signal.changed() => {},
-                    permit = permit => return self.open_response(request, Some(permit)).await,
+                    permit = permit => return self.open_response(request, permit).await,
                 }
             }
             if *signal.borrow() {
@@ -164,27 +163,20 @@ impl StreamProxy {
                 ));
             }
         }
-        let permit = if target.automatic {
-            Some(scheduler.stream_slot().await)
-        } else {
-            None
-        };
-        let _slot = scheduler.playback().await;
+        let permit = scheduler.stream_slot(target.automatic).await;
         self.open_response(request, permit).await
     }
 
     async fn open_response(
         &self,
         request: reqwest::RequestBuilder,
-        permit: Option<crate::youtube_resolver::scheduler::Permit>,
+        permit: crate::youtube_resolver::scheduler::Permit,
     ) -> std::io::Result<StreamingResponse> {
-        let activity = self.resolver.scheduler.playback_activity();
         let response = request.send().await.map_err(std::io::Error::other)?;
         self.resolver.scheduler.observe_response(&response);
         Ok(StreamingResponse {
             response,
             _permit: permit,
-            _activity: activity,
         })
     }
 
@@ -519,11 +511,7 @@ async fn stream(
         Ok(response) => response,
         Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
     };
-    let StreamingResponse {
-        response,
-        _permit,
-        _activity,
-    } = response;
+    let StreamingResponse { response, _permit } = response;
     let status = response.status();
     if status.is_redirection() {
         return StatusCode::BAD_GATEWAY.into_response();
@@ -565,7 +553,7 @@ async fn stream(
     };
     let body = transfer_body(
         response.bytes_stream().map(move |chunk| {
-            let _lease = (&_permit, &_activity);
+            let _lease = &_permit;
             chunk.map_err(std::io::Error::other)
         }),
         writer,

@@ -6,10 +6,20 @@ use std::{
 };
 use tauri::Emitter;
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialOrd, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Slot {
+    Playback,
+    Explicit,
+    YoutubeAutomatic,
+    Others,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Task {
     id: u64,
+    slot: Option<Slot>,
     kind: &'static str,
     state: &'static str,
     reason: Option<&'static str>,
@@ -107,11 +117,25 @@ impl Tasks {
         self.start_child(kind, initial, None)
     }
 
-    pub fn start_child(
+    fn start_child(
         &self,
         kind: &'static str,
         initial: &'static str,
         parent_id: Option<u64>,
+    ) -> Job {
+        self.register(kind, initial, parent_id, None)
+    }
+
+    pub fn network(&self, kind: &'static str, slot: Slot, parent_id: Option<u64>) -> Job {
+        self.register(kind, "queued", parent_id, Some(slot))
+    }
+
+    fn register(
+        &self,
+        kind: &'static str,
+        initial: &'static str,
+        parent_id: Option<u64>,
+        slot: Option<Slot>,
     ) -> Job {
         let id = self.change(|state| {
             let start = Instant::now();
@@ -121,6 +145,7 @@ impl Tasks {
                 id,
                 Task {
                     id,
+                    slot,
                     kind,
                     state: initial,
                     reason: None,
@@ -236,14 +261,14 @@ mod tests {
         let scheduler = Scheduler::default();
         let tasks = Tasks::default();
         let preparation = scheduler
-            .acquire(&tasks, "youtube.prebuffer", Priority::Upcoming)
+            .acquire(&tasks, "youtube.prebuffer", Priority::Prebuffer)
             .await;
-        let mut decoder = Box::pin(scheduler.decoder_slot());
+        let mut decoder = Box::pin(scheduler.stream_slot(true));
         assert!(futures_util::poll!(&mut decoder).is_pending());
         drop(preparation);
         drop(decoder.await);
-        drop(scheduler.playback().await);
-        drop(scheduler.playback().await);
+        drop(scheduler.stream_slot(false).await);
+        drop(scheduler.stream_slot(false).await);
         assert_eq!(scheduler.playback_count(), 2);
         let state = tasks.state.lock().unwrap();
         assert!(state.active.is_empty());
