@@ -4,10 +4,10 @@ import { recordError } from '$lib/services/error-log';
 import { subscribeWithRetry } from '$lib/services/subscribe-with-retry';
 
 export const slotLabels = {
-  playback: 'YouTube / 1A ? Playback & Prebuffer',
-  explicit: 'YouTube / 1B ? Explicit User Request',
-  youtubeAutomatic: 'YouTube / 2 ? Auto-Request',
-  others: '3 ? Others',
+  playback: 'YouTube / 1A - Playback & Prebuffer',
+  explicit: 'YouTube / 1B - Explicit User Request',
+  youtubeAutomatic: 'YouTube / 2 - Auto-Request',
+  others: '3 - Others',
 } as const;
 
 export interface Task {
