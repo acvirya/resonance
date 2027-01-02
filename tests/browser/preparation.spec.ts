@@ -27,7 +27,12 @@ test('Full track starts after cooldown outside the dynamic window and keeps the 
     (window as any).__calls.filter((call: any) => call.command === 'prepare_stream').map((call: any) => call.args.bufferSize),
   );
   expect(await requests()).toEqual([]);
-  await expect.poll(requests, { timeout: 12000 }).toEqual([{ mode: 'full', minKiB: 128, maxKiB: 512 }]);
+  const reservations = () => page.evaluate(() =>
+    (window as any).__calls.filter((call: any) => call.command === 'reserve_youtube_stream').map((call: any) => call.args.seconds),
+  );
+  await expect.poll(reservations).toContain(30);
+  await expect.poll(requests, { timeout: 16000 }).toEqual([{ mode: 'full', minKiB: 128, maxKiB: 512 }]);
+  await expect.poll(async () => (await reservations()).at(-1)).toBe(0);
   await page.goto('/settings');
   await page.getByRole('link', { name: 'General' }).click();
   await expect(mode).toHaveText('Full track');
@@ -64,15 +69,15 @@ test('natural completion keeps the prepared decoder through the final timeupdate
   await page.getByRole('button', { name: 'Actions for Song 00001', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Queue Last', exact: true }).click();
   const seek = page.locator('footer input[type="range"]').first();
-  await seek.fill('23');
+  await seek.fill('16');
   await seek.dispatchEvent('change');
   const commands = () => page.evaluate(() =>
     (window as any).__calls.map((call: { command: string }) => call.command)
       .filter((command: string) => ['resolve_stream', 'prepare_stream', 'cancel_prepared_stream',
         'consume_prepared_stream'].includes(command)),
   );
-  await expect.poll(commands).toEqual(['resolve_stream', 'prepare_stream']);
-  await expect(page.locator('footer')).toContainText('Song 00001');
+  await expect.poll(commands, { timeout: 14000 }).toEqual(['resolve_stream', 'prepare_stream']);
+  await expect(page.locator('footer')).toContainText('Song 00001', { timeout: 9000 });
   expect(await commands()).toEqual(['resolve_stream', 'prepare_stream', 'consume_prepared_stream']);
 });
 
@@ -106,11 +111,11 @@ test('prepares just one next source near the end, cancels queue edits, and reuse
     );
   expect(await calls('prepare_stream')).toHaveLength(0);
   const seek = page.locator('footer input[type="range"]').first();
-  await seek.fill('15');
+  await seek.fill('11');
   await seek.dispatchEvent('change');
   // The fixture is fully buffered, but entering the window cannot bypass cooldown.
   expect(await calls('prepare_stream')).toHaveLength(0);
-  await expect.poll(async () => (await calls('prepare_stream')).length).toBe(1);
+  await expect.poll(async () => (await calls('prepare_stream')).length, { timeout: 14000 }).toBe(1);
   expect((await calls('prepare_stream'))[0].args.youtubeId).toBe('00000000001');
   await page.getByRole('button', { name: 'Actions for Song 00002', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Queue Next', exact: true }).click();

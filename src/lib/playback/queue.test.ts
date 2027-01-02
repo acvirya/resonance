@@ -599,7 +599,7 @@ it('uses refreshed metadata for previous tracks and already drawn shuffle choice
   await queue.playPrevious();
   expect(player.loadTrack).toHaveBeenLastCalledWith(
     expect.objectContaining({ queueEntryId: previous.queueEntryId, title: 'Updated ' + previous.id }), 0,
-    expect.any(Function),
+    expect.any(Function), false,
   );
 });
 
@@ -612,7 +612,7 @@ it('skips unavailable sources offline, avoids metadata requests, and stops an em
   vi.mocked(player.loadTrack).mockClear();
   expect(await queue.playNext()).toBe(true);
   expect(queue.currentTrack?.id).toBe('c');
-  expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(tracks[2]), 0, expect.any(Function));
+  expect(player.loadTrack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(tracks[2]), 0, expect.any(Function), false);
   expect(
     toasts.items.some(
       (toast) => toast.message === 'Offline mode skipped tracks without saved audio.',
@@ -709,7 +709,7 @@ it('starts an offline playlist from an available track and does not loop when no
   vi.mocked(invoke).mockResolvedValue([tracks[2].youtubeId]);
   queue.playAll(tracks);
   await vi.waitFor(() => expect(queue.currentTrack?.id).toBe('c'));
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[2]), 0, expect.any(Function));
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[2]), 0, expect.any(Function), false);
   expect(queue.queue).toMatchObject(tracks);
   vi.mocked(invoke).mockResolvedValue([]);
   vi.mocked(player.loadTrack).mockClear();
@@ -727,10 +727,10 @@ it('retries an errored source at its last position but restarts a naturally fini
   Reflect.set(player, 'currentTime', 3);
   Reflect.set(player, 'error', 'Connection stalled');
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 3, expect.any(Function));
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 3, expect.any(Function), false);
   Reflect.set(player, 'error', null);
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 0, expect.any(Function));
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[0]), 0, expect.any(Function), false);
 });
 it('peeks the actual next shuffle choice without consuming it and follows repeat modes', async () => {
   const queue = new QueueStore();
@@ -998,7 +998,7 @@ it('wraps to a downloaded entry when the offline availability lookup fails', asy
 
   expect(await queue.playNext(true, `youtube:${tracks[2].youtubeId}`)).toBe(true);
   expect(queue.currentTrack?.queueEntryId).toBe(queue.queue[0].queueEntryId);
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining({ youtubeId: saved.youtubeId }), 0, expect.any(Function));
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining({ youtubeId: saved.youtubeId }), 0, expect.any(Function), true);
 });
 
 it.each([
@@ -1294,7 +1294,7 @@ it('restores a paused session without playing and resumes from the saved positio
   vi.mocked(player.isLoaded).mockReturnValueOnce(false);
   Reflect.set(player, 'currentTime', 2);
   await queue.togglePlay();
-  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[1]), 2, expect.any(Function));
+  expect(player.loadTrack).toHaveBeenLastCalledWith(expect.objectContaining(tracks[1]), 2, expect.any(Function), false);
 });
 
 it('does not overwrite a user action with a late session restoration', () => {

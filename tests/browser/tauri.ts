@@ -1390,6 +1390,8 @@ export async function installTauriFixture(
                   nextOffset: args.offset === 0 ? 30 : null,
                   previousOffset: args.offset === 30 ? 0 : null,
                 };
+              case 'reserve_youtube_stream':
+                return;
               case 'cancel_prepared_stream':
               case 'consume_prepared_stream':
               case 'release_full_stream':

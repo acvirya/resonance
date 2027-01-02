@@ -1,3 +1,6 @@
+import { invoke } from '@tauri-apps/api/core';
+import { lookupAvailableAudio } from '$lib/services/catalogue-query';
+import { reservationSeconds } from './prebuffer';
 import { untrack } from 'svelte';
 import { player } from './player.svelte';
 import { queue } from './queue.svelte';
@@ -5,6 +8,12 @@ import { connectivity } from '$lib/stores/connectivity.svelte';
 import { library } from '$lib/stores/library.svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
 import { trackIdentity } from '$lib/services/tracks';
+
+let revision = Date.now();
+
+function reserve(seconds: number): void {
+  void invoke('reserve_youtube_stream', { revision: ++revision, seconds }).catch(() => {});
+}
 
 /** Prepare one next source after the current audio is complete and cooled down. */
 export function connectPlaybackPreparation(): () => void {
@@ -22,6 +31,37 @@ export function connectPlaybackPreparation(): () => void {
     $effect(() => {
       identity;
       untrack(() => player.cancelPreparation());
+    });
+    const reservation = $derived.by(() => {
+      identity;
+      const current = queue.currentTrack;
+      if (!current || !player.isPlaying || player.isFinished || !connectivity.online || queue.isNavigating) return '';
+      const remaining = (player.duration || current.duration || 0) - player.currentTime;
+      const seconds = reservationSeconds(preferences.value.prebuffer.mode, remaining, player.prebufferLead, player.canPrebuffer);
+      if (!seconds) return '';
+      const next = queue.peekNext();
+      if (!next?.youtubeId || player.isLoaded(next) || library.snapshot(next).downloaded) return '';
+      return next.youtubeId + ':' + seconds;
+    });
+    $effect(() => {
+      if (!reservation) return;
+      const [id, seconds] = reservation.split(':');
+      let cancelled = false;
+      let renewal: ReturnType<typeof setInterval> | undefined;
+      const hold = () => {
+        if (cancelled) return;
+        reserve(Number(seconds));
+        // Renew the bounded lease while waiting for the current transfer or cooldown.
+        renewal = setInterval(() => reserve(Number(seconds)), 15_000);
+      };
+      void lookupAvailableAudio([id]).then((available) => {
+        if (!available.has(id)) hold();
+      }, hold);
+      return () => {
+        cancelled = true;
+        clearInterval(renewal);
+        reserve(0);
+      };
     });
     $effect(() => {
       identity;

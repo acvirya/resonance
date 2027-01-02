@@ -854,7 +854,7 @@ export class QueueStore {
     };
     let loaded: boolean;
     try {
-      loaded = await player.loadTrack(source, startAt, commit);
+      loaded = await player.loadTrack(source, startAt, commit, automatic && !skipReason);
     } finally {
       this.loadingEntry = null;
     }

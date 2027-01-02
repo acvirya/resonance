@@ -108,7 +108,7 @@
   </SettingField>
   <SettingField label="Prebuffer size"
     description={buffer.mode === 'full'
-      ? 'Prepare the entire next track 5 seconds after the current audio is complete. Keep it until playback or a queue change. Cache limits still apply.'
+      ? 'Once the current audio is complete, wait 10 to 12 seconds before preparing the entire next track. Keep it until playback or a queue change. Cache limits still apply.'
       : 'Prepare the next track near the end of playback. The lead time adapts to recent preparation times.'}>
     {#snippet children(id, descriptionId)}
       <SelectField {id} {descriptionId} label="Prebuffer size"

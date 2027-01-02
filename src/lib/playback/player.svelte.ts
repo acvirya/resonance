@@ -6,17 +6,17 @@ import { sourceFailure, type SourceFailure } from '$lib/services/source-failure'
 import { recordError } from '$lib/services/error-log';
 import type { PlaybackSample } from './playback-events';
 import { lookupAvailableAudio } from '$lib/services/catalogue-query';
-import { defaultPrebuffer, hasFullAudio, PREBUFFER_COOLDOWN_MS, PreparationTiming, type Prebuffer } from './prebuffer';
+import { defaultPrebuffer, hasFullAudio, prebufferCooldownMs, PreparationTiming, type Prebuffer } from './prebuffer';
 
 type Provider = 'yt-dlp' | 'newpipe';
 type ResolvedStream = { url: string; provider: Provider | null; full?: boolean };
 
-function cancellableLoad() {
+function cancellableLoad(automatic = false) {
   const controller = new AbortController();
   const cancelled = new Promise<null>((resolve) =>
     controller.signal.addEventListener('abort', () => resolve(null), { once: true }),
   );
-  return { cancelled, signal: controller.signal, cancel: () => controller.abort() };
+  return { automatic, cancelled, signal: controller.signal, cancel: () => controller.abort() };
 }
 
 async function playWithDeadline(audio: HTMLAudioElement, load: ReturnType<typeof cancellableLoad>) {
@@ -116,7 +116,7 @@ export class PlayerStore {
     this.complete = true;
     this.cooldown = setTimeout(() => {
       if (this.onlineAudio === audio) this.canPrebuffer = true;
-    }, PREBUFFER_COOLDOWN_MS);
+    }, prebufferCooldownMs());
   }
 
   checkPrebufferSource(youtubeId: string): void {
@@ -124,7 +124,7 @@ export class PlayerStore {
     if (!audio || this.complete || this.checkingCache || performance.now() < this.nextCacheCheck) return;
     // The proxy can finish writing the file after the decoder stops reading.
     this.checkingCache = true;
-    this.nextCacheCheck = performance.now() + PREBUFFER_COOLDOWN_MS;
+    this.nextCacheCheck = performance.now() + 5_000;
     void lookupAvailableAudio([youtubeId]).then((ids) => {
       if (ids.has(youtubeId)) this.verifyFullAudio(audio);
     }).catch(() => {
@@ -337,7 +337,7 @@ export class PlayerStore {
   }
 
   /** Commit only after the chosen audio engine successfully prepares this source. */
-  loadTrack(track: Track, startAt = 0, beforeSwitch?: (sample: PlaybackSample) => void): Promise<boolean> {
+  loadTrack(track: Track, startAt = 0, beforeSwitch?: (sample: PlaybackSample) => void, automatic = false): Promise<boolean> {
     if (!isPlayable(track)) {
       this.error = 'This track has no playable audio source.';
       return Promise.resolve(false);
@@ -345,7 +345,7 @@ export class PlayerStore {
 
     this.cancelPendingLoad();
     const request = (this.loadRevision = crypto.randomUUID());
-    const load = cancellableLoad();
+    const load = cancellableLoad(automatic);
     const { cancel, cancelled } = load;
     this.cancelLoad = cancel;
     this.failureTrackIdentity = trackIdentity(track);
@@ -458,6 +458,7 @@ export class PlayerStore {
       if (attempt >= 0) {
         const source = this.resolveStream({
           youtubeId: track.youtubeId,
+          ...(load.automatic ? { automatic: true } : {}),
           ...(!connectivity.online ? { offlineOnly: true } : {}),
           ...(excluded ? { excludedProvider: excluded } : {}),
           ...(bypassCache ? { bypassCache: true } : {}),
@@ -614,7 +615,7 @@ export class PlayerStore {
         this.onTrackFailure?.(trackIdentity(track));
         return;
       }
-      const recovery = cancellableLoad();
+      const recovery = cancellableLoad(true);
       this.cancelRecovery = () => {
         recovery.cancel();
         this.cancelRecovery = null;

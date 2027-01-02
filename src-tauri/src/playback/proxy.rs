@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use futures_util::{StreamExt, TryStreamExt};
+use futures_util::StreamExt;
 use std::{
     collections::HashMap,
     sync::{
@@ -33,6 +33,7 @@ struct Target {
     prefix: Option<PreparedPrefix>,
     preload: Option<Preload>,
     full: bool,
+    automatic: bool,
     temporary: Option<Arc<tempfile::TempPath>>,
 }
 
@@ -94,6 +95,12 @@ pub struct StreamProxy {
     client: reqwest::Client,
     resolver: crate::youtube_resolver::YoutubeResolver,
 }
+struct StreamingResponse {
+    response: reqwest::Response,
+    _permit: Option<crate::youtube_resolver::scheduler::Permit>,
+    _activity: crate::youtube_resolver::scheduler::PlaybackActivity,
+}
+
 impl StreamProxy {
     pub fn start() -> Result<Self, String> {
         Self::with_resolver(crate::youtube_resolver::YoutubeResolver::new(
@@ -136,8 +143,10 @@ impl StreamProxy {
     async fn send_request(
         &self,
         request: reqwest::RequestBuilder,
-        preload: Option<&Preload>,
-    ) -> std::io::Result<reqwest::Response> {
+        target: &Target,
+    ) -> std::io::Result<StreamingResponse> {
+        let preload = target.preload.as_ref();
+        let scheduler = &self.resolver.scheduler;
         if let Some(limit) = preload {
             let mut signal = limit.cancel.clone();
             let permit = self.resolver.scheduler.decoder_slot();
@@ -145,7 +154,7 @@ impl StreamProxy {
                 tokio::select! {
                     biased;
                     _ = signal.changed() => {},
-                    _permit = permit => return request.send().await.map_err(std::io::Error::other),
+                    permit = permit => return self.open_response(request, Some(permit)).await,
                 }
             }
             if *signal.borrow() {
@@ -155,20 +164,41 @@ impl StreamProxy {
                 ));
             }
         }
-        let _permit = self.resolver.scheduler.playback().await;
-        request.send().await.map_err(std::io::Error::other)
+        let permit = if target.automatic {
+            Some(scheduler.stream_slot().await)
+        } else {
+            None
+        };
+        let _slot = scheduler.playback().await;
+        self.open_response(request, permit).await
+    }
+
+    async fn open_response(
+        &self,
+        request: reqwest::RequestBuilder,
+        permit: Option<crate::youtube_resolver::scheduler::Permit>,
+    ) -> std::io::Result<StreamingResponse> {
+        let activity = self.resolver.scheduler.playback_activity();
+        let response = request.send().await.map_err(std::io::Error::other)?;
+        self.resolver.scheduler.observe_response(&response);
+        Ok(StreamingResponse {
+            response,
+            _permit: permit,
+            _activity: activity,
+        })
     }
 
     pub fn register(&self, info: StreamInfo) -> Result<String, String> {
-        self.register_target(info, None, None)
+        self.register_target(info, None, None, false)
     }
     pub fn register_caching(
         &self,
         info: StreamInfo,
         id: String,
         cache: AudioCache,
+        automatic: bool,
     ) -> Result<String, String> {
-        self.register_target(info, None, Some((cache, id)))
+        self.register_target(info, None, Some((cache, id)), automatic)
     }
     pub fn register_cached(&self, audio: CachedAudio) -> Result<String, String> {
         self.register_target(
@@ -178,6 +208,7 @@ impl StreamProxy {
             },
             Some(audio),
             None,
+            false,
         )
     }
     fn register_target(
@@ -185,6 +216,7 @@ impl StreamProxy {
         info: StreamInfo,
         local: Option<CachedAudio>,
         cache: Option<(AudioCache, String)>,
+        automatic: bool,
     ) -> Result<String, String> {
         let token = uuid::Uuid::new_v4().to_string();
         let mut targets = self.targets.lock().map_err(|e| e.to_string())?;
@@ -209,6 +241,7 @@ impl StreamProxy {
                 prefix: None,
                 preload: None,
                 full: false,
+                automatic,
                 temporary: None,
             },
         );
@@ -290,9 +323,9 @@ impl StreamProxy {
             )
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
             .map_err(|e| e.to_string())?;
+        self.resolver.scheduler.observe_response(&response);
+        response = response.error_for_status().map_err(|e| e.to_string())?;
         let range = audio_range(&response)?;
         if range.start != 0 {
             return Err("Invalid audio start offset".into());
@@ -397,9 +430,9 @@ impl StreamProxy {
                 .header("range", format!("bytes={received}-"))
                 .send()
                 .await
-                .map_err(|e| e.to_string())?
-                .error_for_status()
                 .map_err(|e| e.to_string())?;
+            self.resolver.scheduler.observe_response(&response);
+            response = response.error_for_status().map_err(|e| e.to_string())?;
             range = audio_range(&response)?;
             if range.start != received || range.total != total {
                 return Err("Invalid audio continuation range".into());
@@ -482,10 +515,15 @@ async fn stream(
     if let Some(range) = headers.get("range") {
         request = request.header("range", range);
     }
-    let response = match proxy.send_request(request, target.preload.as_ref()).await {
+    let response = match proxy.send_request(request, &target).await {
         Ok(response) => response,
         Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
     };
+    let StreamingResponse {
+        response,
+        _permit,
+        _activity,
+    } = response;
     let status = response.status();
     if status.is_redirection() {
         return StatusCode::BAD_GATEWAY.into_response();
@@ -526,7 +564,10 @@ async fn stream(
         None
     };
     let body = transfer_body(
-        response.bytes_stream().map_err(std::io::Error::other),
+        response.bytes_stream().map(move |chunk| {
+            let _lease = (&_permit, &_activity);
+            chunk.map_err(std::io::Error::other)
+        }),
         writer,
         target.preload,
     );
@@ -602,12 +643,12 @@ struct Continuation {
     offset: u64,
     end: u64,
     total: u64,
-    response: Option<reqwest::Response>,
+    response: Option<StreamingResponse>,
     retried: bool,
 }
 
 impl Continuation {
-    async fn open(&mut self) -> std::io::Result<reqwest::Response> {
+    async fn open(&mut self) -> std::io::Result<StreamingResponse> {
         let mut last = self.end;
         if let Some(limit) = &mut self.target.preload {
             let budget = limit.remaining.load(Ordering::Relaxed).min(limit.max_extra);
@@ -626,12 +667,13 @@ impl Continuation {
             .proxy
             .send_request(
                 request.header("range", format!("bytes={}-{last}", self.offset)),
-                self.target.preload.as_ref(),
+                &self.target,
             )
             .await?;
         let expected = format!("bytes {}-{last}/{}", self.offset, self.total);
-        if response.status() != StatusCode::PARTIAL_CONTENT
+        if response.response.status() != StatusCode::PARTIAL_CONTENT
             || response
+                .response
                 .headers()
                 .get("content-range")
                 .and_then(|v| v.to_str().ok())
@@ -639,7 +681,7 @@ impl Continuation {
         {
             return Err(std::io::Error::other(format!(
                 "Invalid audio continuation range (HTTP {})",
-                response.status()
+                response.response.status()
             )));
         }
         Ok(response)
@@ -651,7 +693,7 @@ impl Continuation {
                 Some(response) => response,
                 None => self.open().await?,
             };
-            match response.chunk().await {
+            match response.response.chunk().await {
                 Ok(Some(bytes)) => {
                     self.offset += bytes.len() as u64;
                     self.response = Some(response);
@@ -947,6 +989,7 @@ mod tests {
                 },
                 "abcdefghijk".into(),
                 cache.clone(),
+                false,
             )
             .unwrap();
         let (claim, pending) = tokio::sync::watch::channel(false);
@@ -1088,7 +1131,7 @@ mod tests {
                 "abcdefghij3"
             };
             let url = proxy
-                .register_caching(source(), id.into(), cache.clone())
+                .register_caching(source(), id.into(), cache.clone(), false)
                 .unwrap();
             let (_claim, pending) = tokio::sync::watch::channel(false);
             proxy
@@ -1166,6 +1209,7 @@ mod tests {
                 },
                 "abcdefghijk".into(),
                 cache.clone(),
+                false,
             )
             .unwrap();
         assert_eq!(

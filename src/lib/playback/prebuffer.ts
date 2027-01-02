@@ -1,4 +1,14 @@
-export const PREBUFFER_COOLDOWN_MS = 5_000;
+export function prebufferCooldownMs(): number {
+  return 10_000 + Math.floor(Math.random() * 2001);
+}
+
+export function reservationSeconds(mode: Prebuffer['mode'], remaining: number, lead: number, ready: boolean): number {
+  if (mode === 'full') return ready ? 0 : 30;
+  if (remaining <= 0 || remaining > lead + 30) return 0;
+  // The range decoder can still need the tail at handoff.
+  if (remaining <= 30 || remaining > lead || !ready) return 30;
+  return 0;
+}
 
 export type Prebuffer = {
   mode: 'range' | 'full';

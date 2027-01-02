@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
+import { reservationSeconds } from './prebuffer';
 import { PlayerStore, player } from './player.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import * as errorLog from '$lib/services/error-log';
@@ -67,8 +68,19 @@ it('retries a transient resolver failure once and never automatically retries pr
 afterEach(() => {
   connectivity.online = true;
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   player.dispose();
+});
+
+it('reserves the prebuffer and handoff windows, including the overlap', () => {
+  expect(reservationSeconds('range', 51, 20, true)).toBe(0);
+  expect(reservationSeconds('range', 50, 20, true)).toBe(30);
+  expect(reservationSeconds('range', 31, 20, true)).toBe(30);
+  expect(reservationSeconds('range', 30, 20, true)).toBe(30);
+  expect(reservationSeconds('range', 0, 20, true)).toBe(0);
+  expect(reservationSeconds('full', 300, 20, false)).toBe(30);
+  expect(reservationSeconds('full', 300, 20, true)).toBe(0);
 });
 
 it('reports completion once when a terminal pause arrives before the ended event', async () => {
@@ -240,6 +252,7 @@ it('resolves fresh streams and supports pause, seek, volume and end notification
   store.dispose();
 });
 it('starts the cooldown only on full coverage and resets it when the source changes', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0);
   vi.useFakeTimers();
   const store = new PlayerStore();
   vi.mocked(invoke).mockResolvedValue({ url: '/audio', provider: 'yt-dlp' });
@@ -256,7 +269,7 @@ it('starts the cooldown only on full coverage and resets it when the source chan
   expect(store.canPrebuffer).toBe(false);
   audio.buffered = { length: 1, start: () => 0, end: () => 60 };
   audio.onprogress?.();
-  await vi.advanceTimersByTimeAsync(4999);
+  await vi.advanceTimersByTimeAsync(9999);
   expect(store.canPrebuffer).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(store.canPrebuffer).toBe(true);
@@ -267,6 +280,7 @@ it('starts the cooldown only on full coverage and resets it when the source chan
 });
 
 it('accepts a verified cache file even when the decoder has only a partial range', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0);
   vi.useFakeTimers();
   const store = new PlayerStore();
   vi.mocked(invoke).mockImplementation(async (command) =>
@@ -275,7 +289,7 @@ it('accepts a verified cache file even when the decoder has only a partial range
   await store.loadTrack(track);
   store.checkPrebufferSource(track.youtubeId);
   await vi.advanceTimersByTimeAsync(0);
-  await vi.advanceTimersByTimeAsync(4999);
+  await vi.advanceTimersByTimeAsync(9999);
   expect(store.canPrebuffer).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(store.canPrebuffer).toBe(true);
@@ -342,7 +356,7 @@ it('retains a full prebuffer until playback and releases its URL when unloaded',
   expect(await store.loadTrack(track)).toBe(true);
   expect(invoke).not.toHaveBeenCalledWith('resolve_stream', expect.anything());
   expect(store.canPrebuffer).toBe(false);
-  await vi.advanceTimersByTimeAsync(5000);
+  await vi.advanceTimersByTimeAsync(12000);
   expect(store.canPrebuffer).toBe(true);
   store.dispose();
   expect(invoke).toHaveBeenCalledWith('release_full_stream', { url });
@@ -526,6 +540,7 @@ it('logs the original prebuffer interruption and avoids repeating a rate-limited
     expect(invoke).toHaveBeenCalledWith('resolve_stream', {
       youtubeId: track.youtubeId,
       excludedProvider: 'newpipe',
+      automatic: true,
     });
     expect(log).toHaveBeenCalledWith(
       'Playback',

@@ -118,12 +118,18 @@ impl Playback {
 }
 
 #[tauri::command]
+pub fn reserve_youtube_stream(state: tauri::State<'_, Playback>, revision: u64, seconds: u64) {
+    state.resolver.scheduler.set_reservation(revision, seconds);
+}
+
+#[tauri::command]
 pub async fn resolve_stream(
     state: tauri::State<'_, Playback>,
     youtube_id: String,
     excluded_provider: Option<Provider>,
     bypass_cache: Option<bool>,
     offline_only: Option<bool>,
+    automatic: Option<bool>,
 ) -> Result<ResolvedStream, String> {
     resolve_source(
         &state,
@@ -131,6 +137,7 @@ pub async fn resolve_stream(
         excluded_provider,
         bypass_cache,
         offline_only,
+        automatic,
     )
     .await
 }
@@ -166,6 +173,7 @@ async fn resolve_source(
     excluded_provider: Option<Provider>,
     bypass_cache: Option<bool>,
     offline_only: Option<bool>,
+    automatic: Option<bool>,
 ) -> Result<ResolvedStream, String> {
     video_url(&youtube_id)?;
     if !bypass_cache.unwrap_or(false)
@@ -176,6 +184,13 @@ async fn resolve_source(
     if offline_only.unwrap_or(false) {
         return Err("Audio is unavailable offline".into());
     }
+    let automatic = automatic.unwrap_or(false);
+    let _permit = if automatic {
+        Some(state.resolver.scheduler.playback_slot().await)
+    } else {
+        None
+    };
+    let _activity = state.resolver.scheduler.playback_activity();
     let (provider, stream) = state
         .resolver
         .resolve_with_provider(&youtube_id, excluded_provider, true)
@@ -183,7 +198,7 @@ async fn resolve_source(
     Ok(ResolvedStream {
         url: state
             .proxy
-            .register_caching(stream, youtube_id, state.cache.clone())?,
+            .register_caching(stream, youtube_id, state.cache.clone(), automatic)?,
         provider: Some(provider),
         full: false,
     })
@@ -290,11 +305,11 @@ async fn prepare_source(
             } else {
                 let permit = state.resolver.youtube(
                     "youtube.prebuffer",
-                    crate::youtube_resolver::scheduler::Priority::Upcoming,
+                    crate::youtube_resolver::scheduler::Priority::Prebuffer,
                 ).await;
                 let (provider, stream, _) = state.resolver
                     .resolve_background(&youtube_id, Operation::Prebuffer, None).await?;
-                let url = state.proxy.register_caching(stream, youtube_id, state.cache.clone())?;
+                let url = state.proxy.register_caching(stream, youtube_id, state.cache.clone(), true)?;
                 (ResolvedStream { url, provider: Some(provider), full: false }, Some(permit))
             };
             {
@@ -424,7 +439,7 @@ mod tests {
         .unwrap();
         assert!(error.contains("cancelled"));
         assert!(
-            resolve_source(&state, "abcdefghijk".into(), None, None, Some(true))
+            resolve_source(&state, "abcdefghijk".into(), None, None, Some(true), None)
                 .await
                 .err()
                 .unwrap()

@@ -312,6 +312,7 @@ pub fn run() {
             playback::resolve_stream,
             playback::update_playback_task,
             playback::confirm_stream_provider,
+            playback::reserve_youtube_stream,
             playback::prepare_stream,
             playback::cancel_prepared_stream,
             playback::consume_prepared_stream,
