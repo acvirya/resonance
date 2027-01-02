@@ -23,7 +23,7 @@ object AndroidYtDlp {
         if (initialized) return tool
         // The library otherwise reuses the previous APK's script indefinitely.
         val state = app.getSharedPreferences("youtube-runtime", Context.MODE_PRIVATE)
-        if (state.getInt("version", -1) != BuildConfig.VERSION_CODE) {
+        if (state.getString("yt-dlp", null) != BuildConfig.YT_DLP_VERSION) {
             val script = File(app.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
             check(!script.exists() || script.delete()) { "Cannot refresh the bundled yt-dlp script" }
         }
@@ -32,7 +32,7 @@ object AndroidYtDlp {
         val bundle = File(plugins, "pot")
         check(!bundle.exists() || bundle.deleteRecursively()) { "Cannot refresh yt-dlp plugins" }
         copyAssets(app, "pot-plugins/pot", bundle)
-        state.edit().putInt("version", BuildConfig.VERSION_CODE).apply()
+        state.edit().putString("yt-dlp", BuildConfig.YT_DLP_VERSION).apply()
         initialized = true
         return tool
     }

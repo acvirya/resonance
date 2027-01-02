@@ -1,4 +1,5 @@
 import com.virya.tauri_app.kotlin.GenerateNetworkSecurityConfig
+import groovy.json.JsonSlurper
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -40,6 +41,10 @@ val rustlsNetworkPolicyArchive = configurations.resolvable("rustlsNetworkPolicyA
 
 val newPipeBuild = layout.buildDirectory.dir("generated/newpipe")
 val onlineTools = rootProject.file("../../../tools/online")
+val resolverLock = providers.fileContents(layout.projectDirectory.file("../../../../tools/online/artifacts.lock.json")).asText
+val versions = (JsonSlurper().parseText(resolverLock.get()) as Map<*, *>)["versions"] as Map<*, *>
+val ytDlpVersion = versions["ytDlp"] as String
+require(ytDlpVersion.matches(Regex("[0-9.]+")))
 val prepareNewPipe = tasks.register<Exec>("prepareNewPipe") {
     inputs.file(rootProject.file("../../../LICENSE"))
     inputs.files(fileTree(onlineTools) {
@@ -62,6 +67,7 @@ android {
     namespace = "com.virya.tauri_app"
     defaultConfig {
         applicationId = "com.virya.tauri_app"
+        buildConfigField("String", "YT_DLP_VERSION", "\"$ytDlpVersion\"")
         minSdk = 24
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -112,6 +118,7 @@ android {
         // Share the extractor operations with the Windows subprocess. Each has its own HTTP transport.
         java.srcDir(rootProject.file("../../../tools/newpipe/shared"))
         assets.srcDir(newPipeBuild.get().dir("assets").asFile)
+        res.srcDir(newPipeBuild.get().dir("res").asFile)
     }
     packaging.resources.excludes.addAll(setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*"))
     // Python and QuickJS execute from the extracted native library directory.
@@ -121,7 +128,13 @@ android {
     }
 }
 
+// Match the compiler and runtime to the Kotlin metadata shipped by NewPipe.
+configurations.named("kotlinCompilerClasspath") {
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.5.0")
+}
+
 kotlin {
+    coreLibrariesVersion = "2.5.0"
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
     }

@@ -49,7 +49,7 @@ public final class ResonanceExtractor {
 
     public static String run(String operation, String... args) throws Exception {
         return switch (operation) {
-            case "version" -> "NewPipeExtractor 0.27.1 / Resonance bridge 9";
+            case "version" -> "NewPipeExtractor 0.27.3 / Resonance bridge 9";
             case "search" -> search(args[0], args[1].equals("music"), Long.parseLong(args[2]), Integer.parseInt(args[3]));
             case "search-artists" -> searchArtists(args[0], args[1].equals("music"), Long.parseLong(args[2]));
             case "channel-videos" -> channelVideos(args[0], Long.parseLong(args[1]), Integer.parseInt(args[2]));

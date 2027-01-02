@@ -122,7 +122,7 @@ export async function prepare() {
   await mkdir(join(cache, 'downloads'), { recursive: true });
   await mkdir(join(output, 'newpipe/lib'), { recursive: true });
   for (const asset of lock.assets) {
-    if (asset.name === 'ffmpeg.zip' && releaseFfmpeg) continue;
+    if (asset.name === 'yt-dlp' || (asset.name === 'ffmpeg.zip' && releaseFfmpeg)) continue;
     const bytes = await fetchVerifiedAsset(join(cache, 'downloads'), asset);
     if (asset.name.endsWith('.jar')) {
       await writeFile(join(output, 'newpipe/lib', asset.name), bytes);
@@ -213,12 +213,24 @@ export async function prepare() {
   await cp(extractor, join(output, 'newpipe/ResonanceExtractor.java'));
   await cp(join(root, 'tools/online/THIRD_PARTY.md'), join(output, 'THIRD_PARTY.md'));
   await writeFile(join(output, 'artifacts.lock.json'), lockBytes);
-  await run(join(output, 'jre/bin/java.exe'), [
+  const bridgeVersion = await run(join(output, 'jre/bin/java.exe'), [
     '-cp',
     `${join(output, 'newpipe')};${join(output, 'newpipe/lib/*')}`,
     'ResonanceBridge',
     'version',
   ]);
+  const ytDlpVersion = await run(join(output, 'yt-dlp.exe'), ['--ignore-config', '--version']);
+  const denoVersion = await run(join(output, 'deno.exe'), ['--version']);
+  const actual = {
+    ytDlp: ytDlpVersion.trim(),
+    newpipe: bridgeVersion.split(' ')[1],
+    deno: denoVersion.split(' ')[1],
+  };
+  for (const [tool, version] of Object.entries(actual)) {
+    if (lock.versions[tool] !== version) {
+      throw new Error(`Expected ${tool} ${lock.versions[tool]}, found ${version}`);
+    }
+  }
   await preparePot(join(cache, 'pot'), output, 'windows');
   await writeFile(join(output, 'ready'), fingerprint);
   console.log('Bundled yt-dlp, Deno, FFmpeg and NewPipe + Java ready.');

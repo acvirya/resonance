@@ -1,10 +1,10 @@
 {
   "platform": "win32-x64",
   "versions": {
-    "ytDlp": "2026.10.26",
-    "deno": "2.9.8",
+    "ytDlp": "2026.12.12",
+    "deno": "2.9.10",
     "ffmpeg": "9.0.2",
-    "newpipe": "0.27.1",
+    "newpipe": "0.27.3",
     "java": "17.0.21+9"
   },
   "assets": [
@@ -20,8 +20,13 @@
     },
     {
       "name": "extractor.jar",
-      "url": "https://jitpack.io/com/github/TeamNewPipe/NewPipeExtractor/v0.27.1/NewPipeExtractor-v0.27.1.jar",
-      "sha256": "154fd5efc333d8fdc9cc60abac12d42cd6bf49c8df2f93c5a850fd60c8d7534a"
+      "url": "https://jitpack.io/com/github/TeamNewPipe/NewPipeExtractor/v0.27.3/NewPipeExtractor-v0.27.3.jar",
+      "sha256": "88b8ed0f757fdbb0d4b9eb622cc9847459de0fe8734db6b2851e9b61bea32ed4"
+    },
+    {
+      "name": "kotlin-stdlib.jar",
+      "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+      "sha256": "6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7"
     },
     {
       "name": "nanojson.jar",
@@ -40,8 +45,8 @@
     },
     {
       "name": "protobuf-javalite.jar",
-      "url": "https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-javalite/4.36.2/protobuf-javalite-4.36.2.jar",
-      "sha256": "8f4f93d08cb37130ecb0bc69d376d7d27c36ff04ddb1bb27430b06caa9fa062e"
+      "url": "https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-javalite/4.37.1/protobuf-javalite-4.37.1.jar",
+      "sha256": "3c65d95b0bcf5691778d92ab677a3aed9cece567cd32674dd1d1e13c11fa53cc"
     },
     {
       "name": "rhino.jar",
@@ -54,14 +59,19 @@
       "sha256": "ff38ad60aa32a23942f60242a433a2583a5407841745510754a43e0e61dd95cf"
     },
     {
+      "name": "yt-dlp",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp",
+      "sha256": "64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf"
+    },
+    {
       "name": "yt-dlp.exe",
-      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp.exe",
-      "sha256": "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d"
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+      "sha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
     },
     {
       "name": "deno.zip",
-      "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
-      "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf"
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip",
+      "sha256": "a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d"
     },
     {
       "name": "ffmpeg.zip",
@@ -75,7 +85,7 @@
     },
     {
       "name": "NEWPIPE-LICENSE.txt",
-      "url": "https://raw.githubusercontent.com/TeamNewPipe/NewPipeExtractor/v0.27.1/LICENSE",
+      "url": "https://raw.githubusercontent.com/TeamNewPipe/NewPipeExtractor/v0.27.3/LICENSE",
       "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
     }
   ]

@@ -166,7 +166,7 @@ pub async fn diagnostics_export(
     .map_err(|e| e.to_string())?["versions"]
         .take();
     if cfg!(target_os = "android") {
-        bundled = serde_json::json!({"newpipe":bundled["newpipe"], "ytDlp":versions.get("ytDlp").and_then(|tool| tool["version"].as_str())});
+        bundled = serde_json::json!({"newpipe":bundled["newpipe"], "ytDlp":bundled["ytDlp"]});
     }
     bundled["poTokenProviders"] = serde_json::json!({
         "bgutil": "2.0.2", "wpc": "1.1.2",

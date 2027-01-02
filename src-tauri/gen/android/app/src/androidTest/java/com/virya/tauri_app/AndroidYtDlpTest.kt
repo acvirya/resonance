@@ -4,6 +4,7 @@ package com.virya.tauri_app
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,7 +20,7 @@ class AndroidYtDlpTest {
     @Test
     fun bundledRuntimeStartsWithoutNetwork() {
         val version = extract("--version")
-        assertTrue(version, Regex("""\d{4}\.\d{2}\.\d{2}.*""").matches(version))
+        assertEquals(BuildConfig.YT_DLP_VERSION, version)
     }
 
     @Test
