@@ -97,6 +97,7 @@ export interface MetadataPage<T> {
 
 export interface MetadataJobPage extends MetadataPage<MetadataJob> {
   actionable: number;
+  failed: number;
 }
 
 export interface MetadataUsage {

@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import type { MetadataJob } from '$lib/types/metadata-ai';
+  import type { MetadataJob, MetadataJobPage } from '$lib/types/metadata-ai';
   let mutation = $state('');
   let revision = $state(0);
   let bulkAction = $state<'clear' | 'confirm' | null>(null);
@@ -66,7 +66,7 @@
   let view = $derived(pageMemory.get(`metadata:${category.id}`));
   let settings = $state<MetadataSettings>();
   const rowHeight = 112;
-  const jobs = new RangeLoader<MetadataJob, number>(metadataPageSize);
+  const jobs = new RangeLoader<MetadataJob, Pick<MetadataJobPage, 'actionable' | 'failed'>>(metadataPageSize);
   let query = $state.raw<{ group: MetadataCategory; search: string }>();
   let clock = $state(Date.now());
   let retryAt = $derived(settings?.retryAt && settings.retryAt > clock ? settings.retryAt : null);
@@ -144,7 +144,7 @@
       jobs.reset(
         async (offset) => {
           const result = await metadataAi.jobs(group, search, offset);
-          return { items: result.items, total: result.total, metadata: result.actionable };
+          return { items: result.items, total: result.total, metadata: { actionable: result.actionable, failed: result.failed } };
         },
         changed ? Math.floor(pageMemory.get(route).scroll / rowHeight) : undefined,
       );
@@ -181,6 +181,13 @@
     replaceCatalogueTrack(updated);
     void undo.refresh();
     toasts.show('AI metadata applied. You can undo this change in Settings.', 'info');
+  }
+
+  async function retryFailed() {
+    await act('retry', async () => {
+      const count = await metadataAi.retryFailed();
+      toasts.show(`Queued ${count} failed ${count === 1 ? 'track' : 'tracks'} for retry.`, 'info');
+    });
   }
 
   async function applyBulkAction() {
@@ -273,7 +280,7 @@
       </div>
       <button
         class="button-secondary"
-        disabled={!!mutation || (category.id === 'extracted' && query?.group === 'extracted' && jobs.metadata === 0)}
+        disabled={!!mutation || (category.id === 'extracted' && query?.group === 'extracted' && jobs.metadata?.actionable === 0)}
         onclick={() => (deletingHistory = true)}
       >Delete extracted metadata history</button>
     </div>
@@ -291,11 +298,20 @@
           maxlength={200}
         />
       {/key}
+      {#if category.id === 'queue'}
+        <button
+          type="button"
+          class="button-secondary shrink-0"
+          title="Retry all failed extractions, including tracks outside the search results"
+          disabled={!!mutation || query?.group !== 'queue' || !jobs.metadata?.failed}
+          onclick={retryFailed}
+        >Retry all</button>
+      {/if}
       {#if category.id !== 'extracted'}
         <button
           type="button"
           class="button-secondary shrink-0"
-          disabled={!!mutation || !jobs.metadata}
+          disabled={!!mutation || !jobs.metadata?.actionable}
           onclick={() => (bulkAction = category.id === 'queue' ? 'clear' : 'confirm')}
           >{category.id === 'queue' ? 'Clear queue' : 'Confirm all'}</button
         >

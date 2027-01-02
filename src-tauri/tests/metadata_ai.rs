@@ -604,6 +604,60 @@ fn queue_shows_active_and_ready_work_before_deferred_retries() {
 }
 
 #[test]
+fn retry_failed_jobs_is_global_idempotent_and_preserves_edit_policy() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Catalogue::new(root.path()).unwrap();
+    let store = MetadataStore::new(&db);
+    for i in 0..35 {
+        let id = format!("{i:011}");
+        db.remember(missing_title(&id), "add").unwrap();
+        store.enqueue_metadata(&id, i % 2 == 0).unwrap();
+    }
+    let sql = rusqlite::Connection::open(root.path().join("data/local.db")).unwrap();
+    sql.execute_batch(
+        "UPDATE metadata_jobs SET status='failed',attempt=3,due=999,error='failure';
+         UPDATE metadata_jobs SET status='running' WHERE youtube_id='00000000000';
+         UPDATE metadata_jobs SET status='submitted' WHERE youtube_id='00000000001';
+         UPDATE metadata_jobs SET status='queued' WHERE youtube_id='00000000002';
+         UPDATE metadata_jobs SET discard_result=1 WHERE youtube_id='00000000003';",
+    )
+    .unwrap();
+    let page = store
+        .metadata_jobs(Category::Queue, "no matches", 0)
+        .unwrap();
+    assert_eq!((page.total, page.failed), (0, 31));
+    let before = store.metadata_jobs(Category::Queue, "", 0).unwrap();
+    let old = before
+        .items
+        .iter()
+        .find(|job| job.status == "failed")
+        .unwrap();
+    assert_eq!(store.retry_failed_metadata().unwrap(), 31);
+    assert_eq!(store.retry_failed_metadata().unwrap(), 0);
+    let after = store.metadata_jobs(Category::Queue, "", 0).unwrap();
+    assert_eq!((after.failed, after.actionable), (0, 32));
+    assert_eq!(after.items[0].status, "running");
+    assert_eq!(after.items[1].status, "submitted");
+    let retried = after
+        .items
+        .iter()
+        .find(|job| job.track.id == old.track.id)
+        .unwrap();
+    assert_ne!(retried.token, old.token);
+    assert_eq!(retried.replace_edits, old.replace_edits);
+    assert!(retried.error.is_none());
+    let reset: u32 = sql
+        .query_row(
+            "SELECT count(*) FROM metadata_jobs WHERE status='queued' AND attempt=0 AND due=0
+         AND error IS NULL AND replace_edits=(CAST(youtube_id AS INTEGER)%2=0)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(reset, 31);
+}
+
+#[test]
 fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_missing_jobs() {
     let root = tempfile::tempdir().unwrap();
     let db = Catalogue::new(root.path()).unwrap();

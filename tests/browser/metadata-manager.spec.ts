@@ -634,3 +634,18 @@ test('bulk approval updates review counts even if refreshing the catalogue fails
   await expect(page.getByRole('alertdialog')).toBeHidden();
   await expect(confirm).toBeDisabled();
 });
+
+test('retries failed extractions outside the current search and disables Retry all afterwards', async ({ page }) => {
+  await installTauriFixture(page, { platform: 'windows', metadataFailed: true });
+  await page.goto('/settings/metadata');
+  const retry = page.getByRole('button', { name: 'Retry all', exact: true });
+  const search = page.getByLabel('Search metadata tracks');
+  await expect(retry).toBeEnabled();
+  await search.fill('no matching tracks');
+  await expect(page.getByRole('list', { name: 'Queue tracks' })).toHaveCount(0);
+  await retry.click();
+  await expect(retry).toBeDisabled();
+  await search.clear();
+  await expect(page.getByRole('list', { name: 'Queue tracks' })).toContainText('Queued');
+  await expect(page.getByRole('button', { name: 'Clear queue', exact: true })).toBeEnabled();
+});

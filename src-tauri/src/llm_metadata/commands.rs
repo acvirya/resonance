@@ -353,6 +353,20 @@ pub async fn metadata_remove_job(
 }
 
 #[tauri::command]
+pub async fn metadata_retry_failed(
+    app: AppHandle,
+    store: State<'_, MetadataStore>,
+    ai: State<'_, MetadataExtractor>,
+) -> Result<usize> {
+    let count = store.run(|store| store.retry_failed_metadata()).await?;
+    if count > 0 {
+        ai.wake.notify_one();
+        let _ = app.emit(CHANGED, ());
+    }
+    Ok(count)
+}
+
+#[tauri::command]
 pub async fn metadata_clear_queue(
     app: AppHandle,
     store: State<'_, MetadataStore>,

@@ -65,6 +65,7 @@ pub struct JobPage {
     pub items: Vec<JobRow>,
     pub total: u32,
     pub actionable: u32,
+    pub failed: u32,
 }
 
 #[derive(Serialize)]
@@ -364,6 +365,20 @@ impl MetadataStore {
             return Err("Add the track to Collections and wait for any active extraction to finish before trying again".into());
         }
         Ok(())
+    }
+
+    pub fn retry_failed_metadata(&self) -> Result<usize> {
+        // Keep the original queue order and edit policy. A new token invalidates stale actions.
+        self.connect()?
+            .execute(
+                &format!(
+                    "UPDATE metadata_jobs AS m SET token=lower(hex(randomblob(16))),
+                     manual=1,attempt=0,due=0,status='queued',proposal=NULL,error=NULL,
+                     batch_id=NULL,batch_configuration=NULL WHERE {FAILED_CONDITION}"
+                ),
+                [],
+            )
+            .map_err(err)
     }
 
     pub fn claim_metadata(&self) -> Result<Option<Work>> {
@@ -716,6 +731,16 @@ impl MetadataStore {
                 .map_err(err)?,
             Category::Confirmation | Category::Extracted => total,
         };
+        let failed = if matches!(category, Category::Queue) {
+            tx.query_row(
+                &format!("SELECT count(*) FROM metadata_jobs m WHERE {FAILED_CONDITION}"),
+                [],
+                |r| r.get(0),
+            )
+            .map_err(err)?
+        } else {
+            0
+        };
         let proposal = if matches!(category, Category::Confirmation) {
             "m.proposal"
         } else {
@@ -791,6 +816,7 @@ impl MetadataStore {
             items,
             total,
             actionable,
+            failed,
         })
     }
 
@@ -956,6 +982,10 @@ fn set_setting(db: &Connection, key: &str, value: &str) -> Result<()> {
     .map_err(err)?;
     Ok(())
 }
+
+const FAILED_CONDITION: &str = "m.status='failed' AND m.discard_result=0
+    AND (m.manual=1 OR EXISTS(SELECT 1 FROM metadata_auto_tracks WHERE youtube_id=m.youtube_id))
+    AND EXISTS(SELECT 1 FROM tracks WHERE youtube_id=m.youtube_id AND in_library=1)";
 
 pub(super) fn new_token() -> String {
     uuid::Uuid::new_v4().simple().to_string()

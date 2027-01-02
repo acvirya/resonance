@@ -25,6 +25,7 @@ export async function installTauriFixture(
     additionalTitleLanguages?: string[];
     metadataListCount?: number;
     metadataBatch?: boolean;
+    metadataFailed?: boolean;
     remoteCoverUrl?: string;
     catalogueCovers?: Record<string, { remote?: string; local?: string }>;
     downloadedTrackIds?: string[];
@@ -112,6 +113,7 @@ export async function installTauriFixture(
       additionalTitleLanguages,
       metadataListCount,
       metadataBatch,
+      metadataFailed,
       remoteCoverUrl,
       catalogueCovers,
       downloadedTrackIds,
@@ -281,13 +283,15 @@ export async function installTauriFixture(
       const saveMetadataConfig = () =>
         localStorage.setItem('__fixture_metadata_configuration', JSON.stringify(metadataConfig));
       let historyCleared = false;
-      let metadataState: 'none' | 'queued' | 'ready' | 'submitted' | 'extracted' = metadataRetryAt
-        ? 'queued'
-        : metadataBatch
-          ? 'submitted'
-          : metadataReady
-            ? 'ready'
-            : 'none';
+      let metadataState: 'failed' | 'none' | 'queued' | 'ready' | 'submitted' | 'extracted' = metadataFailed
+        ? 'failed'
+        : metadataRetryAt
+          ? 'queued'
+          : metadataBatch
+            ? 'submitted'
+            : metadataReady
+              ? 'ready'
+              : 'none';
       const proposal: MetadataProposal = {
         fields: {
           titles: [
@@ -587,6 +591,10 @@ export async function installTauriFixture(
               case 'metadata_remove_job':
                 if (metadataState === 'queued') metadataState = 'none';
                 return;
+              case 'metadata_retry_failed':
+                if (metadataState !== 'failed') return 0;
+                metadataState = 'queued';
+                return 1;
               case 'metadata_clear_queue':
                 if (metadataState !== 'queued') return 0;
                 metadataState = metadataBatch ? 'submitted' : 'none';
@@ -602,6 +610,7 @@ export async function installTauriFixture(
                   return {
                     total: metadataListCount,
                     actionable: metadataListCount,
+                    failed: 0,
                     items: Array.from(
                       { length: Math.min(30, metadataListCount - offset) },
                       (_, i) => {
@@ -624,17 +633,19 @@ export async function installTauriFixture(
                   };
                 }
                 const current =
-                  ((metadataState === 'queued' || metadataState === 'submitted') &&
+                  ((metadataState === 'failed' || metadataState === 'queued' || metadataState === 'submitted') &&
                     args.category === 'queue') ||
                   (metadataState === 'ready' && args.category === 'confirmation') ||
                   (metadataState === 'extracted' && !historyCleared && args.category === 'extracted');
                 const matches =
                   current && track?.title.toLowerCase().includes(String(args.search).toLowerCase());
-                const actionable = current && metadataState !== 'submitted' ? 1 : 0;
+                const actionable = current && !['failed', 'submitted'].includes(metadataState) ? 1 : 0;
+                const failed = current && metadataState === 'failed' ? 1 : 0;
                 return matches
                   ? {
                       total: 1,
                       actionable,
+                      failed,
                       items: [
                         {
                           track,
@@ -648,7 +659,7 @@ export async function installTauriFixture(
                           token: 'test-token',
                           status: metadataState,
                           error:
-                            metadataState === 'queued'
+                            metadataState === 'queued' && metadataRetryAt
                               ? 'Batas permintaan OpenRouter tercapai'
                               : null,
                           replaceEdits: true,
@@ -656,7 +667,7 @@ export async function installTauriFixture(
                         },
                       ],
                     }
-                  : { total: 0, actionable, items: [] };
+                  : { total: 0, actionable, failed, items: [] };
               }
               case 'metadata_reset': {
                 const previous = all().find((item) => item.youtubeId === args.youtubeId)!;
@@ -1543,6 +1554,7 @@ export async function installTauriFixture(
       additionalTitleLanguages: options.additionalTitleLanguages ?? [],
       metadataListCount: options.metadataListCount ?? 0,
       metadataBatch: options.metadataBatch ?? false,
+      metadataFailed: options.metadataFailed ?? false,
       remoteCoverUrl: options.remoteCoverUrl,
       catalogueCovers: options.catalogueCovers ?? {},
       downloadedTrackIds: options.downloadedTrackIds ?? [],
