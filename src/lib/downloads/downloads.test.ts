@@ -113,6 +113,47 @@ it.each(['read', 'write'])('keeps automatic work resumable after a failed member
   expect(store.jobIds).toEqual(['saved']);
 });
 
+it('keeps the same automatic job and retry budget through repeated connection loss', async () => {
+  vi.useFakeTimers();
+  connectivity.online = true;
+  const favorite = { ...track, inLibrary: true, isFavorite: true };
+  library.remember(favorite);
+  const store = new DownloadStore({ read: async () => [], apply: vi.fn() });
+  const release = store.connectConnectivity();
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  let transfers = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'library_tracks') return [favorite];
+    if (command === 'download_track') {
+      if (++transfers <= 4) throw new Error('Connection reset by peer');
+      return { ...favorite, downloaded: true };
+    }
+    return [];
+  });
+  try {
+    store.jobs = [{
+      jobId: 'saved', title: track.title, track: favorite, stage: 'queued', percent: null,
+      automatic: true, networkRetries: 2,
+    }];
+    await store.configureAutomatic('favorites');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.getJob('saved')).toMatchObject({ stage: 'waiting', networkRetries: 2 });
+    connectivity.online = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(transfers).toBe(1);
+    connectivity.online = true;
+    const resume = store.connectConnectivity();
+    await vi.advanceTimersByTimeAsync(100_000);
+    resume();
+    expect(store.getJob('saved').stage).toBe('completed');
+    expect(transfers).toBe(5);
+  } finally {
+    release();
+    connectivity.online = true;
+    vi.useRealTimers();
+  }
+});
+
 it('wakes saved automatic jobs even when the candidate page is empty', async () => {
   const favorite = { ...track, inLibrary: true, isFavorite: true };
   const store = new DownloadStore({ read: async () => [], apply: vi.fn() });

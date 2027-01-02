@@ -13,7 +13,7 @@ import { downloadRepository, type DownloadRepository, type HistoryPosition } fro
 import { undo } from '$lib/stores/undo.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { sourceFailure } from '$lib/services/source-failure';
+import { clientNetworkFailure, sourceFailure } from '$lib/services/source-failure';
 import { releaseListener } from '$lib/services/subscribe-with-retry';
 import { recordError } from '$lib/services/error-log';
 import { storageFailure } from './storage-failure';
@@ -59,7 +59,7 @@ export class DownloadStore {
   connectConnectivity(): () => void {
     this.storageWatch = true;
     const release = connectivity.subscribe(() => {
-      this.scheduleWake();
+      this.scheduleWake(true);
       this.pump();
     });
     this.scheduleWake();
@@ -76,7 +76,11 @@ export class DownloadStore {
       this.transferTimer = undefined;
     };
   }
-  private scheduleWake(): void {
+  private scheduleWake(reconnected = false): void {
+    if (reconnected) {
+      clearTimeout(this.wakeTimer);
+      this.wakeTimer = undefined;
+    }
     if (
       this.storagePaused ||
       !connectivity.online ||
@@ -86,15 +90,16 @@ export class DownloadStore {
       return;
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = undefined;
-      void this.wake().catch((error) => toasts.show(error));
+      void this.wake(reconnected).catch((error) => toasts.show(error));
     }, 1000);
   }
-  private async wake(): Promise<void> {
+  private async wake(reconnected: boolean): Promise<void> {
     if (this.storagePaused || !connectivity.online) return;
     const batch: DownloadJob[] = [];
     for (const id of this.connectionWaiting) {
       const job = this.index.get(id)!;
-      if ((job.retryAt ?? 0) > Date.now()) continue;
+      const resume = reconnected && job.error === 'Waiting for connection';
+      if (!resume && (job.retryAt ?? 0) > Date.now()) continue;
       this.update(id, { stage: 'queued', retryAt: undefined });
       batch.push(this.index.get(id)!);
       if (batch.length >= 200) break;
@@ -1101,19 +1106,28 @@ export class DownloadStore {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const cancelled = this.cancelled.has(jobId) || message.startsWith('Download cancelled');
-      if (!cancelled) recordError('Downloads', e, track.youtubeId ?? jobId);
       const continueAutomatic =
         automaticScope &&
         matchesDownloadScope(library.snapshot(track), this.automaticScope ?? 'off');
       const storage = storageFailure(e);
       const failure = sourceFailure(e);
       const forbidden = !cancelled && !storage && isForbiddenResponse(message);
+      const waitForConnection = !cancelled && !storage && !forbidden && continueAutomatic && clientNetworkFailure(e);
+      if (!cancelled && !waitForConnection) recordError('Downloads', e, track.youtubeId ?? jobId);
       if (!cancelled && !storage && !forbidden) connectivity.failed(e);
       const current = this.index.get(jobId);
       const retries = current?.networkRetries ?? 0;
       const forbiddenRetries = current?.forbiddenRetries ?? 0;
       if (forbidden) this.nextTransferAt = Date.now() + FORBIDDEN_COOLDOWN_MS;
-      if (!cancelled && storage && (!automaticScope || continueAutomatic)) {
+      if (waitForConnection) {
+        this.update(jobId, {
+          stage: 'waiting',
+          storageBlocked: undefined,
+          error: 'Waiting for connection',
+          retryAt: connectivity.online ? Date.now() + 30_000 : undefined,
+          percent: null,
+        });
+      } else if (!cancelled && storage && (!automaticScope || continueAutomatic)) {
         this.update(jobId, {
           stage: 'interrupted',
           storageBlocked: true,
