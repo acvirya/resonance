@@ -23,6 +23,8 @@ npm ci
 npm run tauri dev
 ```
 
+Sebelum membuat tag, jalankan `npm run tools:check-releases`. Workflow rilis memeriksa versi stabil yt-dlp, NewPipeExtractor, Deno, youtubedl-android, BgUtils dan WPC sebelum build Windows dan Android. Jika ada versi baru, perbarui pin, checksum SHA-256 dan notices, lalu uji ulang sebelum membuat tag. Windows dan Android memakai satu versi yt-dlp dari `tools/online/artifacts.lock.json`. Android mengganti skrip bawaan AAR dengan zipapp dari rilis tersebut.
+
 Hook Tauri menjalankan `npm run tools:prepare`: mengunduh versi terkunci, memverifikasi SHA-256, mengompilasi bridge dan menyiapkan resource. Build berikutnya memakai cache. Tidak ada download dependensi saat startup aplikasi. Notices dan source bridge terdapat pada [THIRD_PARTY.md](../tools/online/THIRD_PARTY.md) dan paket aplikasi.
 
 `npm run dev` menyediakan preview frontend; penyimpanan, desktop dan integrasi YouTube memerlukan runtime Tauri.

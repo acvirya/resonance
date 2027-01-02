@@ -23,7 +23,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  resolver-versions:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Verify pinned resolver versions before packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run tools:check-releases
+
   windows-ffmpeg:
+    needs: resolver-versions
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -169,6 +186,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    needs: resolver-versions
     if: github.ref_type == 'tag' && inputs.android_version_code != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
