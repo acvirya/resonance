@@ -36,9 +36,7 @@ export class TaskStore {
   get revision() { return this.snapshot.revision; }
 
   get active(): readonly Task[] {
-    const order = Object.keys(slotLabels);
-    const rank = (task: Task) => task.slot ? order.indexOf(task.slot) : order.length;
-    return this.snapshot.active.toSorted((a, b) => rank(a) - rank(b));
+    return this.snapshot.active;
   }
 
   isRunning(kind: string) {

@@ -1,3 +1,4 @@
+use crate::youtube_resolver::scheduler::QueuePosition;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -36,6 +37,8 @@ pub(crate) struct Task {
     start: Instant,
     #[serde(skip)]
     waiting: Option<Instant>,
+    #[serde(skip)]
+    queue_ticket: Option<QueuePosition>,
 }
 
 impl Task {
@@ -111,18 +114,26 @@ impl Tasks {
 
     fn snapshot(&self) -> Snapshot {
         let state = self.state.lock().unwrap();
-        Snapshot {
-            revision: state.revision,
-            active: state
-                .active
-                .values()
-                .cloned()
-                .map(|mut task| {
-                    task.update_time(Instant::now());
-                    task
-                })
-                .collect(),
+        let revision = state.revision;
+        let mut active: Vec<_> = state.active.values().cloned().collect();
+        drop(state);
+        let now = Instant::now();
+        for task in &mut active {
+            task.update_time(now);
         }
+        // Preserve FIFO for jobs outside the YouTube scheduler. A resumed transfer
+        // keeps its original ticket even if its task ID predates other waiters.
+        active.sort_by_key(|task| {
+            let order = task.queue_ticket.map(|position| position.order(now.into()));
+            (
+                task.state != "running",
+                task.waiting.is_some(),
+                task.slot.filter(|_| task.waiting.is_some()),
+                order,
+                task.id,
+            )
+        });
+        Snapshot { revision, active }
     }
 
     fn change<T>(&self, edit: impl FnOnce(&mut State) -> T) -> T {
@@ -183,6 +194,7 @@ impl Tasks {
                     elapsed_ms: 0,
                     start,
                     waiting: (initial != "running").then_some(start),
+                    queue_ticket: None,
                 },
             );
             id
@@ -211,6 +223,19 @@ impl Job {
     }
 
     pub fn status(&self, status: &'static str, reason: Option<&'static str>) {
+        self.set_status(status, reason, None);
+    }
+
+    pub fn waiting_for_youtube(&self, reason: &'static str, position: QueuePosition) {
+        self.set_status("waiting", Some(reason), Some(position));
+    }
+
+    fn set_status(
+        &self,
+        status: &'static str,
+        reason: Option<&'static str>,
+        ticket: Option<QueuePosition>,
+    ) {
         self.tasks.change(|state| {
             let task = state.active.get_mut(&self.id).unwrap();
 
@@ -220,6 +245,7 @@ impl Job {
             if task.waiting.is_some() && reason.is_some() {
                 task.last_wait = reason;
             }
+            task.queue_ticket = ticket;
             task.state = status;
             task.reason = reason;
         });
@@ -307,9 +333,19 @@ mod tests {
         let mut drive = Box::pin(tasks.other("drive.read", None));
         assert!(futures_util::poll!(&mut drive).is_pending());
         let snapshot = tasks.snapshot();
-        assert_eq!(snapshot.active[2].slot, Some(Slot::YoutubeAutomatic));
-        assert_eq!(snapshot.active[2].parent_id, Some(parent.id()));
-        assert_eq!(snapshot.active[3].slot, Some(Slot::Others));
+        let description_task = snapshot
+            .active
+            .iter()
+            .find(|task| task.kind == "youtube.video_text")
+            .unwrap();
+        assert_eq!(description_task.slot, Some(Slot::YoutubeAutomatic));
+        assert_eq!(description_task.parent_id, Some(parent.id()));
+        assert!(
+            snapshot
+                .active
+                .iter()
+                .any(|task| task.kind == "drive.read" && task.slot == Some(Slot::Others))
+        );
         drop(drive);
         drop(ai);
         drop(description);
@@ -380,6 +416,36 @@ mod tests {
         let state = tasks.state.lock().unwrap();
         assert_eq!(state.history.len(), 1);
         assert_eq!(state.history[0].tracks_completed, Some(2));
+    }
+
+    #[tokio::test]
+    async fn active_tasks_follow_scheduler_priority_then_ticket_order() {
+        use crate::youtube_resolver::scheduler::{Priority, Scheduler};
+        let tasks = Tasks::default();
+        let scheduler = Scheduler::default();
+        let download = scheduler
+            .acquire(&tasks, "download", Priority::Automatic)
+            .await;
+        let mut metadata = Box::pin(scheduler.acquire(&tasks, "metadata", Priority::Automatic));
+        let mut radio = Box::pin(scheduler.acquire(&tasks, "radio", Priority::Upcoming));
+        let mut second = Box::pin(scheduler.acquire(&tasks, "second", Priority::Automatic));
+        let mut search = Box::pin(scheduler.acquire(&tasks, "search", Priority::Interactive));
+        for waiting in [&mut metadata, &mut radio, &mut second, &mut search] {
+            assert!(futures_util::poll!(waiting).is_pending());
+        }
+        let parent = tasks.start("playback", "running");
+        let snapshot = tasks.snapshot();
+        assert_eq!(
+            snapshot
+                .active
+                .iter()
+                .map(|task| task.kind)
+                .collect::<Vec<_>>(),
+            [
+                "download", "playback", "search", "radio", "metadata", "second"
+            ]
+        );
+        drop((parent, download));
     }
 
     #[test]

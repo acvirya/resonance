@@ -29,6 +29,20 @@ impl Priority {
 
 type Ticket = (Priority, u64);
 
+#[derive(Clone, Copy)]
+pub(crate) struct QueuePosition {
+    ticket: Ticket,
+    since: Instant,
+}
+
+impl QueuePosition {
+    pub fn order(self, now: Instant) -> (Instant, Ticket) {
+        // Overdue tickets go first, oldest first. Otherwise use priority and FIFO.
+        let overdue = now.duration_since(self.since) >= Duration::from_secs(60);
+        (if overdue { self.since } else { now }, self.ticket)
+    }
+}
+
 // One YouTube slot. Only playback and explicit requests may share it.
 #[derive(Default)]
 enum YoutubeSlot {
@@ -131,17 +145,15 @@ impl Queue {
         // Aging applies only within a priority group. It cannot override a playback reservation.
         self.waiting
             .iter()
-            .filter(|(ticket, since)| {
-                eligible(**ticket) && now.duration_since(**since) >= Duration::from_secs(60)
+            .filter(|(ticket, _)| eligible(**ticket))
+            .min_by_key(|(ticket, since)| {
+                QueuePosition {
+                    ticket: **ticket,
+                    since: **since,
+                }
+                .order(now)
             })
-            .min_by_key(|(_, since)| **since)
             .map(|(ticket, _)| *ticket)
-            .or_else(|| {
-                self.waiting
-                    .keys()
-                    .copied()
-                    .find(|ticket| eligible(*ticket))
-            })
     }
 }
 
@@ -265,11 +277,12 @@ impl Permit {
             let notified = self.scheduler.changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (granted, deadline, reserved) = {
+            let (granted, deadline, reserved, since) = {
                 let mut queue = self.scheduler.queue.lock().unwrap();
                 let deadline = queue.deadline(self.ticket.0, Instant::now());
                 let slot = self.ticket.0.slot();
                 let granted = queue.next_ticket(slot, Instant::now()) == Some(self.ticket);
+                let since = queue.waiting[&self.ticket];
                 if granted {
                     queue.waiting.remove(&self.ticket);
                     queue.active.enter(self.ticket);
@@ -278,6 +291,7 @@ impl Permit {
                     granted,
                     deadline,
                     queue.reservation.is_some_and(|end| end > Instant::now()),
+                    since,
                 )
             };
             if granted {
@@ -299,7 +313,15 @@ impl Permit {
             } else {
                 "youtube_slot"
             };
-            self.status("waiting", Some(reason));
+            if let Some(job) = &self.job {
+                job.waiting_for_youtube(
+                    reason,
+                    QueuePosition {
+                        ticket: self.ticket,
+                        since,
+                    },
+                );
+            }
             if let Some(until) = deadline {
                 tokio::select! {
                     _ = notified => {},

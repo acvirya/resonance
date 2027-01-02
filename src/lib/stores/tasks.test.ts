@@ -62,10 +62,15 @@ it('reads the current snapshot once a failed subscription recovers', async () =>
   }
 });
 
-it('orders active requests by slot while keeping parent jobs separate', async () => {
+it('preserves the backend queue order after running tasks', async () => {
   vi.mocked(listen).mockResolvedValueOnce(vi.fn());
-  const active = [null, 'others', 'youtubeAutomatic', 'explicit', 'playback']
-    .map((slot, id) => ({ id, slot, state: 'running' }));
+  const active = [
+    { id: 4, slot: null, state: 'running' },
+    { id: 3, slot: 'playback', state: 'waiting' },
+    { id: 2, slot: 'explicit', state: 'waiting' },
+    { id: 1, slot: 'youtubeAutomatic', state: 'waiting' },
+    { id: 0, slot: 'youtubeAutomatic', state: 'waiting' },
+  ];
   vi.mocked(invoke).mockResolvedValueOnce({ revision: 1, active });
   const store = new TaskStore();
   const stop = store.connect();
