@@ -147,7 +147,10 @@ impl Failure {
     }
 
     pub(crate) fn network(message: String) -> Self {
-        Self { network: true, ..Self::transient(message, None) }
+        Self {
+            network: true,
+            ..Self::transient(message, None)
+        }
     }
 
     pub(super) fn paused(message: String) -> Self {
@@ -402,7 +405,14 @@ impl MetadataStore {
         let exists = db
             .query_row(
                 CLAIM_QUERY,
-                params![now(), priority, batch, submitted, queued, crate::network::online()],
+                params![
+                    now(),
+                    priority,
+                    batch,
+                    submitted,
+                    queued,
+                    crate::network::online()
+                ],
                 |_| Ok(()),
             )
             .optional()
@@ -427,7 +437,14 @@ impl MetadataStore {
         let item = tx
             .query_row(
                 CLAIM_QUERY,
-                params![now(), priority, batch, submitted, queued, crate::network::online()],
+                params![
+                    now(),
+                    priority,
+                    batch,
+                    submitted,
+                    queued,
+                    crate::network::online()
+                ],
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -523,13 +540,20 @@ impl MetadataStore {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
-        if !work.manual && outcome.result.as_ref().is_err_and(|failure| failure.network)
-            && tx.execute(
-                "UPDATE metadata_jobs SET status='queued',attempt=max(0,attempt-1),
+        if !work.manual
+            && outcome
+                .result
+                .as_ref()
+                .is_err_and(|failure| failure.network)
+            && tx
+                .execute(
+                    "UPDATE metadata_jobs SET status='queued',attempt=max(0,attempt-1),
                     due=?3,error='Waiting for connection',batch_configuration=NULL
                  WHERE youtube_id=?1 AND token=?2 AND status='running' AND discard_result=0",
-                params![id, work.token, now()+30_000],
-            ).map_err(err)? > 0
+                    params![id, work.token, now() + 30_000],
+                )
+                .map_err(err)?
+                > 0
         {
             tx.commit().map_err(err)?;
             return Ok(false);
@@ -889,11 +913,13 @@ impl MetadataStore {
     // Notifications handle new work. A bounded recovery timer covers missed signals
     // and external changes to credentials without repeatedly claiming blocked jobs.
     pub(crate) fn resume_network_jobs(&self) -> Result<()> {
-        self.connect()?.execute(
-            "UPDATE metadata_jobs SET due=0 WHERE status IN ('queued','submitted')
+        self.connect()?
+            .execute(
+                "UPDATE metadata_jobs SET due=0 WHERE status IN ('queued','submitted')
              AND error='Waiting for connection'",
-            [],
-        ).map_err(err)?;
+                [],
+            )
+            .map_err(err)?;
         Ok(())
     }
 

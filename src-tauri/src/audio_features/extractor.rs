@@ -768,8 +768,12 @@ impl Worker {
                     Ok((settings, ready, deadline, more, time, waiting)) => {
                         let poll = match self.run.lock() {
                             Ok(mut run) => {
-                                if waiting && run.draining && !run.postpone && self.available()
-                                    && (settings.extraction_enabled || run.manual) {
+                                if waiting
+                                    && run.draining
+                                    && !run.postpone
+                                    && self.available()
+                                    && (settings.extraction_enabled || run.manual)
+                                {
                                     Poll::WaitingForConnection
                                 } else {
                                     run.poll(self.available(), &settings, time, deadline, ready)
@@ -808,7 +812,9 @@ impl Worker {
                                         }
                                     }
                                     Ok(false) => finish_extraction(&mut task, "cancelled"),
-                                    Err(error) if crate::network::is_transport(error) => finish_extraction(&mut task, "ended"),
+                                    Err(error) if crate::network::is_transport(error) => {
+                                        finish_extraction(&mut task, "ended")
+                                    }
                                     Err(_) => finish_extraction(&mut task, "failed"),
                                 }
                                 if let Ok(mut run) = self.run.lock() {
@@ -857,7 +863,9 @@ impl Worker {
                             }
                         }
                         let drain = self.run.lock().is_ok_and(|run| run.draining);
-                        if matches!(poll, Poll::WaitingForConnection) || self.status().phase == "Waiting for disk space" {
+                        if matches!(poll, Poll::WaitingForConnection)
+                            || self.status().phase == "Waiting for disk space"
+                        {
                             Duration::from_secs(15)
                         } else if more {
                             Duration::from_millis(200)
@@ -1085,7 +1093,9 @@ impl Worker {
             })
             .await;
         if !matches!(result, Ok(true)) {
-            if let Err(error) = &result && !(job.temporary && crate::network::is_transport(error)) {
+            if let Err(error) = &result
+                && !(job.temporary && crate::network::is_transport(error))
+            {
                 crate::diagnostics::report(
                     app,
                     "Audio feature extraction",

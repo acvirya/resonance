@@ -642,12 +642,16 @@ fn library_substrings_are_literal_and_respect_scope_and_pagination() {
     song.album = Some("100%_Live".into());
     db.remember(song, "favorite").unwrap();
     db.remember(track("00000000002", "Nova"), "add").unwrap();
-    let search = |term: &str, scope: &str| db.query(Query {
-        scope: Some(scope.into()),
-        search: Some(term.into()),
-        limit: Some(1),
-        ..Default::default()
-    }).unwrap().total;
+    let search = |term: &str, scope: &str| {
+        db.query(Query {
+            scope: Some(scope.into()),
+            search: Some(term.into()),
+            limit: Some(1),
+            ..Default::default()
+        })
+        .unwrap()
+        .total
+    };
     assert_eq!(search(" nova ", "library"), 2);
     assert_eq!(search("nova", "favorites"), 1);
     assert_eq!(search("?L", "favorites"), 1);

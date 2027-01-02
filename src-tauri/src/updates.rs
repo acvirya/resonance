@@ -139,7 +139,10 @@ pub fn start_checks(app: tauri::AppHandle) {
                     check(&app, &state, Check::Scheduled),
                 )
                 .await;
-                if result.as_ref().is_err_and(|error| crate::network::is_transport(error)) {
+                if result
+                    .as_ref()
+                    .is_err_and(|error| crate::network::is_transport(error))
+                {
                     crate::network::wait().await;
                 } else {
                     tokio::time::sleep(Duration::from_secs(86_400)).await;

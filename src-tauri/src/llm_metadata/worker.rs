@@ -215,7 +215,9 @@ impl MetadataExtractor {
             .as_ref()
             .map_or_else(|| active.clone(), |batch| batch.configuration.clone());
         let step = self.run_step(store, &work, &config, key, task.id()).await;
-        if let Some(failure) = step.failure() && (work.manual || !failure.network) {
+        if let Some(failure) = step.failure()
+            && (work.manual || !failure.network)
+        {
             crate::diagnostics::report(
                 app,
                 "Metadata extraction",
@@ -314,7 +316,11 @@ impl MetadataExtractor {
                 },
                 Err(mut failure) if !work.manual && failure.network => {
                     failure.message = "Waiting for connection".into();
-                    Step::Waiting { id: batch.id.clone(), delay: Duration::from_secs(30), failure: Some(failure) }
+                    Step::Waiting {
+                        id: batch.id.clone(),
+                        delay: Duration::from_secs(30),
+                        failure: Some(failure),
+                    }
                 }
                 Err(failure) if failure.retry || failure.pause => Step::Waiting {
                     id: batch.id.clone(),

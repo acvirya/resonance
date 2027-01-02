@@ -14,6 +14,7 @@ pub mod history;
 pub mod llm_metadata;
 pub mod media_storage;
 pub mod models;
+mod network;
 pub mod online;
 mod persistence;
 pub mod playback;
@@ -21,7 +22,6 @@ mod profile;
 mod recommendation;
 mod recovery_test;
 mod subscriptions;
-mod network;
 mod tasks;
 #[cfg(any(desktop, target_os = "android"))]
 pub mod updates;

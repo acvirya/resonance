@@ -600,7 +600,8 @@ pub(super) fn waiting_for_connection(db: &Connection, tagging: bool) -> Result<b
            OR (NOT ?3 AND audio_sha IS NULL AND temporary=1)))",
         params![PROFILE, tagging, crate::network::online()],
         |row| row.get(0),
-    ).map_err(err)
+    )
+    .map_err(err)
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -701,7 +702,11 @@ pub(super) fn stop_job(db: &Connection, job: &Job, error: Option<&str>) -> Resul
                 "ready"
             },
             attempts,
-            if waiting { Some("Waiting for connection") } else { error },
+            if waiting {
+                Some("Waiting for connection")
+            } else {
+                error
+            },
             next,
             job.sha,
             job.tag_only

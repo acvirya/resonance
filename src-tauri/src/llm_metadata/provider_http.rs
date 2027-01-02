@@ -187,7 +187,10 @@ fn transport(error: &reqwest::Error) -> Failure {
     } else {
         "Could not connect to OpenRouter".into()
     };
-    Failure { before_send: error.is_connect(), ..Failure::network(message) }
+    Failure {
+        before_send: error.is_connect(),
+        ..Failure::network(message)
+    }
 }
 
 fn http_failure(status: u16, error: &Value, headers: &HeaderMap, now: SystemTime) -> Failure {

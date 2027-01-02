@@ -148,7 +148,10 @@ impl Subscriptions {
                                 channel.avatar_url.as_deref(),
                             )
                             .await;
-                        if result.as_ref().is_err_and(|error| crate::network::is_transport(error)) {
+                        if result
+                            .as_ref()
+                            .is_err_and(|error| crate::network::is_transport(error))
+                        {
                             task.status("waiting", Some("connection"));
                             tokio::select! {
                                 _ = crate::network::wait() => {},
@@ -169,7 +172,11 @@ impl Subscriptions {
                         task.result(success && saved.is_ok());
                         drop(task);
                         // Always give YouTube a break, including when recording a response fails.
-                        let delay = if saved.is_ok() { COOLDOWN as u64 } else { 60_000 };
+                        let delay = if saved.is_ok() {
+                            COOLDOWN as u64
+                        } else {
+                            60_000
+                        };
                         tokio::time::sleep(Duration::from_millis(delay)).await;
                     }
                     _ => {
