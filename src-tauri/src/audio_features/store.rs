@@ -593,10 +593,22 @@ pub(super) struct Job {
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(super) fn waiting_for_connection(db: &Connection, tagging: bool) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM feature_jobs WHERE profile=?1 AND state='ready'
+           AND (?2 OR tag_only=0) AND (error='Waiting for connection'
+           OR (NOT ?3 AND audio_sha IS NULL AND temporary=1)))",
+        params![PROFILE, tagging, crate::network::online()],
+        |row| row.get(0),
+    ).map_err(err)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn ready(db: &Connection, timestamp: i64, tagging: bool) -> Result<u64> {
     db.query_row(
-        "SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='ready' AND retry_at<=?2 AND (?3 OR tag_only=0)",
-        params![PROFILE, timestamp, tagging],
+        "SELECT count(*) FROM feature_jobs WHERE profile=?1 AND state='ready' AND retry_at<=?2 AND (?3 OR tag_only=0)
+          AND (?4 OR audio_sha IS NOT NULL OR temporary=0)",
+        params![PROFILE, timestamp, tagging, crate::network::online()],
         |r| Ok(r.get::<_, i64>(0)? as u64),
     )
     .map_err(err)
@@ -608,9 +620,10 @@ pub(super) fn claim(db: &Connection, timestamp: i64, tagging: bool) -> Result<Op
         "UPDATE feature_jobs SET state='running' WHERE profile=?1 AND youtube_id=(
         SELECT j.youtube_id FROM feature_jobs j JOIN tracks t USING(youtube_id)
         WHERE j.profile=?1 AND j.state='ready' AND j.retry_at<=?2 AND (?3 OR j.tag_only=0)
+          AND (?4 OR j.audio_sha IS NOT NULL OR j.temporary=0)
         ORDER BY (j.audio_sha IS NULL) ASC,j.tag_only ASC,t.in_library DESC,j.retry_at,j.youtube_id LIMIT 1)
         RETURNING youtube_id,audio_sha,temporary,attempts,tag_only",
-        params![PROFILE, timestamp, tagging],
+        params![PROFILE, timestamp, tagging, crate::network::online()],
         |r| {
             Ok(Job {
                 id: r.get(0)?,
@@ -665,9 +678,12 @@ pub(super) fn is_disk_full(error: &str) -> bool {
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn stop_job(db: &Connection, job: &Job, error: Option<&str>) -> Result<()> {
     let disk_full = error.is_some_and(is_disk_full);
-    let attempts = job.attempts + u32::from(error.is_some() && !disk_full);
+    let waiting = job.temporary && error.is_some_and(crate::network::is_transport);
+    let attempts = job.attempts + u32::from(error.is_some() && !disk_full && !waiting);
     let next = if disk_full {
         now() + 15_000
+    } else if waiting {
+        now() + 30_000
     } else if error.is_some() {
         now() + 60_000 * i64::from(attempts)
     } else {
@@ -679,13 +695,13 @@ pub(super) fn stop_job(db: &Connection, job: &Job, error: Option<&str>) -> Resul
         params![
             job.id,
             PROFILE,
-            if attempts >= 3 && !disk_full {
+            if attempts >= 3 && !disk_full && !waiting {
                 "failed"
             } else {
                 "ready"
             },
             attempts,
-            error,
+            if waiting { Some("Waiting for connection") } else { error },
             next,
             job.sha,
             job.tag_only

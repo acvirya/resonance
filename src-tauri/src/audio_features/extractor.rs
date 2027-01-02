@@ -494,6 +494,7 @@ enum Poll {
     Paused,
     Start,
     NoAudio,
+    WaitingForConnection,
     Waiting,
 }
 
@@ -747,6 +748,7 @@ impl Worker {
             tokio::time::sleep(Duration::from_secs(4)).await;
             let tagging = self.tagging_available();
             let mut task = None;
+            let mut connection = crate::network::subscribe();
             loop {
                 let current = catalogue
                     .run(move |catalogue| {
@@ -755,22 +757,30 @@ impl Worker {
                         let db = catalogue.connect()?;
                         let settings = Settings::read(&db)?;
                         let ready = store::ready(&db, time, tagging)?;
+                        let waiting = ready == 0 && store::waiting_for_connection(&db, tagging)?;
                         let deadline = settings::get(&db, settings::NEXT_RUN)?
                             .and_then(|n| n.parse().ok())
                             .unwrap_or_else(|| settings.schedule.next(time));
-                        Ok((settings, ready, deadline, more, time))
+                        Ok((settings, ready, deadline, more, time, waiting))
                     })
                     .await;
                 let wait = match current {
-                    Ok((settings, ready, deadline, more, time)) => {
+                    Ok((settings, ready, deadline, more, time, waiting)) => {
                         let poll = match self.run.lock() {
                             Ok(mut run) => {
-                                run.poll(self.available(), &settings, time, deadline, ready)
+                                if waiting && run.draining && !run.postpone && self.available()
+                                    && (settings.extraction_enabled || run.manual) {
+                                    Poll::WaitingForConnection
+                                } else {
+                                    run.poll(self.available(), &settings, time, deadline, ready)
+                                }
                             }
                             Err(_) => break,
                         };
                         if !matches!(poll, Poll::Start) {
-                            let outcome = if matches!(poll, Poll::NoAudio) {
+                            let outcome = if matches!(poll, Poll::WaitingForConnection) {
+                                "ended"
+                            } else if matches!(poll, Poll::NoAudio) {
                                 "completed"
                             } else {
                                 "cancelled"
@@ -798,6 +808,7 @@ impl Worker {
                                         }
                                     }
                                     Ok(false) => finish_extraction(&mut task, "cancelled"),
+                                    Err(error) if crate::network::is_transport(error) => finish_extraction(&mut task, "ended"),
                                     Err(_) => finish_extraction(&mut task, "failed"),
                                 }
                                 if let Ok(mut run) = self.run.lock() {
@@ -836,13 +847,17 @@ impl Worker {
                                 self.display("Waiting for audio", None);
                                 self.release_model();
                             }
+                            Poll::WaitingForConnection => {
+                                self.display("Waiting for connection", None);
+                                self.release_model();
+                            }
                             Poll::Waiting => {
                                 self.display("Waiting for schedule", None);
                                 self.release_model();
                             }
                         }
                         let drain = self.run.lock().is_ok_and(|run| run.draining);
-                        if self.status().phase == "Waiting for disk space" {
+                        if matches!(poll, Poll::WaitingForConnection) || self.status().phase == "Waiting for disk space" {
                             Duration::from_secs(15)
                         } else if more {
                             Duration::from_millis(200)
@@ -858,7 +873,21 @@ impl Worker {
                         Duration::from_secs(15)
                     }
                 };
-                tokio::select! {_ = self.wake.notified()=>{},_ = tokio::time::sleep(wait)=>{}}
+                tokio::select! {
+                    _ = self.wake.notified() => {},
+                    _ = tokio::time::sleep(wait) => {},
+                    _ = connection.changed() => {
+                        if *connection.borrow() {
+                            let _ = catalogue.run(|cat| {
+                                cat.connect()?.execute(
+                                    "UPDATE feature_jobs SET retry_at=0 WHERE state='ready' AND error='Waiting for connection'",
+                                    [],
+                                ).map_err(err)?;
+                                Ok(())
+                            }).await;
+                        }
+                    }
+                }
             }
         });
     }
@@ -1056,7 +1085,7 @@ impl Worker {
             })
             .await;
         if !matches!(result, Ok(true)) {
-            if let Err(error) = &result {
+            if let Err(error) = &result && !(job.temporary && crate::network::is_transport(error)) {
                 crate::diagnostics::report(
                     app,
                     "Audio feature extraction",
@@ -1445,6 +1474,12 @@ mod tests {
         .unwrap();
         let retry = store::claim(&db, i64::MAX, false).unwrap().unwrap();
         assert_eq!(retry.id, job.id);
+        assert_eq!(retry.attempts, 2);
+        let mut retry = retry;
+        retry.temporary = true;
+        store::stop_job(&db, &retry, Some("Network disconnected")).unwrap();
+        assert!(store::waiting_for_connection(&db, false).unwrap());
+        let retry = store::claim(&db, i64::MAX, false).unwrap().unwrap();
         assert_eq!(retry.attempts, 2);
         store::stop_job(&db, &retry, Some("Unsupported audio")).unwrap();
         assert_eq!(store::ready(&db, i64::MAX, false).unwrap(), 0);
