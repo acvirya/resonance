@@ -19,9 +19,14 @@
   const music = $derived(page.url.searchParams.get('source') === 'music');
   const query = $derived(page.url.searchParams.get('q')?.trim() ?? '');
   const artist = $derived(artistSearch.results.find((item) => item.id === id));
-  const catalogue = $derived(artistCatalogue(id, music ? 'youtubeMusic' : 'youtube', query));
-  const tracks = $derived(catalogue.results.map((track) => library.snapshot(track)));
+  const catalogue = $derived(artistCatalogue(id, music ? 'youtubeMusic' : 'youtube'));
   let draft = $state('');
+  const filter = $derived(draft.trim().toLowerCase());
+  const loaded = $derived(catalogue.results.map((track) => library.snapshot(track)));
+  const tracks = $derived(filter ? loaded.filter((track) =>
+    [track.title, track.artist, track.album, ...(track.metadata?.titles?.map((title) => title.name) ?? [])]
+      .some((text) => text?.toLowerCase().includes(filter))
+  ) : loaded);
   const name = $derived(catalogue.metadata || artist?.name || 'Artist');
   const subscribable = $derived(isTauri() && /^UC[a-zA-Z0-9_-]{22}$/.test(id));
   let subscribed = $state<boolean>();
@@ -81,9 +86,7 @@
     if (music) params.set('source', 'music');
     if (keyword.trim()) params.set('q', keyword.trim());
     const target = `/explore/artist/${id}${params.size ? `?${params}` : ''}`;
-    if (target === `${page.url.pathname}${page.url.search}`) {
-      if (catalogue.error) void catalogue.search();
-    } else {
+    if (target !== `${page.url.pathname}${page.url.search}`) {
       void goto(target, { keepFocus: true });
     }
   }
@@ -146,10 +149,10 @@
     </form>
   </PageHeader>
   {#if tracks.length}
-    <TrackTable {tracks} resetKey={`${id}:${music}:${query}:${catalogue.resultVersion}`} />
+    <TrackTable {tracks} resetKey={`${id}:${music}:${filter}:${catalogue.resultVersion}`} />
   {:else if catalogue.error}
     <EmptyState
-      title={query ? 'Could not search artist tracks' : 'Could not load the artist catalogue'}
+      title={'Could not load the artist catalogue'}
       description={catalogue.error}
     >
       <button type="button" class="button-secondary" onclick={() => void catalogue.search()}
@@ -163,10 +166,10 @@
     </p>
   {:else}
     <EmptyState
-      title={catalogue.next ? 'No matches yet' : query ? 'No matching tracks' : 'No tracks found'}
+      title={catalogue.next ? 'No matches yet' : filter ? 'No matching tracks' : 'No tracks found'}
       description={catalogue.next
         ? 'More results are available.'
-        : query
+        : filter
           ? 'Try a different search.'
           : 'This channel has no available videos.'}
     />

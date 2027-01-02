@@ -3,7 +3,6 @@ import type { Track } from '$lib/types/music';
 import { AppendResults } from '$lib/services/append-results.svelte';
 
 export type ArtistSource = 'youtubeMusic' | 'youtube';
-type ArtistSearchMode = 'youtube' | 'newpipe' | 'youtubeMusic';
 
 export interface OnlineArtist {
   id: string;
@@ -18,7 +17,6 @@ export interface ArtistTracks {
   tracks: Track[];
   nextOffset: number | null;
   previousOffset: number | null;
-  searchMode?: ArtistSearchMode;
 }
 
 interface ArtistCursor {
@@ -51,14 +49,12 @@ export class ArtistSearch extends AppendResults<OnlineArtist, ArtistCursor> {
 interface ArtistTrackCursor {
   offset: number;
   source: ArtistSource;
-  searchMode?: ArtistSearchMode;
 }
 
 class ArtistCatalogue extends AppendResults<Track, ArtistTrackCursor, string> {
   constructor(
     private readonly id: string,
     private readonly source: ArtistSource,
-    private readonly query: string,
   ) {
     super();
   }
@@ -71,8 +67,6 @@ class ArtistCatalogue extends AppendResults<Track, ArtistTrackCursor, string> {
         channelId: this.id,
         offset,
         source,
-        ...(this.query ? { query: this.query } : {}),
-        ...(cursor?.searchMode ? { searchMode: cursor.searchMode } : {}),
       });
       return {
         items: result.tracks,
@@ -81,8 +75,7 @@ class ArtistCatalogue extends AppendResults<Track, ArtistTrackCursor, string> {
             ? null
             : {
                 offset: result.nextOffset,
-                source: this.query ? source : result.source,
-                searchMode: result.searchMode,
+                source: result.source,
               },
         metadata: result.name,
       };
@@ -96,15 +89,15 @@ export function cachedArtistCatalogues(): ArtistCatalogue[] {
   return [...catalogues.values()];
 }
 
-export function artistCatalogue(id: string, source: ArtistSource, query: string): ArtistCatalogue {
-  const key = JSON.stringify([id, source, query]);
+export function artistCatalogue(id: string, source: ArtistSource): ArtistCatalogue {
+  const key = JSON.stringify([id, source]);
   const existing = catalogues.get(key);
   if (existing) {
     catalogues.delete(key);
     catalogues.set(key, existing);
     return existing;
   }
-  const catalogue = new ArtistCatalogue(id, source, query);
+  const catalogue = new ArtistCatalogue(id, source);
   catalogues.set(key, catalogue);
   if (catalogues.size > 6) catalogues.delete(catalogues.keys().next().value!);
   return catalogue;

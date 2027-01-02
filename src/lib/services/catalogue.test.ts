@@ -33,7 +33,7 @@ it('refreshes artist and discovery results outside the library cache after a res
     downloaded: true,
     filePath: 'old.opus',
   };
-  const artist = artistCatalogue('artist', 'youtube', '');
+  const artist = artistCatalogue('artist', 'youtube');
   artist.results = [removed];
   homeDiscovery.tracks = [song];
   vi.spyOn(playlists, 'hydrate').mockResolvedValue();

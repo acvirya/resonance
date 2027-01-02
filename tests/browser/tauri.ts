@@ -1336,31 +1336,13 @@ export async function installTauriFixture(
                       : null,
                 };
               case 'online_artist_tracks':
-                if (args.query) {
-                  const backup = args.query === 'rare cover';
-                  const offset = Number(args.offset);
-                  const late = offset >= 30;
-                  const matched = args.query !== 'no tracks' && (!backup || late);
-                  const firstMatch = { ...remote, title: 'First matching upload' };
-                  const laterMatch = {
-                    ...remote,
-                    id: 'youtube:00000000032',
-                    youtubeId: '00000000032',
-                    title: 'Older matching upload',
-                  };
+                if (args.channelId === 'UC0000000000000000000000') {
                   return {
-                    name: 'Fixture Artist',
+                    name: 'Fixture Channel',
                     source: 'youtube',
-                    searchMode: backup ? 'newpipe' : 'youtube',
-                    tracks: matched
-                      ? late
-                        ? backup
-                          ? [laterMatch]
-                          : [firstMatch, laterMatch]
-                        : [firstMatch]
-                      : [],
-                    nextOffset: args.query !== 'no tracks' && !late ? 30 : null,
-                    previousOffset: late ? offset - 30 : null,
+                    tracks: args.offset === 0 ? [] : [{ ...remote, title: 'Rare Cover' }],
+                    nextOffset: args.offset === 0 ? 30 : null,
+                    previousOffset: null,
                   };
                 }
                 if (args.channelId !== 'UC1234567890123456789012')

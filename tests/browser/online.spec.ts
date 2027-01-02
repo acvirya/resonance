@@ -159,34 +159,35 @@ test('appends artist track matches and restores the search on Back', async ({ pa
   const submit = page.getByRole('button', { name: 'Search', exact: true });
   await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
   await expect(submit.getByText('Search', { exact: true })).toBeHidden();
-  await search.fill('唱 & Live?');
+  await search.fill('nLi');
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+  await search.fill('E');
   await submit.click();
-  await expect(page.getByRole('row', { name: 'Play First matching upload' })).toBeVisible();
-  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toHaveCount(0);
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+
   const next = page.getByRole('button', { name: 'Load more' });
   await next.click();
-  await expect(page.getByRole('row', { name: 'Play Older matching upload' })).toBeVisible();
-  await expect(page.getByRole('row', { name: 'Play First matching upload' })).toHaveCount(1);
-  await expect(search).toHaveValue('唱 & Live?');
+  await expect(page.getByRole('row', { name: 'Play Second catalogue page' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toHaveCount(1);
+  await expect(search).toHaveValue('E');
   const calls = await page.evaluate(
     () => (window as unknown as { __calls: { command: string; args: unknown }[] }).__calls,
   );
+  expect(calls.filter(({ command }) => command === 'online_artist_tracks')).toHaveLength(2);
   expect(calls).toContainEqual({
     command: 'online_artist_tracks',
     args: {
       channelId: 'UC1234567890123456789012',
       offset: 30,
       source: 'youtubeMusic',
-      query: '唱 & Live?',
-      searchMode: 'youtube',
     },
   });
   await page.getByRole('link', { name: 'Back to artists' }).click();
   await expect(page).toHaveURL(/\/explore\?tab=artists$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/explore\/artist\/[^?]+\?source=music&q=/);
-  await expect(page.getByRole('row', { name: 'Play First matching upload' })).toBeVisible();
-  await expect(page.getByRole('row', { name: 'Play Older matching upload' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Play Online Fixture' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Play Second catalogue page' })).toBeVisible();
   expect(await page.locator('main').evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(
     0,
   );
@@ -196,7 +197,7 @@ test('appends artist track matches and restores the search on Back', async ({ pa
   await expect(page).toHaveURL(/\?source=music$/);
 });
 
-test('continues an empty backup search page and reports a completed empty search', async ({
+test('continues an empty artist page and reports a completed empty search', async ({
   page,
 }) => {
   await installTauriFixture(page);
@@ -206,7 +207,7 @@ test('continues an empty backup search page and reports a completed empty search
   await search.press('Enter');
   await expect(page.getByText('No matches yet', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Load more' }).click();
-  await expect(page.getByRole('row', { name: 'Play Older matching upload' })).toBeVisible();
+  await expect(page.getByRole('row', { name: 'Play Rare Cover' })).toBeVisible();
   await expect(page).toHaveURL(/\?q=rare\+cover$/);
   await search.fill('no tracks');
   await search.press('Enter');
