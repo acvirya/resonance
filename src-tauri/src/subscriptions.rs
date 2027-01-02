@@ -136,6 +136,10 @@ impl Subscriptions {
                     .await
                 {
                     Ok(Some(channel)) => {
+                        if !crate::network::online() {
+                            let _ = crate::network::subscribe().wait_for(|online| *online).await;
+                            continue;
+                        }
                         let task = resolver.tasks.start("subscriptions.refresh", "running");
                         let result = resolver
                             .channel_news(
@@ -144,6 +148,14 @@ impl Subscriptions {
                                 channel.avatar_url.as_deref(),
                             )
                             .await;
+                        if result.as_ref().is_err_and(|error| crate::network::is_transport(error)) {
+                            task.status("waiting", Some("connection"));
+                            tokio::select! {
+                                _ = crate::network::wait() => {},
+                                _ = wake.notified() => {},
+                            }
+                            continue;
+                        }
                         let channel_id = channel.id.clone();
                         let success = result.is_ok();
                         let saved = catalogue

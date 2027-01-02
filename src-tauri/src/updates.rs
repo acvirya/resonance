@@ -131,14 +131,19 @@ pub fn start_checks(app: tauri::AppHandle) {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_secs(30)).await;
             loop {
+                let _ = crate::network::subscribe().wait_for(|online| *online).await;
                 let state = app.state::<Updates>();
-                let _ = crate::diagnostics::measured(
+                let result = crate::diagnostics::measured(
                     "release",
                     "scheduled-check",
                     check(&app, &state, Check::Scheduled),
                 )
                 .await;
-                tokio::time::sleep(Duration::from_secs(86_400)).await;
+                if result.as_ref().is_err_and(|error| crate::network::is_transport(error)) {
+                    crate::network::wait().await;
+                } else {
+                    tokio::time::sleep(Duration::from_secs(86_400)).await;
+                }
             }
         });
     }
