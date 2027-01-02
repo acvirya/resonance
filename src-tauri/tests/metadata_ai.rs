@@ -363,6 +363,8 @@ fn enabling_both_scan_settings_reuses_existing_jobs_across_policy_changes() {
     let outcome = Outcome {
         usage: Usage::default(),
         result: Err(Failure {
+            before_send: false,
+            network: false,
             message: "Temporary failure".into(),
             retry: true,
             pause: false,
@@ -491,6 +493,8 @@ fn removed_jobs_leave_no_record_and_rescan_only_queues_one_job_per_track() {
     let failure = Outcome {
         usage: Usage::default(),
         result: Err(Failure {
+            before_send: false,
+            network: false,
             message: "Unavailable".into(),
             retry: false,
             pause: false,
@@ -616,6 +620,8 @@ fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_mi
             Some(Outcome {
                 usage: Usage::default(),
                 result: Err(Failure {
+                    before_send: false,
+                    network: false,
                     message: "retry 'quoted'\0 Unicode ✓".into(),
                     retry: true,
                     pause: false,
@@ -628,6 +634,8 @@ fn clear_metadata_queue_keeps_active_and_terminal_jobs_and_undo_restores_only_mi
             Some(Outcome {
                 usage: Usage::default(),
                 result: Err(Failure {
+                    before_send: false,
+                    network: false,
                     message: "failed".into(),
                     retry: false,
                     pause: false,
@@ -1286,6 +1294,8 @@ fn retries_are_bounded_and_removed_members_cannot_receive_stale_results() {
     let failure = Outcome {
         usage: Usage::default(),
         result: Err(Failure {
+            before_send: false,
+            network: false,
             message: "Offline".into(),
             retry: true,
             pause: false,
@@ -1344,6 +1354,8 @@ fn provider_cooldown_survives_restart_and_reuses_the_same_job() {
     let failure = Outcome {
         usage: Usage::default(),
         result: Err(Failure {
+            before_send: false,
+            network: false,
             message: "OpenRouter rate limit".into(),
             retry: true,
             pause: false,
